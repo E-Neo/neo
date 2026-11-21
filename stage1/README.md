@@ -71,9 +71,21 @@ identifiers with primes, `u32` suffixes, string and bytes literals with
 escapes, and all multi-character operators. Tokens are compared against the
 Stage 0 lexer on valid and invalid sources.
 
-`stage1/frontend/parser.neo` is still the original arithmetic slice: a
-shunting-yard compiler that supports numerals, `+`, `*`, and parentheses and
-emits wasm instructions directly. The full parser replaces it next.
+`stage1/frontend/surface.neo` holds the surface AST in one `Surf` enum.
+Lists use `SNil`/`SCons` and options use `ONone`/`OSome` because nested
+inductives are rejected by the positivity checker. Empty strings stand for
+absent aliases, field names, binder names, and namespaces.
+
+`stage1/frontend/full_parser.neo` ports the full Stage 0 grammar: modules,
+`use` trees, enums and constructors, `impl` blocks, externs, parameters,
+function types and lambdas, all operator levels, application, methods,
+matches, patterns, blocks, bindings, equality, ascription, and universes.
+Tokens are threaded as a remaining list and every entry point carries fuel,
+so the mutually recursive descent is structurally decreasing. Parse
+acceptance is compared against Stage 0 on valid and invalid sources.
+
+`stage1/frontend/parser.neo` remains the arithmetic slice used by the current
+driver until the elaborator and code generator consume `Surf`.
 
 `stage1/codegen/` emits LEB128, wasm sections, and a valid module from
 either a constant or an instruction sequence using the new `U32.to_byte`

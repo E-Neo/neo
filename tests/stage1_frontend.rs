@@ -316,10 +316,7 @@ fn stage1_tokens(globals: &Globals, src: &str) -> Result<Vec<(String, Option<Str
                 let Val::Ctor(_, index, token_args) = &**token else {
                     return Err(());
                 };
-                let name = STAGE1_TOKEN_NAMES
-                    .get(*index)
-                    .ok_or(())?
-                    .to_string();
+                let name = STAGE1_TOKEN_NAMES.get(*index).ok_or(())?.to_string();
                 out.push((name, token_payload(*index, token_args)));
                 current = parts[2].clone();
             }
@@ -359,6 +356,52 @@ fn full_lexer_rejects_like_stage0() {
             let stage0 = stage0_tokens(src).is_err();
             let stage1 = stage1_tokens(&globals, src).is_err();
             assert_eq!(stage1, stage0, "error verdict differs for:\n{src}");
+        }
+    });
+}
+
+fn stage1_parse_ok(globals: &Globals, src: &str) -> bool {
+    let value = apply_bytes(globals, "full_parser::parse_source_default", src.as_bytes());
+    match &*value {
+        Val::Ctor(name, 0, _) if name == "Result" => true,
+        Val::Ctor(name, 1, _) if name == "Result" => false,
+        other => panic!("unexpected parser result: {other:?}"),
+    }
+}
+
+#[test]
+fn full_parser_matches_stage0_acceptance() {
+    let sources = [
+        "",
+        "fn f(x: U32): U32 { x }",
+        "enum Vec[A: Type, n: Nat] : Type {\n  Vnil : Vec[A, Zero]\n  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]\n}",
+        "mod m {\n  pub fn f(): Nat { Zero }\n}\n",
+        "mod m;\n",
+        "use a::b::{c, d::e as f}\n",
+        "use a::*\n",
+        "extern fn write(s: String): IO[Result[Unit, IoError]] = \"wasi:cli/stderr@0.2.9#write\"",
+        "impl[T: Type] List[T] {\n  pub fn len(self: List[T]): Nat { Zero }\n}\n",
+        "fn f(x: Nat): Nat {\n  match x {\n    Zero => Zero\n    Succ(k) => k\n  }\n}\n",
+        "fn f(x: Nat): Nat {\n  let y: Nat = x\n  y\n}\n",
+        "fn f(g: fn(Nat) -> Nat): Nat { g(Zero) }",
+        "fn f(): Prop { (Zero : Nat) == Zero }",
+        "fn f(): Prop { Refl }",
+        "fn f(): Nat { { Zero } }",
+        "fn f(a: Nat, b: Nat): Bool {\n  a + b * 2u32 - 1u32 / 1u32 % 1u32 < b\n}\n",
+        "fn f(): U32 {\n  (1u32 << 2u32) >> 1u32 & 3u32 | 4u32 ^ 5u32\n}\n",
+        "fn f() { x }",
+        "fn f(): Nat {\n  x +\n}\n",
+        "fn f(: Nat) { Zero }",
+        "use a::\n",
+        "enum E {\n  A(\n}\n",
+        "fn f(): Nat { let x = Zero }\n",
+    ];
+    with_stack(move || {
+        let globals = load("stage1/frontend/run.neo");
+        for src in sources {
+            let stage0 = neo::parser::parse_source(src).is_ok();
+            let stage1 = stage1_parse_ok(&globals, src);
+            assert_eq!(stage1, stage0, "parse verdict differs for source:\n{src}");
         }
     });
 }
