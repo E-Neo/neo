@@ -85,6 +85,134 @@ fn kernel_slices_pass() {
             1
         );
         assert_eq!(u32_of(&globals, "core::demo_refine_missing_possible"), 1);
+        assert_eq!(u32_of(&globals, "core::demo_refine_vec_nil_possible"), 1);
+        assert_eq!(u32_of(&globals, "core::demo_refine_vec_cons_possible"), 1);
+        assert_eq!(u32_of(&globals, "core::demo_refine_vec_missing_cons"), 1);
+        assert_eq!(
+            u32_of(&globals, "core::demo_refine_vec_ignore_bad_impossible"),
+            1
+        );
+        assert_eq!(u32_of(&globals, "core::demo_refine_vec_non_refinable"), 1);
+        assert_eq!(u32_of(&globals, "core::demo_refine_cyclic"), 1);
+    });
+}
+
+const VEC_PRELUDE: &str = r#"
+enum Vec[A: Type, n: Nat] {
+  Vnil : Vec[A, Zero]
+  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]
+}
+"#;
+
+fn stage0_accepts(src: &str) -> bool {
+    let mut globals = new_globals().expect("prelude");
+    let ast = match neo::parser::parse_source(src) {
+        Ok(ast) => ast,
+        Err(_) => return false,
+    };
+    elaborate_program(&mut globals, &ast).is_ok()
+}
+
+#[test]
+fn m9_refinement_matches_stage0() {
+    let vec = VEC_PRELUDE;
+    let cases = [
+        (
+            "vec_nil_possible",
+            format!(
+                "{vec}
+fn f[T: Type](v: Vec[T, Zero]): Nat {{
+  match v {{
+    Vnil => Zero
+  }}
+}}"
+            ),
+            "core::demo_refine_vec_nil_possible",
+        ),
+        (
+            "vec_cons_possible",
+            format!(
+                "{vec}
+fn f[T: Type](v: Vec[T, Succ(Zero)]): T {{
+  match v {{
+    Vcons(m, x, xs) => x
+  }}
+}}"
+            ),
+            "core::demo_refine_vec_cons_possible",
+        ),
+        (
+            "vec_missing_cons",
+            format!(
+                "{vec}
+fn f[T: Type](v: Vec[T, Zero]): Nat {{
+  match v {{
+    Vcons(m, x, xs) => Zero
+  }}
+}}"
+            ),
+            "core::demo_accept_refine_vec_missing_cons",
+        ),
+        (
+            "vec_ignore_bad_impossible",
+            format!(
+                "{vec}
+fn f[T: Type](v: Vec[T, Zero]): Nat {{
+  match v {{
+    Vnil => Zero
+    Vcons(m, x, xs) => True
+  }}
+}}"
+            ),
+            "core::demo_refine_vec_ignore_bad_impossible",
+        ),
+        (
+            "vec_non_refinable",
+            format!(
+                "{vec}
+fn pred(n: Nat): Nat {{
+  match n {{
+    Zero => Zero
+    Succ(k) => k
+  }}
+}}
+
+fn f[T: Type, n: Nat](v: Vec[T, pred(n)]): Nat {{
+  match v {{
+    Vnil => Zero
+    Vcons(m, x, xs) => Zero
+  }}
+}}"
+            ),
+            "core::demo_accept_refine_vec_non_refinable",
+        ),
+        (
+            "cyclic",
+            r#"
+enum PairIdx[a: Nat, b: Nat] {
+  C(m: Nat) : PairIdx[m, Succ(m)]
+}
+
+fn f[n: Nat](x: PairIdx[Succ(n), n]): Nat {
+  match x {
+    C(m) => Zero
+  }
+}
+"#
+            .to_string(),
+            "core::demo_accept_refine_cyclic",
+        ),
+    ];
+    with_stack(move || {
+        let globals = globals();
+        for (name, src, demo) in &cases {
+            let stage0 = stage0_accepts(src);
+            let stage1 = u32_of(&globals, demo) == 1;
+            assert_eq!(
+                stage1, stage0,
+                "refinement verdict differs for `{name}`: stage0 accepted = {stage0}, stage1 demo = {demo}"
+            );
+        }
     });
 }
 
@@ -97,7 +225,7 @@ fn kernel_main_runs() {
             &globals,
             run_action(&globals, &mut StdioHost, &action).expect("run kernel main"),
         );
-        assert!(matches!(&*value, Val::PrimLit(PrimLit::U32(37))));
+        assert!(matches!(&*value, Val::PrimLit(PrimLit::U32(43))));
     });
 }
 
@@ -113,7 +241,7 @@ fn kernel_component_runs() {
             .output()
             .expect("run wasmtime");
         let _ = std::fs::remove_file(&path);
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "37\n");
-        assert_eq!(out.status.code(), Some(37));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "43\n");
+        assert_eq!(out.status.code(), Some(43));
     });
 }

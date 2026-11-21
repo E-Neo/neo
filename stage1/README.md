@@ -26,9 +26,13 @@ and conversion, written in Neo.
 - A `Match` term, encoded branch lists, branch checking and inference with
   constructor field telescopes, exhaustiveness checks, and constructor
   reduction during evaluation.
-- A first-order index unifier for match refinement. Impossible constructors
-  are skipped, field and context types are rewritten with the solutions, and
-  the remaining branches are checked in the refined context.
+- A first-order index unifier for match refinement. Rigid constructor and
+  enum clashes mark a constructor impossible; stuck or cyclic equations make
+  the branch unrefinable and are reported as errors. Solutions are normalized
+  eagerly, applied to field and context types, type-checked against the
+  variable's declared type, and checked against the refined scrutinee type.
+  Impossible constructors are skipped and their branch bodies are not
+  checked.
 - `Eq`, `ReflTm`, and a first `J` slice. Equality values are encoded as
   `VInd("Eq", ...)` and proofs as `VCtor("Refl", ...)`, so the existing
   conversion code handles them. `Refl` checks both sides against the value;
@@ -49,11 +53,15 @@ and conversion, written in Neo.
   exhaustion, identity checking, a type error, Pi inference, and application
   inference are tested.
 
+- Differential refinement acceptance against Stage 0 for indexed `Vec`,
+  skipped impossible branches, non-refinable indices, and cyclic solutions.
+- Remaining `J` parity work and a closer match to Stage 0's termination
+  acceptance and rejection behavior.
+
 ## Next
 
-- Dependent match refinement and full motive application in `J`.
-- A closer match to Stage 0's termination acceptance and rejection behavior.
-- Differential acceptance against Stage 0 on the soundness and corpus suites.
+- Full Stage 0 verdict and type parity on the soundness suite.
+- Full frontend, codegen, and self-compilation milestones.
 
 ## Frontend, codegen, and driver slices
 
