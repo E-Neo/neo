@@ -1101,6 +1101,375 @@ pub fn check(
   }
 }
 
+pub enum Solution {
+  Sol(U32, Val)
+}
+
+pub enum UnifyOutcome {
+  UOk(List[Solution])
+  UImpossible
+  UStuck
+}
+
+pub enum Telescope {
+  Telesc(List[Val], Val)
+}
+
+pub enum Refinement {
+  RImpossible
+  RPossible(List[Val], List[Val])
+}
+
+pub fn solution_lookup(solutions: List[Solution], level: U32): Option[Val] {
+  match solutions {
+    Nil => None
+    Cons(Sol(other, value), rest) => match other == level {
+      True => Some(value)
+      False => solution_lookup(rest, level)
+    }
+  }
+}
+
+pub fn occurs_var(level: U32, value: Val): Bool {
+  match value {
+    VVar(other) => other == level
+    VNil => False
+    VCons(head, tail) => match occurs_var(level, head) {
+      True => True
+      False => occurs_var(level, tail)
+    }
+    VConst(_) => False
+    VType(_) => False
+    VProp => False
+    VInd(_, args) => occurs_var(level, args)
+    VCtor(_, _, args) => occurs_var(level, args)
+    VPi(_, _, _, _) => False
+    VLam(_, _, _, _) => False
+    VApp(f, a) => match occurs_var(level, f) {
+      True => True
+      False => occurs_var(level, a)
+    }
+    VError(_) => False
+  }
+}
+
+pub fn apply_solution(fuel: Nat, solutions: List[Solution], value: Val): Val {
+  match fuel {
+    Zero => value
+    Succ(k) => match value {
+      VVar(level) => match solution_lookup(solutions, level) {
+        Some(solution) => apply_solution(k, solutions, solution)
+        None => VVar(level)
+      }
+      VNil => VNil
+      VCons(head, tail) => VCons(
+        apply_solution(k, solutions, head),
+        apply_solution(k, solutions, tail)
+      )
+      VConst(name) => VConst(name)
+      VType(level) => VType(level)
+      VProp => VProp
+      VInd(name, args) => VInd(name, apply_solution(k, solutions, args))
+      VCtor(name, index, args) => VCtor(name, index, apply_solution(k, solutions, args))
+      VPi(name, dom, cod, env) => VPi(name, apply_solution(k, solutions, dom), cod, env)
+      VLam(name, dom, body, env) => VLam(name, apply_solution(k, solutions, dom), body, env)
+      VApp(f, a) => VApp(
+        apply_solution(k, solutions, f),
+        apply_solution(k, solutions, a)
+      )
+      VError(e) => VError(e)
+    }
+  }
+}
+
+pub fn map_solutions(fuel: Nat, solutions: List[Solution], values: List[Val]): List[Val] {
+  match fuel {
+    Zero => values
+    Succ(k) => match values {
+      Nil => Nil
+      Cons(value, rest) => Cons(
+        apply_solution(k, solutions, value),
+        map_solutions(k, solutions, rest)
+      )
+    }
+  }
+}
+
+pub fn solve_var(
+  fuel: Nat,
+  solutions: List[Solution],
+  level: U32,
+  value: Val
+): UnifyOutcome {
+  match occurs_var(level, value) {
+    True => UImpossible
+    False => UOk(Cons(Sol(level, value), solutions))
+  }
+}
+
+pub fn unify(
+  fuel: Nat,
+  solutions: List[Solution],
+  a: Val,
+  b: Val
+): UnifyOutcome {
+  match fuel {
+    Zero => UStuck
+    Succ(k) => match a {
+      VVar(level) => match solution_lookup(solutions, level) {
+        Some(value) => unify(k, solutions, value, b)
+        None => match b {
+          VVar(other) => match level == other {
+            True => UOk(solutions)
+            False => solve_var(k, solutions, level, VVar(other))
+          }
+          VNil => solve_var(k, solutions, level, b)
+          VCons(_, _) => solve_var(k, solutions, level, b)
+          VConst(_) => solve_var(k, solutions, level, b)
+          VType(_) => solve_var(k, solutions, level, b)
+          VProp => solve_var(k, solutions, level, b)
+          VInd(_, _) => solve_var(k, solutions, level, b)
+          VCtor(_, _, _) => solve_var(k, solutions, level, b)
+          VPi(_, _, _, _) => solve_var(k, solutions, level, b)
+          VLam(_, _, _, _) => solve_var(k, solutions, level, b)
+          VApp(_, _) => solve_var(k, solutions, level, b)
+          VError(_) => solve_var(k, solutions, level, b)
+        }
+      }
+      VNil => match b {
+        VNil => UOk(solutions)
+        VVar(other) => solve_var(k, solutions, other, VNil)
+        VCons(_, _) => UImpossible
+        VConst(_) => UImpossible
+        VType(_) => UImpossible
+        VProp => UImpossible
+        VInd(_, _) => UImpossible
+        VCtor(_, _, _) => UImpossible
+        VPi(_, _, _, _) => UImpossible
+        VLam(_, _, _, _) => UImpossible
+        VApp(_, _) => UImpossible
+        VError(_) => UImpossible
+      }
+      VCons(ah, at) => match b {
+        VCons(bh, bt) => match unify(k, solutions, ah, bh) {
+          UOk(s2) => unify(k, s2, at, bt)
+          UImpossible => UImpossible
+          UStuck => UStuck
+        }
+        VVar(other) => solve_var(k, solutions, other, VCons(ah, at))
+        VNil => UImpossible
+        VConst(_) => UImpossible
+        VType(_) => UImpossible
+        VProp => UImpossible
+        VInd(_, _) => UImpossible
+        VCtor(_, _, _) => UImpossible
+        VPi(_, _, _, _) => UImpossible
+        VLam(_, _, _, _) => UImpossible
+        VApp(_, _) => UImpossible
+        VError(_) => UImpossible
+      }
+      VType(u) => match b {
+        VType(v) => match u == v {
+          True => UOk(solutions)
+          False => UImpossible
+        }
+        VVar(other) => solve_var(k, solutions, other, VType(u))
+        VNil => UImpossible
+        VCons(_, _) => UImpossible
+        VConst(_) => UImpossible
+        VProp => UImpossible
+        VInd(_, _) => UImpossible
+        VCtor(_, _, _) => UImpossible
+        VPi(_, _, _, _) => UImpossible
+        VLam(_, _, _, _) => UImpossible
+        VApp(_, _) => UImpossible
+        VError(_) => UImpossible
+      }
+      VProp => match b {
+        VProp => UOk(solutions)
+        VVar(other) => solve_var(k, solutions, other, VProp)
+        VNil => UImpossible
+        VCons(_, _) => UImpossible
+        VConst(_) => UImpossible
+        VType(_) => UImpossible
+        VInd(_, _) => UImpossible
+        VCtor(_, _, _) => UImpossible
+        VPi(_, _, _, _) => UImpossible
+        VLam(_, _, _, _) => UImpossible
+        VApp(_, _) => UImpossible
+        VError(_) => UImpossible
+      }
+      VInd(n, args) => match b {
+        VInd(m, args2) => match n == m {
+          True => unify(k, solutions, args, args2)
+          False => UImpossible
+        }
+        VVar(other) => solve_var(k, solutions, other, VInd(n, args))
+        VNil => UImpossible
+        VCons(_, _) => UImpossible
+        VConst(_) => UImpossible
+        VType(_) => UImpossible
+        VProp => UImpossible
+        VCtor(_, _, _) => UImpossible
+        VPi(_, _, _, _) => UImpossible
+        VLam(_, _, _, _) => UImpossible
+        VApp(_, _) => UImpossible
+        VError(_) => UImpossible
+      }
+      VCtor(n, i, args) => match b {
+        VCtor(m, j, args2) => match n == m {
+          True => match i == j {
+            True => unify(k, solutions, args, args2)
+            False => UImpossible
+          }
+          False => UImpossible
+        }
+        VVar(other) => solve_var(k, solutions, other, VCtor(n, i, args))
+        VNil => UImpossible
+        VCons(_, _) => UImpossible
+        VConst(_) => UImpossible
+        VType(_) => UImpossible
+        VProp => UImpossible
+        VInd(_, _) => UImpossible
+        VPi(_, _, _, _) => UImpossible
+        VLam(_, _, _, _) => UImpossible
+        VApp(_, _) => UImpossible
+        VError(_) => UImpossible
+      }
+      VApp(f, x) => match b {
+        VApp(g, y) => match unify(k, solutions, f, g) {
+          UOk(s2) => unify(k, s2, x, y)
+          UImpossible => UImpossible
+          UStuck => UStuck
+        }
+        VVar(other) => solve_var(k, solutions, other, VApp(f, x))
+        VNil => UImpossible
+        VCons(_, _) => UImpossible
+        VConst(_) => UImpossible
+        VType(_) => UImpossible
+        VProp => UImpossible
+        VInd(_, _) => UImpossible
+        VCtor(_, _, _) => UImpossible
+        VPi(_, _, _, _) => UImpossible
+        VLam(_, _, _, _) => UImpossible
+        VError(_) => UImpossible
+      }
+      VConst(n) => match b {
+        VConst(m) => match n == m {
+          True => UOk(solutions)
+          False => UImpossible
+        }
+        VVar(other) => solve_var(k, solutions, other, VConst(n))
+        VNil => UImpossible
+        VCons(_, _) => UImpossible
+        VType(_) => UImpossible
+        VProp => UImpossible
+        VInd(_, _) => UImpossible
+        VCtor(_, _, _) => UImpossible
+        VPi(_, _, _, _) => UImpossible
+        VLam(_, _, _, _) => UImpossible
+        VApp(_, _) => UImpossible
+        VError(_) => UImpossible
+      }
+      VPi(_, _, _, _) => match b {
+        VPi(_, _, _, _) => UStuck
+        VVar(other) => solve_var(k, solutions, other, a)
+        VNil => UImpossible
+        VCons(_, _) => UImpossible
+        VConst(_) => UImpossible
+        VType(_) => UImpossible
+        VProp => UImpossible
+        VInd(_, _) => UImpossible
+        VCtor(_, _, _) => UImpossible
+        VLam(_, _, _, _) => UImpossible
+        VApp(_, _) => UImpossible
+        VError(_) => UImpossible
+      }
+      VLam(_, _, _, _) => match b {
+        VLam(_, _, _, _) => UStuck
+        VVar(other) => solve_var(k, solutions, other, a)
+        VNil => UImpossible
+        VCons(_, _) => UImpossible
+        VConst(_) => UImpossible
+        VType(_) => UImpossible
+        VProp => UImpossible
+        VInd(_, _) => UImpossible
+        VCtor(_, _, _) => UImpossible
+        VPi(_, _, _, _) => UImpossible
+        VApp(_, _) => UImpossible
+        VError(_) => UImpossible
+      }
+      VError(_) => UStuck
+    }
+  }
+}
+
+pub fn ctor_telescope(
+  fuel: Nat,
+  ty: Val,
+  level: U32,
+  fields: List[Val]
+): Result[Telescope, KernelError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match ty {
+      VPi(_, dom, cod, env) => match eval(k, env_ext(env, VVar(level)), cod) {
+        Ok(next) => ctor_telescope(k, next, level + 1u32, Cons(dom, fields))
+        Err(e) => Err(e)
+      }
+      VInd(_, _) => Ok(Telesc(fields.reverse(), ty))
+      VError(e) => Err(e)
+      VNil => Err(Unsupported)
+      VCons(_, _) => Err(Unsupported)
+      VVar(_) => Err(Unsupported)
+      VConst(_) => Err(Unsupported)
+      VType(_) => Err(Unsupported)
+      VProp => Err(Unsupported)
+      VCtor(_, _, _) => Err(Unsupported)
+      VLam(_, _, _, _) => Err(Unsupported)
+      VApp(_, _) => Err(Unsupported)
+    }
+  }
+}
+
+pub fn refine_constructor(
+  fuel: Nat,
+  globals: fn(String) -> Option[EnumInfo],
+  enum_name: String,
+  index: U32,
+  params: Val,
+  ctx: List[Val]
+): Result[Refinement, KernelError] {
+  match globals(enum_name) {
+    Some(EnumData(_, _, _, _, ctors)) => match ctor_at(ctors, index) {
+      Some(CtorData(_, _, _, _, _, ty)) => match eval(fuel, env_empty, ty) {
+        Ok(vty) => match apply_type(fuel, vty, params) {
+          Ok(field_ty) => match ctor_telescope(fuel, field_ty, ctx_len(ctx), Nil) {
+            Ok(Telesc(fields, result)) => match unify(
+              fuel,
+              Nil,
+              result,
+              VInd(enum_name, params)
+            ) {
+              UImpossible => Ok(RImpossible)
+              UStuck => Ok(RImpossible)
+              UOk(solutions) => Ok(RPossible(
+                map_solutions(fuel, solutions, ctx),
+                map_solutions(fuel, solutions, fields)
+              ))
+            }
+            Err(e) => Err(e)
+          }
+          Err(e) => Err(e)
+        }
+        Err(e) => Err(e)
+      }
+      None => Err(UnknownCtor)
+    }
+    None => Err(UnknownEnum)
+  }
+}
+
 pub enum InferState {
   InferNone
   InferSome(Val)
@@ -1159,11 +1528,33 @@ fn infer_ctors(
         InferNone => Err(Unsupported)
         InferSome(ty) => Ok(ty)
       }
-      CCons(CtorData(_, _, index, _, num_fields, _), rest) => match branch_at(branches, index) {
-        BSome(binders, body) => match binders == num_fields {
-          True => match constructor_fields(k, globals, enum_name, index, params) {
-            Ok(fields) => match state {
-              InferNone => match infer(k, globals, fields.reverse().append(ctx), body) {
+      CCons(CtorData(_, _, index, _, num_fields, _), rest) => match refine_constructor(
+        k,
+        globals,
+        enum_name,
+        index,
+        params,
+        ctx
+      ) {
+        Ok(RImpossible) => infer_ctors(
+          k,
+          globals,
+          ctx,
+          enum_name,
+          params,
+          rest,
+          branches,
+          state
+        )
+        Ok(RPossible(refined_ctx, fields)) => match branch_at(branches, index) {
+          BSome(binders, body) => match binders == num_fields {
+            True => match state {
+              InferNone => match infer(
+                k,
+                globals,
+                fields.reverse().append(refined_ctx),
+                body
+              ) {
                 Ok(ty) => infer_ctors(
                   k,
                   globals,
@@ -1179,7 +1570,7 @@ fn infer_ctors(
               InferSome(ty) => match check(
                 k,
                 globals,
-                fields.reverse().append(ctx),
+                fields.reverse().append(refined_ctx),
                 body,
                 ty
               ) {
@@ -1196,11 +1587,11 @@ fn infer_ctors(
                 Err(e) => Err(e)
               }
             }
-            Err(e) => Err(e)
+            False => Err(BadBranch)
           }
-          False => Err(BadBranch)
+          BNone => Err(NotExhaustive)
         }
-        BNone => Err(NotExhaustive)
+        Err(e) => Err(e)
       }
     }
   }
@@ -1257,10 +1648,33 @@ fn check_ctors(
     Zero => Err(OutOfFuel)
     Succ(k) => match ctors {
       CNil => Ok(Unit)
-      CCons(CtorData(_, _, index, _, num_fields, _), rest) => match branch_at(branches, index) {
-        BSome(binders, body) => match binders == num_fields {
-          True => match constructor_fields(k, globals, enum_name, index, params) {
-            Ok(fields) => match check(k, globals, fields.reverse().append(ctx), body, expected) {
+      CCons(CtorData(_, _, index, _, num_fields, _), rest) => match refine_constructor(
+        k,
+        globals,
+        enum_name,
+        index,
+        params,
+        ctx
+      ) {
+        Ok(RImpossible) => check_ctors(
+          k,
+          globals,
+          ctx,
+          expected,
+          enum_name,
+          params,
+          rest,
+          branches
+        )
+        Ok(RPossible(refined_ctx, fields)) => match branch_at(branches, index) {
+          BSome(binders, body) => match binders == num_fields {
+            True => match check(
+              k,
+              globals,
+              fields.reverse().append(refined_ctx),
+              body,
+              expected
+            ) {
               Ok(Unit) => check_ctors(
                 k,
                 globals,
@@ -1273,11 +1687,11 @@ fn check_ctors(
               )
               Err(e) => Err(e)
             }
-            Err(e) => Err(e)
+            False => Err(BadBranch)
           }
-          False => Err(BadBranch)
+          BNone => Err(NotExhaustive)
         }
-        BNone => Err(NotExhaustive)
+        Err(e) => Err(e)
       }
     }
   }
@@ -2311,5 +2725,94 @@ pub fn demo_infer_j(): U32 {
     Ok(VApp(_, _)) => 0u32
     Ok(VError(_)) => 0u32
     Err(_) => 0u32
+  }
+}
+
+fn idx_globals(name: String): Option[EnumInfo] {
+  match name == "Idx" {
+    True => Some(
+      EnumData(
+        "Idx",
+        1u32,
+        SType(0u32),
+        False,
+        CCons(
+          CtorData(
+            "A",
+            "Idx",
+            0u32,
+            1u32,
+            0u32,
+            Pi("n", Ty(0u32), Ind("Idx", TCons(Ty(0u32), TNil)))
+          ),
+          CCons(
+            CtorData(
+              "B",
+              "Idx",
+              1u32,
+              1u32,
+              0u32,
+              Pi("n", Ty(0u32), Ind("Idx", TCons(Ty(1u32), TNil)))
+            ),
+            CNil
+          )
+        )
+      )
+    )
+    False => None
+  }
+}
+
+fn idx_type(): Val {
+  VInd("Idx", VCons(VType(0u32), VNil))
+}
+
+pub fn demo_refine_skip_impossible(): U32 {
+  let scrut = Ctor("Idx", 0u32, TCons(Ty(0u32), TNil))
+  let branches = TBrCons(0u32, 0u32, Ty(0u32), TBrNil)
+  match check(
+    100,
+    idx_globals,
+    Nil,
+    Match(scrut, branches),
+    VType(1u32)
+  ) {
+    Ok(Unit) => 1u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_refine_ignore_bad_impossible(): U32 {
+  let scrut = Ctor("Idx", 0u32, TCons(Ty(0u32), TNil))
+  let branches = TBrCons(
+    0u32,
+    0u32,
+    Ty(0u32),
+    TBrCons(1u32, 0u32, Ty(0u32), TBrNil)
+  )
+  match check(
+    100,
+    idx_globals,
+    Nil,
+    Match(scrut, branches),
+    VType(1u32)
+  ) {
+    Ok(Unit) => 1u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_refine_missing_possible(): U32 {
+  let scrut = Ctor("Idx", 0u32, TCons(Ty(0u32), TNil))
+  match check(
+    100,
+    idx_globals,
+    Nil,
+    Match(scrut, TBrNil),
+    VType(1u32)
+  ) {
+    Err(NotExhaustive) => 1u32
+    Err(_) => 0u32
+    Ok(Unit) => 0u32
   }
 }

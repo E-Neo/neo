@@ -23,9 +23,12 @@ and conversion, written in Neo.
   application, with a `List[Val]` context and context-environment functions.
 - A Stage 1 global environment (`EnumInfo`/`CtorInfo`/`CtorList`) and typing
   for enum values and constructor applications via `apply_type`.
-- A `Match` term, encoded branch lists, non-dependent branch checking and
-  inference with constructor field telescopes, exhaustiveness checks, and
-  constructor reduction during evaluation.
+- A `Match` term, encoded branch lists, branch checking and inference with
+  constructor field telescopes, exhaustiveness checks, and constructor
+  reduction during evaluation.
+- A first-order index unifier for match refinement. Impossible constructors
+  are skipped, field and context types are rewritten with the solutions, and
+  the remaining branches are checked in the refined context.
 - `Eq`, `ReflTm`, and a first `J` slice. Equality values are encoded as
   `VInd("Eq", ...)` and proofs as `VCtor("Refl", ...)`, so the existing
   conversion code handles them. `Refl` checks both sides against the value;
