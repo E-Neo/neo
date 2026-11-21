@@ -1,0 +1,655 @@
+// Full Stage 1 lexer: tokens, comments, literals, and newline suppression.
+
+use list_reverse
+
+pub enum LexError {
+  OutOfFuel
+  Unexpected
+  BadUtf8
+  BadNumber
+  Unterminated
+  BadEscape
+}
+
+pub enum Token {
+  TkIdent(String)
+  TkNum(U32)
+  TkNumU32(U32)
+  TkStr(Bytes)
+  TkBytes(Bytes)
+  TkAs
+  TkEnum
+  TkExtern
+  TkFn
+  TkImpl
+  TkLet
+  TkMatch
+  TkMod
+  TkProp
+  TkPub
+  TkType
+  TkUse
+  TkEqEq
+  TkArrow
+  TkFatArrow
+  TkEq
+  TkPlus
+  TkMinus
+  TkStar
+  TkSlash
+  TkPercent
+  TkAmp
+  TkPipe
+  TkCaret
+  TkShl
+  TkShr
+  TkLt
+  TkLe
+  TkGt
+  TkGe
+  TkNe
+  TkLParen
+  TkRParen
+  TkLBracket
+  TkRBracket
+  TkLBrace
+  TkRBrace
+  TkComma
+  TkDot
+  TkColon
+  TkColonColon
+  TkSemicolon
+  TkUnderscore
+  TkNewline
+  TkEof
+}
+
+enum State {
+  Normal
+  Number(U32)
+  Ident(U32)
+  Quoted(Bytes, Bool)
+  Escape(Bytes, Bool)
+  Hex(Bytes, Bool, U32, U32)
+  LineComment
+}
+
+enum Step {
+  Go(U32, U32, U32, List[Token], State)
+}
+
+fn is_space(byte: U32): Bool {
+  match byte == 32u32 {
+    True => True
+    False => match byte == 9u32 {
+      True => True
+      False => byte == 13u32
+    }
+  }
+}
+
+fn is_digit(byte: U32): Bool {
+  match byte >= 48u32 {
+    True => byte <= 57u32
+    False => False
+  }
+}
+
+fn is_upper(byte: U32): Bool {
+  match byte >= 65u32 {
+    True => byte <= 90u32
+    False => False
+  }
+}
+
+fn is_lower(byte: U32): Bool {
+  match byte >= 97u32 {
+    True => byte <= 122u32
+    False => False
+  }
+}
+
+fn is_ident_start(byte: U32): Bool {
+  match is_upper(byte) {
+    True => True
+    False => match is_lower(byte) {
+      True => True
+      False => byte == 95u32
+    }
+  }
+}
+
+fn is_ident_continue(byte: U32): Bool {
+  match is_ident_start(byte) {
+    True => True
+    False => match is_digit(byte) {
+      True => True
+      False => byte == 39u32
+    }
+  }
+}
+
+fn hex_value(byte: U32): U32 {
+  match is_digit(byte) {
+    True => byte - 48u32
+    False => match byte >= 97u32 {
+      True => match byte <= 102u32 {
+        True => byte - 97u32 + 10u32
+        False => 16u32
+      }
+      False => match byte >= 65u32 {
+        True => match byte <= 70u32 {
+          True => byte - 65u32 + 10u32
+          False => 16u32
+        }
+        False => 16u32
+      }
+    }
+  }
+}
+
+fn dec(value: U32): U32 {
+  match value == 0u32 {
+    True => 0u32
+    False => value - 1u32
+  }
+}
+
+fn number_suffix(bytes: Bytes, pos: U32): Bool {
+  match pos + 3u32 <= bytes.length() {
+    True => match bytes.slice(pos, pos + 3u32).to_str() {
+      Ok(text) => match text == "u32" {
+        True => match pos + 3u32 == bytes.length() {
+          True => True
+          False => match is_ident_continue(bytes.get(pos + 3u32)) {
+            True => False
+            False => True
+          }
+        }
+        False => False
+      }
+      Err(_) => False
+    }
+    False => False
+  }
+}
+
+fn keyword(text: String): Token {
+  match text == "_" {
+    True => TkUnderscore
+    False => match text == "as" {
+      True => TkAs
+      False => match text == "enum" {
+        True => TkEnum
+        False => match text == "extern" {
+          True => TkExtern
+          False => match text == "fn" {
+            True => TkFn
+            False => match text == "impl" {
+              True => TkImpl
+              False => match text == "let" {
+                True => TkLet
+                False => match text == "match" {
+                  True => TkMatch
+                  False => match text == "mod" {
+                    True => TkMod
+                    False => match text == "pub" {
+                      True => TkPub
+                      False => match text == "use" {
+                        True => TkUse
+                        False => match text == "Type" {
+                          True => TkType
+                          False => match text == "Prop" {
+                            True => TkProp
+                            False => TkIdent(text)
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+fn finish_number(
+  bytes: Bytes,
+  pos: U32,
+  paren: U32,
+  bracket: U32,
+  acc: List[Token],
+  value: U32
+): Step {
+  match number_suffix(bytes, pos) {
+    True => Go(pos + 3u32, paren, bracket, Cons(TkNumU32(value), acc), Normal)
+    False => Go(pos, paren, bracket, Cons(TkNum(value), acc), Normal)
+  }
+}
+
+fn append_quote(
+  pos: U32,
+  paren: U32,
+  bracket: U32,
+  quote: Bytes,
+  is_bytes: Bool,
+  byte: U32,
+  acc: List[Token]
+): Step {
+  Go(
+    pos + 1u32,
+    paren,
+    bracket,
+    acc,
+    Quoted(quote.concat(byte.to_byte()), is_bytes)
+  )
+}
+
+fn lex_punct(
+  bytes: Bytes,
+  pos: U32,
+  paren: U32,
+  bracket: U32,
+  acc: List[Token]
+): Result[Step, LexError] {
+  let byte = bytes.get(pos)
+  let next = match pos + 1u32 < bytes.length() {
+    True => bytes.get(pos + 1u32)
+    False => 256u32
+  }
+  match byte == 40u32 {
+    True => Ok(Go(pos + 1u32, paren + 1u32, bracket, Cons(TkLParen, acc), Normal))
+    False => match byte == 41u32 {
+      True => Ok(Go(pos + 1u32, dec(paren), bracket, Cons(TkRParen, acc), Normal))
+      False => match byte == 91u32 {
+        True => Ok(Go(pos + 1u32, paren, bracket + 1u32, Cons(TkLBracket, acc), Normal))
+        False => match byte == 93u32 {
+          True => Ok(Go(pos + 1u32, paren, dec(bracket), Cons(TkRBracket, acc), Normal))
+          False => match byte == 123u32 {
+            True => Ok(Go(pos + 1u32, paren, bracket, Cons(TkLBrace, acc), Normal))
+            False => match byte == 125u32 {
+              True => Ok(Go(pos + 1u32, paren, bracket, Cons(TkRBrace, acc), Normal))
+              False => match byte == 44u32 {
+                True => Ok(Go(pos + 1u32, paren, bracket, Cons(TkComma, acc), Normal))
+                False => match byte == 46u32 {
+                  True => Ok(Go(pos + 1u32, paren, bracket, Cons(TkDot, acc), Normal))
+                  False => match byte == 59u32 {
+                    True => Ok(Go(pos + 1u32, paren, bracket, Cons(TkSemicolon, acc), Normal))
+                    False => match byte == 58u32 {
+                      True => match next == 58u32 {
+                        True => Ok(Go(pos + 2u32, paren, bracket, Cons(TkColonColon, acc), Normal))
+                        False => Ok(Go(pos + 1u32, paren, bracket, Cons(TkColon, acc), Normal))
+                      }
+                      False => match byte == 61u32 {
+                        True => match next == 61u32 {
+                          True => Ok(Go(pos + 2u32, paren, bracket, Cons(TkEqEq, acc), Normal))
+                          False => match next == 62u32 {
+                            True => Ok(Go(pos + 2u32, paren, bracket, Cons(TkFatArrow, acc), Normal))
+                            False => Ok(Go(pos + 1u32, paren, bracket, Cons(TkEq, acc), Normal))
+                          }
+                        }
+                        False => match byte == 45u32 {
+                          True => match next == 62u32 {
+                            True => Ok(Go(pos + 2u32, paren, bracket, Cons(TkArrow, acc), Normal))
+                            False => Ok(Go(pos + 1u32, paren, bracket, Cons(TkMinus, acc), Normal))
+                          }
+                          False => match byte == 43u32 {
+                            True => Ok(Go(pos + 1u32, paren, bracket, Cons(TkPlus, acc), Normal))
+                            False => match byte == 42u32 {
+                              True => Ok(Go(pos + 1u32, paren, bracket, Cons(TkStar, acc), Normal))
+                              False => match byte == 47u32 {
+                                True => Ok(Go(pos + 1u32, paren, bracket, Cons(TkSlash, acc), Normal))
+                                False => match byte == 37u32 {
+                                  True => Ok(Go(pos + 1u32, paren, bracket, Cons(TkPercent, acc), Normal))
+                                  False => match byte == 38u32 {
+                                    True => Ok(Go(pos + 1u32, paren, bracket, Cons(TkAmp, acc), Normal))
+                                    False => match byte == 124u32 {
+                                      True => Ok(Go(pos + 1u32, paren, bracket, Cons(TkPipe, acc), Normal))
+                                      False => match byte == 94u32 {
+                                        True => Ok(Go(pos + 1u32, paren, bracket, Cons(TkCaret, acc), Normal))
+                                        False => match byte == 60u32 {
+                                          True => match next == 60u32 {
+                                            True => Ok(Go(pos + 2u32, paren, bracket, Cons(TkShl, acc), Normal))
+                                            False => match next == 61u32 {
+                                              True => Ok(Go(pos + 2u32, paren, bracket, Cons(TkLe, acc), Normal))
+                                              False => Ok(Go(pos + 1u32, paren, bracket, Cons(TkLt, acc), Normal))
+                                            }
+                                          }
+                                          False => match byte == 62u32 {
+                                            True => match next == 62u32 {
+                                              True => Ok(Go(pos + 2u32, paren, bracket, Cons(TkShr, acc), Normal))
+                                              False => match next == 61u32 {
+                                                True => Ok(Go(pos + 2u32, paren, bracket, Cons(TkGe, acc), Normal))
+                                                False => Ok(Go(pos + 1u32, paren, bracket, Cons(TkGt, acc), Normal))
+                                              }
+                                            }
+                                            False => match byte == 33u32 {
+                                              True => match next == 61u32 {
+                                                True => Ok(Go(pos + 2u32, paren, bracket, Cons(TkNe, acc), Normal))
+                                                False => Err(Unexpected)
+                                              }
+                                              False => Err(Unexpected)
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn lex_full(
+  fuel: Nat,
+  bytes: Bytes,
+  pos: U32,
+  paren: U32,
+  bracket: U32,
+  acc: List[Token],
+  state: State
+): Result[List[Token], LexError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match state {
+      Normal => match pos >= bytes.length() {
+        True => Ok(list_reverse[Token](Cons(TkEof, acc), Nil))
+        False => {
+          let byte = bytes.get(pos)
+          match is_space(byte) {
+            True => lex_full(k, bytes, pos + 1u32, paren, bracket, acc, Normal)
+            False => match byte == 10u32 {
+              True => match paren == 0u32 {
+                True => match bracket == 0u32 {
+                  True => lex_full(k, bytes, pos + 1u32, paren, bracket, Cons(TkNewline, acc), Normal)
+                  False => lex_full(k, bytes, pos + 1u32, paren, bracket, acc, Normal)
+                }
+                False => lex_full(k, bytes, pos + 1u32, paren, bracket, acc, Normal)
+              }
+              False => match byte == 47u32 {
+                True => match pos + 1u32 < bytes.length() {
+                  True => match bytes.get(pos + 1u32) == 47u32 {
+                    True => lex_full(k, bytes, pos + 2u32, paren, bracket, acc, LineComment)
+                    False => match lex_punct(bytes, pos, paren, bracket, acc) {
+                      Ok(Go(p, pa, br, a, s)) => lex_full(k, bytes, p, pa, br, a, s)
+                      Err(e) => Err(e)
+                    }
+                  }
+                  False => match lex_punct(bytes, pos, paren, bracket, acc) {
+                    Ok(Go(p, pa, br, a, s)) => lex_full(k, bytes, p, pa, br, a, s)
+                    Err(e) => Err(e)
+                  }
+                }
+                False => match byte == 34u32 {
+                  True => lex_full(k, bytes, pos + 1u32, paren, bracket, acc, Quoted(b"", False))
+                  False => match byte == 98u32 {
+                    True => match pos + 1u32 < bytes.length() {
+                      True => match bytes.get(pos + 1u32) == 34u32 {
+                        True => lex_full(k, bytes, pos + 2u32, paren, bracket, acc, Quoted(b"", True))
+                        False => lex_full(k, bytes, pos, paren, bracket, acc, Ident(pos))
+                      }
+                      False => lex_full(k, bytes, pos, paren, bracket, acc, Ident(pos))
+                    }
+                    False => match is_ident_start(byte) {
+                      True => lex_full(k, bytes, pos, paren, bracket, acc, Ident(pos))
+                      False => match is_digit(byte) {
+                        True => lex_full(k, bytes, pos + 1u32, paren, bracket, acc, Number(byte - 48u32))
+                        False => match lex_punct(bytes, pos, paren, bracket, acc) {
+                          Ok(Go(p, pa, br, a, s)) => lex_full(k, bytes, p, pa, br, a, s)
+                          Err(e) => Err(e)
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      Number(value) => match pos >= bytes.length() {
+        True => match finish_number(bytes, pos, paren, bracket, acc, value) {
+          Go(p, pa, br, a, s) => lex_full(k, bytes, p, pa, br, a, s)
+        }
+        False => match is_digit(bytes.get(pos)) {
+          True => match value > 429496729u32 {
+            True => Err(BadNumber)
+            False => lex_full(
+              k,
+              bytes,
+              pos + 1u32,
+              paren,
+              bracket,
+              acc,
+              Number(value * 10u32 + (bytes.get(pos) - 48u32))
+            )
+          }
+          False => match finish_number(bytes, pos, paren, bracket, acc, value) {
+            Go(p, pa, br, a, s) => lex_full(k, bytes, p, pa, br, a, s)
+          }
+        }
+      }
+      Ident(start) => match pos >= bytes.length() {
+        True => match bytes.slice(start, pos).to_str() {
+          Ok(text) => lex_full(k, bytes, pos, paren, bracket, Cons(keyword(text), acc), Normal)
+          Err(_) => Err(BadUtf8)
+        }
+        False => match is_ident_continue(bytes.get(pos)) {
+          True => lex_full(k, bytes, pos + 1u32, paren, bracket, acc, Ident(start))
+          False => match bytes.slice(start, pos).to_str() {
+            Ok(text) => lex_full(k, bytes, pos, paren, bracket, Cons(keyword(text), acc), Normal)
+            Err(_) => Err(BadUtf8)
+          }
+        }
+      }
+      Quoted(quote, is_bytes) => match pos >= bytes.length() {
+        True => Err(Unterminated)
+        False => {
+          let byte = bytes.get(pos)
+          match byte == 34u32 {
+            True => match is_bytes {
+              True => lex_full(k, bytes, pos + 1u32, paren, bracket, Cons(TkBytes(quote), acc), Normal)
+              False => lex_full(k, bytes, pos + 1u32, paren, bracket, Cons(TkStr(quote), acc), Normal)
+            }
+            False => match byte == 10u32 {
+              True => Err(Unterminated)
+              False => match byte == 92u32 {
+                True => lex_full(k, bytes, pos + 1u32, paren, bracket, acc, Escape(quote, is_bytes))
+                False => match is_bytes {
+                  True => match byte > 127u32 {
+                    True => Err(BadEscape)
+                    False => match append_quote(pos, paren, bracket, quote, is_bytes, byte, acc) {
+                      Go(p, pa, br, a, s) => lex_full(k, bytes, p, pa, br, a, s)
+                    }
+                  }
+                  False => match append_quote(pos, paren, bracket, quote, is_bytes, byte, acc) {
+                    Go(p, pa, br, a, s) => lex_full(k, bytes, p, pa, br, a, s)
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      Escape(quote, is_bytes) => match pos >= bytes.length() {
+        True => Err(Unterminated)
+        False => {
+          let byte = bytes.get(pos)
+          match byte == 110u32 {
+            True => match append_quote(pos, paren, bracket, quote, is_bytes, 10u32, acc) {
+              Go(p, pa, br, a, s) => lex_full(k, bytes, p, pa, br, a, s)
+            }
+            False => match byte == 116u32 {
+              True => match append_quote(pos, paren, bracket, quote, is_bytes, 9u32, acc) {
+                Go(p, pa, br, a, s) => lex_full(k, bytes, p, pa, br, a, s)
+              }
+              False => match byte == 114u32 {
+                True => match append_quote(pos, paren, bracket, quote, is_bytes, 13u32, acc) {
+                  Go(p, pa, br, a, s) => lex_full(k, bytes, p, pa, br, a, s)
+                }
+                False => match byte == 92u32 {
+                  True => match append_quote(pos, paren, bracket, quote, is_bytes, 92u32, acc) {
+                    Go(p, pa, br, a, s) => lex_full(k, bytes, p, pa, br, a, s)
+                  }
+                  False => match byte == 34u32 {
+                    True => match append_quote(pos, paren, bracket, quote, is_bytes, 34u32, acc) {
+                      Go(p, pa, br, a, s) => lex_full(k, bytes, p, pa, br, a, s)
+                    }
+                    False => match byte == 120u32 {
+                      True => lex_full(k, bytes, pos + 1u32, paren, bracket, acc, Hex(quote, is_bytes, 0u32, 0u32))
+                      False => Err(BadEscape)
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      Hex(quote, is_bytes, value, count) => match pos >= bytes.length() {
+        True => Err(Unterminated)
+        False => {
+          let digit = hex_value(bytes.get(pos))
+          match digit == 16u32 {
+            True => Err(BadEscape)
+            False => match count == 0u32 {
+              True => lex_full(
+                k,
+                bytes,
+                pos + 1u32,
+                paren,
+                bracket,
+                acc,
+                Hex(quote, is_bytes, digit, 1u32)
+              )
+              False => {
+                let combined = value * 16u32 + digit
+                match is_bytes {
+                  True => match append_quote(pos, paren, bracket, quote, is_bytes, combined, acc) {
+                    Go(p, pa, br, a, s) => lex_full(k, bytes, p, pa, br, a, s)
+                  }
+                  False => match combined > 127u32 {
+                    True => Err(BadEscape)
+                    False => match append_quote(pos, paren, bracket, quote, is_bytes, combined, acc) {
+                      Go(p, pa, br, a, s) => lex_full(k, bytes, p, pa, br, a, s)
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      LineComment => match pos >= bytes.length() {
+        True => Ok(list_reverse[Token](Cons(TkEof, acc), Nil))
+        False => match bytes.get(pos) == 10u32 {
+          True => lex_full(k, bytes, pos, paren, bracket, acc, Normal)
+          False => lex_full(k, bytes, pos + 1u32, paren, bracket, acc, LineComment)
+        }
+      }
+    }
+  }
+}
+
+fn nat_to_u32(n: Nat): U32 {
+  match n {
+    Zero => 0u32
+    Succ(rest) => 1u32 + nat_to_u32(rest)
+  }
+}
+
+pub fn lex_source(bytes: Bytes): Result[List[Token], LexError] {
+  lex_full(1000, bytes, 0u32, 0u32, 0u32, Nil, Normal)
+}
+
+pub fn demo_lex_count(): U32 {
+  match lex_source(b"enum Vec[A: Type, n: Nat] { Vnil : Vec[A, Zero] }") {
+    Ok(tokens) => nat_to_u32(tokens.len())
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_lex_keywords(): U32 {
+  match lex_source(b"fn enum mod pub use impl let match extern as Type Prop") {
+    Ok(Cons(TkFn, Cons(TkEnum, Cons(TkMod, Cons(TkPub, Cons(TkUse, Cons(TkImpl, Cons(TkLet, Cons(TkMatch, Cons(TkExtern, Cons(TkAs, Cons(TkType, Cons(TkProp, _))))))))))))) => 1u32
+    Ok(_) => 0u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_lex_ops(): U32 {
+  match lex_source(b"== => -> = + - * / % & | ^ << >> < <= > >= != ( ) [ ] { } , . : :: ;") {
+    Ok(_) => 1u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_lex_strings(): U32 {
+  match lex_source(b"\"a\\n\" b\"\\x41\\x42\"") {
+    Ok(Cons(TkStr(a), Cons(TkBytes(bs), Cons(TkEof, Nil)))) => match a.length() == 2u32 {
+      True => match bs.length() == 2u32 {
+        True => 1u32
+        False => 0u32
+      }
+      False => 0u32
+    }
+    Ok(_) => 0u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_lex_comments(): U32 {
+  match lex_source(b"fn // ignored\n x") {
+    Ok(Cons(TkFn, Cons(TkNewline, Cons(TkIdent(name), Cons(TkEof, Nil))))) => match name == "x" {
+      True => 1u32
+      False => 0u32
+    }
+    Ok(_) => 0u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_lex_depth(): U32 {
+  match lex_source(b"(a\n+b)\n[c\nd]") {
+    Ok(Cons(TkLParen, Cons(TkIdent(a), Cons(TkPlus, Cons(TkIdent(b), Cons(TkRParen, Cons(TkNewline, Cons(TkLBracket, Cons(TkIdent(c), Cons(TkIdent(d), Cons(TkRBracket, Cons(TkEof, _)))))))))))) => 1u32
+    Ok(_) => 0u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_lex_u32_suffix(): U32 {
+  match lex_source(b"1u32 2u32x 3") {
+    Ok(Cons(TkNumU32(a), Cons(TkNum(b), Cons(TkIdent(s), Cons(TkNum(c), Cons(TkEof, Nil)))))) => match a == 1u32 {
+      True => match b == 2u32 {
+        True => match s == "u32x" {
+          True => match c == 3u32 {
+            True => 1u32
+            False => 0u32
+          }
+          False => 0u32
+        }
+        False => 0u32
+      }
+      False => 0u32
+    }
+    Ok(_) => 0u32
+    Err(_) => 0u32
+  }
+}

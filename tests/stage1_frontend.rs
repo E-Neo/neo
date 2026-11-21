@@ -204,3 +204,161 @@ fn stage1_splices_the_component_shell() {
         }
     });
 }
+
+fn apply_bytes(globals: &Globals, name: &str, bytes: &[u8]) -> V {
+    let value: V = Rc::new(Val::Glob(name.to_string()));
+    force(globals, neo::eval::vapp(globals, value, bytes_value(bytes)))
+}
+
+const STAGE1_TOKEN_NAMES: [&str; 50] = [
+    "TkIdent",
+    "TkNum",
+    "TkNumU32",
+    "TkStr",
+    "TkBytes",
+    "TkAs",
+    "TkEnum",
+    "TkExtern",
+    "TkFn",
+    "TkImpl",
+    "TkLet",
+    "TkMatch",
+    "TkMod",
+    "TkProp",
+    "TkPub",
+    "TkType",
+    "TkUse",
+    "TkEqEq",
+    "TkArrow",
+    "TkFatArrow",
+    "TkEq",
+    "TkPlus",
+    "TkMinus",
+    "TkStar",
+    "TkSlash",
+    "TkPercent",
+    "TkAmp",
+    "TkPipe",
+    "TkCaret",
+    "TkShl",
+    "TkShr",
+    "TkLt",
+    "TkLe",
+    "TkGt",
+    "TkGe",
+    "TkNe",
+    "TkLParen",
+    "TkRParen",
+    "TkLBracket",
+    "TkRBracket",
+    "TkLBrace",
+    "TkRBrace",
+    "TkComma",
+    "TkDot",
+    "TkColon",
+    "TkColonColon",
+    "TkSemicolon",
+    "TkUnderscore",
+    "TkNewline",
+    "TkEof",
+];
+
+fn stage0_tokens(src: &str) -> Result<Vec<(String, Option<String>)>, ()> {
+    let tokens = neo::lexer::lex(src).map_err(|_| ())?;
+    Ok(tokens
+        .into_iter()
+        .map(|token| match token.tok {
+            neo::lexer::Tok::Ident(name) => ("TkIdent".to_string(), Some(name)),
+            neo::lexer::Tok::Numeral(n, Some(_)) => ("TkNumU32".to_string(), Some(n.to_string())),
+            neo::lexer::Tok::Numeral(n, None) => ("TkNum".to_string(), Some(n.to_string())),
+            neo::lexer::Tok::Str(bytes) => ("TkStr".to_string(), Some(format!("{bytes:?}"))),
+            neo::lexer::Tok::Bytes(bytes) => ("TkBytes".to_string(), Some(format!("{bytes:?}"))),
+            other => (format!("Tk{other:?}"), None),
+        })
+        .collect())
+}
+
+fn token_payload(index: usize, args: &[V]) -> Option<String> {
+    match index {
+        0 => match args.first().map(|arg| &**arg) {
+            Some(Val::PrimLit(PrimLit::Str(bytes))) => {
+                Some(String::from_utf8_lossy(bytes).to_string())
+            }
+            _ => None,
+        },
+        1 | 2 => match args.first().map(|arg| &**arg) {
+            Some(Val::PrimLit(PrimLit::U32(n))) => Some(n.to_string()),
+            _ => None,
+        },
+        3 | 4 => match args.first().map(|arg| &**arg) {
+            Some(Val::PrimLit(PrimLit::Bytes(bytes))) => Some(format!("{bytes:?}")),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn stage1_tokens(globals: &Globals, src: &str) -> Result<Vec<(String, Option<String>)>, ()> {
+    let value = apply_bytes(globals, "full_lexer::lex_source", src.as_bytes());
+    let Val::Ctor(name, 0, args) = &*value else {
+        return Err(());
+    };
+    if name != "Result" {
+        return Err(());
+    }
+    let mut current = args.last().cloned().ok_or(())?;
+    let mut out = Vec::new();
+    loop {
+        match &*current {
+            Val::Ctor(list, 0, _) if list == "List" => break,
+            Val::Ctor(list, 1, parts) if list == "List" && parts.len() == 3 => {
+                let token = &parts[1];
+                let Val::Ctor(_, index, token_args) = &**token else {
+                    return Err(());
+                };
+                let name = STAGE1_TOKEN_NAMES
+                    .get(*index)
+                    .ok_or(())?
+                    .to_string();
+                out.push((name, token_payload(*index, token_args)));
+                current = parts[2].clone();
+            }
+            _ => return Err(()),
+        }
+    }
+    Ok(out)
+}
+
+#[test]
+fn full_lexer_matches_stage0() {
+    let sources = [
+        "fn f(x: U32): U32 { x }",
+        "enum Vec[A: Type, n: Nat] {\n  Vnil : Vec[A, Zero]\n  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]\n}",
+        "// comment\nlet x = 1u32 + 2u32 * 3u32",
+        "match x {\n  A => b\"\\x41\\x42\"\n  B => \"hi\\n\"\n}",
+        "(a\n+ b)\n[c\nd]",
+        "pub mod m { pub use super::x }\nimpl[T: Type] List[T] { pub fn len(self: List[T]): Nat { Zero } }",
+        "fn g() { x << 1 >> 2 <= 3 >= 4 != 5 == 6 => 7 -> 8 }",
+    ];
+    with_stack(move || {
+        let globals = load("stage1/frontend/run.neo");
+        for src in sources {
+            let stage0 = stage0_tokens(src).expect("Stage 0 lexes");
+            let stage1 = stage1_tokens(&globals, src).expect("Stage 1 lexes");
+            assert_eq!(stage1, stage0, "token mismatch for source:\n{src}");
+        }
+    });
+}
+
+#[test]
+fn full_lexer_rejects_like_stage0() {
+    let sources = ["\"unterminated", "b\"\\xff\"", "\"\\q\"", "1 +"];
+    with_stack(move || {
+        let globals = load("stage1/frontend/run.neo");
+        for src in sources {
+            let stage0 = stage0_tokens(src).is_err();
+            let stage1 = stage1_tokens(&globals, src).is_err();
+            assert_eq!(stage1, stage0, "error verdict differs for:\n{src}");
+        }
+    });
+}

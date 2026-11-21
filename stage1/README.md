@@ -65,10 +65,15 @@ and conversion, written in Neo.
 
 ## Frontend, codegen, and driver slices
 
-`stage1/frontend/` contains a fuel-driven lexer and a shunting-yard
-compiler for a small arithmetic language. It supports numerals, `+`, `*`,
-and parentheses, and emits wasm instructions directly. The parser avoids
-mutual recursion.
+`stage1/frontend/full_lexer.neo` is the full Stage 1 lexer. It handles every
+Stage 0 token, line comments, nested `()`/`[]` newline suppression,
+identifiers with primes, `u32` suffixes, string and bytes literals with
+escapes, and all multi-character operators. Tokens are compared against the
+Stage 0 lexer on valid and invalid sources.
+
+`stage1/frontend/parser.neo` is still the original arithmetic slice: a
+shunting-yard compiler that supports numerals, `+`, `*`, and parentheses and
+emits wasm instructions directly. The full parser replaces it next.
 
 `stage1/codegen/` emits LEB128, wasm sections, and a valid module from
 either a constant or an instruction sequence using the new `U32.to_byte`
