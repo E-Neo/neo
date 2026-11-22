@@ -115,12 +115,19 @@ A minimal prelude table supplies `Nat`, `Bool`, `Unit`, `List`, `Option`, and
 `Result` types plus `Zero`/`Succ`/`True`/`False` constructors. Nat numerals
 elaborate to `Succ` chains.
 
-Non-parameterized constructor expressions are lowered from global constants
-to actual kernel `Ctor` terms after elaboration, including Nat and Bool
-constructors. These terms evaluate and reduce to kernel constructor values.
-Constructor argument types are now checked during inference, so an ill-typed
-field is rejected. Nested patterns, dependent refinement, parameterized
-constructor application, methods, implicits, and modules remain.
+Constructor expressions are lowered from global constants to actual kernel
+`Ctor` terms after elaboration, including Nat and Bool constructors. These
+terms evaluate and reduce to kernel constructor values. Constructor argument
+types are checked during inference, so an ill-typed field is rejected.
+
+Parameterized constructors use the expected type to supply their implicit
+parameters: `Nil`, `Cons`, `None`, `Some`, `Ok`, and `Err` work with
+`List`/`Option`/`Result` expected types, including nested applications and
+field checking. Type applications combine the parser's implicit `[...]`
+arguments with any explicit `(...)` arguments, so `List[U32]` and
+`Result[U32, U32]` elaborate correctly. Nested patterns, dependent
+refinement, general implicit inference for functions, methods, and modules
+remain.
 
 The arithmetic probe remains the driver's current path until codegen consumes
 the kernel terms.
