@@ -3,18 +3,18 @@
 // The parser is a single fuel-recursive state machine over the token list, so
 // it needs no mutual recursion.
 
-use super::lexer
-use super::lexer::Token::{TkNum, TkIdent, TkPlus, TkStar, TkLParen, TkRParen}
+use super::arith_lexer
+use super::arith_lexer::Token::{TkNum, TkIdent, TkPlus, TkStar, TkLParen, TkRParen}
 
 pub enum ParseError {
   OutOfFuel
   Unexpected
-  Lex(lexer::LexError)
+  Lex(arith_lexer::LexError)
 }
 
 pub fn parse_sum(
   fuel: Nat,
-  tokens: List[lexer::Token],
+  tokens: List[arith_lexer::Token],
   acc: U32
 ): Result[U32, ParseError] {
   match fuel {
@@ -34,7 +34,7 @@ pub fn parse_sum(
 }
 
 pub fn parse_program(fuel: Nat, bytes: Bytes): Result[U32, ParseError] {
-  match lexer::lex(1000, bytes, 0u32, Nil, lexer::LexState::Normal) {
+  match arith_lexer::lex(1000, bytes, 0u32, Nil, arith_lexer::LexState::Normal) {
     Ok(tokens) => parse_sum(fuel, tokens, 0u32)
     Err(e) => Err(Lex(e))
   }
@@ -49,7 +49,7 @@ pub fn demo_parse_add(): U32 {
 
 
 pub enum OpResult {
-  OpOk(Bytes, List[lexer::Token])
+  OpOk(Bytes, List[arith_lexer::Token])
 }
 
 fn sleb(fuel: Nat, value: U32, out: Bytes): Bytes {
@@ -78,7 +78,7 @@ fn const_insn(value: U32): Bytes {
   b"\x41".concat(sleb(16, value, b""))
 }
 
-fn precedence(token: lexer::Token): U32 {
+fn precedence(token: arith_lexer::Token): U32 {
   match token {
     TkPlus => 1u32
     TkStar => 2u32
@@ -89,7 +89,7 @@ fn precedence(token: lexer::Token): U32 {
   }
 }
 
-fn emit_op(token: lexer::Token): Bytes {
+fn emit_op(token: arith_lexer::Token): Bytes {
   match token {
     TkPlus => b"\x6a"
     TkStar => b"\x6c"
@@ -102,7 +102,7 @@ fn emit_op(token: lexer::Token): Bytes {
 
 fn pop_ops(
   fuel: Nat,
-  ops: List[lexer::Token],
+  ops: List[arith_lexer::Token],
   min_prec: U32,
   out: Bytes
 ): OpResult {
@@ -130,9 +130,9 @@ fn pop_ops(
 
 pub fn compile_tokens(
   fuel: Nat,
-  tokens: List[lexer::Token],
+  tokens: List[arith_lexer::Token],
   out: Bytes,
-  ops: List[lexer::Token]
+  ops: List[arith_lexer::Token]
 ): Result[Bytes, ParseError] {
   match fuel {
     Zero => Err(OutOfFuel)
@@ -172,7 +172,7 @@ pub fn compile_tokens(
 }
 
 pub fn compile_program(fuel: Nat, bytes: Bytes): Result[Bytes, ParseError] {
-  match lexer::lex(1000, bytes, 0u32, Nil, lexer::LexState::Normal) {
+  match arith_lexer::lex(1000, bytes, 0u32, Nil, arith_lexer::LexState::Normal) {
     Ok(tokens) => compile_tokens(fuel, tokens, b"", Nil)
     Err(e) => Err(Lex(e))
   }

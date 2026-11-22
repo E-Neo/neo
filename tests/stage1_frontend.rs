@@ -80,7 +80,7 @@ fn u32_of(globals: &Globals, name: &str) -> u32 {
 fn frontend_lexes_and_parses() {
     with_stack(|| {
         let globals = load("stage1/frontend/run.neo");
-        assert_eq!(u32_of(&globals, "parser::demo_parse_add"), 6);
+        assert_eq!(u32_of(&globals, "probe::arith_parser::demo_parse_add"), 6);
     });
 }
 
