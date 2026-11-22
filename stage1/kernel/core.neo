@@ -1198,6 +1198,59 @@ fn infer_sort(fuel: Nat, value: Val): Result[Sort, KernelError] {
   }
 }
 
+fn infer_ctor_apply(
+  fuel: Nat,
+  globals: fn(String) -> Option[EnumInfo],
+  ctx: List[Val],
+  ty: Val,
+  args: Tm
+): Result[Val, KernelError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match args {
+      TNil => Ok(ty)
+      TCons(arg, rest) => match ty {
+        VPi(_, dom, cod, env) => match check(k, globals, ctx, arg, dom) {
+          Ok(Unit) => match eval(k, ctx_env(ctx), arg) {
+            Ok(value) => match eval(k, env_ext(env, value), cod) {
+              Ok(next) => infer_ctor_apply(k, globals, ctx, next, rest)
+              Err(e) => Err(e)
+            }
+            Err(e) => Err(e)
+          }
+          Err(e) => Err(e)
+        }
+        VError(e) => Err(e)
+        VNil => Err(Unsupported)
+        VCons(_, _) => Err(Unsupported)
+        VVar(_) => Err(Unsupported)
+        VConst(_) => Err(Unsupported)
+        VType(_) => Err(Unsupported)
+        VProp => Err(Unsupported)
+        VInd(_, _) => Err(Unsupported)
+        VCtor(_, _, _) => Err(Unsupported)
+        VLam(_, _, _, _) => Err(Unsupported)
+        VApp(_, _) => Err(Unsupported)
+      }
+      Var(_) => Err(Unsupported)
+      Const(_) => Err(Unsupported)
+      Ty(_) => Err(Unsupported)
+      PropTy => Err(Unsupported)
+      Ind(_, _) => Err(Unsupported)
+      Ctor(_, _, _) => Err(Unsupported)
+      Pi(_, _, _) => Err(Unsupported)
+      Lam(_, _, _) => Err(Unsupported)
+      App(_, _) => Err(Unsupported)
+      Match(_, _) => Err(Unsupported)
+      TBrNil => Err(Unsupported)
+      TBrCons(_, _, _, _) => Err(Unsupported)
+      Eq(_, _) => Err(Unsupported)
+      ReflTm(_) => Err(Unsupported)
+      J(_, _, _, _, _, _) => Err(Unsupported)
+    }
+  }
+}
+
 pub fn infer(
   fuel: Nat,
   globals: fn(String) -> Option[EnumInfo],
@@ -1312,10 +1365,7 @@ pub fn infer(
             False => match globals(name) {
           Some(EnumData(_, _, _, _, ctors)) => match ctor_at(ctors, index) {
             Some(CtorData(_, _, _, _, _, ty)) => match eval(k, env_empty, ty) {
-              Ok(vty) => match eval(k, ctx_env(ctx), args) {
-                Ok(vargs) => apply_type(k, vty, vargs)
-                Err(e) => Err(e)
-              }
+              Ok(vty) => infer_ctor_apply(k, globals, ctx, vty, args)
               Err(e) => Err(e)
             }
             None => Err(UnknownCtor)
@@ -3254,7 +3304,13 @@ fn idx_globals(name: String): Option[EnumInfo] {
         )
       )
     )
-    False => None
+    False => match name == "Zero" {
+      True => index_zero_globals()
+      False => match name == "Succ" {
+        True => index_succ_globals()
+        False => None
+      }
+    }
   }
 }
 

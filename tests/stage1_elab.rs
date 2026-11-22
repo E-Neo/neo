@@ -74,5 +74,8 @@ fn elaborator_slice_passes() {
         assert_eq!(u32_of(&globals, "elab::demo_elab_list_type"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_option_type"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_bad_nat"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_nat_eval"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_bool_eval"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_enum_ctor_eval"), 1);
     });
 }

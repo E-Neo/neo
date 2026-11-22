@@ -113,8 +113,13 @@ variable-bound fields.
 
 A minimal prelude table supplies `Nat`, `Bool`, `Unit`, `List`, `Option`, and
 `Result` types plus `Zero`/`Succ`/`True`/`False` constructors. Nat numerals
-elaborate to `Succ` chains and the `Bool` constructors type-check. Nested
-patterns, dependent refinement, actual constructor terms, parameterized
+elaborate to `Succ` chains.
+
+Non-parameterized constructor expressions are lowered from global constants
+to actual kernel `Ctor` terms after elaboration, including Nat and Bool
+constructors. These terms evaluate and reduce to kernel constructor values.
+Constructor argument types are now checked during inference, so an ill-typed
+field is rejected. Nested patterns, dependent refinement, parameterized
 constructor application, methods, implicits, and modules remain.
 
 The arithmetic probe remains the driver's current path until codegen consumes
