@@ -1,0 +1,53 @@
+//! Stage 1 elaborator slice: Surf to kernel terms.
+
+#![cfg(not(target_family = "wasm"))]
+
+use std::path::PathBuf;
+
+use neo::core::{PrimLit, const_};
+use neo::elab::elaborate_program;
+use neo::env::Globals;
+use neo::eval::{eval, force};
+use neo::prelude::new_globals;
+use neo::value::V;
+
+fn with_stack(f: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .stack_size(64 * 1024 * 1024)
+        .spawn(f)
+        .expect("spawn worker")
+        .join()
+        .expect("worker");
+}
+
+fn load(relative: &str) -> Globals {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(relative);
+    let program = neo::load::parse_file(path).expect("load Stage 1 source");
+    let mut globals = new_globals().expect("prelude");
+    elaborate_program(&mut globals, &program).expect("elaborate Stage 1 source");
+    globals
+}
+
+fn call(globals: &Globals, name: &str) -> V {
+    force(globals, eval(globals, &Vec::new(), &const_(name)))
+}
+
+fn u32_of(globals: &Globals, name: &str) -> u32 {
+    match &*call(globals, name) {
+        neo::value::Val::PrimLit(PrimLit::U32(n)) => *n,
+        other => panic!("`{name}` is not U32: {other:?}"),
+    }
+}
+
+#[test]
+fn elaborator_slice_passes() {
+    with_stack(|| {
+        let globals = load("stage1/driver.neo");
+        assert_eq!(u32_of(&globals, "elab::demo_elab_identity"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_add"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_let"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_lambda"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_pi"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_rejects"), 1);
+    });
+}

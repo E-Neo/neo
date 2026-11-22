@@ -95,8 +95,16 @@ Tokens are threaded as a remaining list and every entry point carries fuel,
 so the mutually recursive descent is structurally decreasing. Parse
 acceptance is compared against Stage 0 on valid and invalid sources.
 
-`stage1/frontend/parser.neo` remains the arithmetic slice used by the current
-driver until the elaborator and code generator consume `Surf`.
+`stage1/elab.neo` is the first elaborator slice. It turns `Surf` into kernel
+terms for single top-level functions: primitive and function types,
+parameters, variables, application, U32 operators, blocks with typed or
+inferred bindings, lambdas, ascription, and function-type-valued parameters.
+It checks each body against the declared return type with the Stage 1 kernel.
+Matches, patterns, methods, implicits, modules, and enum declarations are not
+elaborated yet.
+
+The arithmetic probe remains the driver's current path until codegen consumes
+the kernel terms.
 
 `stage1/codegen/` emits LEB128, wasm sections, and a valid module from
 either a constant or an instruction sequence using the new `U32.to_byte`

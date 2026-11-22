@@ -1,0 +1,950 @@
+// Stage 1 elaborator: Surf -> kernel terms.
+//
+// This first slice covers primitive types, function types, variables,
+// applications, U32 arithmetic, blocks with bindings, lambdas, ascription,
+// parameters, and single top-level functions.
+
+use super::frontend::entry
+use super::frontend::surface
+use super::frontend::surface::Surf
+use super::kernel::core
+use list_reverse
+
+pub enum ElabError {
+  OutOfFuel
+  Kernel(core::KernelError)
+  Unsupported
+}
+
+pub enum ParamInfo {
+  PInfo(String, core::Tm)
+}
+
+pub enum ParamCtx {
+  PParams(List[core::Val], List[String], List[ParamInfo])
+}
+
+pub enum FnElab {
+  FnResult(String, core::Tm, core::Tm)
+}
+
+fn lookup(name: String, names: List[String]): Option[U32] {
+  match names {
+    Nil => None
+    Cons(current, rest) => match current == name {
+      True => Some(0u32)
+      False => match lookup(name, rest) {
+        Some(index) => Some(index + 1u32)
+        None => None
+      }
+    }
+  }
+}
+
+fn elab_eval(tm: core::Tm): Result[core::Val, ElabError] {
+  match core::eval(1000, core::env_empty, tm) {
+    Ok(value) => Ok(value)
+    Err(e) => Err(Kernel(e))
+  }
+}
+
+fn elab_type(
+  fuel: Nat,
+  ctx: List[core::Val],
+  names: List[String],
+  surf: Surf
+): Result[core::Tm, ElabError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match surf {
+      Surf::SVar(name) => match lookup(name, names) {
+        Some(index) => Ok(core::Tm::Var(index))
+        None => Ok(core::Tm::Ind(name, core::Tm::TNil))
+      }
+      Surf::SPath(name) => Ok(core::Tm::Ind(name, core::Tm::TNil))
+      Surf::SType(level) => Ok(core::Tm::Ty(level))
+      Surf::SProp => Ok(core::Tm::PropTy)
+      Surf::SParen(inner) => elab_type(k, ctx, names, inner)
+      Surf::SApp(head, implicit, args) => match head {
+        Surf::SVar(name) => match elab_types(k, ctx, names, surface::to_list(1000, args)) {
+          Err(e) => Err(e)
+          Ok(arg_tms) => Ok(core::Tm::Ind(name, arg_tms))
+        }
+        Surf::SPath(name) => match elab_types(k, ctx, names, surface::to_list(1000, args)) {
+          Err(e) => Err(e)
+          Ok(arg_tms) => Ok(core::Tm::Ind(name, arg_tms))
+        }
+        Surf::SParen(_) => Err(Unsupported)
+        Surf::SNil => Err(Unsupported)
+        Surf::SCons(_, _) => Err(Unsupported)
+        Surf::ONone => Err(Unsupported)
+        Surf::OSome(_) => Err(Unsupported)
+        Surf::SProgram(_) => Err(Unsupported)
+        Surf::SMod(_, _, _) => Err(Unsupported)
+        Surf::SUse(_, _) => Err(Unsupported)
+        Surf::SUseName(_, _) => Err(Unsupported)
+        Surf::SUseGlob(_) => Err(Unsupported)
+        Surf::SUseGroup(_, _) => Err(Unsupported)
+        Surf::SEnum(_, _, _, _, _) => Err(Unsupported)
+        Surf::SCtor(_, _, _) => Err(Unsupported)
+        Surf::SField(_, _) => Err(Unsupported)
+        Surf::SFn(_, _, _, _, _, _, _) => Err(Unsupported)
+        Surf::SImpl(_, _, _) => Err(Unsupported)
+        Surf::SExtern(_, _, _, _, _, _) => Err(Unsupported)
+        Surf::SParam(_, _, _) => Err(Unsupported)
+        Surf::SBlock(_, _) => Err(Unsupported)
+        Surf::SBinding(_, _, _) => Err(Unsupported)
+        Surf::SBinder(_, _, _) => Err(Unsupported)
+        Surf::SArm(_, _) => Err(Unsupported)
+        Surf::SPatWild => Err(Unsupported)
+        Surf::SPatVar(_) => Err(Unsupported)
+        Surf::SPatCtor(_, _) => Err(Unsupported)
+        Surf::SNum(_) => Err(Unsupported)
+        Surf::SNumU32(_) => Err(Unsupported)
+        Surf::SStr(_) => Err(Unsupported)
+        Surf::SBytes(_) => Err(Unsupported)
+        Surf::SType(_) => Err(Unsupported)
+        Surf::SProp => Err(Unsupported)
+        Surf::SFnType(_, _) => Err(Unsupported)
+        Surf::SFnLam(_, _) => Err(Unsupported)
+        Surf::SApp(_, _, _) => Err(Unsupported)
+        Surf::SMethod(_, _, _, _, _) => Err(Unsupported)
+        Surf::SBin(_, _, _) => Err(Unsupported)
+        Surf::SMatch(_, _) => Err(Unsupported)
+        Surf::SEq(_, _) => Err(Unsupported)
+        Surf::SRefl => Err(Unsupported)
+        Surf::SAscribe(_, _) => Err(Unsupported)
+      }
+      Surf::SFnType(binders, ret) => elab_fn_type(
+        k,
+        ctx,
+        names,
+        surface::to_list(1000, binders),
+        ret
+      )
+      Surf::SNil => Err(Unsupported)
+      Surf::SCons(_, _) => Err(Unsupported)
+      Surf::ONone => Err(Unsupported)
+      Surf::OSome(_) => Err(Unsupported)
+      Surf::SProgram(_) => Err(Unsupported)
+      Surf::SMod(_, _, _) => Err(Unsupported)
+      Surf::SUse(_, _) => Err(Unsupported)
+      Surf::SUseName(_, _) => Err(Unsupported)
+      Surf::SUseGlob(_) => Err(Unsupported)
+      Surf::SUseGroup(_, _) => Err(Unsupported)
+      Surf::SEnum(_, _, _, _, _) => Err(Unsupported)
+      Surf::SCtor(_, _, _) => Err(Unsupported)
+      Surf::SField(_, _) => Err(Unsupported)
+      Surf::SFn(_, _, _, _, _, _, _) => Err(Unsupported)
+      Surf::SImpl(_, _, _) => Err(Unsupported)
+      Surf::SExtern(_, _, _, _, _, _) => Err(Unsupported)
+      Surf::SParam(_, _, _) => Err(Unsupported)
+      Surf::SBlock(_, _) => Err(Unsupported)
+      Surf::SBinding(_, _, _) => Err(Unsupported)
+      Surf::SBinder(_, _, _) => Err(Unsupported)
+      Surf::SArm(_, _) => Err(Unsupported)
+      Surf::SPatWild => Err(Unsupported)
+      Surf::SPatVar(_) => Err(Unsupported)
+      Surf::SPatCtor(_, _) => Err(Unsupported)
+      Surf::SNum(_) => Err(Unsupported)
+      Surf::SNumU32(_) => Err(Unsupported)
+      Surf::SStr(_) => Err(Unsupported)
+      Surf::SBytes(_) => Err(Unsupported)
+      Surf::SFnLam(_, _) => Err(Unsupported)
+      Surf::SMethod(_, _, _, _, _) => Err(Unsupported)
+      Surf::SBin(_, _, _) => Err(Unsupported)
+      Surf::SMatch(_, _) => Err(Unsupported)
+      Surf::SEq(_, _) => Err(Unsupported)
+      Surf::SRefl => Err(Unsupported)
+      Surf::SAscribe(_, _) => Err(Unsupported)
+    }
+  }
+}
+
+fn elab_types(
+  fuel: Nat,
+  ctx: List[core::Val],
+  names: List[String],
+  types: List[Surf]
+): Result[core::Tm, ElabError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match types {
+      Nil => Ok(core::Tm::TNil)
+      Cons(ty, rest) => match elab_type(k, ctx, names, ty) {
+        Err(e) => Err(e)
+        Ok(tm) => match elab_types(k, ctx, names, rest) {
+          Err(e) => Err(e)
+          Ok(rest_tm) => Ok(core::Tm::TCons(tm, rest_tm))
+        }
+      }
+    }
+  }
+}
+
+fn elab_fn_type(
+  fuel: Nat,
+  ctx: List[core::Val],
+  names: List[String],
+  binders: List[Surf],
+  ret: Surf
+): Result[core::Tm, ElabError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match binders {
+      Nil => elab_type(k, ctx, names, ret)
+      Cons(binder, rest) => match binder {
+        Surf::SBinder(name, ty, implicit) => match elab_type(k, ctx, names, ty) {
+          Err(e) => Err(e)
+          Ok(dom) => match elab_eval(dom) {
+            Err(e) => Err(e)
+            Ok(dom_val) => match elab_fn_type(
+              k,
+              Cons(dom_val, ctx),
+              Cons(name, names),
+              rest,
+              ret
+            ) {
+              Err(e) => Err(e)
+              Ok(cod) => Ok(core::Tm::Pi(name, dom, cod))
+            }
+          }
+        }
+        Surf::SNil => Err(Unsupported)
+        Surf::SCons(_, _) => Err(Unsupported)
+        Surf::ONone => Err(Unsupported)
+        Surf::OSome(_) => Err(Unsupported)
+        Surf::SProgram(_) => Err(Unsupported)
+        Surf::SMod(_, _, _) => Err(Unsupported)
+        Surf::SUse(_, _) => Err(Unsupported)
+        Surf::SUseName(_, _) => Err(Unsupported)
+        Surf::SUseGlob(_) => Err(Unsupported)
+        Surf::SUseGroup(_, _) => Err(Unsupported)
+        Surf::SEnum(_, _, _, _, _) => Err(Unsupported)
+        Surf::SCtor(_, _, _) => Err(Unsupported)
+        Surf::SField(_, _) => Err(Unsupported)
+        Surf::SFn(_, _, _, _, _, _, _) => Err(Unsupported)
+        Surf::SImpl(_, _, _) => Err(Unsupported)
+        Surf::SExtern(_, _, _, _, _, _) => Err(Unsupported)
+        Surf::SParam(_, _, _) => Err(Unsupported)
+        Surf::SBlock(_, _) => Err(Unsupported)
+        Surf::SBinding(_, _, _) => Err(Unsupported)
+        Surf::SArm(_, _) => Err(Unsupported)
+        Surf::SPatWild => Err(Unsupported)
+        Surf::SPatVar(_) => Err(Unsupported)
+        Surf::SPatCtor(_, _) => Err(Unsupported)
+        Surf::SVar(_) => Err(Unsupported)
+        Surf::SPath(_) => Err(Unsupported)
+        Surf::SNum(_) => Err(Unsupported)
+        Surf::SNumU32(_) => Err(Unsupported)
+        Surf::SStr(_) => Err(Unsupported)
+        Surf::SBytes(_) => Err(Unsupported)
+        Surf::SType(_) => Err(Unsupported)
+        Surf::SProp => Err(Unsupported)
+        Surf::SFnType(_, _) => Err(Unsupported)
+        Surf::SFnLam(_, _) => Err(Unsupported)
+        Surf::SApp(_, _, _) => Err(Unsupported)
+        Surf::SMethod(_, _, _, _, _) => Err(Unsupported)
+        Surf::SBin(_, _, _) => Err(Unsupported)
+        Surf::SMatch(_, _) => Err(Unsupported)
+        Surf::SEq(_, _) => Err(Unsupported)
+        Surf::SRefl => Err(Unsupported)
+        Surf::SAscribe(_, _) => Err(Unsupported)
+        Surf::SParen(_) => Err(Unsupported)
+      }
+    }
+  }
+}
+
+fn as_option(value: Surf): Option[Surf] {
+  match value {
+    Surf::OSome(inner) => Some(inner)
+    Surf::ONone => None
+    Surf::SNil => None
+    Surf::SCons(_, _) => None
+    Surf::SProgram(_) => None
+    Surf::SMod(_, _, _) => None
+    Surf::SUse(_, _) => None
+    Surf::SUseName(_, _) => None
+    Surf::SUseGlob(_) => None
+    Surf::SUseGroup(_, _) => None
+    Surf::SEnum(_, _, _, _, _) => None
+    Surf::SCtor(_, _, _) => None
+    Surf::SField(_, _) => None
+    Surf::SFn(_, _, _, _, _, _, _) => None
+    Surf::SImpl(_, _, _) => None
+    Surf::SExtern(_, _, _, _, _, _) => None
+    Surf::SParam(_, _, _) => None
+    Surf::SBlock(_, _) => None
+    Surf::SBinding(_, _, _) => None
+    Surf::SBinder(_, _, _) => None
+    Surf::SArm(_, _) => None
+    Surf::SPatWild => None
+    Surf::SPatVar(_) => None
+    Surf::SPatCtor(_, _) => None
+    Surf::SVar(_) => None
+    Surf::SPath(_) => None
+    Surf::SNum(_) => None
+    Surf::SNumU32(_) => None
+    Surf::SStr(_) => None
+    Surf::SBytes(_) => None
+    Surf::SType(_) => None
+    Surf::SProp => None
+    Surf::SFnType(_, _) => None
+    Surf::SFnLam(_, _) => None
+    Surf::SApp(_, _, _) => None
+    Surf::SMethod(_, _, _, _, _) => None
+    Surf::SBin(_, _, _) => None
+    Surf::SMatch(_, _) => None
+    Surf::SEq(_, _) => None
+    Surf::SRefl => None
+    Surf::SAscribe(_, _) => None
+    Surf::SParen(_) => None
+  }
+}
+
+fn prim_name(code: U32): Option[String] {
+  match code == 0u32 {
+    True => Some("u32_add")
+    False => match code == 1u32 {
+      True => Some("u32_sub")
+      False => match code == 2u32 {
+        True => Some("u32_mul")
+        False => match code == 3u32 {
+          True => Some("u32_div")
+          False => match code == 4u32 {
+            True => Some("u32_rem")
+            False => match code == 5u32 {
+              True => Some("u32_and")
+              False => match code == 6u32 {
+                True => Some("u32_or")
+                False => match code == 7u32 {
+                  True => Some("u32_xor")
+                  False => match code == 8u32 {
+                    True => Some("u32_shl")
+                    False => match code == 9u32 {
+                      True => Some("u32_shr")
+                      False => match code == 10u32 {
+                        True => Some("u32_lt")
+                        False => match code == 11u32 {
+                          True => Some("u32_le")
+                          False => match code == 12u32 {
+                            True => Some("u32_gt")
+                            False => match code == 13u32 {
+                              True => Some("u32_ge")
+                              False => match code == 14u32 {
+                                True => Some("u32_eq")
+                                False => match code == 15u32 {
+                                  True => Some("u32_ne")
+                                  False => None
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+fn elab_app_args(
+  fuel: Nat,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  head: core::Tm,
+  args: List[Surf]
+): Result[core::Tm, ElabError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match args {
+      Nil => Ok(head)
+      Cons(arg, rest) => match elab_expr(k, globals, ctx, names, arg) {
+        Err(e) => Err(e)
+        Ok(arg_tm) => elab_app_args(k, globals, ctx, names, core::Tm::App(head, arg_tm), rest)
+      }
+    }
+  }
+}
+
+fn elab_bindings(
+  fuel: Nat,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  bindings: List[Surf],
+  tail: Surf
+): Result[core::Tm, ElabError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match bindings {
+      Nil => elab_expr(k, globals, ctx, names, tail)
+      Cons(binding, rest) => match binding {
+        Surf::SBinding(name, ty_surf, value) => match elab_expr(k, globals, ctx, names, value) {
+          Err(e) => Err(e)
+          Ok(value_tm) => match as_option(ty_surf) {
+            Some(annotation) => match elab_type(k, ctx, names, annotation) {
+              Err(e) => Err(e)
+              Ok(ty_tm) => match elab_eval(ty_tm) {
+                Err(e) => Err(e)
+                Ok(ty_val) => match core::check(1000, globals, ctx, value_tm, ty_val) {
+                  Err(e) => Err(Kernel(e))
+                  Ok(Unit) => finish_binding(
+                    k,
+                    globals,
+                    ctx,
+                    names,
+                    rest,
+                    tail,
+                    name,
+                    ty_val,
+                    value_tm
+                  )
+                }
+              }
+            }
+            None => match core::infer(1000, globals, ctx, value_tm) {
+              Err(e) => Err(Kernel(e))
+              Ok(ty_val) => finish_binding(
+                k,
+                globals,
+                ctx,
+                names,
+                rest,
+                tail,
+                name,
+                ty_val,
+                value_tm
+              )
+            }
+          }
+        }
+        Surf::SNil => Err(Unsupported)
+        Surf::SCons(_, _) => Err(Unsupported)
+        Surf::ONone => Err(Unsupported)
+        Surf::OSome(_) => Err(Unsupported)
+        Surf::SProgram(_) => Err(Unsupported)
+        Surf::SMod(_, _, _) => Err(Unsupported)
+        Surf::SUse(_, _) => Err(Unsupported)
+        Surf::SUseName(_, _) => Err(Unsupported)
+        Surf::SUseGlob(_) => Err(Unsupported)
+        Surf::SUseGroup(_, _) => Err(Unsupported)
+        Surf::SEnum(_, _, _, _, _) => Err(Unsupported)
+        Surf::SCtor(_, _, _) => Err(Unsupported)
+        Surf::SField(_, _) => Err(Unsupported)
+        Surf::SFn(_, _, _, _, _, _, _) => Err(Unsupported)
+        Surf::SImpl(_, _, _) => Err(Unsupported)
+        Surf::SExtern(_, _, _, _, _, _) => Err(Unsupported)
+        Surf::SParam(_, _, _) => Err(Unsupported)
+        Surf::SBlock(_, _) => Err(Unsupported)
+        Surf::SBinder(_, _, _) => Err(Unsupported)
+        Surf::SArm(_, _) => Err(Unsupported)
+        Surf::SPatWild => Err(Unsupported)
+        Surf::SPatVar(_) => Err(Unsupported)
+        Surf::SPatCtor(_, _) => Err(Unsupported)
+        Surf::SVar(_) => Err(Unsupported)
+        Surf::SPath(_) => Err(Unsupported)
+        Surf::SNum(_) => Err(Unsupported)
+        Surf::SNumU32(_) => Err(Unsupported)
+        Surf::SStr(_) => Err(Unsupported)
+        Surf::SBytes(_) => Err(Unsupported)
+        Surf::SType(_) => Err(Unsupported)
+        Surf::SProp => Err(Unsupported)
+        Surf::SFnType(_, _) => Err(Unsupported)
+        Surf::SFnLam(_, _) => Err(Unsupported)
+        Surf::SApp(_, _, _) => Err(Unsupported)
+        Surf::SMethod(_, _, _, _, _) => Err(Unsupported)
+        Surf::SBin(_, _, _) => Err(Unsupported)
+        Surf::SMatch(_, _) => Err(Unsupported)
+        Surf::SEq(_, _) => Err(Unsupported)
+        Surf::SRefl => Err(Unsupported)
+        Surf::SAscribe(_, _) => Err(Unsupported)
+        Surf::SParen(_) => Err(Unsupported)
+      }
+    }
+  }
+}
+
+fn finish_binding(
+  fuel: Nat,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  rest: List[Surf],
+  tail: Surf,
+  name: String,
+  ty_val: core::Val,
+  value_tm: core::Tm
+): Result[core::Tm, ElabError] {
+  match core::quote(1000, core::ctx_len(ctx), ty_val) {
+    Err(e) => Err(Kernel(e))
+    Ok(ty_tm) => match elab_bindings(
+      fuel,
+      globals,
+      Cons(ty_val, ctx),
+      Cons(name, names),
+      rest,
+      tail
+    ) {
+      Err(e) => Err(e)
+      Ok(body_tm) => Ok(core::Tm::App(
+        core::Tm::Lam(name, ty_tm, body_tm),
+        value_tm
+      ))
+    }
+  }
+}
+
+fn elab_lam(
+  fuel: Nat,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  binders: List[Surf],
+  body: Surf
+): Result[core::Tm, ElabError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match binders {
+      Nil => elab_expr(k, globals, ctx, names, body)
+      Cons(binder, rest) => match binder {
+        Surf::SBinder(name, ty, implicit) => match elab_type(k, ctx, names, ty) {
+          Err(e) => Err(e)
+          Ok(dom) => match elab_eval(dom) {
+            Err(e) => Err(e)
+            Ok(dom_val) => match elab_lam(
+              k,
+              globals,
+              Cons(dom_val, ctx),
+              Cons(name, names),
+              rest,
+              body
+            ) {
+              Err(e) => Err(e)
+              Ok(body_tm) => Ok(core::Tm::Lam(name, dom, body_tm))
+            }
+          }
+        }
+        Surf::SNil => Err(Unsupported)
+        Surf::SCons(_, _) => Err(Unsupported)
+        Surf::ONone => Err(Unsupported)
+        Surf::OSome(_) => Err(Unsupported)
+        Surf::SProgram(_) => Err(Unsupported)
+        Surf::SMod(_, _, _) => Err(Unsupported)
+        Surf::SUse(_, _) => Err(Unsupported)
+        Surf::SUseName(_, _) => Err(Unsupported)
+        Surf::SUseGlob(_) => Err(Unsupported)
+        Surf::SUseGroup(_, _) => Err(Unsupported)
+        Surf::SEnum(_, _, _, _, _) => Err(Unsupported)
+        Surf::SCtor(_, _, _) => Err(Unsupported)
+        Surf::SField(_, _) => Err(Unsupported)
+        Surf::SFn(_, _, _, _, _, _, _) => Err(Unsupported)
+        Surf::SImpl(_, _, _) => Err(Unsupported)
+        Surf::SExtern(_, _, _, _, _, _) => Err(Unsupported)
+        Surf::SParam(_, _, _) => Err(Unsupported)
+        Surf::SBlock(_, _) => Err(Unsupported)
+        Surf::SBinding(_, _, _) => Err(Unsupported)
+        Surf::SArm(_, _) => Err(Unsupported)
+        Surf::SPatWild => Err(Unsupported)
+        Surf::SPatVar(_) => Err(Unsupported)
+        Surf::SPatCtor(_, _) => Err(Unsupported)
+        Surf::SVar(_) => Err(Unsupported)
+        Surf::SPath(_) => Err(Unsupported)
+        Surf::SNum(_) => Err(Unsupported)
+        Surf::SNumU32(_) => Err(Unsupported)
+        Surf::SStr(_) => Err(Unsupported)
+        Surf::SBytes(_) => Err(Unsupported)
+        Surf::SType(_) => Err(Unsupported)
+        Surf::SProp => Err(Unsupported)
+        Surf::SFnType(_, _) => Err(Unsupported)
+        Surf::SFnLam(_, _) => Err(Unsupported)
+        Surf::SApp(_, _, _) => Err(Unsupported)
+        Surf::SMethod(_, _, _, _, _) => Err(Unsupported)
+        Surf::SBin(_, _, _) => Err(Unsupported)
+        Surf::SMatch(_, _) => Err(Unsupported)
+        Surf::SEq(_, _) => Err(Unsupported)
+        Surf::SRefl => Err(Unsupported)
+        Surf::SAscribe(_, _) => Err(Unsupported)
+        Surf::SParen(_) => Err(Unsupported)
+      }
+    }
+  }
+}
+
+fn elab_expr(
+  fuel: Nat,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  surf: Surf
+): Result[core::Tm, ElabError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match surf {
+      Surf::SVar(name) => match lookup(name, names) {
+        Some(index) => Ok(core::Tm::Var(index))
+        None => Ok(core::Tm::Const(name))
+      }
+      Surf::SPath(name) => Ok(core::Tm::Const(name))
+      Surf::SNumU32(n) => Ok(core::Tm::Ctor("U32", n, core::Tm::TNil))
+      Surf::SNum(_) => Err(Unsupported)
+      Surf::SStr(_) => Ok(core::Tm::Ctor("String", 0u32, core::Tm::TNil))
+      Surf::SBytes(_) => Ok(core::Tm::Ctor("Bytes", 0u32, core::Tm::TNil))
+      Surf::SParen(inner) => elab_expr(k, globals, ctx, names, inner)
+      Surf::SApp(head, implicit, args) => match elab_expr(k, globals, ctx, names, head) {
+        Err(e) => Err(e)
+        Ok(head_tm) => elab_app_args(
+          k,
+          globals,
+          ctx,
+          names,
+          head_tm,
+          surface::to_list(1000, args)
+        )
+      }
+      Surf::SBin(op, lhs, rhs) => match prim_name(op) {
+        None => Err(Unsupported)
+        Some(name) => match elab_expr(k, globals, ctx, names, lhs) {
+          Err(e) => Err(e)
+          Ok(lhs_tm) => match elab_expr(k, globals, ctx, names, rhs) {
+            Err(e) => Err(e)
+            Ok(rhs_tm) => Ok(core::Tm::App(
+              core::Tm::App(core::Tm::Const(name), lhs_tm),
+              rhs_tm
+            ))
+          }
+        }
+      }
+      Surf::SBlock(bindings, tail) => elab_bindings(
+        k,
+        globals,
+        ctx,
+        names,
+        surface::to_list(1000, bindings),
+        tail
+      )
+      Surf::SAscribe(inner, ty) => match elab_type(k, ctx, names, ty) {
+        Err(e) => Err(e)
+        Ok(ty_tm) => match elab_eval(ty_tm) {
+          Err(e) => Err(e)
+          Ok(ty_val) => match elab_expr(k, globals, ctx, names, inner) {
+            Err(e) => Err(e)
+            Ok(inner_tm) => match core::check(1000, globals, ctx, inner_tm, ty_val) {
+              Err(e) => Err(Kernel(e))
+              Ok(Unit) => Ok(inner_tm)
+            }
+          }
+        }
+      }
+      Surf::SFnLam(binders, body) => elab_lam(
+        k,
+        globals,
+        ctx,
+        names,
+        surface::to_list(1000, binders),
+        body
+      )
+      Surf::SFnType(binders, ret) => elab_type(
+        k,
+        ctx,
+        names,
+        Surf::SFnType(binders, ret)
+      )
+      Surf::SMethod(_, _, _, _, _) => Err(Unsupported)
+      Surf::SMatch(_, _) => Err(Unsupported)
+      Surf::SEq(_, _) => Err(Unsupported)
+      Surf::SRefl => Err(Unsupported)
+      Surf::SNil => Err(Unsupported)
+      Surf::SCons(_, _) => Err(Unsupported)
+      Surf::ONone => Err(Unsupported)
+      Surf::OSome(_) => Err(Unsupported)
+      Surf::SProgram(_) => Err(Unsupported)
+      Surf::SMod(_, _, _) => Err(Unsupported)
+      Surf::SUse(_, _) => Err(Unsupported)
+      Surf::SUseName(_, _) => Err(Unsupported)
+      Surf::SUseGlob(_) => Err(Unsupported)
+      Surf::SUseGroup(_, _) => Err(Unsupported)
+      Surf::SEnum(_, _, _, _, _) => Err(Unsupported)
+      Surf::SCtor(_, _, _) => Err(Unsupported)
+      Surf::SField(_, _) => Err(Unsupported)
+      Surf::SFn(_, _, _, _, _, _, _) => Err(Unsupported)
+      Surf::SImpl(_, _, _) => Err(Unsupported)
+      Surf::SExtern(_, _, _, _, _, _) => Err(Unsupported)
+      Surf::SParam(_, _, _) => Err(Unsupported)
+      Surf::SBinding(_, _, _) => Err(Unsupported)
+      Surf::SBinder(_, _, _) => Err(Unsupported)
+      Surf::SArm(_, _) => Err(Unsupported)
+      Surf::SPatWild => Err(Unsupported)
+      Surf::SPatVar(_) => Err(Unsupported)
+      Surf::SPatCtor(_, _) => Err(Unsupported)
+      Surf::SType(_) => elab_type(k, ctx, names, surf)
+      Surf::SProp => elab_type(k, ctx, names, surf)
+    }
+  }
+}
+
+fn elab_params(
+  fuel: Nat,
+  ctx: List[core::Val],
+  names: List[String],
+  params: List[Surf],
+  infos: List[ParamInfo]
+): Result[ParamCtx, ElabError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match params {
+      Nil => Ok(PParams(ctx, names, list_reverse[ParamInfo](infos, Nil)))
+      Cons(param, rest) => match param {
+        Surf::SParam(name, ty, implicit) => match elab_type(k, ctx, names, ty) {
+          Err(e) => Err(e)
+          Ok(dom) => match elab_eval(dom) {
+            Err(e) => Err(e)
+            Ok(dom_val) => elab_params(
+              k,
+              Cons(dom_val, ctx),
+              Cons(name, names),
+              rest,
+              Cons(PInfo(name, dom), infos)
+            )
+          }
+        }
+        Surf::SNil => Err(Unsupported)
+        Surf::SCons(_, _) => Err(Unsupported)
+        Surf::ONone => Err(Unsupported)
+        Surf::OSome(_) => Err(Unsupported)
+        Surf::SProgram(_) => Err(Unsupported)
+        Surf::SMod(_, _, _) => Err(Unsupported)
+        Surf::SUse(_, _) => Err(Unsupported)
+        Surf::SUseName(_, _) => Err(Unsupported)
+        Surf::SUseGlob(_) => Err(Unsupported)
+        Surf::SUseGroup(_, _) => Err(Unsupported)
+        Surf::SEnum(_, _, _, _, _) => Err(Unsupported)
+        Surf::SCtor(_, _, _) => Err(Unsupported)
+        Surf::SField(_, _) => Err(Unsupported)
+        Surf::SFn(_, _, _, _, _, _, _) => Err(Unsupported)
+        Surf::SImpl(_, _, _) => Err(Unsupported)
+        Surf::SExtern(_, _, _, _, _, _) => Err(Unsupported)
+        Surf::SBlock(_, _) => Err(Unsupported)
+        Surf::SBinding(_, _, _) => Err(Unsupported)
+        Surf::SBinder(_, _, _) => Err(Unsupported)
+        Surf::SArm(_, _) => Err(Unsupported)
+        Surf::SPatWild => Err(Unsupported)
+        Surf::SPatVar(_) => Err(Unsupported)
+        Surf::SPatCtor(_, _) => Err(Unsupported)
+        Surf::SVar(_) => Err(Unsupported)
+        Surf::SPath(_) => Err(Unsupported)
+        Surf::SNum(_) => Err(Unsupported)
+        Surf::SNumU32(_) => Err(Unsupported)
+        Surf::SStr(_) => Err(Unsupported)
+        Surf::SBytes(_) => Err(Unsupported)
+        Surf::SType(_) => Err(Unsupported)
+        Surf::SProp => Err(Unsupported)
+        Surf::SFnType(_, _) => Err(Unsupported)
+        Surf::SFnLam(_, _) => Err(Unsupported)
+        Surf::SApp(_, _, _) => Err(Unsupported)
+        Surf::SMethod(_, _, _, _, _) => Err(Unsupported)
+        Surf::SBin(_, _, _) => Err(Unsupported)
+        Surf::SMatch(_, _) => Err(Unsupported)
+        Surf::SEq(_, _) => Err(Unsupported)
+        Surf::SRefl => Err(Unsupported)
+        Surf::SAscribe(_, _) => Err(Unsupported)
+        Surf::SParen(_) => Err(Unsupported)
+      }
+    }
+  }
+}
+
+fn pi_chain(infos: List[ParamInfo], ret: core::Tm): core::Tm {
+  match infos {
+    Nil => ret
+    Cons(PInfo(name, dom), rest) => core::Tm::Pi(name, dom, pi_chain(rest, ret))
+  }
+}
+
+fn elab_fn(
+  fuel: Nat,
+  globals: fn(String) -> Option[core::EnumInfo],
+  surf: Surf
+): Result[FnElab, ElabError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match surf {
+      Surf::SFn(_, _, name, _, params, ret, body) => match elab_params(
+        k,
+        Nil,
+        Nil,
+        surface::to_list(1000, params),
+        Nil
+      ) {
+        Err(e) => Err(e)
+        Ok(PParams(ctx, names, infos)) => match elab_type(k, ctx, names, ret) {
+          Err(e) => Err(e)
+          Ok(ret_tm) => match elab_eval(ret_tm) {
+            Err(e) => Err(e)
+            Ok(ret_val) => match elab_expr(k, globals, ctx, names, body) {
+              Err(e) => Err(e)
+              Ok(body_tm) => match core::check(1000, globals, ctx, body_tm, ret_val) {
+                Err(e) => Err(Kernel(e))
+                Ok(Unit) => Ok(FnResult(name, pi_chain(infos, ret_tm), body_tm))
+              }
+            }
+          }
+        }
+      }
+      Surf::SNil => Err(Unsupported)
+      Surf::SCons(_, _) => Err(Unsupported)
+      Surf::ONone => Err(Unsupported)
+      Surf::OSome(_) => Err(Unsupported)
+      Surf::SProgram(_) => Err(Unsupported)
+      Surf::SMod(_, _, _) => Err(Unsupported)
+      Surf::SUse(_, _) => Err(Unsupported)
+      Surf::SUseName(_, _) => Err(Unsupported)
+      Surf::SUseGlob(_) => Err(Unsupported)
+      Surf::SUseGroup(_, _) => Err(Unsupported)
+      Surf::SEnum(_, _, _, _, _) => Err(Unsupported)
+      Surf::SCtor(_, _, _) => Err(Unsupported)
+      Surf::SField(_, _) => Err(Unsupported)
+      Surf::SImpl(_, _, _) => Err(Unsupported)
+      Surf::SExtern(_, _, _, _, _, _) => Err(Unsupported)
+      Surf::SParam(_, _, _) => Err(Unsupported)
+      Surf::SBlock(_, _) => Err(Unsupported)
+      Surf::SBinding(_, _, _) => Err(Unsupported)
+      Surf::SBinder(_, _, _) => Err(Unsupported)
+      Surf::SArm(_, _) => Err(Unsupported)
+      Surf::SPatWild => Err(Unsupported)
+      Surf::SPatVar(_) => Err(Unsupported)
+      Surf::SPatCtor(_, _) => Err(Unsupported)
+      Surf::SVar(_) => Err(Unsupported)
+      Surf::SPath(_) => Err(Unsupported)
+      Surf::SNum(_) => Err(Unsupported)
+      Surf::SNumU32(_) => Err(Unsupported)
+      Surf::SStr(_) => Err(Unsupported)
+      Surf::SBytes(_) => Err(Unsupported)
+      Surf::SType(_) => Err(Unsupported)
+      Surf::SProp => Err(Unsupported)
+      Surf::SFnType(_, _) => Err(Unsupported)
+      Surf::SFnLam(_, _) => Err(Unsupported)
+      Surf::SApp(_, _, _) => Err(Unsupported)
+      Surf::SMethod(_, _, _, _, _) => Err(Unsupported)
+      Surf::SBin(_, _, _) => Err(Unsupported)
+      Surf::SMatch(_, _) => Err(Unsupported)
+      Surf::SEq(_, _) => Err(Unsupported)
+      Surf::SRefl => Err(Unsupported)
+      Surf::SAscribe(_, _) => Err(Unsupported)
+      Surf::SParen(_) => Err(Unsupported)
+    }
+  }
+}
+
+fn is_fn(surf: Surf): Bool {
+  match surf {
+    Surf::SFn(_, _, _, _, _, _, _) => True
+    Surf::SNil => False
+    Surf::SCons(_, _) => False
+    Surf::ONone => False
+    Surf::OSome(_) => False
+    Surf::SProgram(_) => False
+    Surf::SMod(_, _, _) => False
+    Surf::SUse(_, _) => False
+    Surf::SUseName(_, _) => False
+    Surf::SUseGlob(_) => False
+    Surf::SUseGroup(_, _) => False
+    Surf::SEnum(_, _, _, _, _) => False
+    Surf::SCtor(_, _, _) => False
+    Surf::SField(_, _) => False
+    Surf::SImpl(_, _, _) => False
+    Surf::SExtern(_, _, _, _, _, _) => False
+    Surf::SParam(_, _, _) => False
+    Surf::SBlock(_, _) => False
+    Surf::SBinding(_, _, _) => False
+    Surf::SBinder(_, _, _) => False
+    Surf::SArm(_, _) => False
+    Surf::SPatWild => False
+    Surf::SPatVar(_) => False
+    Surf::SPatCtor(_, _) => False
+    Surf::SVar(_) => False
+    Surf::SPath(_) => False
+    Surf::SNum(_) => False
+    Surf::SNumU32(_) => False
+    Surf::SStr(_) => False
+    Surf::SBytes(_) => False
+    Surf::SType(_) => False
+    Surf::SProp => False
+    Surf::SFnType(_, _) => False
+    Surf::SFnLam(_, _) => False
+    Surf::SApp(_, _, _) => False
+    Surf::SMethod(_, _, _, _, _) => False
+    Surf::SBin(_, _, _) => False
+    Surf::SMatch(_, _) => False
+    Surf::SEq(_, _) => False
+    Surf::SRefl => False
+    Surf::SAscribe(_, _) => False
+    Surf::SParen(_) => False
+  }
+}
+
+fn first_fn(items: List[Surf]): Option[Surf] {
+  match items {
+    Nil => None
+    Cons(item, rest) => match is_fn(item) {
+      True => Some(item)
+      False => first_fn(rest)
+    }
+  }
+}
+
+pub fn elab_source(bytes: Bytes): Result[FnElab, ElabError] {
+  match entry::parse_source(bytes) {
+    Err(_) => Err(Unsupported)
+    Ok(surf) => match first_fn(surface::program_items(1000, surf)) {
+      Some(function) => elab_fn(1000, core::empty_globals, function)
+      None => Err(Unsupported)
+    }
+  }
+}
+
+fn demo_ok(bytes: Bytes): U32 {
+  match elab_source(bytes) {
+    Ok(_) => 1u32
+    Err(_) => 0u32
+  }
+}
+
+fn demo_rejects(bytes: Bytes): U32 {
+  match elab_source(bytes) {
+    Ok(_) => 0u32
+    Err(_) => 1u32
+  }
+}
+
+pub fn demo_elab_identity(): U32 {
+  demo_ok(b"fn id(x: U32): U32 {\n  x\n}\n")
+}
+
+pub fn demo_elab_add(): U32 {
+  demo_ok(b"fn f(): U32 {\n  1u32 + 2u32\n}\n")
+}
+
+pub fn demo_elab_let(): U32 {
+  demo_ok(b"fn f(): U32 {\n  let y: U32 = 1u32\n  y\n}\n")
+}
+
+pub fn demo_elab_lambda(): U32 {
+  demo_ok(b"fn f(): U32 {\n  (fn(x: U32) => x)(3u32)\n}\n")
+}
+
+pub fn demo_elab_pi(): U32 {
+  demo_ok(b"fn f(g: fn(U32) -> U32): U32 {\n  g(1u32)\n}\n")
+}
+
+pub fn demo_elab_rejects(): U32 {
+  demo_rejects(b"fn f(): U32 {\n  True\n}\n")
+}
