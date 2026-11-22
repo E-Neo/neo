@@ -232,6 +232,58 @@ fn f[n: Nat](x: PairIdx[Succ(n), n]): Nat {
 }
 
 #[test]
+fn primitive_and_io_acceptance_matches_stage0() {
+    let cases = [
+        (
+            "u32_add",
+            "fn f(): U32 { 1u32 + 2u32 }",
+            "core::demo_u32_add_check",
+        ),
+        (
+            "u32_div_zero",
+            "fn f(): U32 { 1u32 / 0u32 }",
+            "core::demo_u32_div_zero",
+        ),
+        (
+            "u32_lt",
+            "fn f(): Bool { 1u32 < 2u32 }",
+            "core::demo_u32_lt",
+        ),
+        (
+            "str_length",
+            "fn f(): U32 { \"abc\".length() }",
+            "core::demo_str_length_check",
+        ),
+        (
+            "bytes_get",
+            "fn f(): U32 { b\"abc\".get(0u32) }",
+            "core::demo_bytes_get_check",
+        ),
+        (
+            "global_fn",
+            "fn id(x: U32): U32 { x }\nfn f(): U32 { id(3u32) }",
+            "core::demo_global_fn_check",
+        ),
+        (
+            "io_pure",
+            "fn f(): IO[U32] { IO::pure(1u32) }",
+            "core::demo_io_pure_check",
+        ),
+    ];
+    with_stack(move || {
+        let globals = globals();
+        for (name, src, demo) in cases {
+            let stage0 = stage0_accepts(src);
+            let stage1 = u32_of(&globals, demo) == 1;
+            assert_eq!(
+                stage1, stage0,
+                "primitive acceptance differs for `{name}`: stage0 = {stage0}, stage1 demo = {demo}"
+            );
+        }
+    });
+}
+
+#[test]
 fn kernel_main_runs() {
     with_stack(|| {
         let globals = globals();
