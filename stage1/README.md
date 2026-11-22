@@ -33,6 +33,10 @@ and conversion, written in Neo.
   variable's declared type, and checked against the refined scrutinee type.
   Impossible constructors are skipped and their branch bodies are not
   checked.
+- A first primitive slice. `U32` is encoded as `Ind("U32")`, literals as
+  `Ctor("U32", value, TNil)`, and arithmetic as applications of
+  `Const("u32.add")` and friends. The kernel infers the primitive type, checks
+  the operator arguments, and reduces literal operations during evaluation.
 - `Eq`, `ReflTm`, and a first `J` slice. Equality values are encoded as
   `VInd("Eq", ...)` and proofs as `VCtor("Refl", ...)`, so the existing
   conversion code handles them. `Refl` checks both sides against the value;
