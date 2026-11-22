@@ -23,10 +23,12 @@ cargo run --quiet -- stage1/frontend/run.neo # 6
 
 ## Known limits
 
-- The frontend entry uses a fixed fuel of 2000. Nat literals above roughly
-  2000 overflow the native elaborator stack, and the wasm stack is smaller.
-- A flat `List[U32]` traversal over a full Stage 1 source recurses once per
-  byte and overflows. Source conversion must become a stepwise/chunked state
-  machine before Stage 1 can parse its own sources.
+- The lexer runs in 1000-byte chunks and flattens per-chunk token lists, so
+  large sources no longer require a large Nat literal or one reverse over the
+  whole token stream.
+- The frontend entry still uses a fixed parser fuel of 2000. That is enough
+  for every current Stage 1 source, but it is a ceiling; a stepwise parser is
+  needed before the sources grow much larger.
+- Nat literals above roughly 2000 still overflow the native elaborator stack.
 - Stage 1 self-compilation and the Stage 2/Stage 3 fixpoint harness are not
   available yet.

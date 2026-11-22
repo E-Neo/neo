@@ -80,3 +80,34 @@ fn entry_parses_small_stage1_source() {
         assert_eq!(name, "Result");
     });
 }
+
+fn neo_files(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).expect("read dir") {
+        let path = entry.expect("entry").path();
+        if path.is_dir() {
+            neo_files(&path, out);
+        } else if path.extension().and_then(|ext| ext.to_str()) == Some("neo") {
+            out.push(path);
+        }
+    }
+}
+
+#[test]
+fn every_stage1_source_parses() {
+    with_stack(|| {
+        let globals = load("stage1/frontend/run.neo");
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stage1");
+        let mut paths = Vec::new();
+        neo_files(&root, &mut paths);
+        paths.sort();
+        assert!(!paths.is_empty());
+        for path in paths {
+            let bytes = std::fs::read(&path).expect("read source");
+            let value = apply_bytes(&globals, "entry::parse_source", &bytes);
+            match &*value {
+                Val::Ctor(name, 0, _) => assert_eq!(name, "Result"),
+                other => panic!("{} did not parse: {other:?}", path.display()),
+            }
+        }
+    });
+}

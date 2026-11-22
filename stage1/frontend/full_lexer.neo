@@ -78,6 +78,11 @@ enum Step {
   Go(U32, U32, U32, List[Token], State)
 }
 
+enum LexOutcome {
+  LDone(List[Token])
+  LMore(U32, U32, U32, List[Token], State)
+}
+
 fn is_space(byte: U32): Bool {
   match byte == 32u32 {
     True => True
@@ -357,7 +362,7 @@ fn lex_punct(
   }
 }
 
-pub fn lex_full(
+fn lex_full(
   fuel: Nat,
   bytes: Bytes,
   pos: U32,
@@ -365,12 +370,12 @@ pub fn lex_full(
   bracket: U32,
   acc: List[Token],
   state: State
-): Result[List[Token], LexError] {
+): Result[LexOutcome, LexError] {
   match fuel {
-    Zero => Err(OutOfFuel)
+    Zero => Ok(LMore(pos, paren, bracket, acc, state))
     Succ(k) => match state {
       Normal => match pos >= bytes.length() {
-        True => Ok(list_reverse[Token](Cons(TkEof, acc), Nil))
+        True => Ok(LDone(list_reverse[Token](Cons(TkEof, acc), Nil)))
         False => {
           let byte = bytes.get(pos)
           match is_space(byte) {
@@ -558,7 +563,7 @@ pub fn lex_full(
         }
       }
       LineComment => match pos >= bytes.length() {
-        True => Ok(list_reverse[Token](Cons(TkEof, acc), Nil))
+        True => Ok(LDone(list_reverse[Token](Cons(TkEof, acc), Nil)))
         False => match bytes.get(pos) == 10u32 {
           True => lex_full(k, bytes, pos, paren, bracket, acc, Normal)
           False => lex_full(k, bytes, pos + 1u32, paren, bracket, acc, LineComment)
@@ -575,12 +580,51 @@ fn nat_to_u32(n: Nat): U32 {
   }
 }
 
+fn flatten_chunks(fuel: Nat, chunks: List[List[Token]]): List[Token] {
+  match fuel {
+    Zero => Nil
+    Succ(k) => match chunks {
+      Nil => Nil
+      Cons(chunk, rest) => chunk.append(flatten_chunks(k, rest))
+    }
+  }
+}
+
+fn lex_all(
+  fuel: Nat,
+  bytes: Bytes,
+  pos: U32,
+  paren: U32,
+  bracket: U32,
+  acc: List[Token],
+  state: State,
+  chunks: List[List[Token]]
+): Result[List[Token], LexError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match lex_full(1000, bytes, pos, paren, bracket, acc, state) {
+      Err(e) => Err(e)
+      Ok(LDone(tokens)) => Ok(flatten_chunks(k, list_reverse[List[Token]](Cons(tokens, chunks), Nil)))
+      Ok(LMore(p, pa, br, a, s)) => lex_all(
+        k,
+        bytes,
+        p,
+        pa,
+        br,
+        Nil,
+        s,
+        Cons(list_reverse[Token](a, Nil), chunks)
+      )
+    }
+  }
+}
+
 pub fn lex_source(bytes: Bytes): Result[List[Token], LexError] {
-  lex_full(1000, bytes, 0u32, 0u32, 0u32, Nil, Normal)
+  lex_source_with(1000, bytes)
 }
 
 pub fn lex_source_with(fuel: Nat, bytes: Bytes): Result[List[Token], LexError] {
-  lex_full(fuel, bytes, 0u32, 0u32, 0u32, Nil, Normal)
+  lex_all(fuel, bytes, 0u32, 0u32, 0u32, Nil, Normal, Nil)
 }
 
 pub fn demo_lex_count(): U32 {
