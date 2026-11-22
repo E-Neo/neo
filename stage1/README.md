@@ -109,8 +109,13 @@ Enum declarations are elaborated with constructor telescopes and added to the
 global table. Constructors are available as typed global entries, so nullary
 and applied constructor expressions type-check. Flat match patterns are
 elaborated into kernel branch lists, including nullary constructors and
-variable-bound fields. Nested patterns, dependent refinement, methods,
-implicits, and modules remain.
+variable-bound fields.
+
+A minimal prelude table supplies `Nat`, `Bool`, `Unit`, `List`, `Option`, and
+`Result` types plus `Zero`/`Succ`/`True`/`False` constructors. Nat numerals
+elaborate to `Succ` chains and the `Bool` constructors type-check. Nested
+patterns, dependent refinement, actual constructor terms, parameterized
+constructor application, methods, implicits, and modules remain.
 
 The arithmetic probe remains the driver's current path until codegen consumes
 the kernel terms.

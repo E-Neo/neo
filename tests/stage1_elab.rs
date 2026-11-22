@@ -69,5 +69,10 @@ fn elaborator_slice_passes() {
         assert_eq!(u32_of(&globals, "elab::demo_elab_match_field"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_match_missing"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_match_bad_body"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_nat"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_bool"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_list_type"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_option_type"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_bad_nat"), 1);
     });
 }

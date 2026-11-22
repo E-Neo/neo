@@ -579,6 +579,16 @@ fn elab_lam(
   }
 }
 
+fn nat_lit(fuel: Nat, value: U32): core::Tm {
+  match fuel {
+    Zero => core::Tm::Const("Zero")
+    Succ(k) => match value == 0u32 {
+      True => core::Tm::Const("Zero")
+      False => core::Tm::App(core::Tm::Const("Succ"), nat_lit(k, value - 1u32))
+    }
+  }
+}
+
 fn elab_expr(
   fuel: Nat,
   globals: fn(String) -> Option[core::EnumInfo],
@@ -595,7 +605,10 @@ fn elab_expr(
       }
       Surf::SPath(name) => Ok(core::Tm::Const(name))
       Surf::SNumU32(n) => Ok(core::Tm::Ctor("U32", n, core::Tm::TNil))
-      Surf::SNum(_) => Err(Unsupported)
+      Surf::SNum(n) => match n <= 2000u32 {
+        True => Ok(nat_lit(2000, n))
+        False => Err(Unsupported)
+      }
       Surf::SStr(_) => Ok(core::Tm::Ctor("String", 0u32, core::Tm::TNil))
       Surf::SBytes(_) => Ok(core::Tm::Ctor("Bytes", 0u32, core::Tm::TNil))
       Surf::SParen(inner) => elab_expr(k, globals, ctx, names, inner)
@@ -1649,6 +1662,165 @@ fn find_ctor_sig(name: String, ctors: List[CtorSig]): Option[CtorSig] {
   }
 }
 
+fn prelude_globals(name: String): Option[core::EnumInfo] {
+  match name == "Nat" {
+    True => Some(core::EnumInfo::EnumData(
+      "Nat",
+      0u32,
+      core::Sort::SType(0u32),
+      False,
+      core::CtorList::CCons(
+        core::CtorInfo::CtorData("Zero", "Nat", 0u32, 0u32, 0u32, core::Tm::Ind("Nat", core::Tm::TNil)),
+        core::CtorList::CCons(
+          core::CtorInfo::CtorData(
+            "Succ",
+            "Nat",
+            1u32,
+            0u32,
+            1u32,
+            core::Tm::Pi(
+              "n",
+              core::Tm::Ind("Nat", core::Tm::TNil),
+              core::Tm::Ind("Nat", core::Tm::TNil)
+            )
+          ),
+          core::CtorList::CNil
+        )
+      )
+    ))
+    False => match name == "Bool" {
+      True => Some(core::EnumInfo::EnumData(
+        "Bool",
+        0u32,
+        core::Sort::SType(0u32),
+        False,
+        core::CtorList::CCons(
+          core::CtorInfo::CtorData("False", "Bool", 0u32, 0u32, 0u32, core::Tm::Ind("Bool", core::Tm::TNil)),
+          core::CtorList::CCons(
+            core::CtorInfo::CtorData("True", "Bool", 1u32, 0u32, 0u32, core::Tm::Ind("Bool", core::Tm::TNil)),
+            core::CtorList::CNil
+          )
+        )
+      ))
+      False => match name == "Unit" {
+        True => Some(core::EnumInfo::EnumData(
+          "Unit",
+          0u32,
+          core::Sort::SType(0u32),
+          False,
+          core::CtorList::CCons(
+            core::CtorInfo::CtorData("Unit", "Unit", 0u32, 0u32, 0u32, core::Tm::Ind("Unit", core::Tm::TNil)),
+            core::CtorList::CNil
+          )
+        ))
+        False => match name == "List" {
+          True => Some(core::EnumInfo::EnumData(
+            "List",
+            1u32,
+            core::Sort::SType(0u32),
+            False,
+            core::CtorList::CNil
+          ))
+          False => match name == "Option" {
+            True => Some(core::EnumInfo::EnumData(
+              "Option",
+              1u32,
+              core::Sort::SType(0u32),
+              False,
+              core::CtorList::CNil
+            ))
+            False => match name == "Result" {
+              True => Some(core::EnumInfo::EnumData(
+                "Result",
+                2u32,
+                core::Sort::SType(0u32),
+                False,
+                core::CtorList::CNil
+              ))
+              False => None
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+fn prelude_ctor_globals(name: String): Option[core::EnumInfo] {
+  match name == "Zero" {
+    True => Some(core::EnumInfo::EnumData(
+      "Zero",
+      0u32,
+      core::Sort::SType(0u32),
+      False,
+      core::CtorList::CCons(
+        core::CtorInfo::CtorData("Zero", "Zero", 0u32, 0u32, 0u32, core::Tm::Ind("Nat", core::Tm::TNil)),
+        core::CtorList::CNil
+      )
+    ))
+    False => match name == "Succ" {
+      True => Some(core::EnumInfo::EnumData(
+        "Succ",
+        0u32,
+        core::Sort::SType(0u32),
+        False,
+        core::CtorList::CCons(
+          core::CtorInfo::CtorData(
+            "Succ",
+            "Succ",
+            0u32,
+            0u32,
+            1u32,
+            core::Tm::Pi(
+              "n",
+              core::Tm::Ind("Nat", core::Tm::TNil),
+              core::Tm::Ind("Nat", core::Tm::TNil)
+            )
+          ),
+          core::CtorList::CNil
+        )
+      ))
+      False => match name == "True" {
+        True => Some(core::EnumInfo::EnumData(
+          "True",
+          0u32,
+          core::Sort::SType(0u32),
+          False,
+          core::CtorList::CCons(
+            core::CtorInfo::CtorData("True", "True", 0u32, 0u32, 0u32, core::Tm::Ind("Bool", core::Tm::TNil)),
+            core::CtorList::CNil
+          )
+        ))
+        False => match name == "False" {
+          True => Some(core::EnumInfo::EnumData(
+            "False",
+            0u32,
+            core::Sort::SType(0u32),
+            False,
+            core::CtorList::CCons(
+              core::CtorInfo::CtorData("False", "False", 0u32, 0u32, 0u32, core::Tm::Ind("Bool", core::Tm::TNil)),
+              core::CtorList::CNil
+            )
+          ))
+          False => match name == "Unit" {
+            True => Some(core::EnumInfo::EnumData(
+              "Unit",
+              0u32,
+              core::Sort::SType(0u32),
+              False,
+              core::CtorList::CCons(
+                core::CtorInfo::CtorData("Unit", "Unit", 0u32, 0u32, 0u32, core::Tm::Ind("Unit", core::Tm::TNil)),
+                core::CtorList::CNil
+              )
+            ))
+            False => None
+          }
+        }
+      }
+    }
+  }
+}
+
 fn program_globals2(
   sigs: List[GlobalSig],
   enums: List[EnumSig],
@@ -1668,7 +1840,10 @@ fn program_globals2(
         )
       ))
       None => match find_sig(name, sigs) {
-        None => None
+        None => match prelude_globals(name) {
+          Some(info) => Some(info)
+          None => prelude_ctor_globals(name)
+        }
         Some(GSig(_, ty, _, _, _)) => Some(core::EnumInfo::EnumData(
           name,
           0u32,
@@ -2150,6 +2325,41 @@ pub fn demo_elab_match_missing(): U32 {
 
 pub fn demo_elab_match_bad_body(): U32 {
   match elab_program(b"enum Color {\n  Red\n  Green\n  Blue\n}\n\nfn f(c: Color): U32 {\n  match c {\n    Red => True\n    Green => 1u32\n    Blue => 2u32\n  }\n}\n") {
+    Ok(_) => 0u32
+    Err(_) => 1u32
+  }
+}
+
+pub fn demo_elab_nat(): U32 {
+  match elab_program(b"fn f(): Nat {\n  2\n}\n") {
+    Ok(_) => 1u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_elab_bool(): U32 {
+  match elab_program(b"fn f(): Bool {\n  True\n}\n") {
+    Ok(_) => 1u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_elab_list_type(): U32 {
+  match elab_program(b"fn f(xs: List[U32]): List[U32] {\n  xs\n}\n") {
+    Ok(_) => 1u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_elab_option_type(): U32 {
+  match elab_program(b"fn f(x: Option[U32]): Option[U32] {\n  x\n}\n") {
+    Ok(_) => 1u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_elab_bad_nat(): U32 {
+  match elab_program(b"fn f(): Nat {\n  True\n}\n") {
     Ok(_) => 0u32
     Err(_) => 1u32
   }
