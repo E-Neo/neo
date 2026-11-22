@@ -109,6 +109,8 @@ fn kernel_slices_pass() {
         assert_eq!(u32_of(&globals, "core::demo_io_pure_check"), 1);
         assert_eq!(u32_of(&globals, "core::demo_io_type"), 1);
         assert_eq!(u32_of(&globals, "core::demo_io_bind_check"), 1);
+        assert_eq!(u32_of(&globals, "core::demo_refine_maybe"), 1);
+        assert_eq!(u32_of(&globals, "core::demo_check_maybe_match"), 1);
     });
 }
 
@@ -292,7 +294,7 @@ fn kernel_main_runs() {
             &globals,
             run_action(&globals, &mut StdioHost, &action).expect("run kernel main"),
         );
-        assert!(matches!(&*value, Val::PrimLit(PrimLit::U32(58))));
+        assert!(matches!(&*value, Val::PrimLit(PrimLit::U32(60))));
     });
 }
 
@@ -308,7 +310,7 @@ fn kernel_component_runs() {
             .output()
             .expect("run wasmtime");
         let _ = std::fs::remove_file(&path);
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "58\n");
-        assert_eq!(out.status.code(), Some(58));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "60\n");
+        assert_eq!(out.status.code(), Some(60));
     });
 }

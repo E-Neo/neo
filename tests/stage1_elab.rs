@@ -53,5 +53,21 @@ fn elaborator_slice_passes() {
         assert_eq!(u32_of(&globals, "elab::demo_elab_forward"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_recursive"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_program_rejects"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_enum_color"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_enum_fields"), 1);
+        assert_eq!(
+            u32_of(&globals, "elab::demo_elab_enum_rejects_parameterized"),
+            1
+        );
+        assert_eq!(u32_of(&globals, "elab::demo_elab_ctor_nullary"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_ctor_field"), 1);
+        assert_eq!(
+            u32_of(&globals, "elab::demo_elab_ctor_rejects_bad_field"),
+            1
+        );
+        assert_eq!(u32_of(&globals, "elab::demo_elab_match_color"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_match_field"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_match_missing"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_match_bad_body"), 1);
     });
 }

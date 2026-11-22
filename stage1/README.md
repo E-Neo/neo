@@ -103,8 +103,14 @@ It checks each body against the declared return type with the Stage 1 kernel.
 Multiple top-level functions are elaborated in two passes: signatures first,
 then bodies, so forward references and self-recursion type-check. The global
 table is built from those signatures and passed to the kernel as synthetic
-enum entries. Matches, patterns, methods, implicits, modules, and enum
-declarations are not elaborated yet.
+enum entries.
+
+Enum declarations are elaborated with constructor telescopes and added to the
+global table. Constructors are available as typed global entries, so nullary
+and applied constructor expressions type-check. Flat match patterns are
+elaborated into kernel branch lists, including nullary constructors and
+variable-bound fields. Nested patterns, dependent refinement, methods,
+implicits, and modules remain.
 
 The arithmetic probe remains the driver's current path until codegen consumes
 the kernel terms.
