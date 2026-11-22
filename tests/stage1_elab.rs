@@ -49,5 +49,9 @@ fn elaborator_slice_passes() {
         assert_eq!(u32_of(&globals, "elab::demo_elab_lambda"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_pi"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_rejects"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_two_fns"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_forward"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_recursive"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_program_rejects"), 1);
     });
 }

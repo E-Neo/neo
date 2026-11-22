@@ -948,3 +948,219 @@ pub fn demo_elab_pi(): U32 {
 pub fn demo_elab_rejects(): U32 {
   demo_rejects(b"fn f(): U32 {\n  True\n}\n")
 }
+
+pub enum GlobalSig {
+  GSig(String, core::Tm, ParamCtx, core::Tm, Surf)
+}
+
+pub enum GlobalDef {
+  GDef(String, core::Tm, core::Tm)
+}
+
+pub enum ProgramElab {
+  PElab(List[GlobalSig], List[GlobalDef])
+}
+
+fn elab_signature(
+  fuel: Nat,
+  surf: Surf
+): Result[GlobalSig, ElabError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match surf {
+      Surf::SFn(_, _, name, _, params, ret, body) => match elab_params(
+        k,
+        Nil,
+        Nil,
+        surface::to_list(1000, params),
+        Nil
+      ) {
+        Err(e) => Err(e)
+        Ok(PParams(ctx, names, infos)) => match elab_type(k, ctx, names, ret) {
+          Err(e) => Err(e)
+          Ok(ret_tm) => Ok(GSig(
+            name,
+            pi_chain(infos, ret_tm),
+            PParams(ctx, names, infos),
+            ret_tm,
+            body
+          ))
+        }
+      }
+      Surf::SNil => Err(Unsupported)
+      Surf::SCons(_, _) => Err(Unsupported)
+      Surf::ONone => Err(Unsupported)
+      Surf::OSome(_) => Err(Unsupported)
+      Surf::SProgram(_) => Err(Unsupported)
+      Surf::SMod(_, _, _) => Err(Unsupported)
+      Surf::SUse(_, _) => Err(Unsupported)
+      Surf::SUseName(_, _) => Err(Unsupported)
+      Surf::SUseGlob(_) => Err(Unsupported)
+      Surf::SUseGroup(_, _) => Err(Unsupported)
+      Surf::SEnum(_, _, _, _, _) => Err(Unsupported)
+      Surf::SCtor(_, _, _) => Err(Unsupported)
+      Surf::SField(_, _) => Err(Unsupported)
+      Surf::SImpl(_, _, _) => Err(Unsupported)
+      Surf::SExtern(_, _, _, _, _, _) => Err(Unsupported)
+      Surf::SParam(_, _, _) => Err(Unsupported)
+      Surf::SBlock(_, _) => Err(Unsupported)
+      Surf::SBinding(_, _, _) => Err(Unsupported)
+      Surf::SBinder(_, _, _) => Err(Unsupported)
+      Surf::SArm(_, _) => Err(Unsupported)
+      Surf::SPatWild => Err(Unsupported)
+      Surf::SPatVar(_) => Err(Unsupported)
+      Surf::SPatCtor(_, _) => Err(Unsupported)
+      Surf::SVar(_) => Err(Unsupported)
+      Surf::SPath(_) => Err(Unsupported)
+      Surf::SNum(_) => Err(Unsupported)
+      Surf::SNumU32(_) => Err(Unsupported)
+      Surf::SStr(_) => Err(Unsupported)
+      Surf::SBytes(_) => Err(Unsupported)
+      Surf::SType(_) => Err(Unsupported)
+      Surf::SProp => Err(Unsupported)
+      Surf::SFnType(_, _) => Err(Unsupported)
+      Surf::SFnLam(_, _) => Err(Unsupported)
+      Surf::SApp(_, _, _) => Err(Unsupported)
+      Surf::SMethod(_, _, _, _, _) => Err(Unsupported)
+      Surf::SBin(_, _, _) => Err(Unsupported)
+      Surf::SMatch(_, _) => Err(Unsupported)
+      Surf::SEq(_, _) => Err(Unsupported)
+      Surf::SRefl => Err(Unsupported)
+      Surf::SAscribe(_, _) => Err(Unsupported)
+      Surf::SParen(_) => Err(Unsupported)
+    }
+  }
+}
+
+fn collect_sigs(
+  fuel: Nat,
+  items: List[Surf]
+): Result[List[GlobalSig], ElabError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match items {
+      Nil => Ok(Nil)
+      Cons(item, rest) => match is_fn(item) {
+        True => match elab_signature(k, item) {
+          Err(e) => Err(e)
+          Ok(sig) => match collect_sigs(k, rest) {
+            Err(e) => Err(e)
+            Ok(more) => Ok(Cons(sig, more))
+          }
+        }
+        False => collect_sigs(k, rest)
+      }
+    }
+  }
+}
+
+fn find_sig(name: String, sigs: List[GlobalSig]): Option[GlobalSig] {
+  match sigs {
+    Nil => None
+    Cons(sig, rest) => match sig {
+      GSig(other, _, _, _, _) => match other == name {
+        True => Some(sig)
+        False => find_sig(name, rest)
+      }
+    }
+  }
+}
+
+fn sigs_globals(sigs: List[GlobalSig]): fn(String) -> Option[core::EnumInfo] {
+  fn(name: String) => match find_sig(name, sigs) {
+    None => None
+    Some(GSig(_, ty, _, _, _)) => Some(core::EnumInfo::EnumData(
+      name,
+      0u32,
+      core::Sort::SType(0u32),
+      False,
+      core::CtorList::CCons(
+        core::CtorInfo::CtorData(name, name, 0u32, 0u32, 0u32, ty),
+        core::CtorList::CNil
+      )
+    ))
+  }
+}
+
+fn elab_body(
+  fuel: Nat,
+  globals: fn(String) -> Option[core::EnumInfo],
+  sig: GlobalSig
+): Result[GlobalDef, ElabError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match sig {
+      GSig(name, ty, PParams(ctx, names, infos), ret_tm, body) => match elab_eval(ret_tm) {
+        Err(e) => Err(e)
+        Ok(ret_val) => match elab_expr(k, globals, ctx, names, body) {
+          Err(e) => Err(e)
+          Ok(body_tm) => match core::check(1000, globals, ctx, body_tm, ret_val) {
+            Err(e) => Err(Kernel(e))
+            Ok(Unit) => Ok(GDef(name, ty, body_tm))
+          }
+        }
+      }
+    }
+  }
+}
+
+fn collect_defs(
+  fuel: Nat,
+  globals: fn(String) -> Option[core::EnumInfo],
+  sigs: List[GlobalSig]
+): Result[List[GlobalDef], ElabError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match sigs {
+      Nil => Ok(Nil)
+      Cons(sig, rest) => match elab_body(k, globals, sig) {
+        Err(e) => Err(e)
+        Ok(def) => match collect_defs(k, globals, rest) {
+          Err(e) => Err(e)
+          Ok(more) => Ok(Cons(def, more))
+        }
+      }
+    }
+  }
+}
+
+pub fn elab_program(bytes: Bytes): Result[ProgramElab, ElabError] {
+  match entry::parse_source(bytes) {
+    Err(_) => Err(Unsupported)
+    Ok(surf) => match collect_sigs(1000, surface::program_items(1000, surf)) {
+      Err(e) => Err(e)
+      Ok(sigs) => match collect_defs(1000, sigs_globals(sigs), sigs) {
+        Err(e) => Err(e)
+        Ok(defs) => Ok(PElab(sigs, defs))
+      }
+    }
+  }
+}
+
+pub fn demo_elab_two_fns(): U32 {
+  match elab_program(b"fn id(x: U32): U32 {\n  x\n}\n\nfn f(): U32 {\n  id(3u32)\n}\n") {
+    Ok(_) => 1u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_elab_forward(): U32 {
+  match elab_program(b"fn f(): U32 {\n  id(3u32)\n}\n\nfn id(x: U32): U32 {\n  x\n}\n") {
+    Ok(_) => 1u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_elab_recursive(): U32 {
+  match elab_program(b"fn loop(n: U32): U32 {\n  loop(n)\n}\n") {
+    Ok(_) => 1u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_elab_program_rejects(): U32 {
+  match elab_program(b"fn f(): U32 {\n  missing()\n}\n") {
+    Ok(_) => 0u32
+    Err(_) => 1u32
+  }
+}

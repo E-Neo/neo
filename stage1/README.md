@@ -100,8 +100,11 @@ terms for single top-level functions: primitive and function types,
 parameters, variables, application, U32 operators, blocks with typed or
 inferred bindings, lambdas, ascription, and function-type-valued parameters.
 It checks each body against the declared return type with the Stage 1 kernel.
-Matches, patterns, methods, implicits, modules, and enum declarations are not
-elaborated yet.
+Multiple top-level functions are elaborated in two passes: signatures first,
+then bodies, so forward references and self-recursion type-check. The global
+table is built from those signatures and passed to the kernel as synthetic
+enum entries. Matches, patterns, methods, implicits, modules, and enum
+declarations are not elaborated yet.
 
 The arithmetic probe remains the driver's current path until codegen consumes
 the kernel terms.
