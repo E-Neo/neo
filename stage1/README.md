@@ -33,10 +33,17 @@ and conversion, written in Neo.
   variable's declared type, and checked against the refined scrutinee type.
   Impossible constructors are skipped and their branch bodies are not
   checked.
-- A first primitive slice. `U32` is encoded as `Ind("U32")`, literals as
-  `Ctor("U32", value, TNil)`, and arithmetic as applications of
-  `Const("u32.add")` and friends. The kernel infers the primitive type, checks
-  the operator arguments, and reduces literal operations during evaluation.
+- A primitive slice for `U32`, `String`, and `Bytes`. Types are
+  `Ind("U32")`/`Ind("String")`/`Ind("Bytes")`, literals are encoded as
+  constructors, and primitive operations are applications of `Const` names
+  matching Stage 0's `PrimOp` names. Primitive signatures cover arithmetic,
+  bitwise, comparison, string, and bytes operations; literal `U32` operations
+  reduce during evaluation.
+- Global functions, externs, and `IO` are encoded through the existing enum
+  globals: each global name maps to a synthetic `EnumData` whose first
+  constructor carries the global's type. `IO` is a synthetic indexed enum with
+  `pure` and `bind` constructors, so `IO[T]`, `IO::pure`, and `IO::bind` type
+  check without adding new kernel value constructors.
 - `Eq`, `ReflTm`, and a first `J` slice. Equality values are encoded as
   `VInd("Eq", ...)` and proofs as `VCtor("Refl", ...)`, so the existing
   conversion code handles them. `Refl` checks both sides against the value;

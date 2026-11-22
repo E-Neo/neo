@@ -71,20 +71,66 @@ pub fn u32_lit(value: U32): Val {
   VCtor("U32", value, VNil)
 }
 
-pub fn u32_is_op(name: String): Bool {
-  match name == "u32.add" {
+pub fn prim_tm_arrow(domains: List[String], result: String): Tm {
+  match domains {
+    Nil => Ind(result, TNil)
+    Cons(dom, rest) => Pi("x", Ind(dom, TNil), prim_tm_arrow(rest, result))
+  }
+}
+
+pub fn prim_arrow(domains: List[String], result: String): Val {
+  match domains {
+    Nil => VInd(result, VNil)
+    Cons(dom, rest) => VPi(
+      "x",
+      VInd(dom, VNil),
+      prim_tm_arrow(rest, result),
+      env_empty
+    )
+  }
+}
+
+pub fn u32_binop_name(name: String): Bool {
+  match name == "u32_add" {
     True => True
-    False => match name == "u32.sub" {
+    False => match name == "u32_sub" {
       True => True
-      False => match name == "u32.mul" {
+      False => match name == "u32_mul" {
         True => True
-        False => match name == "u32.div" {
+        False => match name == "u32_div" {
           True => True
-          False => match name == "u32.rem" {
+          False => match name == "u32_rem" {
             True => True
-            False => match name == "u32.shl" {
+            False => match name == "u32_and" {
               True => True
-              False => name == "u32.shr"
+              False => match name == "u32_or" {
+                True => True
+                False => match name == "u32_xor" {
+                  True => True
+                  False => match name == "u32_shl" {
+                    True => True
+                    False => match name == "u32_shr" {
+                      True => True
+                      False => match name == "u32_lt" {
+                        True => True
+                        False => match name == "u32_le" {
+                          True => True
+                          False => match name == "u32_gt" {
+                            True => True
+                            False => match name == "u32_ge" {
+                              True => True
+                              False => match name == "u32_eq" {
+                                True => True
+                                False => name == "u32_ne"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
             }
           }
         }
@@ -93,13 +139,130 @@ pub fn u32_is_op(name: String): Bool {
   }
 }
 
-pub fn u32_binop_ty(): Val {
-  VPi(
-    "a",
-    VInd("U32", VNil),
-    Pi("b", Ind("U32", TNil), Ind("U32", TNil)),
-    env_empty
-  )
+pub fn prim_domains(name: String): Option[List[String]] {
+  match name == "str_length" {
+    True => Some(Cons("String", Nil))
+    False => match name == "str_slice" {
+      True => Some(Cons("String", Cons("U32", Cons("U32", Nil))))
+      False => match name == "str_concat" {
+        True => Some(Cons("String", Cons("String", Nil)))
+        False => match name == "str_eq" {
+          True => Some(Cons("String", Cons("String", Nil)))
+          False => match name == "str_ne" {
+            True => Some(Cons("String", Cons("String", Nil)))
+            False => match name == "str_to_bytes" {
+              True => Some(Cons("String", Nil))
+              False => match name == "bytes_length" {
+                True => Some(Cons("Bytes", Nil))
+                False => match name == "bytes_slice" {
+                  True => Some(Cons("Bytes", Cons("U32", Cons("U32", Nil))))
+                  False => match name == "bytes_concat" {
+                    True => Some(Cons("Bytes", Cons("Bytes", Nil)))
+                    False => match name == "bytes_eq" {
+                      True => Some(Cons("Bytes", Cons("Bytes", Nil)))
+                      False => match name == "bytes_ne" {
+                        True => Some(Cons("Bytes", Cons("Bytes", Nil)))
+                        False => match name == "bytes_get" {
+                          True => Some(Cons("Bytes", Cons("U32", Nil)))
+                          False => match name == "str_from_bytes" {
+                            True => Some(Cons("Bytes", Nil))
+                            False => match name == "bytes_utf8_check" {
+                              True => Some(Cons("Bytes", Nil))
+                              False => match name == "bytes_from_u32" {
+                                True => Some(Cons("U32", Nil))
+                                False => match u32_binop_name(name) {
+                                  True => Some(Cons("U32", Cons("U32", Nil)))
+                                  False => None
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn prim_result(name: String): String {
+  match name == "u32_lt" {
+    True => "Bool"
+    False => match name == "u32_le" {
+      True => "Bool"
+      False => match name == "u32_gt" {
+        True => "Bool"
+        False => match name == "u32_ge" {
+          True => "Bool"
+          False => match name == "u32_eq" {
+            True => "Bool"
+            False => match name == "u32_ne" {
+              True => "Bool"
+              False => match name == "str_eq" {
+                True => "Bool"
+                False => match name == "str_ne" {
+                  True => "Bool"
+                  False => match name == "bytes_eq" {
+                    True => "Bool"
+                    False => match name == "bytes_ne" {
+                      True => "Bool"
+                      False => match name == "str_length" {
+                        True => "U32"
+                        False => match name == "bytes_length" {
+                          True => "U32"
+                          False => match name == "bytes_get" {
+                            True => "U32"
+                            False => match name == "bytes_utf8_check" {
+                              True => "U32"
+                              False => match name == "str_slice" {
+                                True => "String"
+                                False => match name == "str_concat" {
+                                  True => "String"
+                                  False => match name == "str_from_bytes" {
+                                    True => "String"
+                                    False => match name == "str_to_bytes" {
+                                      True => "Bytes"
+                                      False => match name == "bytes_slice" {
+                                        True => "Bytes"
+                                        False => match name == "bytes_concat" {
+                                          True => "Bytes"
+                                          False => match name == "bytes_from_u32" {
+                                            True => "Bytes"
+                                            False => "U32"
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn prim_ty(name: String): Option[Val] {
+  match prim_domains(name) {
+    None => None
+    Some(domains) => Some(prim_arrow(domains, prim_result(name)))
+  }
 }
 
 fn u32_of(value: Val): Option[U32] {
@@ -135,26 +298,54 @@ fn u32_of(value: Val): Option[U32] {
   }
 }
 
+fn bool_val(value: Bool): Val {
+  match value {
+    True => VCtor("True", 1u32, VNil)
+    False => VCtor("False", 0u32, VNil)
+  }
+}
+
 fn u32_binop(op: String, a: U32, b: U32): Val {
-  match op == "u32.add" {
+  match op == "u32_add" {
     True => u32_lit(a + b)
-    False => match op == "u32.sub" {
+    False => match op == "u32_sub" {
       True => u32_lit(a - b)
-      False => match op == "u32.mul" {
+      False => match op == "u32_mul" {
         True => u32_lit(a * b)
-        False => match op == "u32.div" {
-          True => match b == 0u32 {
-            True => VError(Unsupported)
-            False => u32_lit(a / b)
-          }
-          False => match op == "u32.rem" {
-            True => match b == 0u32 {
-              True => VError(Unsupported)
-              False => u32_lit(a % b)
-            }
-            False => match op == "u32.shl" {
-              True => u32_lit(a << b)
-              False => u32_lit(a >> b)
+        False => match op == "u32_div" {
+          True => u32_lit(a / b)
+          False => match op == "u32_rem" {
+            True => u32_lit(a % b)
+            False => match op == "u32_and" {
+              True => u32_lit(a & b)
+              False => match op == "u32_or" {
+                True => u32_lit(a | b)
+                False => match op == "u32_xor" {
+                  True => u32_lit(a ^ b)
+                  False => match op == "u32_shl" {
+                    True => u32_lit(a << (b & 31u32))
+                    False => match op == "u32_shr" {
+                      True => u32_lit(a >> (b & 31u32))
+                      False => match op == "u32_lt" {
+                        True => bool_val(a < b)
+                        False => match op == "u32_le" {
+                          True => bool_val(a <= b)
+                          False => match op == "u32_gt" {
+                            True => bool_val(a > b)
+                            False => match op == "u32_ge" {
+                              True => bool_val(a >= b)
+                              False => match op == "u32_eq" {
+                                True => bool_val(a == b)
+                                False => bool_val(a != b)
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
             }
           }
         }
@@ -164,15 +355,12 @@ fn u32_binop(op: String, a: U32, b: U32): Val {
 }
 
 fn apply_builtin(name: String, x: Val, y: Val): Val {
-  match u32_is_op(name) {
-    True => match u32_of(x) {
-      Some(a) => match u32_of(y) {
-        Some(b) => u32_binop(name, a, b)
-        None => VApp(VApp(VConst(name), x), y)
-      }
+  match u32_of(x) {
+    Some(a) => match u32_of(y) {
+      Some(b) => u32_binop(name, a, b)
       None => VApp(VApp(VConst(name), x), y)
     }
-    False => VApp(VApp(VConst(name), x), y)
+    None => VApp(VApp(VConst(name), x), y)
   }
 }
 
@@ -994,7 +1182,13 @@ fn infer_sort(fuel: Nat, value: Val): Result[Sort, KernelError] {
       VConst(_) => Err(NotType)
       VInd(name, _) => match name == "U32" {
         True => Ok(SType(0u32))
-        False => Err(NotType)
+        False => match name == "String" {
+          True => Ok(SType(0u32))
+          False => match name == "Bytes" {
+            True => Ok(SType(0u32))
+            False => Err(NotType)
+          }
+        }
       }
       VCtor(_, _, _) => Err(NotType)
       VPi(_, _, _, _) => Err(NotType)
@@ -1081,25 +1275,41 @@ pub fn infer(
         }
         Err(e) => Err(e)
       }
-      Const(name) => match u32_is_op(name) {
-        True => Ok(u32_binop_ty())
-        False => Err(Unsupported)
+      Const(name) => match globals(name) {
+        Some(EnumData(_, _, _, _, ctors)) => match ctor_at(ctors, 0u32) {
+          Some(CtorData(_, _, _, _, _, ty)) => eval(k, env_empty, ty)
+          None => Err(UnknownCtor)
+        }
+        None => match prim_ty(name) {
+          Some(ty) => Ok(ty)
+          None => Err(Unsupported)
+        }
       }
       TNil => Err(Unsupported)
       TCons(_, _) => Err(Unsupported)
       Ind(name, args) => match name == "U32" {
         True => Ok(VType(0u32))
-        False => match globals(name) {
-          Some(EnumData(_, _, sort, _, _)) => match eval(k, ctx_env(ctx), args) {
-            Ok(_) => Ok(sort_value(sort))
-            Err(e) => Err(e)
+        False => match name == "String" {
+          True => Ok(VType(0u32))
+          False => match name == "Bytes" {
+            True => Ok(VType(0u32))
+            False => match globals(name) {
+              Some(EnumData(_, _, sort, _, _)) => match eval(k, ctx_env(ctx), args) {
+                Ok(_) => Ok(sort_value(sort))
+                Err(e) => Err(e)
+              }
+              None => Err(UnknownEnum)
+            }
           }
-          None => Err(UnknownEnum)
         }
       }
       Ctor(name, index, args) => match name == "U32" {
         True => Ok(VInd("U32", VNil))
-        False => match globals(name) {
+        False => match name == "String" {
+          True => Ok(VInd("String", VNil))
+          False => match name == "Bytes" {
+            True => Ok(VInd("Bytes", VNil))
+            False => match globals(name) {
           Some(EnumData(_, _, _, _, ctors)) => match ctor_at(ctors, index) {
             Some(CtorData(_, _, _, _, _, ty)) => match eval(k, env_empty, ty) {
               Ok(vty) => match eval(k, ctx_env(ctx), args) {
@@ -1111,6 +1321,8 @@ pub fn infer(
             None => Err(UnknownCtor)
           }
           None => Err(UnknownEnum)
+            }
+          }
         }
       }
       Match(scrut, branches) => infer_match(k, globals, ctx, scrut, branches)
@@ -3453,7 +3665,7 @@ pub fn demo_u32_literal(): U32 {
 pub fn demo_u32_add_eval(): U32 {
   let two = Ctor("U32", 2u32, TNil)
   let three = Ctor("U32", 3u32, TNil)
-  let sum = App(App(Const("u32.add"), two), three)
+  let sum = App(App(Const("u32_add"), two), three)
   match eval(100, env_empty, sum) {
     Ok(VCtor(name, index, args)) => match name == "U32" {
       True => match index == 5u32 {
@@ -3483,7 +3695,7 @@ pub fn demo_u32_add_eval(): U32 {
 pub fn demo_u32_add_check(): U32 {
   let two = Ctor("U32", 2u32, TNil)
   let three = Ctor("U32", 3u32, TNil)
-  let sum = App(App(Const("u32.add"), two), three)
+  let sum = App(App(Const("u32_add"), two), three)
   match infer(100, empty_globals, Nil, sum) {
     Ok(VInd(name, _)) => match name == "U32" {
       True => 1u32
@@ -3508,8 +3720,347 @@ pub fn demo_u32_type(): U32 {
 pub fn demo_u32_div_zero(): U32 {
   let one = Ctor("U32", 1u32, TNil)
   let zero = Ctor("U32", 0u32, TNil)
-  match eval(100, env_empty, App(App(Const("u32.div"), one), zero)) {
-    Ok(VError(Unsupported)) => 1u32
+  match eval(100, env_empty, App(App(Const("u32_div"), one), zero)) {
+    Ok(VCtor(name, index, args)) => match name == "U32" {
+      True => match index == 0u32 {
+        True => match args {
+          VNil => 1u32
+          VCons(_, _) => 0u32
+          VVar(_) => 0u32
+          VConst(_) => 0u32
+          VType(_) => 0u32
+          VProp => 0u32
+          VInd(_, _) => 0u32
+          VCtor(_, _, _) => 0u32
+          VPi(_, _, _, _) => 0u32
+          VLam(_, _, _, _) => 0u32
+          VApp(_, _) => 0u32
+          VError(_) => 0u32
+        }
+        False => 0u32
+      }
+      False => 0u32
+    }
+    Ok(_) => 0u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_u32_lt(): U32 {
+  let one = Ctor("U32", 1u32, TNil)
+  let two = Ctor("U32", 2u32, TNil)
+  match eval(100, env_empty, App(App(Const("u32_lt"), one), two)) {
+    Ok(VCtor(name, index, args)) => match name == "True" {
+      True => match index == 1u32 {
+        True => match args {
+          VNil => 1u32
+          VCons(_, _) => 0u32
+          VVar(_) => 0u32
+          VConst(_) => 0u32
+          VType(_) => 0u32
+          VProp => 0u32
+          VInd(_, _) => 0u32
+          VCtor(_, _, _) => 0u32
+          VPi(_, _, _, _) => 0u32
+          VLam(_, _, _, _) => 0u32
+          VApp(_, _) => 0u32
+          VError(_) => 0u32
+        }
+        False => 0u32
+      }
+      False => 0u32
+    }
+    Ok(_) => 0u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_string_type(): U32 {
+  match infer(100, empty_globals, Nil, Ind("String", TNil)) {
+    Ok(VType(level)) => match level == 0u32 {
+      True => match infer(100, empty_globals, Nil, Ind("Bytes", TNil)) {
+        Ok(VType(other)) => match other == 0u32 {
+          True => 1u32
+          False => 0u32
+        }
+        Ok(_) => 0u32
+        Err(_) => 0u32
+      }
+      False => 0u32
+    }
+    Ok(_) => 0u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_str_length_check(): U32 {
+  let text = Ctor("String", 0u32, TNil)
+  match infer(100, empty_globals, Nil, App(Const("str_length"), text)) {
+    Ok(VInd(name, _)) => match name == "U32" {
+      True => 1u32
+      False => 0u32
+    }
+    Ok(_) => 0u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_bytes_get_check(): U32 {
+  let data = Ctor("Bytes", 0u32, TNil)
+  let index = Ctor("U32", 0u32, TNil)
+  match infer(
+    100,
+    empty_globals,
+    Nil,
+    App(App(Const("bytes_get"), data), index)
+  ) {
+    Ok(VInd(name, _)) => match name == "U32" {
+      True => 1u32
+      False => 0u32
+    }
+    Ok(_) => 0u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_unknown_prim_ty(): U32 {
+  match prim_ty("missing_prim") {
+    None => 1u32
+    Some(_) => 0u32
+  }
+}
+
+fn global_globals(name: String): Option[EnumInfo] {
+  match name == "id" {
+    True => Some(
+      EnumData(
+        "id",
+        0u32,
+        SType(0u32),
+        False,
+        CCons(
+          CtorData(
+            "id",
+            "id",
+            0u32,
+            0u32,
+            0u32,
+            Pi("x", Ind("U32", TNil), Ind("U32", TNil))
+          ),
+          CNil
+        )
+      )
+    )
+    False => match name == "write" {
+      True => Some(
+        EnumData(
+          "write",
+          0u32,
+          SType(0u32),
+          False,
+          CCons(
+            CtorData(
+              "write",
+              "write",
+              0u32,
+              0u32,
+              0u32,
+              Pi(
+                "s",
+                Ind("String", TNil),
+                Ind("IO", TCons(Ind("U32", TNil), TNil))
+              )
+            ),
+            CNil
+          )
+        )
+      )
+      False => match name == "IO" {
+        True => Some(
+          EnumData(
+            "IO",
+            1u32,
+            SType(0u32),
+            False,
+            CCons(
+              CtorData(
+                "pure",
+                "IO",
+                0u32,
+                1u32,
+                2u32,
+                Pi(
+                  "A",
+                  Ty(0u32),
+                  Pi("x", Var(0u32), Ind("IO", TCons(Var(1u32), TNil)))
+                )
+              ),
+              CCons(
+                CtorData(
+                  "bind",
+                  "IO",
+                  1u32,
+                  2u32,
+                  4u32,
+                  Pi(
+                    "A",
+                    Ty(0u32),
+                    Pi(
+                      "B",
+                      Ty(0u32),
+                      Pi(
+                        "m",
+                        Ind("IO", TCons(Var(1u32), TNil)),
+                        Pi(
+                          "k",
+                          Pi(
+                            "x",
+                            Var(2u32),
+                            Ind("IO", TCons(Var(2u32), TNil))
+                          ),
+                          Ind("IO", TCons(Var(2u32), TNil))
+                        )
+                      )
+                    )
+                  )
+                ),
+                CNil
+              )
+            )
+          )
+        )
+        False => None
+      }
+    }
+  }
+}
+
+pub fn demo_global_fn_check(): U32 {
+  let arg = Ctor("U32", 3u32, TNil)
+  match infer(100, global_globals, Nil, App(Const("id"), arg)) {
+    Ok(VInd(name, _)) => match name == "U32" {
+      True => 1u32
+      False => 0u32
+    }
+    Ok(_) => 0u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_extern_check(): U32 {
+  let arg = Ctor("String", 0u32, TNil)
+  match infer(100, global_globals, Nil, App(Const("write"), arg)) {
+    Ok(VInd(name, args)) => match name == "IO" {
+      True => match args {
+        VCons(VInd(inner, _), VNil) => match inner == "U32" {
+          True => 1u32
+          False => 0u32
+        }
+        VCons(_, _) => 0u32
+        VNil => 0u32
+        VVar(_) => 0u32
+        VConst(_) => 0u32
+        VType(_) => 0u32
+        VProp => 0u32
+        VInd(_, _) => 0u32
+        VCtor(_, _, _) => 0u32
+        VPi(_, _, _, _) => 0u32
+        VLam(_, _, _, _) => 0u32
+        VApp(_, _) => 0u32
+        VError(_) => 0u32
+      }
+      False => 0u32
+    }
+    Ok(_) => 0u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_io_pure_check(): U32 {
+  let ty = Ind("U32", TNil)
+  let value = Ctor("U32", 1u32, TNil)
+  match infer(
+    100,
+    global_globals,
+    Nil,
+    Ctor("IO", 0u32, TCons(ty, TCons(value, TNil)))
+  ) {
+    Ok(VInd(name, args)) => match name == "IO" {
+      True => match args {
+        VCons(VInd(inner, _), VNil) => match inner == "U32" {
+          True => 1u32
+          False => 0u32
+        }
+        VCons(_, _) => 0u32
+        VNil => 0u32
+        VVar(_) => 0u32
+        VConst(_) => 0u32
+        VType(_) => 0u32
+        VProp => 0u32
+        VInd(_, _) => 0u32
+        VCtor(_, _, _) => 0u32
+        VPi(_, _, _, _) => 0u32
+        VLam(_, _, _, _) => 0u32
+        VApp(_, _) => 0u32
+        VError(_) => 0u32
+      }
+      False => 0u32
+    }
+    Ok(_) => 0u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_io_type(): U32 {
+  match infer(100, global_globals, Nil, Ind("IO", TCons(Ind("U32", TNil), TNil))) {
+    Ok(VType(level)) => match level == 0u32 {
+      True => 1u32
+      False => 0u32
+    }
+    Ok(_) => 0u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_io_bind_check(): U32 {
+  let u32_ty = Ind("U32", TNil)
+  let pure_one = Ctor(
+    "IO",
+    0u32,
+    TCons(u32_ty, TCons(Ctor("U32", 1u32, TNil), TNil))
+  )
+  let k = Lam(
+    "x",
+    u32_ty,
+    Ctor("IO", 0u32, TCons(u32_ty, TCons(Ctor("U32", 2u32, TNil), TNil)))
+  )
+  match infer(
+    100,
+    global_globals,
+    Nil,
+    Ctor("IO", 1u32, TCons(u32_ty, TCons(u32_ty, TCons(pure_one, TCons(k, TNil)))))
+  ) {
+    Ok(VInd(name, args)) => match name == "IO" {
+      True => match args {
+        VCons(VInd(inner, _), VNil) => match inner == "U32" {
+          True => 1u32
+          False => 0u32
+        }
+        VCons(_, _) => 0u32
+        VNil => 0u32
+        VVar(_) => 0u32
+        VConst(_) => 0u32
+        VType(_) => 0u32
+        VProp => 0u32
+        VInd(_, _) => 0u32
+        VCtor(_, _, _) => 0u32
+        VPi(_, _, _, _) => 0u32
+        VLam(_, _, _, _) => 0u32
+        VApp(_, _) => 0u32
+        VError(_) => 0u32
+      }
+      False => 0u32
+    }
     Ok(_) => 0u32
     Err(_) => 0u32
   }
