@@ -1258,6 +1258,13 @@ fn infer_ctor_apply(
   }
 }
 
+fn starts_with(value: String, prefix: String): Bool {
+  match value.length() >= prefix.length() {
+    True => value.slice(0u32, prefix.length()) == prefix
+    False => False
+  }
+}
+
 pub fn infer(
   fuel: Nat,
   globals: fn(String) -> Option[EnumInfo],
@@ -1335,14 +1342,20 @@ pub fn infer(
         }
         Err(e) => Err(e)
       }
-      Const(name) => match globals(name) {
-        Some(EnumData(_, _, _, _, ctors)) => match ctor_at(ctors, 0u32) {
-          Some(CtorData(_, _, _, _, _, ty)) => eval(k, env_empty, ty)
-          None => Err(UnknownCtor)
-        }
-        None => match prim_ty(name) {
-          Some(ty) => Ok(ty)
-          None => Err(Unsupported)
+      Const(name) => match starts_with(name, "String:") {
+        True => Ok(VInd("String", VNil))
+        False => match starts_with(name, "Bytes:") {
+          True => Ok(VInd("Bytes", VNil))
+          False => match globals(name) {
+            Some(EnumData(_, _, _, _, ctors)) => match ctor_at(ctors, 0u32) {
+              Some(CtorData(_, _, _, _, _, ty)) => eval(k, env_empty, ty)
+              None => Err(UnknownCtor)
+            }
+            None => match prim_ty(name) {
+              Some(ty) => Ok(ty)
+              None => Err(Unsupported)
+            }
+          }
         }
       }
       TNil => Err(Unsupported)

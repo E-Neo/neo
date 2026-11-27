@@ -140,6 +140,14 @@ Non-recursive global function bodies are inlined into later definitions
 Recursive definitions are left as calls. The kernel now looks up enum sorts
 when checking Pi/lambda domains, so inlined functions over enum types work.
 
+String literals are encoded as `Const("String:<text>")` and bytes literals as
+`Const("Bytes:<hex>")`; the kernel recognizes the prefixes and assigns the
+primitive types. This preserves literal content for later evaluation/codegen
+without adding new value constructors.
+
+`dump_program` prints each elaborated definition's name and type using the
+kernel pretty printer, providing the basis for differential type dumps.
+
 The parser prefixes functions declared inside inline modules with their module
 path and splices inline module items into the surrounding item stream, so
 `mod m { pub fn id(...) } fn f() { m::id(...) }` elaborates, including nested

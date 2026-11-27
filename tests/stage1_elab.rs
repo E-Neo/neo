@@ -122,5 +122,11 @@ fn elaborator_slice_passes() {
         assert_eq!(u32_of(&globals, "elab::demo_elab_list_append_call"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_list_is_empty_call"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_list_call_bad"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_dump_identity"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_string_literal"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_bytes_literal"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_literal_mismatch"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_string_length_literal"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_bytes_slice_literal"), 1);
     });
 }

@@ -645,8 +645,8 @@ fn elab_expr(
         True => Ok(nat_lit(2000, n))
         False => Err(Unsupported)
       }
-      Surf::SStr(_) => Ok(core::Tm::Ctor("String", 0u32, core::Tm::TNil))
-      Surf::SBytes(_) => Ok(core::Tm::Ctor("Bytes", 0u32, core::Tm::TNil))
+      Surf::SStr(bytes) => Ok(core::Tm::Const("String:".concat(string_literal(bytes))))
+      Surf::SBytes(bytes) => Ok(core::Tm::Const("Bytes:".concat(bytes_hex(1000, bytes, 0u32, ""))))
       Surf::SParen(inner) => elab_expr(k, globals, ctx, names, inner)
       Surf::SApp(head, implicit, args) => match head_name(head) {
         Some(name) => match name == "IO::pure" {
@@ -5229,5 +5229,145 @@ pub fn demo_elab_list_call_bad(): U32 {
   match elab_program(b"fn f(n: U32): Nat {\n  list_len(n)\n}\n") {
     Ok(_) => 0u32
     Err(_) => 1u32
+  }
+}
+
+fn dump_defs(fuel: Nat, defs: List[GlobalDef], acc: String): String {
+  match fuel {
+    Zero => acc
+    Succ(k) => match defs {
+      Nil => acc
+      Cons(GDef(name, ty, _), rest) => dump_defs(
+        k,
+        rest,
+        acc.concat(name).concat(" = ").concat(core::show_tm(1000, Nil, ty)).concat("\n")
+      )
+    }
+  }
+}
+
+pub fn dump_program(bytes: Bytes): Result[String, ElabError] {
+  match elab_program(bytes) {
+    Err(e) => Err(e)
+    Ok(PElab(_, defs)) => Ok(dump_defs(1000, defs, ""))
+  }
+}
+
+pub fn demo_dump_identity(): U32 {
+  match dump_program(b"fn id(x: U32): U32 {\n  x\n}\n") {
+    Ok(text) => match text == "id = fn(x: U32) -> U32\n" {
+      True => 1u32
+      False => 0u32
+    }
+    Err(_) => 0u32
+  }
+}
+
+fn string_literal(bytes: Bytes): String {
+  match bytes.to_str() {
+    Ok(text) => text
+    Err(_) => "?"
+  }
+}
+
+fn hex_digit(value: U32): String {
+  match value == 0u32 {
+    True => "0"
+    False => match value == 1u32 {
+      True => "1"
+      False => match value == 2u32 {
+        True => "2"
+        False => match value == 3u32 {
+          True => "3"
+          False => match value == 4u32 {
+            True => "4"
+            False => match value == 5u32 {
+              True => "5"
+              False => match value == 6u32 {
+                True => "6"
+                False => match value == 7u32 {
+                  True => "7"
+                  False => match value == 8u32 {
+                    True => "8"
+                    False => match value == 9u32 {
+                      True => "9"
+                      False => match value == 10u32 {
+                        True => "a"
+                        False => match value == 11u32 {
+                          True => "b"
+                          False => match value == 12u32 {
+                            True => "c"
+                            False => match value == 13u32 {
+                              True => "d"
+                              False => match value == 14u32 {
+                                True => "e"
+                                False => "f"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+fn bytes_hex(fuel: Nat, bytes: Bytes, pos: U32, acc: String): String {
+  match fuel {
+    Zero => acc
+    Succ(k) => match pos >= bytes.length() {
+      True => acc
+      False => {
+        let byte = bytes.get(pos)
+        bytes_hex(
+          k,
+          bytes,
+          pos + 1u32,
+          acc.concat(hex_digit(byte / 16u32)).concat(hex_digit(byte % 16u32))
+        )
+      }
+    }
+  }
+}
+
+pub fn demo_elab_string_literal(): U32 {
+  match elab_program(b"fn f(): String {\n  \"abc\"\n}\n") {
+    Ok(_) => 1u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_elab_bytes_literal(): U32 {
+  match elab_program(b"fn f(): Bytes {\n  b\"AB\"\n}\n") {
+    Ok(_) => 1u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_elab_literal_mismatch(): U32 {
+  match elab_program(b"fn f(): String {\n  b\"AB\"\n}\n") {
+    Ok(_) => 0u32
+    Err(_) => 1u32
+  }
+}
+
+pub fn demo_elab_string_length_literal(): U32 {
+  match elab_program(b"fn f(): U32 {\n  \"abc\".length()\n}\n") {
+    Ok(_) => 1u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_elab_bytes_slice_literal(): U32 {
+  match elab_program(b"fn f(): Bytes {\n  b\"AB\".slice(0u32, 1u32)\n}\n") {
+    Ok(_) => 1u32
+    Err(_) => 0u32
   }
 }
