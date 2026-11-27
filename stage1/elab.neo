@@ -3355,12 +3355,31 @@ fn elab_branch_one(
               Err(e) => Err(e)
               Ok(CFields(fields)) => {
                 let arg_pats = pattern_args(pattern)
-                let arg_names = pattern_names(1000, arg_pats)
-                let branch_ctx = list_reverse[core::Val](fields, ctx)
-                let branch_names = list_reverse[String](arg_names, names)
-                match elab_expr(k, globals, branch_ctx, branch_names, body) {
-                  Err(e) => Err(e)
-                  Ok(body_tm) => Ok(BBody(index, num_fields, body_tm))
+                match arg_pats {
+                  Cons(Surf::SPatCtor(_, _), _) => elab_nested_head(
+                    k,
+                    globals,
+                    ctx,
+                    names,
+                    body,
+                    fields,
+                    arg_pats,
+                    index,
+                    num_fields
+                  )
+                  Cons(_, _) => {
+                    let arg_names = pattern_names(1000, arg_pats)
+                    let branch_ctx = list_reverse[core::Val](fields, ctx)
+                    let branch_names = list_reverse[String](arg_names, names)
+                    match elab_expr(k, globals, branch_ctx, branch_names, body) {
+                      Err(e) => Err(e)
+                      Ok(body_tm) => Ok(BBody(index, num_fields, body_tm))
+                    }
+                  }
+                  Nil => match elab_expr(k, globals, ctx, names, body) {
+                    Err(e) => Err(e)
+                    Ok(body_tm) => Ok(BBody(index, 0u32, body_tm))
+                  }
                 }
               }
             }
@@ -6265,5 +6284,129 @@ pub fn demo_elab_two_programs(): U32 {
         Err(_) => 0u32
       }
     }
+  }
+}
+
+fn single_ctor_info(
+  globals: fn(String) -> Option[core::EnumInfo],
+  enum_name: String
+): Option[core::CtorInfo] {
+  match globals(enum_name) {
+    Some(core::EnumInfo::EnumData(_, _, _, _, ctors)) => match ctors {
+      core::CtorList::CCons(info, core::CtorList::CNil) => Some(info)
+      core::CtorList::CCons(_, _) => None
+      core::CtorList::CNil => None
+    }
+    None => None
+  }
+}
+
+fn simple_patterns(fuel: Nat, pats: List[Surf]): Bool {
+  match fuel {
+    Zero => False
+    Succ(k) => match pats {
+      Nil => True
+      Cons(Surf::SPatVar(_), rest) => simple_patterns(k, rest)
+      Cons(Surf::SPatWild, rest) => simple_patterns(k, rest)
+      Cons(_, _) => False
+    }
+  }
+}
+
+fn elab_nested_head(
+  fuel: Nat,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  body: Surf,
+  fields: List[core::Val],
+  pats: List[Surf],
+  outer_index: U32,
+  outer_fields: U32
+): Result[BranchResult, ElabError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match pats {
+      Cons(Surf::SPatCtor(cname, subpat_surf), rest_pats) => match fields {
+        Cons(first_ty, rest_fields) => match first_ty {
+          core::Val::VInd(enum_name, _) => match single_ctor_info(globals, enum_name) {
+            None => Err(Unsupported)
+            Some(core::CtorInfo::CtorData(nested_name, _, nested_index, num_params, nested_num, nested_ty)) => match nested_name == cname {
+              False => Err(Unsupported)
+              True => match num_params == 0u32 {
+                False => Err(Unsupported)
+                True => {
+                  let subpats = surface::to_list(1000, subpat_surf)
+                  match simple_patterns(1000, subpats) {
+                    False => Err(Unsupported)
+                    True => match core::eval(1000, core::env_empty, nested_ty) {
+                      Err(e) => Err(Kernel(e))
+                      Ok(ctor_val) => match ctor_field_types(
+                        1000,
+                        nested_num,
+                        ctor_val,
+                        0u32,
+                        Nil
+                      ) {
+                        Err(e) => Err(e)
+                        Ok(CFields(nested_fields)) => {
+                          let outer_ctx = list_reverse[core::Val](rest_fields, ctx)
+                          let final_ctx = list_reverse[core::Val](nested_fields, outer_ctx)
+                          let outer_names = list_reverse[String](
+                            pattern_names(1000, rest_pats),
+                            names
+                          )
+                          let final_names = list_reverse[String](
+                            pattern_names(1000, subpats),
+                            outer_names
+                          )
+                          match elab_expr(k, globals, final_ctx, final_names, body) {
+                            Err(e) => Err(e)
+                            Ok(body_tm) => Ok(BBody(
+                              outer_index,
+                              outer_fields,
+                              core::Tm::Match(
+                                core::Tm::Var(outer_fields - 1u32),
+                                core::Tm::TBrCons(
+                                  nested_index,
+                                  nested_num,
+                                  body_tm,
+                                  core::Tm::TBrNil
+                                )
+                              )
+                            ))
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+          core::Val::VNil => Err(Unsupported)
+          core::Val::VCons(_, _) => Err(Unsupported)
+          core::Val::VVar(_) => Err(Unsupported)
+          core::Val::VConst(_) => Err(Unsupported)
+          core::Val::VType(_) => Err(Unsupported)
+          core::Val::VProp => Err(Unsupported)
+          core::Val::VCtor(_, _, _) => Err(Unsupported)
+          core::Val::VPi(_, _, _, _) => Err(Unsupported)
+          core::Val::VLam(_, _, _, _) => Err(Unsupported)
+          core::Val::VApp(_, _) => Err(Unsupported)
+          core::Val::VError(e) => Err(Kernel(e))
+        }
+        Nil => Err(Unsupported)
+      }
+      Cons(_, _) => Err(Unsupported)
+      Nil => Err(Unsupported)
+    }
+  }
+}
+
+pub fn demo_elab_nested_pattern(): U32 {
+  match elab_program(b"enum Wrap {\n  W(U32)\n}\n\nenum Pair {\n  P(Wrap, U32)\n}\n\nfn f(p: Pair): U32 {\n  match p {\n    P(W(x), y) => x + y\n  }\n}\n") {
+    Ok(_) => 1u32
+    Err(_) => 0u32
   }
 }
