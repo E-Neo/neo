@@ -140,6 +140,10 @@ Non-recursive global function bodies are inlined into later definitions
 Recursive definitions are left as calls. The kernel now looks up enum sorts
 when checking Pi/lambda domains, so inlined functions over enum types work.
 
+Binary operators are type-directed: U32 uses the U32 primitives, while
+`==`/`!=` on String and Bytes lower to `str_eq`/`str_ne` and
+`bytes_eq`/`bytes_ne`. Unsupported operator/type combinations are rejected.
+
 String literals are encoded as `Const("String:<text>")` and bytes literals as
 `Const("Bytes:<hex>")`; the kernel recognizes the prefixes and assigns the
 primitive types. This preserves literal content for later evaluation/codegen

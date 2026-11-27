@@ -683,19 +683,15 @@ fn elab_expr(
         }
         None => elab_app_expr(k, globals, ctx, names, head, args)
       }
-      Surf::SBin(op, lhs, rhs) => match prim_name(op) {
-        None => Err(Unsupported)
-        Some(name) => match elab_expr(k, globals, ctx, names, lhs) {
-          Err(e) => Err(e)
-          Ok(lhs_tm) => match elab_expr(k, globals, ctx, names, rhs) {
-            Err(e) => Err(e)
-            Ok(rhs_tm) => Ok(core::Tm::App(
-              core::Tm::App(core::Tm::Const(name), lhs_tm),
-              rhs_tm
-            ))
-          }
-        }
-      }
+      Surf::SBin(op, lhs, rhs) => elab_bin_expr(
+        k,
+        globals,
+        ctx,
+        names,
+        op,
+        lhs,
+        rhs
+      )
       Surf::SBlock(bindings, tail) => elab_bindings(
         k,
         globals,
@@ -5369,5 +5365,99 @@ pub fn demo_elab_bytes_slice_literal(): U32 {
   match elab_program(b"fn f(): Bytes {\n  b\"AB\".slice(0u32, 1u32)\n}\n") {
     Ok(_) => 1u32
     Err(_) => 0u32
+  }
+}
+
+fn bin_prim(type_name: String, op: U32): Option[String] {
+  match type_name == "U32" {
+    True => prim_name(op)
+    False => match type_name == "String" {
+      True => match op == 14u32 {
+        True => Some("str_eq")
+        False => match op == 15u32 {
+          True => Some("str_ne")
+          False => None
+        }
+      }
+      False => match type_name == "Bytes" {
+        True => match op == 14u32 {
+          True => Some("bytes_eq")
+          False => match op == 15u32 {
+            True => Some("bytes_ne")
+            False => None
+          }
+        }
+        False => None
+      }
+    }
+  }
+}
+
+fn elab_bin_expr(
+  fuel: Nat,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  op: U32,
+  lhs: Surf,
+  rhs: Surf
+): Result[core::Tm, ElabError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match elab_expr(k, globals, ctx, names, lhs) {
+      Err(e) => Err(e)
+      Ok(lhs_tm) => match core::infer(1000, globals, ctx, lhs_tm) {
+        Err(e) => Err(Kernel(e))
+        Ok(core::Val::VInd(type_name, _)) => match bin_prim(type_name, op) {
+          None => Err(Unsupported)
+          Some(name) => match elab_expr(k, globals, ctx, names, rhs) {
+            Err(e) => Err(e)
+            Ok(rhs_tm) => Ok(core::Tm::App(
+              core::Tm::App(core::Tm::Const(name), lhs_tm),
+              rhs_tm
+            ))
+          }
+        }
+        Ok(core::Val::VNil) => Err(Unsupported)
+        Ok(core::Val::VCons(_, _)) => Err(Unsupported)
+        Ok(core::Val::VVar(_)) => Err(Unsupported)
+        Ok(core::Val::VConst(_)) => Err(Unsupported)
+        Ok(core::Val::VType(_)) => Err(Unsupported)
+        Ok(core::Val::VProp) => Err(Unsupported)
+        Ok(core::Val::VCtor(_, _, _)) => Err(Unsupported)
+        Ok(core::Val::VPi(_, _, _, _)) => Err(Unsupported)
+        Ok(core::Val::VLam(_, _, _, _)) => Err(Unsupported)
+        Ok(core::Val::VApp(_, _)) => Err(Unsupported)
+        Ok(core::Val::VError(e)) => Err(Kernel(e))
+      }
+    }
+  }
+}
+
+pub fn demo_elab_u32_eq(): U32 {
+  match elab_program(b"fn f(a: U32): Bool {\n  a == 1u32\n}\n") {
+    Ok(_) => 1u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_elab_string_eq(): U32 {
+  match elab_program(b"fn f(a: String): Bool {\n  a == \"x\"\n}\n") {
+    Ok(_) => 1u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_elab_bytes_eq(): U32 {
+  match elab_program(b"fn f(a: Bytes): Bool {\n  a == b\"x\"\n}\n") {
+    Ok(_) => 1u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_elab_string_add_bad(): U32 {
+  match elab_program(b"fn f(a: String): U32 {\n  a + 1u32\n}\n") {
+    Ok(_) => 0u32
+    Err(_) => 1u32
   }
 }
