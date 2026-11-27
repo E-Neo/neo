@@ -133,8 +133,15 @@ Primitive method calls lower to primitive operations: `String.length`,
 
 Equality expressions elaborate to kernel `Eq`, with the right-hand side
 checked against the left-hand side's type. `Refl` is accepted when the
-expected type is an equality type. List/Option/Result methods, the full
-prelude method table, and remaining expression forms remain. Type applications combine the parser's implicit `[...]`
+expected type is an equality type.
+
+`IO::pure` infers its result type from the value and builds the kernel IO
+constructor. `IO::bind` infers the action type and the continuation result
+type, applies the continuation to a fresh value to discover its IO result,
+and builds the bind constructor. `IO[T]` itself is a prelude type.
+
+List/Option/Result methods, the full prelude method table, and remaining
+expression forms remain. Type applications combine the parser's implicit `[...]`
 arguments with any explicit `(...)` arguments, so `List[U32]` and
 `Result[U32, U32]` elaborate correctly. Nested patterns, dependent
 refinement, general implicit inference for functions, methods, and modules

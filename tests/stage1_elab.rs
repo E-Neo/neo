@@ -103,5 +103,9 @@ fn elaborator_slice_passes() {
         assert_eq!(u32_of(&globals, "elab::demo_elab_string_is_empty"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_bytes_to_str"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_list_append_bad"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_io_pure"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_io_bind"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_io_pure_bad"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_io_bind_bad"), 1);
     });
 }
