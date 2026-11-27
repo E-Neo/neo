@@ -123,7 +123,18 @@ types are checked during inference, so an ill-typed field is rejected.
 Parameterized constructors use the expected type to supply their implicit
 parameters: `Nil`, `Cons`, `None`, `Some`, `Ok`, and `Err` work with
 `List`/`Option`/`Result` expected types, including nested applications and
-field checking. Type applications combine the parser's implicit `[...]`
+field checking. Function calls in checked positions elaborate their arguments
+against the function's declared parameter types, so constructors such as
+`first(Nil)` and `take(Some(1u32))` receive the needed expected type.
+
+Primitive method calls lower to primitive operations: `String.length`,
+`slice`, `concat`, `to_bytes`; `Bytes.length`, `slice`, `concat`, `get`; and
+`U32.to_byte`. Receiver and argument types are checked.
+
+Equality expressions elaborate to kernel `Eq`, with the right-hand side
+checked against the left-hand side's type. `Refl` is accepted when the
+expected type is an equality type. List/Option/Result methods, the full
+prelude method table, and remaining expression forms remain. Type applications combine the parser's implicit `[...]`
 arguments with any explicit `(...)` arguments, so `List[U32]` and
 `Result[U32, U32]` elaborate correctly. Nested patterns, dependent
 refinement, general implicit inference for functions, methods, and modules

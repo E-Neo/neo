@@ -84,5 +84,24 @@ fn elaborator_slice_passes() {
         assert_eq!(u32_of(&globals, "elab::demo_elab_result_ok"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_list_bad"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_list_eval"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_check_arg_nil"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_check_arg_some"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_check_arg_bad"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_string_length"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_string_concat"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_bytes_get"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_bytes_slice"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_u32_to_byte"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_method_bad"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_method_bad_arg"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_eq_prop"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_eq_bad"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_list_len"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_list_is_empty"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_list_append"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_list_reverse"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_string_is_empty"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_bytes_to_str"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_list_append_bad"), 1);
     });
 }
