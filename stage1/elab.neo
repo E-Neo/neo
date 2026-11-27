@@ -376,6 +376,58 @@ fn prim_name(code: U32): Option[String] {
   }
 }
 
+fn nat_name(code: U32): Option[String] {
+  match code == 0u32 {
+    True => Some("nat_add")
+    False => match code == 1u32 {
+      True => Some("nat_sub")
+      False => match code == 2u32 {
+        True => Some("nat_mul")
+        False => match code == 3u32 {
+          True => Some("nat_div")
+          False => match code == 4u32 {
+            True => Some("nat_rem")
+            False => match code == 5u32 {
+              True => Some("nat_and")
+              False => match code == 6u32 {
+                True => Some("nat_or")
+                False => match code == 7u32 {
+                  True => Some("nat_xor")
+                  False => match code == 8u32 {
+                    True => Some("nat_shl")
+                    False => match code == 9u32 {
+                      True => Some("nat_shr")
+                      False => match code == 10u32 {
+                        True => Some("nat_lt")
+                        False => match code == 11u32 {
+                          True => Some("nat_le")
+                          False => match code == 12u32 {
+                            True => Some("nat_gt")
+                            False => match code == 13u32 {
+                              True => Some("nat_ge")
+                              False => match code == 14u32 {
+                                True => Some("nat_eq")
+                                False => match code == 15u32 {
+                                  True => Some("nat_ne")
+                                  False => None
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 fn elab_app_args(
   fuel: Nat,
   globals: fn(String) -> Option[core::EnumInfo],
@@ -2768,6 +2820,101 @@ fn synthetic_global(name: String, ty: core::Tm): core::EnumInfo {
   )
 }
 
+fn simple_bin_type(dom: String, ret: String): core::Tm {
+  core::Tm::Pi(
+    "a",
+    core::Tm::Ind(dom, core::Tm::TNil),
+    core::Tm::Pi(
+      "b",
+      core::Tm::Ind(dom, core::Tm::TNil),
+      core::Tm::Ind(ret, core::Tm::TNil)
+    )
+  )
+}
+
+fn prelude_binop_globals(name: String): Option[core::EnumInfo] {
+  match name == "nat_add" {
+    True => Some(synthetic_global(name, simple_bin_type("Nat", "Nat")))
+    False => match name == "nat_sub" {
+      True => Some(synthetic_global(name, simple_bin_type("Nat", "Nat")))
+      False => match name == "nat_mul" {
+        True => Some(synthetic_global(name, simple_bin_type("Nat", "Nat")))
+        False => match name == "nat_div" {
+          True => Some(synthetic_global(name, simple_bin_type("Nat", "Nat")))
+          False => match name == "nat_rem" {
+            True => Some(synthetic_global(name, simple_bin_type("Nat", "Nat")))
+            False => match name == "nat_and" {
+              True => Some(synthetic_global(name, simple_bin_type("Nat", "Nat")))
+              False => match name == "nat_or" {
+                True => Some(synthetic_global(name, simple_bin_type("Nat", "Nat")))
+                False => match name == "nat_xor" {
+                  True => Some(synthetic_global(name, simple_bin_type("Nat", "Nat")))
+                  False => match name == "nat_shl" {
+                    True => Some(synthetic_global(name, simple_bin_type("Nat", "Nat")))
+                    False => match name == "nat_shr" {
+                      True => Some(synthetic_global(name, simple_bin_type("Nat", "Nat")))
+                      False => match name == "nat_lt" {
+                        True => Some(synthetic_global(name, simple_bin_type("Nat", "Bool")))
+                        False => match name == "nat_le" {
+                          True => Some(synthetic_global(name, simple_bin_type("Nat", "Bool")))
+                          False => match name == "nat_gt" {
+                            True => Some(synthetic_global(name, simple_bin_type("Nat", "Bool")))
+                            False => match name == "nat_ge" {
+                              True => Some(synthetic_global(name, simple_bin_type("Nat", "Bool")))
+                              False => match name == "nat_eq" {
+                                True => Some(synthetic_global(name, simple_bin_type("Nat", "Bool")))
+                                False => match name == "nat_ne" {
+                                  True => Some(synthetic_global(name, simple_bin_type("Nat", "Bool")))
+                                  False => match name == "bool_eq" {
+                                    True => Some(synthetic_global(name, simple_bin_type("Bool", "Bool")))
+                                    False => match name == "bool_ne" {
+                                      True => Some(synthetic_global(name, simple_bin_type("Bool", "Bool")))
+                                      False => match name == "unit_eq" {
+                                        True => Some(synthetic_global(name, simple_bin_type("Unit", "Bool")))
+                                        False => match name == "unit_ne" {
+                                          True => Some(synthetic_global(name, simple_bin_type("Unit", "Bool")))
+                                          False => None
+                                        }
+
+                                      }
+
+                                    }
+
+                                  }
+
+                                }
+
+                              }
+
+                            }
+
+                          }
+
+                        }
+
+                      }
+
+                    }
+
+                  }
+
+                }
+
+              }
+
+            }
+
+          }
+
+        }
+
+      }
+
+    }
+
+  }
+}
+
 fn prelude_method_globals(name: String): Option[core::EnumInfo] {
   match name == "list_len" {
     True => Some(synthetic_global(
@@ -3015,7 +3162,10 @@ fn program_globals2(
           Some(info) => Some(info)
           None => match prelude_ctor_globals(name) {
             Some(info) => Some(info)
-            None => prelude_method_globals(name)
+            None => match prelude_method_globals(name) {
+              Some(info) => Some(info)
+              None => prelude_binop_globals(name)
+            }
           }
         }
         Some(GSig(_, ty, _, _, _)) => Some(core::EnumInfo::EnumData(
@@ -5933,23 +6083,44 @@ pub fn demo_elab_bytes_slice_literal(): U32 {
 fn bin_prim(type_name: String, op: U32): Option[String] {
   match type_name == "U32" {
     True => prim_name(op)
-    False => match type_name == "String" {
-      True => match op == 14u32 {
-        True => Some("str_eq")
-        False => match op == 15u32 {
-          True => Some("str_ne")
-          False => None
-        }
-      }
-      False => match type_name == "Bytes" {
+    False => match type_name == "Nat" {
+      True => nat_name(op)
+      False => match type_name == "Bool" {
         True => match op == 14u32 {
-          True => Some("bytes_eq")
+          True => Some("bool_eq")
           False => match op == 15u32 {
-            True => Some("bytes_ne")
+            True => Some("bool_ne")
             False => None
           }
         }
-        False => None
+        False => match type_name == "Unit" {
+          True => match op == 14u32 {
+            True => Some("unit_eq")
+            False => match op == 15u32 {
+              True => Some("unit_ne")
+              False => None
+            }
+          }
+          False => match type_name == "String" {
+            True => match op == 14u32 {
+              True => Some("str_eq")
+              False => match op == 15u32 {
+                True => Some("str_ne")
+                False => None
+              }
+            }
+            False => match type_name == "Bytes" {
+              True => match op == 14u32 {
+                True => Some("bytes_eq")
+                False => match op == 15u32 {
+                  True => Some("bytes_ne")
+                  False => None
+                }
+              }
+              False => None
+            }
+          }
+        }
       }
     }
   }

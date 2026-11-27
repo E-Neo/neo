@@ -81,6 +81,11 @@ and conversion, written in Neo.
 - Match elaboration supports trailing variable and wildcard arms. The whole
   match is scoped under a binding for the scrutinee, so a catch-all body can
   refer to the matched value and every constructor gets a branch.
+- Binary operators cover U32 arithmetic and comparisons, Nat arithmetic and
+  comparisons through synthetic `nat_*` globals, and boolean equality for
+  U32, Nat, Bool, Unit, String, and Bytes.
+- Enum declarations support parameterized and indexed constructors, including
+  dependent result indices such as `Vec[A, n]` and `Vec[A, Succ(m)]`.
 
 ## Next
 

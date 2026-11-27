@@ -130,6 +130,11 @@ fn kernel_type_and_verdict_differential() {
                     "fn len(xs: List[U32]): Nat { match xs { Nil => Zero Cons(_, rest) => Succ(len(rest)) } }",
                 ),
                 ("u32_add", "fn f(): U32 { 1u32 + 2u32 }"),
+                ("nat_add", "fn f(a: Nat, b: Nat): Nat { a + b }"),
+                ("nat_lt", "fn f(a: Nat, b: Nat): Bool { a < b }"),
+                ("nat_eq", "fn f(a: Nat, b: Nat): Bool { a == b }"),
+                ("bool_eq", "fn f(a: Bool, b: Bool): Bool { a == b }"),
+                ("unit_eq", "fn f(a: Unit, b: Unit): Bool { a == b }"),
                 ("string_length", "fn f(): U32 { \"abc\".length() }"),
                 ("bytes_get", "fn f(): U32 { b\"abc\".get(0u32) }"),
                 ("io_pure", "fn f(): IO[U32] { IO::pure(1u32) }"),
@@ -139,6 +144,18 @@ fn kernel_type_and_verdict_differential() {
                 ),
                 ("eq_refl", "fn f(x: U32): Eq[U32, U32] { Refl(x) }"),
                 ("positivity_good", "enum Tree { Leaf Node(Tree, Tree) }"),
+                (
+                    "dependent_enum",
+                    "enum Vec[A: Type, n: Nat] { Vnil : Vec[A, Zero] Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)] }",
+                ),
+                (
+                    "dependent_enum_fn",
+                    "enum Vec[A: Type, n: Nat] { Vnil : Vec[A, Zero] Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)] }\nfn head(v: Vec[U32, Succ(Zero)]): U32 { match v { Vcons(m, x, xs) => x } }",
+                ),
+                (
+                    "dependent_result_index",
+                    "enum Vec[A: Type, n: Nat] { Vnil : Vec[A, Zero] Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)] }\nfn replicate(n: Nat): Vec[U32, n] { match n { Zero => Vnil Succ(k) => Vcons(k, 0u32, replicate(k)) } }",
+                ),
             ],
         );
         check_verdicts(
