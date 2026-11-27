@@ -2775,7 +2775,79 @@ fn prelude_method_globals(name: String): Option[core::EnumInfo] {
                     )
                   )
                 ))
-                False => match name == "bytes_to_str" {
+                False => match name == "result_is_ok" {
+                  True => Some(core::EnumInfo::EnumData(
+                    "result_is_ok",
+                    0u32,
+                    core::Sort::SType(0u32),
+                    False,
+                    core::CtorList::CCons(
+                      core::CtorInfo::CtorData(
+                        "result_is_ok",
+                        "result_is_ok",
+                        0u32,
+                        0u32,
+                        0u32,
+                        core::Tm::Pi(
+                          "T",
+                          core::Tm::Ty(0u32),
+                          core::Tm::Pi(
+                            "E",
+                            core::Tm::Ty(0u32),
+                            core::Tm::Pi(
+                              "r",
+                              core::Tm::Ind(
+                                "Result",
+                                core::Tm::TCons(
+                                  core::Tm::Var(1u32),
+                                  core::Tm::TCons(core::Tm::Var(0u32), core::Tm::TNil)
+                                )
+                              ),
+                              core::Tm::Ind("Bool", core::Tm::TNil)
+                            )
+                          )
+                        )
+                      ),
+                      core::CtorList::CNil
+                    )
+                  ))
+                  False => match name == "result_is_err" {
+                    True => Some(core::EnumInfo::EnumData(
+                      "result_is_err",
+                      0u32,
+                      core::Sort::SType(0u32),
+                      False,
+                      core::CtorList::CCons(
+                        core::CtorInfo::CtorData(
+                          "result_is_err",
+                          "result_is_err",
+                          0u32,
+                          0u32,
+                          0u32,
+                          core::Tm::Pi(
+                            "T",
+                            core::Tm::Ty(0u32),
+                            core::Tm::Pi(
+                              "E",
+                              core::Tm::Ty(0u32),
+                              core::Tm::Pi(
+                                "r",
+                                core::Tm::Ind(
+                                  "Result",
+                                  core::Tm::TCons(
+                                    core::Tm::Var(1u32),
+                                    core::Tm::TCons(core::Tm::Var(0u32), core::Tm::TNil)
+                                  )
+                                ),
+                                core::Tm::Ind("Bool", core::Tm::TNil)
+                              )
+                            )
+                          )
+                        ),
+                        core::CtorList::CNil
+                      )
+                    ))
+                    False => match name == "bytes_to_str" {
               True => Some(synthetic_global(
                 "bytes_to_str",
                 core::Tm::Pi(
@@ -2800,8 +2872,10 @@ fn prelude_method_globals(name: String): Option[core::EnumInfo] {
   }
       }
   }
+      }
 }
 
+  }
 fn program_globals2(
   sigs: List[GlobalSig],
   enums: List[EnumSig],
@@ -4510,7 +4584,15 @@ fn method_head(
           }
         }
       }
-      False => match type_name == "Option" {
+      False => match type_name == "Result" {
+        True => match method == "is_ok" {
+          True => result_method_head("result_is_ok", type_args, ctx)
+          False => match method == "is_err" {
+            True => result_method_head("result_is_err", type_args, ctx)
+            False => Ok(None)
+          }
+        }
+        False => match type_name == "Option" {
         True => match method == "is_some" {
           True => list_method_head("option_is_some", type_args, ctx)
           False => match method == "is_none" {
@@ -4532,6 +4614,7 @@ fn method_head(
         }
       }
       }
+      }
     }
   }
 }
@@ -4545,6 +4628,41 @@ fn list_method_head(
     Err(e) => Err(e)
     Ok(None) => Ok(None)
     Ok(Some(tm)) => Ok(Some(core::Tm::App(core::Tm::Const(name), tm)))
+  }
+}
+
+fn result_method_head(
+  name: String,
+  type_args: core::Val,
+  ctx: List[core::Val]
+): Result[Option[core::Tm], ElabError] {
+  match type_args {
+    core::Val::VCons(first, core::Val::VCons(second, _)) => match core::quote(
+      1000,
+      core::ctx_len(ctx),
+      first
+    ) {
+      Err(e) => Err(Kernel(e))
+      Ok(first_tm) => match core::quote(1000, core::ctx_len(ctx), second) {
+        Err(e) => Err(Kernel(e))
+        Ok(second_tm) => Ok(Some(core::Tm::App(
+          core::Tm::App(core::Tm::Const(name), first_tm),
+          second_tm
+        )))
+      }
+    }
+    core::Val::VCons(_, _) => Ok(None)
+    core::Val::VNil => Ok(None)
+    core::Val::VVar(_) => Ok(None)
+    core::Val::VConst(_) => Ok(None)
+    core::Val::VType(_) => Ok(None)
+    core::Val::VProp => Ok(None)
+    core::Val::VInd(_, _) => Ok(None)
+    core::Val::VCtor(_, _, _) => Ok(None)
+    core::Val::VPi(_, _, _, _) => Ok(None)
+    core::Val::VLam(_, _, _, _) => Ok(None)
+    core::Val::VApp(_, _) => Ok(None)
+    core::Val::VError(e) => Err(Kernel(e))
   }
 }
 
@@ -5508,6 +5626,20 @@ pub fn demo_elab_option_is_some(): U32 {
 
 pub fn demo_elab_option_is_none(): U32 {
   match elab_program(b"fn f(o: Option[U32]): Bool {\n  o.is_none()\n}\n") {
+    Ok(_) => 1u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_elab_result_is_ok(): U32 {
+  match elab_program(b"fn f(r: Result[U32, U32]): Bool {\n  r.is_ok()\n}\n") {
+    Ok(_) => 1u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_elab_result_is_err(): U32 {
+  match elab_program(b"fn f(r: Result[U32, U32]): Bool {\n  r.is_err()\n}\n") {
     Ok(_) => 1u32
     Err(_) => 0u32
   }
