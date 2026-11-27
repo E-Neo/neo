@@ -141,8 +141,9 @@ Recursive definitions are left as calls. The kernel now looks up enum sorts
 when checking Pi/lambda domains, so inlined functions over enum types work.
 
 The parser prefixes functions declared inside inline modules with their module
-path, so `mod m { pub fn id(...) }` produces `m::id`. Module items are not yet
-lifted into the top-level item stream, and file modules are not loaded.
+path and splices inline module items into the surrounding item stream, so
+`mod m { pub fn id(...) } fn f() { m::id(...) }` elaborates, including nested
+inline modules. File modules, `use` resolution, and `impl` lowering remain.
 
 User enum declarations may have parameters. Constructor telescopes prepend the
 enum parameters and default result indices refer back to them, so

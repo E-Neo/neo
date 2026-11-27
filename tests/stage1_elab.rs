@@ -115,5 +115,7 @@ fn elaborator_slice_passes() {
             u32_of(&globals, "elab::demo_elab_delta_recursive_rejects"),
             1
         );
+        assert_eq!(u32_of(&globals, "elab::demo_elab_inline_module"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_nested_inline_module"), 1);
     });
 }

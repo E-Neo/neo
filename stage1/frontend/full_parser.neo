@@ -4,6 +4,7 @@
 // the mutually recursive descent decreases before each cross-call.
 
 use super::full_lexer
+use super::surface
 use super::surface::Surf
 use list_reverse
 
@@ -607,7 +608,7 @@ fn parse_mod(
             Err(e) => Err(e)
             Ok(after_brace) => match parse_items_until_brace(k, after_brace, join_module(prefix, name), Nil) {
               Err(e) => Err(e)
-              Ok(P(items, after)) => Ok(P(Surf::SMod(name, is_pub, Surf::OSome(items)), after))
+              Ok(P(items, after)) => Ok(P(Surf::SProgram(items), after))
             }
           }
         }
@@ -1057,6 +1058,53 @@ fn parse_item_at(
   }
 }
 
+fn program_contents(item: Surf): Option[Surf] {
+  match item {
+    Surf::SProgram(inner) => Some(inner)
+    Surf::SNil => None
+    Surf::SCons(_, _) => None
+    Surf::ONone => None
+    Surf::OSome(_) => None
+    Surf::SMod(_, _, _) => None
+    Surf::SUse(_, _) => None
+    Surf::SUseName(_, _) => None
+    Surf::SUseGlob(_) => None
+    Surf::SUseGroup(_, _) => None
+    Surf::SEnum(_, _, _, _, _) => None
+    Surf::SCtor(_, _, _) => None
+    Surf::SField(_, _) => None
+    Surf::SFn(_, _, _, _, _, _, _) => None
+    Surf::SImpl(_, _, _) => None
+    Surf::SExtern(_, _, _, _, _, _) => None
+    Surf::SParam(_, _, _) => None
+    Surf::SBlock(_, _) => None
+    Surf::SBinding(_, _, _) => None
+    Surf::SBinder(_, _, _) => None
+    Surf::SArm(_, _) => None
+    Surf::SPatWild => None
+    Surf::SPatVar(_) => None
+    Surf::SPatCtor(_, _) => None
+    Surf::SVar(_) => None
+    Surf::SPath(_) => None
+    Surf::SNum(_) => None
+    Surf::SNumU32(_) => None
+    Surf::SStr(_) => None
+    Surf::SBytes(_) => None
+    Surf::SType(_) => None
+    Surf::SProp => None
+    Surf::SFnType(_, _) => None
+    Surf::SFnLam(_, _) => None
+    Surf::SApp(_, _, _) => None
+    Surf::SMethod(_, _, _, _, _) => None
+    Surf::SBin(_, _, _) => None
+    Surf::SMatch(_, _) => None
+    Surf::SEq(_, _) => None
+    Surf::SRefl => None
+    Surf::SAscribe(_, _) => None
+    Surf::SParen(_) => None
+  }
+}
+
 fn parse_items_until_end(
   fuel: Nat,
   tokens: List[full_lexer::Token],
@@ -1071,7 +1119,15 @@ fn parse_items_until_end(
         True => Ok(P(list_reverse[Surf](acc, Nil), after_newlines))
         False => match parse_item(k, after_newlines, prefix) {
           Err(e) => Err(e)
-          Ok(P(item, rest)) => parse_items_until_end(k, rest, prefix, Cons(item, acc))
+          Ok(P(item, rest)) => match program_contents(item) {
+            None => parse_items_until_end(k, rest, prefix, Cons(item, acc))
+            Some(inner) => parse_items_until_end(
+              k,
+              rest,
+              prefix,
+              surface::to_list(1000, inner).reverse().append(acc)
+            )
+          }
         }
       }
     }
@@ -1094,7 +1150,15 @@ fn parse_items_until_brace(
           True => Err(Unexpected)
           False => match parse_item(k, after_newlines, prefix) {
             Err(e) => Err(e)
-            Ok(P(item, rest)) => parse_items_until_brace(k, rest, prefix, Cons(item, acc))
+            Ok(P(item, rest)) => match program_contents(item) {
+              None => parse_items_until_brace(k, rest, prefix, Cons(item, acc))
+              Some(inner) => parse_items_until_brace(
+                k,
+                rest,
+                prefix,
+                surface::to_list(1000, inner).reverse().append(acc)
+              )
+            }
           }
         }
       }
