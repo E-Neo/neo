@@ -135,6 +135,21 @@ Equality expressions elaborate to kernel `Eq`, with the right-hand side
 checked against the left-hand side's type. `Refl` is accepted when the
 expected type is an equality type.
 
+Non-recursive global function bodies are inlined into later definitions
+(delta reduction), so calls such as `add1(2u32)` reduce during evaluation.
+Recursive definitions are left as calls. The kernel now looks up enum sorts
+when checking Pi/lambda domains, so inlined functions over enum types work.
+
+User enum declarations may have parameters. Constructor telescopes prepend the
+enum parameters and default result indices refer back to them, so
+`enum Box[A: Type] { Mk(A) }` and `Pair[A, B]` work with expected types such
+as `Box[U32]` and `Pair[U32, Bool]`. Dependent result indices that use terms
+rather than types remain.
+
+Elaborated definitions are checked for structural termination, and enum
+declarations are checked for strict positivity. Non-terminating recursion and
+negative occurrences are rejected.
+
 `IO::pure` infers its result type from the value and builds the kernel IO
 constructor. `IO::bind` infers the action type and the continuation result
 type, applies the continuation to a fresh value to discover its IO result,

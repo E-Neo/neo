@@ -1169,7 +1169,11 @@ pub fn constructor_fields(
   }
 }
 
-fn infer_sort(fuel: Nat, value: Val): Result[Sort, KernelError] {
+fn infer_sort(
+  fuel: Nat,
+  globals: fn(String) -> Option[EnumInfo],
+  value: Val
+): Result[Sort, KernelError] {
   match fuel {
     Zero => Err(OutOfFuel)
     Succ(k) => match value {
@@ -1186,7 +1190,10 @@ fn infer_sort(fuel: Nat, value: Val): Result[Sort, KernelError] {
           True => Ok(SType(0u32))
           False => match name == "Bytes" {
             True => Ok(SType(0u32))
-            False => Err(NotType)
+            False => match globals(name) {
+              Some(EnumData(_, _, sort, _, _)) => Ok(sort)
+              None => Err(NotType)
+            }
           }
         }
       }
@@ -1264,9 +1271,9 @@ pub fn infer(
       Ty(level) => Ok(VType(level + 1u32))
       PropTy => Ok(VType(0u32))
       Pi(name, dom, cod) => match eval(k, ctx_env(ctx), dom) {
-        Ok(vdom) => match infer_sort(k, vdom) {
+        Ok(vdom) => match infer_sort(k, globals, vdom) {
           Ok(sdom) => match eval(k, env_ext(ctx_env(ctx), VVar(ctx_len(ctx))), cod) {
-            Ok(vcod) => match infer_sort(k, vcod) {
+            Ok(vcod) => match infer_sort(k, globals, vcod) {
               Ok(scod) => Ok(sort_value(sort_max(sdom, scod)))
               Err(e) => Err(e)
             }
@@ -1277,7 +1284,7 @@ pub fn infer(
         Err(e) => Err(e)
       }
       Lam(name, dom, body) => match eval(k, ctx_env(ctx), dom) {
-        Ok(vdom) => match infer_sort(k, vdom) {
+        Ok(vdom) => match infer_sort(k, globals, vdom) {
           Ok(_) => match infer(k, globals, Cons(vdom, ctx), body) {
             Ok(body_ty) => match quote(k, ctx_len(ctx) + 1u32, body_ty) {
               Ok(cod) => Ok(VPi(name, vdom, cod, ctx_env(ctx)))

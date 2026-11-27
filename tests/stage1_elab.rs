@@ -51,14 +51,17 @@ fn elaborator_slice_passes() {
         assert_eq!(u32_of(&globals, "elab::demo_elab_rejects"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_two_fns"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_forward"), 1);
-        assert_eq!(u32_of(&globals, "elab::demo_elab_recursive"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_termination_rejects"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_termination_accepts"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_positivity_bad"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_positivity_good"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_param_enum"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_param_enum_bad"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_param_enum_pair"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_program_rejects"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_enum_color"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_enum_fields"), 1);
-        assert_eq!(
-            u32_of(&globals, "elab::demo_elab_enum_rejects_parameterized"),
-            1
-        );
+        assert_eq!(u32_of(&globals, "elab::demo_elab_enum_parameterized"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_ctor_nullary"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_ctor_field"), 1);
         assert_eq!(
@@ -107,5 +110,10 @@ fn elaborator_slice_passes() {
         assert_eq!(u32_of(&globals, "elab::demo_elab_io_bind"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_io_pure_bad"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_io_bind_bad"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_delta_eval"), 1);
+        assert_eq!(
+            u32_of(&globals, "elab::demo_elab_delta_recursive_rejects"),
+            1
+        );
     });
 }
