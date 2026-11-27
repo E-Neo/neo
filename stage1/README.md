@@ -69,12 +69,22 @@ and conversion, written in Neo.
 
 - Differential refinement acceptance against Stage 0 for indexed `Vec`,
   skipped impossible branches, non-refinable indices, and cyclic solutions.
-- Remaining `J` parity work and a closer match to Stage 0's termination
-  acceptance and rejection behavior.
+- A kernel verdict differential covers acceptance and rejection for functions,
+  Pi/application, enums and matches, nested and catch-all patterns,
+  parameterized data, recursion, positivity, termination, `Eq`/`Refl`, U32,
+  String/Bytes primitives, and `IO`.
+- A type-dump differential compares inferred global signatures with Stage 0's
+  pretty printer for monomorphic, higher-order, List, Option, and Result types.
+- `infer_sort` now computes the sort of a Pi type, so higher-order parameter
+  types are accepted. Declared signatures are validated with `infer`, rejecting
+  unknown types in parameter and result positions.
+- Match elaboration supports trailing variable and wildcard arms. The whole
+  match is scoped under a binding for the scrutinee, so a catch-all body can
+  refer to the matched value and every constructor gets a branch.
 
 ## Next
 
-- Full Stage 0 verdict and type parity on the soundness suite.
+- Full Stage 0 verdict and type parity on the complete soundness suite.
 - Full frontend, codegen, and self-compilation milestones.
 
 ## Frontend, codegen, and driver slices

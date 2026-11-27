@@ -1351,7 +1351,16 @@ fn infer_sort(
         }
       }
       VCtor(_, _, _) => Err(NotType)
-      VPi(_, _, _, _) => Err(NotType)
+      VPi(_, dom, cod, env) => match infer_sort(k, globals, dom) {
+        Err(e) => Err(e)
+        Ok(sdom) => match eval(k, env_ext(env, VVar(0u32)), cod) {
+          Err(e) => Err(e)
+          Ok(vcod) => match infer_sort(k, globals, vcod) {
+            Err(e) => Err(e)
+            Ok(scod) => Ok(sort_max(sdom, scod))
+          }
+        }
+      }
       VLam(_, _, _, _) => Err(NotType)
       VApp(_, _) => Err(NotType)
     }
@@ -3022,6 +3031,49 @@ pub fn list_at(names: List[String], index: U32): String {
   }
 }
 
+fn show_args(fuel: Nat, names: List[String], args: Tm): String {
+  match fuel {
+    Zero => "?"
+    Succ(k) => match args {
+      TNil => ""
+      TCons(arg, rest) => match rest {
+        TNil => show_tm(k, names, arg)
+        TCons(_, _) => show_tm(k, names, arg).concat(", ").concat(show_args(k, names, rest))
+        Var(_) => show_tm(k, names, arg)
+        Const(_) => show_tm(k, names, arg)
+        Ty(_) => show_tm(k, names, arg)
+        PropTy => show_tm(k, names, arg)
+        Ind(_, _) => show_tm(k, names, arg)
+        Ctor(_, _, _) => show_tm(k, names, arg)
+        Pi(_, _, _) => show_tm(k, names, arg)
+        Lam(_, _, _) => show_tm(k, names, arg)
+        App(_, _) => show_tm(k, names, arg)
+        Match(_, _) => show_tm(k, names, arg)
+        TBrNil => show_tm(k, names, arg)
+        TBrCons(_, _, _, _) => show_tm(k, names, arg)
+        Eq(_, _) => show_tm(k, names, arg)
+        ReflTm(_) => show_tm(k, names, arg)
+        J(_, _, _, _, _, _) => show_tm(k, names, arg)
+      }
+      Var(_) => "?"
+      Const(_) => "?"
+      Ty(_) => "?"
+      PropTy => "?"
+      Ind(_, _) => "?"
+      Ctor(_, _, _) => "?"
+      Pi(_, _, _) => "?"
+      Lam(_, _, _) => "?"
+      App(_, _) => "?"
+      Match(_, _) => "?"
+      TBrNil => "?"
+      TBrCons(_, _, _, _) => "?"
+      Eq(_, _) => "?"
+      ReflTm(_) => "?"
+      J(_, _, _, _, _, _) => "?"
+    }
+  }
+}
+
 pub fn show_tm(fuel: Nat, names: List[String], tm: Tm): String {
   match fuel {
     Zero => "?"
@@ -3032,8 +3084,44 @@ pub fn show_tm(fuel: Nat, names: List[String], tm: Tm): String {
       PropTy => "Prop"
       TNil => "[]"
       TCons(_, _) => "[...]"
-      Ind(name, _) => name
-      Ctor(name, _, _) => name
+      Ind(name, args) => match args {
+        TNil => name
+        TCons(_, _) => name.concat("(").concat(show_args(k, names, args)).concat(")")
+        Var(_) => name
+        Const(_) => name
+        Ty(_) => name
+        PropTy => name
+        Ind(_, _) => name
+        Ctor(_, _, _) => name
+        Pi(_, _, _) => name
+        Lam(_, _, _) => name
+        App(_, _) => name
+        Match(_, _) => name
+        TBrNil => name
+        TBrCons(_, _, _, _) => name
+        Eq(_, _) => name
+        ReflTm(_) => name
+        J(_, _, _, _, _, _) => name
+      }
+      Ctor(name, _, args) => match args {
+        TNil => name
+        TCons(_, _) => name.concat("(").concat(show_args(k, names, args)).concat(")")
+        Var(_) => name
+        Const(_) => name
+        Ty(_) => name
+        PropTy => name
+        Ind(_, _) => name
+        Ctor(_, _, _) => name
+        Pi(_, _, _) => name
+        Lam(_, _, _) => name
+        App(_, _) => name
+        Match(_, _) => name
+        TBrNil => name
+        TBrCons(_, _, _, _) => name
+        Eq(_, _) => name
+        ReflTm(_) => name
+        J(_, _, _, _, _, _) => name
+      }
       Pi(name, dom, cod) => "fn(".concat(name).concat(": ").concat(show_tm(k, names, dom)).concat(") -> ").concat(show_tm(k, Cons(name, names), cod))
       Lam(name, dom, body) => "fn(".concat(name).concat(": ").concat(show_tm(k, names, dom)).concat(") => ").concat(show_tm(k, Cons(name, names), body))
       App(f, a) => show_tm(k, names, f).concat("(").concat(show_tm(k, names, a)).concat(")")
