@@ -132,5 +132,7 @@ fn elaborator_slice_passes() {
         assert_eq!(u32_of(&globals, "elab::demo_elab_string_eq"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_bytes_eq"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_string_add_bad"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_option_is_some"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_option_is_none"), 1);
     });
 }
