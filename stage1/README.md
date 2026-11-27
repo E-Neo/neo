@@ -86,6 +86,14 @@ and conversion, written in Neo.
   U32, Nat, Bool, Unit, String, and Bytes.
 - Enum declarations support parameterized and indexed constructors, including
   dependent result indices such as `Vec[A, n]` and `Vec[A, Succ(m)]`.
+- Signature and enum types are lowered after elaboration: constructor
+  applications in index positions become constructor terms, while type
+  constructors stay `Ind`. Parameter domains are re-evaluated in their
+  dependent context so indexed function calls and constructors agree.
+- Match branch bodies are elaborated in check mode against the expected type,
+  and constructor checks instantiate the constructor's parameters from that
+  expected type. The application spine is kept in source order and recursive
+  calls are not delta-reduced.
 
 ## Next
 

@@ -43,8 +43,8 @@ fn lookup(name: String, names: List[String]): Option[U32] {
   }
 }
 
-fn elab_eval(tm: core::Tm): Result[core::Val, ElabError] {
-  match core::eval(1000, core::env_empty, tm) {
+fn elab_eval(ctx: List[core::Val], tm: core::Tm): Result[core::Val, ElabError] {
+  match core::eval(1000, core::ctx_env(ctx), tm) {
     Ok(value) => Ok(value)
     Err(e) => Err(Kernel(e))
   }
@@ -210,7 +210,7 @@ fn elab_fn_type(
       Cons(binder, rest) => match binder {
         Surf::SBinder(name, ty, implicit) => match elab_type(k, ctx, names, ty) {
           Err(e) => Err(e)
-          Ok(dom) => match elab_eval(dom) {
+          Ok(dom) => match elab_eval(ctx, dom) {
             Err(e) => Err(e)
             Ok(dom_val) => {
               let bind = match name == "" {
@@ -466,7 +466,7 @@ fn elab_bindings(
           Ok(value_tm) => match as_option(ty_surf) {
             Some(annotation) => match elab_type(k, ctx, names, annotation) {
               Err(e) => Err(e)
-              Ok(ty_tm) => match elab_eval(ty_tm) {
+              Ok(ty_tm) => match elab_eval(ctx, ty_tm) {
                 Err(e) => Err(e)
                 Ok(ty_val) => match core::check(1000, globals, ctx, value_tm, ty_val) {
                   Err(e) => Err(Kernel(e))
@@ -591,7 +591,7 @@ fn elab_lam(
       Cons(binder, rest) => match binder {
         Surf::SBinder(name, ty, implicit) => match elab_type(k, ctx, names, ty) {
           Err(e) => Err(e)
-          Ok(dom) => match elab_eval(dom) {
+          Ok(dom) => match elab_eval(ctx, dom) {
             Err(e) => Err(e)
             Ok(dom_val) => match elab_lam(
               k,
@@ -763,7 +763,7 @@ fn elab_expr(
       )
       Surf::SAscribe(inner, ty) => match elab_type(k, ctx, names, ty) {
         Err(e) => Err(e)
-        Ok(ty_tm) => match elab_eval(ty_tm) {
+        Ok(ty_tm) => match elab_eval(ctx, ty_tm) {
           Err(e) => Err(e)
           Ok(ty_val) => match elab_expr(k, globals, ctx, names, inner) {
             Err(e) => Err(e)
@@ -843,7 +843,7 @@ fn elab_params(
       Cons(param, rest) => match param {
         Surf::SParam(name, ty, implicit) => match elab_type(k, ctx, names, ty) {
           Err(e) => Err(e)
-          Ok(dom) => match elab_eval(dom) {
+          Ok(dom) => match elab_eval(ctx, dom) {
             Err(e) => Err(e)
             Ok(dom_val) => elab_params(
               k,
@@ -925,7 +925,7 @@ fn elab_fn(
         Err(e) => Err(e)
         Ok(PParams(ctx, names, infos)) => match elab_type(k, ctx, names, ret) {
           Err(e) => Err(e)
-          Ok(ret_tm) => match elab_eval(ret_tm) {
+          Ok(ret_tm) => match elab_eval(ctx, ret_tm) {
             Err(e) => Err(e)
             Ok(ret_val) => match elab_check(
               k,
@@ -1185,8 +1185,383 @@ fn elab_signature(
   }
 }
 
+fn is_builtin_type(name: String): Bool {
+  match name == "U32" {
+    True => True
+    False => match name == "String" {
+      True => True
+      False => match name == "Bytes" {
+        True => True
+        False => match name == "Nat" {
+          True => True
+          False => match name == "Bool" {
+            True => True
+            False => match name == "Unit" {
+              True => True
+              False => match name == "List" {
+                True => True
+                False => match name == "Option" {
+                  True => True
+                  False => match name == "Result" {
+                    True => True
+                    False => match name == "IO" {
+                      True => True
+                      False => match name == "Utf8Error" {
+                        True => True
+                        False => name == "Eq"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+fn ctor_name_pred(ctors: List[CtorSig]): fn(String) -> Bool {
+  fn(name: String) => match find_ctor_sig(name, ctors) {
+    Some(_) => True
+    None => False
+  }
+}
+
+fn type_name_pred(enums: List[EnumSig]): fn(String) -> Bool {
+  fn(name: String) => match is_builtin_type(name) {
+    True => True
+    False => match find_enum(name, enums) {
+      Some(_) => True
+      None => False
+    }
+  }
+}
+
+fn lower_index_args(
+  fuel: Nat,
+  is_ctor: fn(String) -> Bool,
+  is_type: fn(String) -> Bool,
+  args: core::Tm
+): core::Tm {
+  match fuel {
+    Zero => args
+    Succ(k) => match args {
+      core::Tm::TNil => core::Tm::TNil
+      core::Tm::TCons(arg, rest) => core::Tm::TCons(
+        lower_index_tm(k, is_ctor, is_type, arg, True),
+        lower_index_args(k, is_ctor, is_type, rest)
+      )
+      core::Tm::Var(_) => args
+      core::Tm::Const(_) => args
+      core::Tm::Ty(_) => args
+      core::Tm::PropTy => args
+      core::Tm::Ind(_, _) => args
+      core::Tm::Ctor(_, _, _) => args
+      core::Tm::Pi(_, _, _) => args
+      core::Tm::Lam(_, _, _) => args
+      core::Tm::App(_, _) => args
+      core::Tm::Match(_, _) => args
+      core::Tm::TBrNil => args
+      core::Tm::TBrCons(_, _, _, _) => args
+      core::Tm::Eq(_, _) => args
+      core::Tm::ReflTm(_) => args
+      core::Tm::J(_, _, _, _, _, _) => args
+    }
+  }
+}
+
+fn ind_app(fuel: Nat, acc: core::Tm, args: core::Tm): core::Tm {
+  match fuel {
+    Zero => acc
+    Succ(k) => match args {
+      core::Tm::TNil => acc
+      core::Tm::TCons(arg, rest) => ind_app(k, core::Tm::App(acc, arg), rest)
+      core::Tm::Var(_) => acc
+      core::Tm::Const(_) => acc
+      core::Tm::Ty(_) => acc
+      core::Tm::PropTy => acc
+      core::Tm::Ind(_, _) => acc
+      core::Tm::Ctor(_, _, _) => acc
+      core::Tm::Pi(_, _, _) => acc
+      core::Tm::Lam(_, _, _) => acc
+      core::Tm::App(_, _) => acc
+      core::Tm::Match(_, _) => acc
+      core::Tm::TBrNil => acc
+      core::Tm::TBrCons(_, _, _, _) => acc
+      core::Tm::Eq(_, _) => acc
+      core::Tm::ReflTm(_) => acc
+      core::Tm::J(_, _, _, _, _, _) => acc
+    }
+  }
+}
+
+fn lower_index_tm(
+  fuel: Nat,
+  is_ctor: fn(String) -> Bool,
+  is_type: fn(String) -> Bool,
+  tm: core::Tm,
+  in_args: Bool
+): core::Tm {
+  match fuel {
+    Zero => tm
+    Succ(k) => match tm {
+      core::Tm::Ind(name, args) => match in_args {
+        True => match is_ctor(name) {
+          True => match is_type(name) {
+            True => core::Tm::Ind(name, lower_index_args(k, is_ctor, is_type, args))
+            False => ind_app(
+              k,
+              core::Tm::Const(name),
+              lower_index_args(k, is_ctor, is_type, args)
+            )
+          }
+          False => core::Tm::Ind(name, lower_index_args(k, is_ctor, is_type, args))
+        }
+        False => core::Tm::Ind(name, lower_index_args(k, is_ctor, is_type, args))
+      }
+      core::Tm::App(f, a) => core::Tm::App(
+        lower_index_tm(k, is_ctor, is_type, f, True),
+        lower_index_tm(k, is_ctor, is_type, a, True)
+      )
+      core::Tm::Pi(name, dom, cod) => core::Tm::Pi(
+        name,
+        lower_index_tm(k, is_ctor, is_type, dom, in_args),
+        lower_index_tm(k, is_ctor, is_type, cod, in_args)
+      )
+      core::Tm::Lam(name, dom, body) => core::Tm::Lam(
+        name,
+        lower_index_tm(k, is_ctor, is_type, dom, in_args),
+        lower_index_tm(k, is_ctor, is_type, body, in_args)
+      )
+      core::Tm::Ctor(name, index, args) => core::Tm::Ctor(
+        name,
+        index,
+        lower_index_args(k, is_ctor, is_type, args)
+      )
+      core::Tm::Match(scrut, branches) => core::Tm::Match(
+        lower_index_tm(k, is_ctor, is_type, scrut, True),
+        lower_index_tm(k, is_ctor, is_type, branches, True)
+      )
+      core::Tm::TCons(head, tail) => core::Tm::TCons(
+        lower_index_tm(k, is_ctor, is_type, head, True),
+        lower_index_tm(k, is_ctor, is_type, tail, True)
+      )
+      core::Tm::TBrCons(index, binders, body, rest) => core::Tm::TBrCons(
+        index,
+        binders,
+        lower_index_tm(k, is_ctor, is_type, body, True),
+        lower_index_tm(k, is_ctor, is_type, rest, True)
+      )
+      core::Tm::Eq(lhs, rhs) => core::Tm::Eq(
+        lower_index_tm(k, is_ctor, is_type, lhs, True),
+        lower_index_tm(k, is_ctor, is_type, rhs, True)
+      )
+      core::Tm::ReflTm(value) => core::Tm::ReflTm(
+        lower_index_tm(k, is_ctor, is_type, value, True)
+      )
+      core::Tm::J(a, b, c, d, e, f) => core::Tm::J(
+        lower_index_tm(k, is_ctor, is_type, a, True),
+        lower_index_tm(k, is_ctor, is_type, b, True),
+        lower_index_tm(k, is_ctor, is_type, c, True),
+        lower_index_tm(k, is_ctor, is_type, d, True),
+        lower_index_tm(k, is_ctor, is_type, e, True),
+        lower_index_tm(k, is_ctor, is_type, f, True)
+      )
+      core::Tm::Var(_) => tm
+      core::Tm::Const(_) => tm
+      core::Tm::Ty(_) => tm
+      core::Tm::PropTy => tm
+      core::Tm::TNil => tm
+      core::Tm::TBrNil => tm
+    }
+  }
+}
+
+fn lower_type_indices(
+  fuel: Nat,
+  is_ctor: fn(String) -> Bool,
+  is_type: fn(String) -> Bool,
+  ctors: List[CtorSig],
+  tm: core::Tm
+): core::Tm {
+  lower_ctors(fuel, ctors, lower_index_tm(fuel, is_ctor, is_type, tm, False))
+}
+
+fn lower_ctor_list(
+  fuel: Nat,
+  is_ctor: fn(String) -> Bool,
+  is_type: fn(String) -> Bool,
+  ctors: List[CtorSig],
+  list: core::CtorList
+): core::CtorList {
+  match fuel {
+    Zero => list
+    Succ(k) => match list {
+      core::CtorList::CNil => core::CtorList::CNil
+      core::CtorList::CCons(core::CtorInfo::CtorData(name, enum_name, index, num_params, num_fields, ty), rest) => core::CtorList::CCons(
+        core::CtorInfo::CtorData(
+          name,
+          enum_name,
+          index,
+          num_params,
+          num_fields,
+          lower_type_indices(k, is_ctor, is_type, ctors, ty)
+        ),
+        lower_ctor_list(k, is_ctor, is_type, ctors, rest)
+      )
+    }
+  }
+}
+
+fn lower_enum_sigs(
+  fuel: Nat,
+  enums: List[EnumSig],
+  ctors: List[CtorSig],
+  acc: List[EnumSig]
+): List[EnumSig] {
+  match fuel {
+    Zero => list_reverse[EnumSig](acc, Nil)
+    Succ(k) => match enums {
+      Nil => list_reverse[EnumSig](acc, Nil)
+      Cons(sig, rest) => match sig {
+        ESig(name, core::EnumInfo::EnumData(_, num_params, sort, flag, ctor_list)) => lower_enum_sigs(
+          k,
+          rest,
+          ctors,
+          Cons(
+            ESig(
+              name,
+              core::EnumInfo::EnumData(
+                name,
+                num_params,
+                sort,
+                flag,
+                lower_ctor_list(
+                  k,
+                  ctor_name_pred(ctors),
+                  type_name_pred(enums),
+                  ctors,
+                  ctor_list
+                )
+              )
+            ),
+            acc
+          )
+        )
+      }
+    }
+  }
+}
+
+fn lower_infos_step(
+  fuel: Nat,
+  is_ctor: fn(String) -> Bool,
+  is_type: fn(String) -> Bool,
+  ctors: List[CtorSig],
+  name: String,
+  dom: core::Tm,
+  rest: List[ParamInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  acc: List[ParamInfo]
+): Result[ParamCtx, ElabError] {
+  match elab_eval(ctx, lower_type_indices(fuel, is_ctor, is_type, ctors, dom)) {
+    Err(e) => Err(e)
+    Ok(value) => lower_infos(
+      fuel,
+      is_ctor,
+      is_type,
+      ctors,
+      rest,
+      Cons(value, ctx),
+      Cons(name, names),
+      Cons(PInfo(name, lower_type_indices(fuel, is_ctor, is_type, ctors, dom)), acc)
+    )
+  }
+}
+
+fn lower_infos(
+  fuel: Nat,
+  is_ctor: fn(String) -> Bool,
+  is_type: fn(String) -> Bool,
+  ctors: List[CtorSig],
+  infos: List[ParamInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  acc: List[ParamInfo]
+): Result[ParamCtx, ElabError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match infos {
+      Nil => Ok(PParams(ctx, names, list_reverse[ParamInfo](acc, Nil)))
+      Cons(info, rest) => match info {
+        PInfo(name, dom) => lower_infos_step(k, is_ctor, is_type, ctors, name, dom, rest, ctx, names, acc)
+      }
+    }
+  }
+}
+
+fn lower_sig_done(
+  enums: List[EnumSig],
+  ctors: List[CtorSig],
+  name: String,
+  ty: core::Tm,
+  params: ParamCtx,
+  ret_tm: core::Tm,
+  body: Surf
+): Result[GlobalSig, ElabError] {
+  match params {
+    PParams(ctx, names, infos) => Ok(GSig(
+      name,
+      lower_type_indices(1000, ctor_name_pred(ctors), type_name_pred(enums), ctors, ty),
+      PParams(ctx, names, infos),
+      lower_type_indices(
+        1000,
+        ctor_name_pred(ctors),
+        type_name_pred(enums),
+        ctors,
+        ret_tm
+      ),
+      body
+    ))
+  }
+}
+
+fn lower_sig_go(
+  fuel: Nat,
+  enums: List[EnumSig],
+  ctors: List[CtorSig],
+  name: String,
+  ty: core::Tm,
+  params: ParamCtx,
+  ret_tm: core::Tm,
+  body: Surf
+): Result[GlobalSig, ElabError] {
+  match params {
+    PParams(_, _, infos) => match lower_infos(fuel, ctor_name_pred(ctors), type_name_pred(enums), ctors, infos, Nil, Nil, Nil) {
+      Err(e) => Err(e)
+      Ok(result) => lower_sig_done(enums, ctors, name, ty, result, ret_tm, body)
+    }
+  }
+}
+
+fn lower_sig(
+  fuel: Nat,
+  enums: List[EnumSig],
+  ctors: List[CtorSig],
+  sig: GlobalSig
+): Result[GlobalSig, ElabError] {
+  match sig {
+    GSig(name, ty, params, ret_tm, body) => lower_sig_go(fuel, enums, ctors, name, ty, params, ret_tm, body)
+  }
+}
+
 fn collect_sigs(
   fuel: Nat,
+  enums: List[EnumSig],
+  ctors: List[CtorSig],
   items: List[Surf]
 ): Result[List[GlobalSig], ElabError] {
   match fuel {
@@ -1196,12 +1571,15 @@ fn collect_sigs(
       Cons(item, rest) => match is_fn(item) {
         True => match elab_signature(k, item) {
           Err(e) => Err(e)
-          Ok(sig) => match collect_sigs(k, rest) {
+          Ok(sig) => match lower_sig(k, enums, ctors, sig) {
             Err(e) => Err(e)
-            Ok(more) => Ok(Cons(sig, more))
+            Ok(lowered) => match collect_sigs(k, enums, ctors, rest) {
+              Err(e) => Err(e)
+              Ok(more) => Ok(Cons(lowered, more))
+            }
           }
         }
-        False => collect_sigs(k, rest)
+        False => collect_sigs(k, enums, ctors, rest)
       }
     }
   }
@@ -1241,25 +1619,25 @@ pub enum SpineResult {
 
 fn spine(fuel: Nat, tm: core::Tm, acc: List[core::Tm]): SpineResult {
   match fuel {
-    Zero => Sp(tm, list_reverse[core::Tm](acc, Nil))
+    Zero => Sp(tm, acc)
     Succ(k) => match tm {
       core::Tm::App(f, a) => spine(k, f, Cons(a, acc))
-      core::Tm::Var(_) => Sp(tm, list_reverse[core::Tm](acc, Nil))
-      core::Tm::Const(_) => Sp(tm, list_reverse[core::Tm](acc, Nil))
-      core::Tm::Ty(_) => Sp(tm, list_reverse[core::Tm](acc, Nil))
-      core::Tm::PropTy => Sp(tm, list_reverse[core::Tm](acc, Nil))
-      core::Tm::Ind(_, _) => Sp(tm, list_reverse[core::Tm](acc, Nil))
-      core::Tm::Ctor(_, _, _) => Sp(tm, list_reverse[core::Tm](acc, Nil))
-      core::Tm::Pi(_, _, _) => Sp(tm, list_reverse[core::Tm](acc, Nil))
-      core::Tm::Lam(_, _, _) => Sp(tm, list_reverse[core::Tm](acc, Nil))
-      core::Tm::Match(_, _) => Sp(tm, list_reverse[core::Tm](acc, Nil))
-      core::Tm::TNil => Sp(tm, list_reverse[core::Tm](acc, Nil))
-      core::Tm::TCons(_, _) => Sp(tm, list_reverse[core::Tm](acc, Nil))
-      core::Tm::TBrNil => Sp(tm, list_reverse[core::Tm](acc, Nil))
-      core::Tm::TBrCons(_, _, _, _) => Sp(tm, list_reverse[core::Tm](acc, Nil))
-      core::Tm::Eq(_, _) => Sp(tm, list_reverse[core::Tm](acc, Nil))
-      core::Tm::ReflTm(_) => Sp(tm, list_reverse[core::Tm](acc, Nil))
-      core::Tm::J(_, _, _, _, _, _) => Sp(tm, list_reverse[core::Tm](acc, Nil))
+      core::Tm::Var(_) => Sp(tm, acc)
+      core::Tm::Const(_) => Sp(tm, acc)
+      core::Tm::Ty(_) => Sp(tm, acc)
+      core::Tm::PropTy => Sp(tm, acc)
+      core::Tm::Ind(_, _) => Sp(tm, acc)
+      core::Tm::Ctor(_, _, _) => Sp(tm, acc)
+      core::Tm::Pi(_, _, _) => Sp(tm, acc)
+      core::Tm::Lam(_, _, _) => Sp(tm, acc)
+      core::Tm::Match(_, _) => Sp(tm, acc)
+      core::Tm::TNil => Sp(tm, acc)
+      core::Tm::TCons(_, _) => Sp(tm, acc)
+      core::Tm::TBrNil => Sp(tm, acc)
+      core::Tm::TBrCons(_, _, _, _) => Sp(tm, acc)
+      core::Tm::Eq(_, _) => Sp(tm, acc)
+      core::Tm::ReflTm(_) => Sp(tm, acc)
+      core::Tm::J(_, _, _, _, _, _) => Sp(tm, acc)
     }
   }
 }
@@ -1439,7 +1817,7 @@ fn elab_body(
   match fuel {
     Zero => Err(OutOfFuel)
     Succ(k) => match sig {
-      GSig(name, ty, PParams(ctx, names, infos), ret_tm, body) => match elab_eval(ret_tm) {
+      GSig(name, ty, PParams(ctx, names, infos), ret_tm, body) => match elab_eval(ctx, ret_tm) {
         Err(e) => Err(e)
         Ok(ret_val) => match elab_check(k, globals, ctors, ctx, names, body, ret_val) {
           Err(e) => Err(e)
@@ -1626,10 +2004,12 @@ pub fn elab_surf(surf: Surf): Result[ProgramElab, ElabError] {
   let items = surface::program_items(1000, surf)
   match collect_enums(1000, items) {
     Err(e) => Err(e)
-    Ok(enums) => match collect_sigs(1000, items) {
+    Ok(enums0) => {
+      let ctors = collect_ctor_sigs(1000, enums0).append(prelude_ctor_sigs())
+      let enums = lower_enum_sigs(1000, enums0, ctors, Nil)
+      match collect_sigs(1000, enums, ctors, items) {
       Err(e) => Err(e)
       Ok(sigs) => {
-        let ctors = collect_ctor_sigs(1000, enums).append(prelude_ctor_sigs())
         let globals = program_globals2(sigs, enums, ctors)
         match check_sigs(1000, globals, sigs) {
           Err(e) => Err(e)
@@ -1644,6 +2024,7 @@ pub fn elab_surf(surf: Surf): Result[ProgramElab, ElabError] {
             }
           }
         }
+      }
       }
     }
   }
@@ -1821,7 +2202,7 @@ fn elab_fields(
       Cons(field, rest) => match field {
         Surf::SField(name, ty) => match elab_type(k, ctx, names, ty) {
           Err(e) => Err(e)
-          Ok(dom) => match elab_eval(dom) {
+          Ok(dom) => match elab_eval(ctx, dom) {
             Err(e) => Err(e)
             Ok(dom_val) => elab_fields(
               k,
@@ -2649,7 +3030,7 @@ fn prelude_ctor_sigs(): List[CtorSig] {
   Cons(
     CSig("Zero", "Nat", 0u32, 0u32, 0u32, core::Tm::Ind("Nat", core::Tm::TNil)),
     Cons(
-      CSig("Succ", "Nat", 1u32, 0u32, 0u32, core::Tm::Pi(
+      CSig("Succ", "Nat", 1u32, 0u32, 1u32, core::Tm::Pi(
           "n",
           core::Tm::Ind("Nat", core::Tm::TNil),
           core::Tm::Ind("Nat", core::Tm::TNil)
@@ -3361,6 +3742,112 @@ fn zero_ctor_name(name: String, ctors: List[core::CtorInfo]): Bool {
   }
 }
 
+fn pattern_is_catch(pattern: Surf): Bool {
+  match pattern {
+    Surf::SPatWild => True
+    Surf::SPatVar(_) => True
+    Surf::SPatCtor(_, _) => False
+    Surf::SNil => False
+    Surf::SCons(_, _) => False
+    Surf::ONone => False
+    Surf::OSome(_) => False
+    Surf::SProgram(_) => False
+    Surf::SMod(_, _, _) => False
+    Surf::SUse(_, _) => False
+    Surf::SUseName(_, _) => False
+    Surf::SUseGlob(_) => False
+    Surf::SUseGroup(_, _) => False
+    Surf::SEnum(_, _, _, _, _) => False
+    Surf::SCtor(_, _, _) => False
+    Surf::SField(_, _) => False
+    Surf::SFn(_, _, _, _, _, _, _) => False
+    Surf::SImpl(_, _, _) => False
+    Surf::SExtern(_, _, _, _, _, _) => False
+    Surf::SParam(_, _, _) => False
+    Surf::SBlock(_, _) => False
+    Surf::SBinding(_, _, _) => False
+    Surf::SBinder(_, _, _) => False
+    Surf::SArm(_, _) => False
+    Surf::SVar(_) => False
+    Surf::SPath(_) => False
+    Surf::SNum(_) => False
+    Surf::SNumU32(_) => False
+    Surf::SStr(_) => False
+    Surf::SBytes(_) => False
+    Surf::SType(_) => False
+    Surf::SProp => False
+    Surf::SFnType(_, _) => False
+    Surf::SFnLam(_, _) => False
+    Surf::SApp(_, _, _) => False
+    Surf::SMethod(_, _, _, _, _) => False
+    Surf::SBin(_, _, _) => False
+    Surf::SMatch(_, _) => False
+    Surf::SEq(_, _) => False
+    Surf::SRefl => False
+    Surf::SAscribe(_, _) => False
+    Surf::SParen(_) => False
+  }
+}
+
+fn single_catch_arm(arms: List[Surf], ctors: List[core::CtorInfo]): Option[Surf] {
+  match arms {
+    Nil => None
+    Cons(arm, rest) => match rest {
+      Nil => match arm_pattern(arm) {
+        None => None
+        Some(pattern) => match pattern {
+          Surf::SPatWild => Some(arm)
+          Surf::SPatVar(name) => match zero_ctor_name(name, ctors) {
+            True => None
+            False => Some(arm)
+          }
+          Surf::SPatCtor(_, _) => None
+          Surf::SNil => None
+          Surf::SCons(_, _) => None
+          Surf::ONone => None
+          Surf::OSome(_) => None
+          Surf::SProgram(_) => None
+          Surf::SMod(_, _, _) => None
+          Surf::SUse(_, _) => None
+          Surf::SUseName(_, _) => None
+          Surf::SUseGlob(_) => None
+          Surf::SUseGroup(_, _) => None
+          Surf::SEnum(_, _, _, _, _) => None
+          Surf::SCtor(_, _, _) => None
+          Surf::SField(_, _) => None
+          Surf::SFn(_, _, _, _, _, _, _) => None
+          Surf::SImpl(_, _, _) => None
+          Surf::SExtern(_, _, _, _, _, _) => None
+          Surf::SParam(_, _, _) => None
+          Surf::SBlock(_, _) => None
+          Surf::SBinding(_, _, _) => None
+          Surf::SBinder(_, _, _) => None
+          Surf::SArm(_, _) => None
+          Surf::SVar(_) => None
+          Surf::SPath(_) => None
+          Surf::SNum(_) => None
+          Surf::SNumU32(_) => None
+          Surf::SStr(_) => None
+          Surf::SBytes(_) => None
+          Surf::SType(_) => None
+          Surf::SProp => None
+          Surf::SFnType(_, _) => None
+          Surf::SFnLam(_, _) => None
+          Surf::SApp(_, _, _) => None
+          Surf::SMethod(_, _, _, _, _) => None
+          Surf::SBin(_, _, _) => None
+          Surf::SMatch(_, _) => None
+          Surf::SEq(_, _) => None
+          Surf::SRefl => None
+          Surf::SAscribe(_, _) => None
+          Surf::SParen(_) => None
+        }
+      }
+      Cons(_, _) => None
+    }
+  }
+}
+
 fn catch_all_arm(arms: List[Surf], ctors: List[core::CtorInfo]): Option[Surf] {
   match arms {
     Nil => None
@@ -3579,11 +4066,29 @@ pub enum BranchResult {
   BBody(U32, U32, core::Tm)
 }
 
+fn elab_branch_body(
+  fuel: Nat,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctors: List[CtorSig],
+  ctx: List[core::Val],
+  names: List[String],
+  body: Surf,
+  expected: Option[core::Val]
+): Result[core::Tm, ElabError] {
+  match expected {
+    None => elab_expr(fuel, globals, ctx, names, body)
+    Some(ty) => elab_check(fuel, globals, ctors, ctx, names, body, ty)
+  }
+}
+
 fn elab_fallback_branch(
   fuel: Nat,
   globals: fn(String) -> Option[core::EnumInfo],
+  ctors: List[CtorSig],
   ctx: List[core::Val],
   names: List[String],
+  expected: Option[core::Val],
+  params: core::Val,
   index: U32,
   num_fields: U32,
   ty: core::Tm,
@@ -3595,17 +4100,28 @@ fn elab_fallback_branch(
       None => Err(Unsupported)
       Some(body) => match core::eval(1000, core::env_empty, ty) {
         Err(e) => Err(Kernel(e))
-        Ok(ctor_val) => match ctor_field_types(1000, num_fields, ctor_val, 0u32, Nil) {
-          Err(e) => Err(e)
-          Ok(CFields(fields)) => match elab_expr(
-            k,
-            globals,
-            list_reverse[core::Val](fields, ctx),
-            names,
-            body
+        Ok(ctor_val) => match core::apply_type(1000, ctor_val, params) {
+          Err(e) => Err(Kernel(e))
+          Ok(inst) => match ctor_field_types(
+            1000,
+            num_fields,
+            inst,
+            core::ctx_len(ctx),
+            Nil
           ) {
             Err(e) => Err(e)
-            Ok(body_tm) => Ok(BBody(index, num_fields, body_tm))
+            Ok(CFields(fields)) => match elab_branch_body(
+              k,
+              globals,
+              ctors,
+              list_reverse[core::Val](fields, ctx),
+              names,
+              body,
+              expected
+            ) {
+              Err(e) => Err(e)
+              Ok(body_tm) => Ok(BBody(index, num_fields, body_tm))
+            }
           }
         }
       }
@@ -3613,11 +4129,604 @@ fn elab_fallback_branch(
   }
 }
 
+fn list_at_surf(fuel: Nat, items: List[Surf], index: U32): Surf {
+  match fuel {
+    Zero => Surf::SPatWild
+    Succ(k) => match items {
+      Nil => Surf::SPatWild
+      Cons(item, rest) => match index == 0u32 {
+        True => item
+        False => list_at_surf(k, rest, index - 1u32)
+      }
+    }
+  }
+}
+
+fn list_at_val(fuel: Nat, items: List[core::Val], index: U32): Option[core::Val] {
+  match fuel {
+    Zero => None
+    Succ(k) => match items {
+      Nil => None
+      Cons(item, rest) => match index == 0u32 {
+        True => Some(item)
+        False => list_at_val(k, rest, index - 1u32)
+      }
+    }
+  }
+}
+
+fn binding_names(
+  fuel: Nat,
+  pats: List[Surf],
+  count: U32,
+  index: U32,
+  acc: List[String]
+): List[String] {
+  match fuel {
+    Zero => list_reverse[String](acc, Nil)
+    Succ(k) => match index >= count {
+      True => list_reverse[String](acc, Nil)
+      False => match list_at_surf(1000, pats, index) {
+        Surf::SPatVar(name) => binding_names(k, pats, count, index + 1u32, Cons(name, acc))
+        Surf::SPatWild => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SPatCtor(_, _) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SNil => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SCons(_, _) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::ONone => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::OSome(_) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SProgram(_) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SMod(_, _, _) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SUse(_, _) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SUseName(_, _) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SUseGlob(_) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SUseGroup(_, _) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SEnum(_, _, _, _, _) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SCtor(_, _, _) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SField(_, _) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SFn(_, _, _, _, _, _, _) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SImpl(_, _, _) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SExtern(_, _, _, _, _, _) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SParam(_, _, _) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SBlock(_, _) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SBinding(_, _, _) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SBinder(_, _, _) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SArm(_, _) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SVar(_) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SPath(_) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SNum(_) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SNumU32(_) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SStr(_) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SBytes(_) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SType(_) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SProp => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SFnType(_, _) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SFnLam(_, _) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SApp(_, _, _) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SMethod(_, _, _, _, _) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SBin(_, _, _) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SMatch(_, _) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SEq(_, _) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SRefl => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SAscribe(_, _) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+        Surf::SParen(_) => binding_names(k, pats, count, index + 1u32, Cons("_", acc))
+      }
+    }
+  }
+}
+
+fn first_nested_index(
+  fuel: Nat,
+  pats: List[Surf],
+  index: U32,
+  count: U32
+): Option[U32] {
+  match fuel {
+    Zero => None
+    Succ(k) => match index >= count {
+      True => None
+      False => match list_at_surf(1000, pats, index) {
+        Surf::SPatCtor(_, _) => Some(index)
+        Surf::SPatWild => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SPatVar(_) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SNil => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SCons(_, _) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::ONone => first_nested_index(k, pats, index + 1u32, count)
+        Surf::OSome(_) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SProgram(_) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SMod(_, _, _) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SUse(_, _) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SUseName(_, _) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SUseGlob(_) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SUseGroup(_, _) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SEnum(_, _, _, _, _) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SCtor(_, _, _) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SField(_, _) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SFn(_, _, _, _, _, _, _) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SImpl(_, _, _) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SExtern(_, _, _, _, _, _) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SParam(_, _, _) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SBlock(_, _) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SBinding(_, _, _) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SBinder(_, _, _) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SArm(_, _) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SVar(_) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SPath(_) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SNum(_) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SNumU32(_) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SStr(_) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SBytes(_) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SType(_) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SProp => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SFnType(_, _) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SFnLam(_, _) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SApp(_, _, _) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SMethod(_, _, _, _, _) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SBin(_, _, _) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SMatch(_, _) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SEq(_, _) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SRefl => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SAscribe(_, _) => first_nested_index(k, pats, index + 1u32, count)
+        Surf::SParen(_) => first_nested_index(k, pats, index + 1u32, count)
+      }
+    }
+  }
+}
+
+fn field_matches_ctor(pat: Surf, ctor_name: String, ctors: List[core::CtorInfo]): Bool {
+  match pat {
+    Surf::SPatWild => True
+    Surf::SPatCtor(name, _) => name == ctor_name
+    Surf::SPatVar(name) => match zero_ctor_name(name, ctors) {
+      True => name == ctor_name
+      False => True
+    }
+    Surf::SNil => False
+    Surf::SCons(_, _) => False
+    Surf::ONone => False
+    Surf::OSome(_) => False
+    Surf::SProgram(_) => False
+    Surf::SMod(_, _, _) => False
+    Surf::SUse(_, _) => False
+    Surf::SUseName(_, _) => False
+    Surf::SUseGlob(_) => False
+    Surf::SUseGroup(_, _) => False
+    Surf::SEnum(_, _, _, _, _) => False
+    Surf::SCtor(_, _, _) => False
+    Surf::SField(_, _) => False
+    Surf::SFn(_, _, _, _, _, _, _) => False
+    Surf::SImpl(_, _, _) => False
+    Surf::SExtern(_, _, _, _, _, _) => False
+    Surf::SParam(_, _, _) => False
+    Surf::SBlock(_, _) => False
+    Surf::SBinding(_, _, _) => False
+    Surf::SBinder(_, _, _) => False
+    Surf::SArm(_, _) => False
+    Surf::SVar(_) => False
+    Surf::SPath(_) => False
+    Surf::SNum(_) => False
+    Surf::SNumU32(_) => False
+    Surf::SStr(_) => False
+    Surf::SBytes(_) => False
+    Surf::SType(_) => False
+    Surf::SProp => False
+    Surf::SFnType(_, _) => False
+    Surf::SFnLam(_, _) => False
+    Surf::SApp(_, _, _) => False
+    Surf::SMethod(_, _, _, _, _) => False
+    Surf::SBin(_, _, _) => False
+    Surf::SMatch(_, _) => False
+    Surf::SEq(_, _) => False
+    Surf::SRefl => False
+    Surf::SAscribe(_, _) => False
+    Surf::SParen(_) => False
+  }
+}
+
+fn arms_for_ctor(
+  fuel: Nat,
+  ctor_name: String,
+  arms: List[Surf],
+  acc: List[Surf]
+): List[Surf] {
+  match fuel {
+    Zero => list_reverse[Surf](acc, Nil)
+    Succ(k) => match arms {
+      Nil => list_reverse[Surf](acc, Nil)
+      Cons(arm, rest) => match arm_pattern(arm) {
+        None => arms_for_ctor(k, ctor_name, rest, acc)
+        Some(pattern) => match pattern {
+          Surf::SPatCtor(name, _) => match name == ctor_name {
+            True => arms_for_ctor(k, ctor_name, rest, Cons(arm, acc))
+            False => arms_for_ctor(k, ctor_name, rest, acc)
+          }
+          Surf::SPatVar(name) => match name == ctor_name {
+            True => list_reverse[Surf](Cons(arm, acc), Nil)
+            False => list_reverse[Surf](acc, Nil)
+          }
+          Surf::SPatWild => list_reverse[Surf](acc, Nil)
+          Surf::SNil => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SCons(_, _) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::ONone => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::OSome(_) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SProgram(_) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SMod(_, _, _) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SUse(_, _) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SUseName(_, _) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SUseGlob(_) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SUseGroup(_, _) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SEnum(_, _, _, _, _) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SCtor(_, _, _) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SField(_, _) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SFn(_, _, _, _, _, _, _) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SImpl(_, _, _) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SExtern(_, _, _, _, _, _) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SParam(_, _, _) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SBlock(_, _) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SBinding(_, _, _) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SBinder(_, _, _) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SArm(_, _) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SVar(_) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SPath(_) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SNum(_) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SNumU32(_) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SStr(_) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SBytes(_) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SType(_) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SProp => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SFnType(_, _) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SFnLam(_, _) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SApp(_, _, _) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SMethod(_, _, _, _, _) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SBin(_, _, _) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SMatch(_, _) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SEq(_, _) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SRefl => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SAscribe(_, _) => arms_for_ctor(k, ctor_name, rest, acc)
+          Surf::SParen(_) => arms_for_ctor(k, ctor_name, rest, acc)
+        }
+      }
+    }
+  }
+}
+
+fn first_row_for_ctor(
+  fuel: Nat,
+  rows: List[Surf],
+  field_index: U32,
+  ctor_name: String,
+  field_ctors: List[core::CtorInfo]
+): Option[Surf] {
+  match fuel {
+    Zero => None
+    Succ(k) => match rows {
+      Nil => None
+      Cons(row, rest) => match arm_pattern(row) {
+        None => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+        Some(pattern) => match pattern {
+          Surf::SPatCtor(_, _) => match field_matches_ctor(
+            list_at_surf(1000, pattern_args(pattern), field_index),
+            ctor_name,
+            field_ctors
+          ) {
+            True => Some(row)
+            False => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          }
+          Surf::SPatVar(_) => Some(row)
+          Surf::SPatWild => Some(row)
+          Surf::SNil => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SCons(_, _) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::ONone => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::OSome(_) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SProgram(_) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SMod(_, _, _) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SUse(_, _) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SUseName(_, _) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SUseGlob(_) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SUseGroup(_, _) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SEnum(_, _, _, _, _) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SCtor(_, _, _) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SField(_, _) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SFn(_, _, _, _, _, _, _) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SImpl(_, _, _) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SExtern(_, _, _, _, _, _) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SParam(_, _, _) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SBlock(_, _) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SBinding(_, _, _) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SBinder(_, _, _) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SArm(_, _) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SVar(_) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SPath(_) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SNum(_) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SNumU32(_) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SStr(_) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SBytes(_) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SType(_) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SProp => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SFnType(_, _) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SFnLam(_, _) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SApp(_, _, _) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SMethod(_, _, _, _, _) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SBin(_, _, _) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SMatch(_, _) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SEq(_, _) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SRefl => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SAscribe(_, _) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+          Surf::SParen(_) => first_row_for_ctor(k, rest, field_index, ctor_name, field_ctors)
+        }
+      }
+    }
+  }
+}
+
+fn elab_nested_branches(
+  fuel: Nat,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctors: List[CtorSig],
+  ctx: List[core::Val],
+  names: List[String],
+  expected: Option[core::Val],
+  fields: List[core::Val],
+  field_index: U32,
+  field_params: core::Val,
+  field_ctors: List[core::CtorInfo],
+  rows: List[Surf],
+  num_fields: U32
+): Result[core::Tm, ElabError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match field_ctors {
+      Nil => Ok(core::Tm::TBrNil)
+      Cons(info, rest) => match info {
+        core::CtorInfo::CtorData(d_name, _, d_index, _, d_num, d_ty) => match first_row_for_ctor(
+          1000,
+          rows,
+          field_index,
+          d_name,
+          field_ctors
+        ) {
+          None => elab_nested_branches(
+            k,
+            globals,
+            ctors,
+            ctx,
+            names,
+            expected,
+            fields,
+            field_index,
+            field_params,
+            rest,
+            rows,
+            num_fields
+          )
+          Some(row) => match arm_pattern(row) {
+            None => Err(Unsupported)
+            Some(row_pat) => match arm_body(row) {
+              None => Err(Unsupported)
+              Some(row_body) => {
+                let row_pats = pattern_args(row_pat)
+                let row_names = list_reverse[String](
+                  binding_names(1000, row_pats, num_fields, 0u32, Nil),
+                  names
+                )
+                let branch_ctx = list_reverse[core::Val](fields, ctx)
+                match list_at_surf(1000, row_pats, field_index) {
+                  Surf::SPatCtor(_, sub) => match first_nested_index(
+                    1000,
+                    pattern_args(Surf::SPatCtor(d_name, sub)),
+                    1u32,
+                    d_num
+                  ) {
+                    Some(_) => Err(Unsupported)
+                    None => match core::eval(1000, core::env_empty, d_ty) {
+                      Err(e) => Err(Kernel(e))
+                      Ok(d_val) => match core::apply_type(1000, d_val, field_params) {
+                        Err(e) => Err(Kernel(e))
+                        Ok(d_inst) => match ctor_field_types(
+                          1000,
+                          d_num,
+                          d_inst,
+                          core::ctx_len(branch_ctx),
+                          Nil
+                        ) {
+                          Err(e) => Err(e)
+                          Ok(CFields(d_fields)) => {
+                            let sub_pats = pattern_args(Surf::SPatCtor(d_name, sub))
+                            let sub_names = list_reverse[String](
+                              binding_names(1000, sub_pats, d_num, 0u32, Nil),
+                              row_names
+                            )
+                            let body_ctx = list_reverse[core::Val](d_fields, branch_ctx)
+                            match elab_branch_body(
+                              k,
+                              globals,
+                              ctors,
+                              body_ctx,
+                              sub_names,
+                              row_body,
+                              expected
+                            ) {
+                              Err(e) => Err(e)
+                              Ok(body_tm) => match elab_nested_branches(
+                                k,
+                                globals,
+                                ctors,
+                                ctx,
+                                names,
+                                expected,
+                                fields,
+                                field_index,
+                                field_params,
+                                rest,
+                                rows,
+                                num_fields
+                              ) {
+                                Err(e) => Err(e)
+                                Ok(rest_tm) => Ok(core::Tm::TBrCons(
+                                  d_index,
+                                  d_num,
+                                  body_tm,
+                                  rest_tm
+                                ))
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                  Surf::SPatWild => match other_nested(1000, row_pats, field_index, num_fields) {
+                    True => Err(Unsupported)
+                    False => match elab_branch_body(
+                      k,
+                      globals,
+                      ctors,
+                      branch_ctx,
+                      row_names,
+                      row_body,
+                      expected
+                    ) {
+                      Err(e) => Err(e)
+                      Ok(body_tm) => match elab_nested_branches(
+                        k,
+                        globals,
+                        ctors,
+                        ctx,
+                        names,
+                        expected,
+                        fields,
+                        field_index,
+                        field_params,
+                        rest,
+                        rows,
+                        num_fields
+                      ) {
+                        Err(e) => Err(e)
+                        Ok(rest_tm) => Ok(core::Tm::TBrCons(d_index, d_num, body_tm, rest_tm))
+                      }
+                    }
+                  }
+                  Surf::SPatVar(_) => match other_nested(1000, row_pats, field_index, num_fields) {
+                    True => Err(Unsupported)
+                    False => match elab_branch_body(
+                      k,
+                      globals,
+                      ctors,
+                      branch_ctx,
+                      row_names,
+                      row_body,
+                      expected
+                    ) {
+                      Err(e) => Err(e)
+                      Ok(body_tm) => match elab_nested_branches(
+                        k,
+                        globals,
+                        ctors,
+                        ctx,
+                        names,
+                        expected,
+                        fields,
+                        field_index,
+                        field_params,
+                        rest,
+                        rows,
+                        num_fields
+                      ) {
+                        Err(e) => Err(e)
+                        Ok(rest_tm) => Ok(core::Tm::TBrCons(d_index, d_num, body_tm, rest_tm))
+                      }
+                    }
+                  }
+                  Surf::SNil => Err(Unsupported)
+                  Surf::SCons(_, _) => Err(Unsupported)
+                  Surf::ONone => Err(Unsupported)
+                  Surf::OSome(_) => Err(Unsupported)
+                  Surf::SProgram(_) => Err(Unsupported)
+                  Surf::SMod(_, _, _) => Err(Unsupported)
+                  Surf::SUse(_, _) => Err(Unsupported)
+                  Surf::SUseName(_, _) => Err(Unsupported)
+                  Surf::SUseGlob(_) => Err(Unsupported)
+                  Surf::SUseGroup(_, _) => Err(Unsupported)
+                  Surf::SEnum(_, _, _, _, _) => Err(Unsupported)
+                  Surf::SCtor(_, _, _) => Err(Unsupported)
+                  Surf::SField(_, _) => Err(Unsupported)
+                  Surf::SFn(_, _, _, _, _, _, _) => Err(Unsupported)
+                  Surf::SImpl(_, _, _) => Err(Unsupported)
+                  Surf::SExtern(_, _, _, _, _, _) => Err(Unsupported)
+                  Surf::SParam(_, _, _) => Err(Unsupported)
+                  Surf::SBlock(_, _) => Err(Unsupported)
+                  Surf::SBinding(_, _, _) => Err(Unsupported)
+                  Surf::SBinder(_, _, _) => Err(Unsupported)
+                  Surf::SArm(_, _) => Err(Unsupported)
+                  Surf::SVar(_) => Err(Unsupported)
+                  Surf::SPath(_) => Err(Unsupported)
+                  Surf::SNum(_) => Err(Unsupported)
+                  Surf::SNumU32(_) => Err(Unsupported)
+                  Surf::SStr(_) => Err(Unsupported)
+                  Surf::SBytes(_) => Err(Unsupported)
+                  Surf::SType(_) => Err(Unsupported)
+                  Surf::SProp => Err(Unsupported)
+                  Surf::SFnType(_, _) => Err(Unsupported)
+                  Surf::SFnLam(_, _) => Err(Unsupported)
+                  Surf::SApp(_, _, _) => Err(Unsupported)
+                  Surf::SMethod(_, _, _, _, _) => Err(Unsupported)
+                  Surf::SBin(_, _, _) => Err(Unsupported)
+                  Surf::SMatch(_, _) => Err(Unsupported)
+                  Surf::SEq(_, _) => Err(Unsupported)
+                  Surf::SRefl => Err(Unsupported)
+                  Surf::SAscribe(_, _) => Err(Unsupported)
+                  Surf::SParen(_) => Err(Unsupported)
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+fn other_nested(
+  fuel: Nat,
+  pats: List[Surf],
+  skip: U32,
+  count: U32
+): Bool {
+  match fuel {
+    Zero => False
+    Succ(k) => match first_nested_index(1000, pats, 0u32, count) {
+      None => False
+      Some(index) => match index == skip {
+        True => other_nested_after(k, pats, skip, index + 1u32, count)
+        False => True
+      }
+    }
+  }
+}
+
+fn other_nested_after(
+  fuel: Nat,
+  pats: List[Surf],
+  skip: U32,
+  index: U32,
+  count: U32
+): Bool {
+  match fuel {
+    Zero => False
+    Succ(k) => match first_nested_index(1000, pats, index, count) {
+      None => False
+      Some(_) => True
+    }
+  }
+}
+
 fn elab_branch_one(
   fuel: Nat,
   globals: fn(String) -> Option[core::EnumInfo],
+  ctors: List[CtorSig],
   ctx: List[core::Val],
   names: List[String],
+  expected: Option[core::Val],
+  params: core::Val,
   info: core::CtorInfo,
   arms: List[Surf],
   fallback: Option[Surf]
@@ -3631,8 +4740,11 @@ fn elab_branch_one(
           Some(arm) => elab_fallback_branch(
             k,
             globals,
+            ctors,
             ctx,
             names,
+            expected,
+            params,
             index,
             num_fields,
             ty,
@@ -3642,42 +4754,90 @@ fn elab_branch_one(
         Some(arm) => match arm_pattern(arm) {
           None => Err(Unsupported)
           Some(pattern) => match arm_body(arm) {
-          None => Err(Unsupported)
-          Some(body) => match core::eval(1000, core::env_empty, ty) {
-            Err(e) => Err(Kernel(e))
-            Ok(ctor_val) => match ctor_field_types(1000, num_fields, ctor_val, 0u32, Nil) {
-              Err(e) => Err(e)
-              Ok(CFields(fields)) => {
-                let arg_pats = pattern_args(pattern)
-                match arg_pats {
-                  Cons(Surf::SPatCtor(_, _), _) => elab_nested_head(
-                    k,
-                    globals,
-                    ctx,
-                    names,
-                    body,
-                    fields,
-                    arg_pats,
-                    index,
-                    num_fields
-                  )
-                  Cons(_, _) => {
-                    let arg_names = pattern_names(1000, arg_pats)
-                    let branch_ctx = list_reverse[core::Val](fields, ctx)
-                    let branch_names = list_reverse[String](arg_names, names)
-                    match elab_expr(k, globals, branch_ctx, branch_names, body) {
-                      Err(e) => Err(e)
-                      Ok(body_tm) => Ok(BBody(index, num_fields, body_tm))
+            None => Err(Unsupported)
+            Some(body) => match core::eval(1000, core::env_empty, ty) {
+              Err(e) => Err(Kernel(e))
+              Ok(ctor_val) => match core::apply_type(1000, ctor_val, params) {
+                Err(e) => Err(Kernel(e))
+                Ok(inst) => match ctor_field_types(
+                  1000,
+                  num_fields,
+                  inst,
+                  core::ctx_len(ctx),
+                  Nil
+                ) {
+                  Err(e) => Err(e)
+                  Ok(CFields(fields)) => {
+                    let arg_pats = pattern_args(pattern)
+                    match first_nested_index(1000, arg_pats, 0u32, num_fields) {
+                      None => {
+                        let arg_names = binding_names(1000, arg_pats, num_fields, 0u32, Nil)
+                        let branch_ctx = list_reverse[core::Val](fields, ctx)
+                        let branch_names = list_reverse[String](arg_names, names)
+                        match elab_branch_body(
+                          k,
+                          globals,
+                          ctors,
+                          branch_ctx,
+                          branch_names,
+                          body,
+                          expected
+                        ) {
+                          Err(e) => Err(e)
+                          Ok(body_tm) => Ok(BBody(index, num_fields, body_tm))
+                        }
+                      }
+                      Some(field_index) => match list_at_val(1000, fields, field_index) {
+                        None => Err(Unsupported)
+                        Some(field_ty) => match field_ty {
+                          core::Val::VInd(field_enum, field_params) => match globals(field_enum) {
+                            Some(core::EnumInfo::EnumData(_, _, _, _, field_ctors)) => {
+                              let rows = arms_for_ctor(1000, ctor_name, arms, Nil)
+                              match elab_nested_branches(
+                                k,
+                                globals,
+                                ctors,
+                                ctx,
+                                names,
+                                expected,
+                                fields,
+                                field_index,
+                                field_params,
+                                ctor_items(1000, field_ctors),
+                                rows,
+                                num_fields
+                              ) {
+                                Err(e) => Err(e)
+                                Ok(branches) => Ok(BBody(
+                                  index,
+                                  num_fields,
+                                  core::Tm::Match(
+                                    core::Tm::Var(num_fields - 1u32 - field_index),
+                                    branches
+                                  )
+                                ))
+                              }
+                            }
+                            None => Err(Unsupported)
+                          }
+                          core::Val::VNil => Err(Unsupported)
+                          core::Val::VCons(_, _) => Err(Unsupported)
+                          core::Val::VVar(_) => Err(Unsupported)
+                          core::Val::VConst(_) => Err(Unsupported)
+                          core::Val::VType(_) => Err(Unsupported)
+                          core::Val::VProp => Err(Unsupported)
+                          core::Val::VCtor(_, _, _) => Err(Unsupported)
+                          core::Val::VPi(_, _, _, _) => Err(Unsupported)
+                          core::Val::VLam(_, _, _, _) => Err(Unsupported)
+                          core::Val::VApp(_, _) => Err(Unsupported)
+                          core::Val::VError(e) => Err(Kernel(e))
+                        }
+                      }
                     }
-                  }
-                  Nil => match elab_expr(k, globals, ctx, names, body) {
-                    Err(e) => Err(e)
-                    Ok(body_tm) => Ok(BBody(index, 0u32, body_tm))
                   }
                 }
               }
             }
-          }
           }
         }
       }
@@ -3688,8 +4848,11 @@ fn elab_branch_one(
 fn elab_branches(
   fuel: Nat,
   globals: fn(String) -> Option[core::EnumInfo],
+  ctors: List[CtorSig],
   ctx: List[core::Val],
   names: List[String],
+  expected: Option[core::Val],
+  params: core::Val,
   items: List[core::CtorInfo],
   arms: List[Surf],
   fallback: Option[Surf]
@@ -3701,19 +4864,25 @@ fn elab_branches(
       Cons(info, rest) => match elab_branch_one(
         k,
         globals,
+        ctors,
         ctx,
         names,
+        expected,
+        params,
         info,
         arms,
         fallback
       ) {
         Err(e) => Err(e)
-        Ok(BSkip) => elab_branches(k, globals, ctx, names, rest, arms, fallback)
+        Ok(BSkip) => elab_branches(k, globals, ctors, ctx, names, expected, params, rest, arms, fallback)
         Ok(BBody(index, num_fields, body_tm)) => match elab_branches(
           k,
           globals,
+          ctors,
           ctx,
           names,
+          expected,
+          params,
           rest,
           arms,
           fallback
@@ -3729,8 +4898,11 @@ fn elab_branches(
 fn elab_scoped_match(
   fuel: Nat,
   globals: fn(String) -> Option[core::EnumInfo],
+  ctors: List[CtorSig],
   ctx: List[core::Val],
   names: List[String],
+  expected: Option[core::Val],
+  params: core::Val,
   scrut_ty: core::Val,
   scrut_tm: core::Tm,
   ctor_list: List[core::CtorInfo],
@@ -3743,8 +4915,11 @@ fn elab_scoped_match(
     Ok(ty_tm) => match elab_branches(
       fuel,
       globals,
+      ctors,
       Cons(scrut_ty, ctx),
       Cons(bind, names),
+      expected,
+      params,
       ctor_list,
       arm_list,
       Some(fallback)
@@ -3761,16 +4936,19 @@ fn elab_scoped_match(
 fn elab_enum_match(
   fuel: Nat,
   globals: fn(String) -> Option[core::EnumInfo],
+  ctor_sigs: List[CtorSig],
   ctx: List[core::Val],
   names: List[String],
+  expected: Option[core::Val],
+  params: core::Val,
   scrut_ty: core::Val,
   scrut_tm: core::Tm,
   ctors: core::CtorList,
   arms: List[Surf]
 ): Result[core::Tm, ElabError] {
   let ctor_list = ctor_items(1000, ctors)
-  match catch_all_arm(arms, ctor_list) {
-    None => match elab_branches(fuel, globals, ctx, names, ctor_list, arms, None) {
+  match single_catch_arm(arms, ctor_list) {
+    None => match elab_branches(fuel, globals, ctor_sigs, ctx, names, expected, params, ctor_list, arms, None) {
       Err(e) => Err(e)
       Ok(branches) => Ok(core::Tm::Match(scrut_tm, branches))
     }
@@ -3780,8 +4958,11 @@ fn elab_enum_match(
         Surf::SPatVar(bind) => elab_scoped_match(
           fuel,
           globals,
+          ctor_sigs,
           ctx,
           names,
+          expected,
+          params,
           scrut_ty,
           scrut_tm,
           ctor_list,
@@ -3792,8 +4973,11 @@ fn elab_enum_match(
         Surf::SPatWild => elab_scoped_match(
           fuel,
           globals,
+          ctor_sigs,
           ctx,
           names,
+          expected,
+          params,
           scrut_ty,
           scrut_tm,
           ctor_list,
@@ -3861,15 +5045,68 @@ fn elab_match(
       Ok(scrut_tm) => match core::infer(1000, globals, ctx, scrut_tm) {
         Err(e) => Err(Kernel(e))
         Ok(scrut_ty) => match scrut_ty {
-          core::Val::VInd(enum_name, _) => match globals(enum_name) {
+          core::Val::VInd(enum_name, params) => match globals(enum_name) {
             Some(core::EnumInfo::EnumData(_, _, _, _, ctors)) => elab_enum_match(
               k,
               globals,
+              prelude_ctor_sigs(),
               ctx,
               names,
+              None,
+              params,
               scrut_ty,
               scrut_tm,
               ctors,
+              surface::to_list(1000, arms)
+            )
+            None => Err(Unsupported)
+          }
+          core::Val::VNil => Err(Unsupported)
+          core::Val::VCons(_, _) => Err(Unsupported)
+          core::Val::VVar(_) => Err(Unsupported)
+          core::Val::VConst(_) => Err(Unsupported)
+          core::Val::VType(_) => Err(Unsupported)
+          core::Val::VProp => Err(Unsupported)
+          core::Val::VCtor(_, _, _) => Err(Unsupported)
+          core::Val::VPi(_, _, _, _) => Err(Unsupported)
+          core::Val::VLam(_, _, _, _) => Err(Unsupported)
+          core::Val::VApp(_, _) => Err(Unsupported)
+          core::Val::VError(e) => Err(Kernel(e))
+        }
+      }
+    }
+  }
+}
+
+fn elab_match_check(
+  fuel: Nat,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctors: List[CtorSig],
+  ctx: List[core::Val],
+  names: List[String],
+  scrut: Surf,
+  arms: Surf,
+  expected: core::Val
+): Result[core::Tm, ElabError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match elab_expr(k, globals, ctx, names, scrut) {
+      Err(e) => Err(e)
+      Ok(scrut_tm) => match core::infer(1000, globals, ctx, scrut_tm) {
+        Err(e) => Err(Kernel(e))
+        Ok(scrut_ty) => match scrut_ty {
+          core::Val::VInd(enum_name, params) => match globals(enum_name) {
+            Some(core::EnumInfo::EnumData(_, _, _, _, enum_ctors)) => elab_enum_match(
+              k,
+              globals,
+              ctors,
+              ctx,
+              names,
+              Some(expected),
+              params,
+              scrut_ty,
+              scrut_tm,
+              enum_ctors,
               surface::to_list(1000, arms)
             )
             None => Err(Unsupported)
@@ -4297,7 +5534,7 @@ fn elab_bindings_check(
           Ok(value_tm) => match as_option(ty_surf) {
             Some(annotation) => match elab_type(k, ctx, names, annotation) {
               Err(e) => Err(e)
-              Ok(ty_tm) => match elab_eval(ty_tm) {
+              Ok(ty_tm) => match elab_eval(ctx, ty_tm) {
                 Err(e) => Err(e)
                 Ok(ty_val) => match core::check(1000, globals, ctx, value_tm, ty_val) {
                   Err(e) => Err(Kernel(e))
@@ -4552,7 +5789,7 @@ fn elab_check(
       Surf::SParen(inner) => elab_check(k, globals, ctors, ctx, names, inner, expected)
       Surf::SAscribe(inner, ty) => match elab_type(k, ctx, names, ty) {
         Err(e) => Err(e)
-        Ok(ty_tm) => match elab_eval(ty_tm) {
+        Ok(ty_tm) => match elab_eval(ctx, ty_tm) {
           Err(e) => Err(e)
           Ok(ty_val) => elab_check(k, globals, ctors, ctx, names, inner, ty_val)
         }
@@ -4611,7 +5848,16 @@ fn elab_check(
         expected
       )
       Surf::SBin(_, _, _) => elab_check_fallback(k, globals, ctors, ctx, names, surf, expected)
-      Surf::SMatch(_, _) => elab_check_fallback(k, globals, ctors, ctx, names, surf, expected)
+      Surf::SMatch(scrut, arms) => elab_match_check(
+        k,
+        globals,
+        ctors,
+        ctx,
+        names,
+        scrut,
+        arms,
+        expected
+      )
       Surf::SEq(_, _) => elab_check_fallback(k, globals, ctors, ctx, names, surf, expected)
       Surf::SRefl => elab_refl_check(globals, ctx, expected)
     }
@@ -4704,7 +5950,7 @@ fn elab_app_check_args(
           arg,
           dom
         ) {
-          Err(e) => Err(e)
+          Err(e) => Err(OutOfFuel)
           Ok(arg_tm) => match core::eval(1000, core::ctx_env(ctx), arg_tm) {
             Err(e) => Err(Kernel(e))
             Ok(arg_val) => match core::eval(1000, core::env_ext(env, arg_val), cod) {

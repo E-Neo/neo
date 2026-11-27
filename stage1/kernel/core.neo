@@ -1529,9 +1529,18 @@ pub fn infer(
           False => match name == "Bytes" {
             True => Ok(VType(0u32))
             False => match globals(name) {
-              Some(EnumData(_, _, sort, _, _)) => match eval(k, ctx_env(ctx), args) {
-                Ok(_) => Ok(sort_value(sort))
-                Err(e) => Err(e)
+              Some(EnumData(_, _, sort, _, ctors)) => match ctor_at(ctors, 0u32) {
+                Some(CtorData(ctor_name, _, _, _, _, ty)) => match ctor_name == name {
+                  True => match eval(k, env_empty, ty) {
+                    Ok(vty) => infer_ctor_apply(k, globals, ctx, vty, args)
+                    Err(e) => Err(e)
+                  }
+                  False => match eval(k, ctx_env(ctx), args) {
+                    Ok(_) => Ok(sort_value(sort))
+                    Err(e) => Err(e)
+                  }
+                }
+                None => Err(UnknownCtor)
               }
               None => Err(UnknownEnum)
             }
@@ -4514,3 +4523,4 @@ pub fn demo_check_maybe_match(): U32 {
     Err(_) => 0u32
   }
 }
+

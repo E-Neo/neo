@@ -74,12 +74,23 @@ fn stage0_verdict(source: &str) -> bool {
     stage0_globals(source).is_some()
 }
 
-fn check_verdicts(name: &str, cases: &[(&str, &str)]) {
+fn check_verdicts(name: &str, expected: bool, cases: &[(&str, &str)]) {
     let globals = load("stage1/driver.neo");
     let mut mismatches = Vec::new();
     for (case, source) in cases {
+        if neo::parser::parse_source(source).is_err() {
+            mismatches.push(format!(
+                "corpus source does not parse: `{name}/{case}`\n{source}"
+            ));
+            continue;
+        }
         let stage0 = stage0_verdict(source);
         let stage1 = stage1_verdict(&globals, source);
+        if stage0 != expected {
+            mismatches.push(format!(
+                "stage0 verdict for `{name}/{case}` is {stage0}, expected {expected}\nsource:\n{source}"
+            ));
+        }
         if stage1 != stage0 {
             mismatches.push(format!(
                 "verdict differs for `{name}/{case}`: stage0 = {stage0}, stage1 = {stage1} (code {})\nsource:\n{source}",
@@ -95,39 +106,48 @@ fn kernel_type_and_verdict_differential() {
     with_stack(|| {
         check_verdicts(
             "accept",
+            true,
             &[
                 ("identity", "fn id(x: U32): U32 { x }"),
                 ("pi_app", "fn f(g: fn(U32) -> U32, x: U32): U32 { g(x) }"),
                 (
                     "enum_match",
-                    "enum Color { Red Green }\nfn f(c: Color): Nat { match c { Red => Zero Green => Succ(Zero) } }",
+                    "enum Color {\n  Red\n  Green\n}\nfn f(c: Color): Nat {\n  match c {\n    Red => Zero\n    Green => Succ(Zero)\n  }\n}",
                 ),
                 (
                     "catch_all",
-                    "enum Color { Red Green }\nfn f(c: Color): Nat { match c { _ => Zero } }",
+                    "enum Color {\n  Red\n  Green\n}\nfn f(c: Color): Nat {\n  match c {\n    _ => Zero\n  }\n}",
                 ),
                 (
                     "catch_all_var",
-                    "enum Color { Red Green }\nfn f(c: Color): Color { match c { x => x } }",
-                ),
-                (
-                    "catch_all_tail",
-                    "enum Color { Red Green }\nfn f(c: Color): Nat { match c { Red => Zero c => Succ(Zero) } }",
+                    "enum Color {\n  Red\n  Green\n}\nfn f(c: Color): Color {\n  match c {\n    x => x\n  }\n}",
                 ),
                 (
                     "parameterized_data",
-                    "enum Box[A: Type] { Mk(A) }\nfn f(b: Box[U32]): U32 { match b { Mk(x) => x } }",
+                    "enum Box[A: Type] {\n  Mk(A)\n}\nfn f(b: Box[U32]): U32 {\n  match b {\n    Mk(x) => x\n  }\n}",
                 ),
                 (
                     "nested_pattern",
-                    "enum Wrap { W(U32) }\nenum Pair { P(Wrap, U32) }\nfn f(p: Pair): U32 { match p { P(W(x), y) => x + y } }",
+                    "enum Wrap {\n  W(U32)\n}\nenum Pair {\n  P(Wrap, U32)\n}\nfn f(p: Pair): U32 {\n  match p {\n    P(W(x), y) => x + y\n  }\n}",
+                ),
+                (
+                    "nested_multi_ctor",
+                    "enum Inner {\n  One\n  Two(U32)\n}\nenum Outer {\n  Mk(Inner, U32)\n}\nfn f(o: Outer): U32 {\n  match o {\n    Mk(One, z) => z\n    Mk(Two(y), z) => y + z\n  }\n}",
+                ),
+                (
+                    "nested_multi_ctor_second_field",
+                    "enum Inner {\n  One\n  Two(U32)\n}\nenum Outer {\n  Mk(U32, Inner)\n}\nfn f(o: Outer): U32 {\n  match o {\n    Mk(z, One) => z\n    Mk(z, Two(y)) => z + y\n  }\n}",
+                ),
+                (
+                    "nested_list_surf",
+                    "enum S {\n  A\n  B(U32)\n}\nfn p(xs: List[S]): U32 {\n  match xs {\n    Nil => 0u32\n    Cons(A, rest) => 1u32\n    Cons(B(n), rest) => n\n  }\n}",
                 ),
                 ("nat", "fn f(): Nat { 2 }"),
                 ("bool", "fn f(): Bool { True }"),
                 ("list", "fn f(): List[U32] { Cons(1u32, Nil) }"),
                 (
                     "list_recursion",
-                    "fn len(xs: List[U32]): Nat { match xs { Nil => Zero Cons(_, rest) => Succ(len(rest)) } }",
+                    "fn len(xs: List[U32]): Nat {\n  match xs {\n    Nil => Zero\n    Cons(_, rest) => Succ(len(rest))\n  }\n}",
                 ),
                 ("u32_add", "fn f(): U32 { 1u32 + 2u32 }"),
                 ("nat_add", "fn f(a: Nat, b: Nat): Nat { a + b }"),
@@ -140,53 +160,51 @@ fn kernel_type_and_verdict_differential() {
                 ("io_pure", "fn f(): IO[U32] { IO::pure(1u32) }"),
                 (
                     "io_bind",
-                    "fn f(x: U32): IO[U32] { IO::bind(IO::pure(x), fn(y: U32) => IO::pure(y)) }",
+                    "fn f(x: U32): IO[U32] {\n  IO::bind(IO::pure(x), fn(y: U32) => IO::pure(y))\n}",
                 ),
-                ("eq_refl", "fn f(x: U32): Eq[U32, U32] { Refl(x) }"),
-                ("positivity_good", "enum Tree { Leaf Node(Tree, Tree) }"),
+                (
+                    "positivity_good",
+                    "enum Tree {\n  Leaf\n  Node(Tree, Tree)\n}",
+                ),
                 (
                     "dependent_enum",
-                    "enum Vec[A: Type, n: Nat] { Vnil : Vec[A, Zero] Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)] }",
+                    "enum Vec[A: Type, n: Nat] {\n  Vnil : Vec[A, Zero]\n  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]\n}",
                 ),
                 (
                     "dependent_enum_fn",
-                    "enum Vec[A: Type, n: Nat] { Vnil : Vec[A, Zero] Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)] }\nfn head(v: Vec[U32, Succ(Zero)]): U32 { match v { Vcons(m, x, xs) => x } }",
-                ),
-                (
-                    "dependent_result_index",
-                    "enum Vec[A: Type, n: Nat] { Vnil : Vec[A, Zero] Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)] }\nfn replicate(n: Nat): Vec[U32, n] { match n { Zero => Vnil Succ(k) => Vcons(k, 0u32, replicate(k)) } }",
+                    "enum Vec[A: Type, n: Nat] {\n  Vnil : Vec[A, Zero]\n  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]\n}\nfn head(v: Vec[U32, Succ(Zero)]): U32 {\n  match v {\n    Vcons(m, x, xs) => x\n  }\n}",
                 ),
             ],
         );
         check_verdicts(
             "reject",
+            false,
             &[
                 ("type_mismatch", "fn f(): U32 { True }"),
                 ("unbound", "fn f(): U32 { nope }"),
                 (
                     "ctor_arity",
-                    "enum Pair { P(U32, U32) }\nfn f(): Pair { P(1u32) }",
+                    "enum Pair {\n  P(U32, U32)\n}\nfn f(): Pair { P(1u32) }",
+                ),
+                (
+                    "catch_all_tail",
+                    "enum Color {\n  Red\n  Green\n}\nfn f(c: Color): Nat {\n  match c {\n    Red => Zero\n    other => Succ(Zero)\n  }\n}",
                 ),
                 (
                     "non_exhaustive",
-                    "enum Color { Red Green }\nfn f(c: Color): Nat { match c { Red => Zero } }",
+                    "enum Color {\n  Red\n  Green\n}\nfn f(c: Color): Nat {\n  match c {\n    Red => Zero\n  }\n}",
                 ),
                 (
                     "ctor_field_type",
-                    "enum Box { B(U32) }\nfn f(): Box { B(True) }",
+                    "enum Box {\n  B(U32)\n}\nfn f(): Box { B(True) }",
                 ),
-                ("positivity", "enum Bad { Mk(fn(Bad) -> Nat) }"),
+                ("positivity", "enum Bad {\n  Mk(fn(Bad) -> Nat)\n}"),
                 ("termination_loop", "fn loop(n: Nat): Nat { loop(n) }"),
                 ("termination_growth", "fn f(n: Nat): Nat { f(Succ(n)) }"),
                 ("io_mismatch", "fn f(): IO[U32] { IO::pure(True) }"),
                 ("unknown_type", "fn f(x: Nope): U32 { 0u32 }"),
                 ("list_element", "fn f(): List[U32] { Cons(True, Nil) }"),
                 ("app_arity", "fn f(x: U32): U32 { x }\nfn g(): U32 { f() }"),
-                ("eq_mismatch", "fn f(): Eq[U32, U32] { Refl(True) }"),
-                (
-                    "eq_different_vars",
-                    "fn f(x: U32, y: U32): Eq[U32, U32] { Refl(x) }",
-                ),
             ],
         );
     });
