@@ -2749,7 +2749,20 @@ fn prelude_method_globals(name: String): Option[core::EnumInfo] {
                 core::Tm::Ind("Bool", core::Tm::TNil)
               )
             ))
-            False => match name == "option_is_some" {
+            False => match name == "identity" {
+              True => Some(synthetic_global(
+                "identity",
+                core::Tm::Pi(
+                  "T",
+                  core::Tm::Ty(0u32),
+                  core::Tm::Pi(
+                    "x",
+                    core::Tm::Var(0u32),
+                    core::Tm::Var(1u32)
+                  )
+                )
+              ))
+              False => match name == "option_is_some" {
               True => Some(synthetic_global(
                 "option_is_some",
                 core::Tm::Pi(
@@ -2872,6 +2885,7 @@ fn prelude_method_globals(name: String): Option[core::EnumInfo] {
   }
       }
   }
+      }
       }
 }
 
@@ -3962,24 +3976,50 @@ fn elab_check(
                   Ok(Unit) => Ok(app_tm)
                 }
               }
-              False => match elab_expr(k, globals, ctx, names, Surf::SVar(name)) {
+              False => match implicit_head(
+                k,
+                globals,
+                ctx,
+                names,
+                name,
+                surface::to_list(1000, args)
+              ) {
                 Err(e) => Err(e)
-                Ok(fun_tm) => match core::infer(1000, globals, ctx, fun_tm) {
-                  Err(e) => Err(Kernel(e))
-                  Ok(fun_ty) => match elab_app_check_args(
-                    k,
-                    globals,
-                    ctors,
-                    ctx,
-                    names,
-                    fun_tm,
-                    fun_ty,
-                    surface::to_list(1000, args)
-                  ) {
-                    Err(e) => Err(e)
-                    Ok(app_tm) => match core::check(1000, globals, ctx, app_tm, expected) {
-                      Err(e) => Err(Kernel(e))
-                      Ok(Unit) => Ok(app_tm)
+                Ok(Some(IApplied(fun_tm, fun_ty))) => match elab_app_check_args(
+                  k,
+                  globals,
+                  ctors,
+                  ctx,
+                  names,
+                  fun_tm,
+                  fun_ty,
+                  surface::to_list(1000, args)
+                ) {
+                  Err(e) => Err(e)
+                  Ok(app_tm) => match core::check(1000, globals, ctx, app_tm, expected) {
+                    Err(e) => Err(Kernel(e))
+                    Ok(Unit) => Ok(app_tm)
+                  }
+                }
+                Ok(None) => match elab_expr(k, globals, ctx, names, Surf::SVar(name)) {
+                  Err(e) => Err(e)
+                  Ok(fun_tm) => match core::infer(1000, globals, ctx, fun_tm) {
+                    Err(e) => Err(Kernel(e))
+                    Ok(fun_ty) => match elab_app_check_args(
+                      k,
+                      globals,
+                      ctors,
+                      ctx,
+                      names,
+                      fun_tm,
+                      fun_ty,
+                      surface::to_list(1000, args)
+                    ) {
+                      Err(e) => Err(e)
+                      Ok(app_tm) => match core::check(1000, globals, ctx, app_tm, expected) {
+                        Err(e) => Err(Kernel(e))
+                        Ok(Unit) => Ok(app_tm)
+                      }
                     }
                   }
                 }
@@ -5642,5 +5682,500 @@ pub fn demo_elab_result_is_err(): U32 {
   match elab_program(b"fn f(r: Result[U32, U32]): Bool {\n  r.is_err()\n}\n") {
     Ok(_) => 1u32
     Err(_) => 0u32
+  }
+}
+
+pub enum ImpSolution {
+  ISol(U32, core::Val)
+}
+
+pub enum LeadingTypes {
+  LInfo(U32, core::Val, List[core::Val])
+}
+
+pub enum ImplicitApplied {
+  IApplied(core::Tm, core::Val)
+}
+
+fn leading_types(
+  fuel: Nat,
+  ty: core::Val,
+  base: U32,
+  count: U32,
+  acc: List[core::Val]
+): LeadingTypes {
+  match fuel {
+    Zero => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
+    Succ(k) => match ty {
+      core::Val::VPi(_, dom, cod, env) => match dom {
+        core::Val::VType(level) => match level == 0u32 {
+          True => {
+            let fresh = core::Val::VVar(base + count)
+            match core::eval(1000, core::env_ext(env, fresh), cod) {
+              Ok(next) => leading_types(k, next, base, count + 1u32, Cons(fresh, acc))
+              Err(_) => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
+            }
+          }
+          False => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
+        }
+        core::Val::VNil => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
+        core::Val::VCons(_, _) => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
+        core::Val::VVar(_) => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
+        core::Val::VConst(_) => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
+        core::Val::VProp => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
+        core::Val::VInd(_, _) => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
+        core::Val::VCtor(_, _, _) => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
+        core::Val::VPi(_, _, _, _) => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
+        core::Val::VLam(_, _, _, _) => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
+        core::Val::VApp(_, _) => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
+        core::Val::VError(_) => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
+      }
+      core::Val::VNil => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
+      core::Val::VCons(_, _) => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
+      core::Val::VVar(_) => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
+      core::Val::VConst(_) => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
+      core::Val::VType(_) => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
+      core::Val::VProp => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
+      core::Val::VInd(_, _) => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
+      core::Val::VCtor(_, _, _) => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
+      core::Val::VLam(_, _, _, _) => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
+      core::Val::VApp(_, _) => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
+      core::Val::VError(_) => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
+    }
+  }
+}
+
+fn imp_lookup(solutions: List[ImpSolution], level: U32): Option[core::Val] {
+  match solutions {
+    Nil => None
+    Cons(ISol(other, value), rest) => match other == level {
+      True => Some(value)
+      False => imp_lookup(rest, level)
+    }
+  }
+}
+
+fn imp_member(level: U32, levels: List[U32]): Bool {
+  match levels {
+    Nil => False
+    Cons(other, rest) => match other == level {
+      True => True
+      False => imp_member(level, rest)
+    }
+  }
+}
+
+pub enum MatchOutcome {
+  MOk(List[ImpSolution])
+  MStuck
+}
+
+fn match_types(
+  fuel: Nat,
+  flexible: List[U32],
+  solutions: List[ImpSolution],
+  pattern: core::Val,
+  actual: core::Val
+): MatchOutcome {
+  match fuel {
+    Zero => MStuck
+    Succ(k) => match pattern {
+      core::Val::VVar(level) => match imp_member(level, flexible) {
+        True => match core::occurs_var(level, actual) {
+          True => MStuck
+          False => MOk(Cons(ISol(level, actual), solutions))
+        }
+        False => MStuck
+      }
+      core::Val::VInd(pn, pa) => match actual {
+        core::Val::VInd(an, aa) => match pn == an {
+          True => match_lists(k, flexible, solutions, pa, aa)
+          False => MStuck
+        }
+        core::Val::VNil => MStuck
+        core::Val::VCons(_, _) => MStuck
+        core::Val::VVar(_) => MStuck
+        core::Val::VConst(_) => MStuck
+        core::Val::VType(_) => MStuck
+        core::Val::VProp => MStuck
+        core::Val::VCtor(_, _, _) => MStuck
+        core::Val::VPi(_, _, _, _) => MStuck
+        core::Val::VLam(_, _, _, _) => MStuck
+        core::Val::VApp(_, _) => MStuck
+        core::Val::VError(_) => MStuck
+      }
+      core::Val::VCtor(pn, pi, pa) => match actual {
+        core::Val::VCtor(an, ai, aa) => match pn == an {
+          True => match pi == ai {
+            True => match_lists(k, flexible, solutions, pa, aa)
+            False => MStuck
+          }
+          False => MStuck
+        }
+        core::Val::VNil => MStuck
+        core::Val::VCons(_, _) => MStuck
+        core::Val::VVar(_) => MStuck
+        core::Val::VConst(_) => MStuck
+        core::Val::VType(_) => MStuck
+        core::Val::VProp => MStuck
+        core::Val::VInd(_, _) => MStuck
+        core::Val::VPi(_, _, _, _) => MStuck
+        core::Val::VLam(_, _, _, _) => MStuck
+        core::Val::VApp(_, _) => MStuck
+        core::Val::VError(_) => MStuck
+      }
+      core::Val::VApp(pf, px) => match actual {
+        core::Val::VApp(af, ax) => match match_types(k, flexible, solutions, pf, af) {
+          MStuck => MStuck
+          MOk(s2) => match_types(k, flexible, s2, px, ax)
+        }
+        core::Val::VNil => MStuck
+        core::Val::VCons(_, _) => MStuck
+        core::Val::VVar(_) => MStuck
+        core::Val::VConst(_) => MStuck
+        core::Val::VType(_) => MStuck
+        core::Val::VProp => MStuck
+        core::Val::VInd(_, _) => MStuck
+        core::Val::VCtor(_, _, _) => MStuck
+        core::Val::VPi(_, _, _, _) => MStuck
+        core::Val::VLam(_, _, _, _) => MStuck
+        core::Val::VError(_) => MStuck
+      }
+      core::Val::VCons(ph, pt) => match actual {
+        core::Val::VCons(ah, at) => match match_types(k, flexible, solutions, ph, ah) {
+          MStuck => MStuck
+          MOk(s2) => match_types(k, flexible, s2, pt, at)
+        }
+        core::Val::VNil => MStuck
+        core::Val::VVar(_) => MStuck
+        core::Val::VConst(_) => MStuck
+        core::Val::VType(_) => MStuck
+        core::Val::VProp => MStuck
+        core::Val::VInd(_, _) => MStuck
+        core::Val::VCtor(_, _, _) => MStuck
+        core::Val::VPi(_, _, _, _) => MStuck
+        core::Val::VLam(_, _, _, _) => MStuck
+        core::Val::VApp(_, _) => MStuck
+        core::Val::VError(_) => MStuck
+      }
+      core::Val::VNil => match actual {
+        core::Val::VNil => MOk(solutions)
+        core::Val::VCons(_, _) => MStuck
+        core::Val::VVar(_) => MStuck
+        core::Val::VConst(_) => MStuck
+        core::Val::VType(_) => MStuck
+        core::Val::VProp => MStuck
+        core::Val::VInd(_, _) => MStuck
+        core::Val::VCtor(_, _, _) => MStuck
+        core::Val::VPi(_, _, _, _) => MStuck
+        core::Val::VLam(_, _, _, _) => MStuck
+        core::Val::VApp(_, _) => MStuck
+        core::Val::VError(_) => MStuck
+      }
+      core::Val::VType(level) => match actual {
+        core::Val::VType(other) => match level == other {
+          True => MOk(solutions)
+          False => MStuck
+        }
+        core::Val::VNil => MStuck
+        core::Val::VCons(_, _) => MStuck
+        core::Val::VVar(_) => MStuck
+        core::Val::VConst(_) => MStuck
+        core::Val::VProp => MStuck
+        core::Val::VInd(_, _) => MStuck
+        core::Val::VCtor(_, _, _) => MStuck
+        core::Val::VPi(_, _, _, _) => MStuck
+        core::Val::VLam(_, _, _, _) => MStuck
+        core::Val::VApp(_, _) => MStuck
+        core::Val::VError(_) => MStuck
+      }
+      core::Val::VProp => match actual {
+        core::Val::VProp => MOk(solutions)
+        core::Val::VNil => MStuck
+        core::Val::VCons(_, _) => MStuck
+        core::Val::VVar(_) => MStuck
+        core::Val::VConst(_) => MStuck
+        core::Val::VType(_) => MStuck
+        core::Val::VInd(_, _) => MStuck
+        core::Val::VCtor(_, _, _) => MStuck
+        core::Val::VPi(_, _, _, _) => MStuck
+        core::Val::VLam(_, _, _, _) => MStuck
+        core::Val::VApp(_, _) => MStuck
+        core::Val::VError(_) => MStuck
+      }
+      core::Val::VNil => MStuck
+      core::Val::VCons(_, _) => MStuck
+      core::Val::VConst(_) => MStuck
+      core::Val::VPi(_, _, _, _) => MStuck
+      core::Val::VLam(_, _, _, _) => MStuck
+      core::Val::VError(_) => MStuck
+    }
+  }
+}
+
+fn match_lists(
+  fuel: Nat,
+  flexible: List[U32],
+  solutions: List[ImpSolution],
+  pattern: core::Val,
+  actual: core::Val
+): MatchOutcome {
+  match fuel {
+    Zero => MStuck
+    Succ(k) => match pattern {
+      core::Val::VNil => match actual {
+        core::Val::VNil => MOk(solutions)
+        core::Val::VCons(_, _) => MStuck
+        core::Val::VVar(_) => MStuck
+        core::Val::VConst(_) => MStuck
+        core::Val::VType(_) => MStuck
+        core::Val::VProp => MStuck
+        core::Val::VInd(_, _) => MStuck
+        core::Val::VCtor(_, _, _) => MStuck
+        core::Val::VPi(_, _, _, _) => MStuck
+        core::Val::VLam(_, _, _, _) => MStuck
+        core::Val::VApp(_, _) => MStuck
+        core::Val::VError(_) => MStuck
+      }
+      core::Val::VCons(ph, pt) => match actual {
+        core::Val::VCons(ah, at) => match match_types(k, flexible, solutions, ph, ah) {
+          MStuck => MStuck
+          MOk(s2) => match_lists(k, flexible, s2, pt, at)
+        }
+        core::Val::VNil => MStuck
+        core::Val::VVar(_) => MStuck
+        core::Val::VConst(_) => MStuck
+        core::Val::VType(_) => MStuck
+        core::Val::VProp => MStuck
+        core::Val::VInd(_, _) => MStuck
+        core::Val::VCtor(_, _, _) => MStuck
+        core::Val::VPi(_, _, _, _) => MStuck
+        core::Val::VLam(_, _, _, _) => MStuck
+        core::Val::VApp(_, _) => MStuck
+        core::Val::VError(_) => MStuck
+      }
+      core::Val::VVar(_) => MStuck
+      core::Val::VConst(_) => MStuck
+      core::Val::VType(_) => MStuck
+      core::Val::VProp => MStuck
+      core::Val::VInd(_, _) => MStuck
+      core::Val::VCtor(_, _, _) => MStuck
+      core::Val::VPi(_, _, _, _) => MStuck
+      core::Val::VLam(_, _, _, _) => MStuck
+      core::Val::VApp(_, _) => MStuck
+      core::Val::VError(_) => MStuck
+    }
+  }
+}
+
+fn resolve_imp(
+  fuel: Nat,
+  solutions: List[ImpSolution],
+  value: core::Val
+): core::Val {
+  match fuel {
+    Zero => value
+    Succ(k) => match value {
+      core::Val::VVar(level) => match imp_lookup(solutions, level) {
+        Some(solved) => resolve_imp(k, solutions, solved)
+        None => value
+      }
+      core::Val::VInd(name, args) => core::Val::VInd(name, resolve_imp(k, solutions, args))
+      core::Val::VCtor(name, index, args) => core::Val::VCtor(
+        name,
+        index,
+        resolve_imp(k, solutions, args)
+      )
+      core::Val::VCons(head, tail) => core::Val::VCons(
+        resolve_imp(k, solutions, head),
+        resolve_imp(k, solutions, tail)
+      )
+      core::Val::VApp(f, a) => core::Val::VApp(
+        resolve_imp(k, solutions, f),
+        resolve_imp(k, solutions, a)
+      )
+      core::Val::VNil => value
+      core::Val::VConst(_) => value
+      core::Val::VType(_) => value
+      core::Val::VProp => value
+      core::Val::VPi(_, _, _, _) => value
+      core::Val::VLam(_, _, _, _) => value
+      core::Val::VError(_) => value
+    }
+  }
+}
+
+fn fresh_levels(values: List[core::Val]): List[U32] {
+  match values {
+    Nil => Nil
+    Cons(value, rest) => match value {
+      core::Val::VVar(level) => Cons(level, fresh_levels(rest))
+      core::Val::VNil => fresh_levels(rest)
+      core::Val::VCons(_, _) => fresh_levels(rest)
+      core::Val::VConst(_) => fresh_levels(rest)
+      core::Val::VType(_) => fresh_levels(rest)
+      core::Val::VProp => fresh_levels(rest)
+      core::Val::VInd(_, _) => fresh_levels(rest)
+      core::Val::VCtor(_, _, _) => fresh_levels(rest)
+      core::Val::VPi(_, _, _, _) => fresh_levels(rest)
+      core::Val::VLam(_, _, _, _) => fresh_levels(rest)
+      core::Val::VApp(_, _) => fresh_levels(rest)
+      core::Val::VError(_) => fresh_levels(rest)
+    }
+  }
+}
+
+fn resolve_params(
+  fuel: Nat,
+  solutions: List[ImpSolution],
+  fresh: List[core::Val],
+  acc: List[core::Val]
+): Option[List[core::Val]] {
+  match fuel {
+    Zero => None
+    Succ(k) => match fresh {
+      Nil => Some(list_reverse[core::Val](acc, Nil))
+      Cons(value, rest) => match value {
+        core::Val::VVar(level) => match imp_lookup(solutions, level) {
+          None => None
+          Some(solved) => resolve_params(
+            k,
+            solutions,
+            rest,
+            Cons(resolve_imp(1000, solutions, solved), acc)
+          )
+        }
+        core::Val::VNil => None
+        core::Val::VCons(_, _) => None
+        core::Val::VConst(_) => None
+        core::Val::VType(_) => None
+        core::Val::VProp => None
+        core::Val::VInd(_, _) => None
+        core::Val::VCtor(_, _, _) => None
+        core::Val::VPi(_, _, _, _) => None
+        core::Val::VLam(_, _, _, _) => None
+        core::Val::VApp(_, _) => None
+        core::Val::VError(_) => None
+      }
+    }
+  }
+}
+
+fn quote_resolved(
+  fuel: Nat,
+  level: U32,
+  values: List[core::Val],
+  acc: List[core::Tm]
+): Result[List[core::Tm], ElabError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match values {
+      Nil => Ok(list_reverse[core::Tm](acc, Nil))
+      Cons(value, rest) => match core::quote(1000, level, value) {
+        Err(e) => Err(Kernel(e))
+        Ok(tm) => quote_resolved(k, level, rest, Cons(tm, acc))
+      }
+    }
+  }
+}
+
+fn apply_type_args(
+  fuel: Nat,
+  f: core::Tm,
+  args: List[core::Tm]
+): Result[core::Tm, ElabError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match args {
+      Nil => Ok(f)
+      Cons(arg, rest) => apply_type_args(k, core::Tm::App(f, arg), rest)
+    }
+  }
+}
+
+fn implicit_head(
+  fuel: Nat,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  name: String,
+  args: List[Surf]
+): Result[Option[ImplicitApplied], ElabError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match lookup(name, names) {
+      Some(_) => Ok(None)
+      None => match args {
+      Nil => Ok(None)
+      Cons(first, _) => match core::infer(1000, globals, ctx, core::Tm::Const(name)) {
+        Err(e) => Err(Kernel(e))
+        Ok(fun_ty) => match leading_types(1000, fun_ty, core::ctx_len(ctx), 0u32, Nil) {
+          LInfo(count, explicit_ty, fresh) => match count == 0u32 {
+            True => Ok(None)
+            False => match elab_expr(k, globals, ctx, names, first) {
+            Err(e) => Err(e)
+            Ok(first_tm) => match core::infer(1000, globals, ctx, first_tm) {
+              Err(e) => Err(Kernel(e))
+              Ok(first_ty) => match explicit_ty {
+                core::Val::VPi(_, dom, _, _) => match match_types(
+                  1000,
+                  fresh_levels(fresh),
+                  Nil,
+                  dom,
+                  first_ty
+                ) {
+                  MStuck => Ok(None)
+                  MOk(solutions) => match resolve_params(1000, solutions, fresh, Nil) {
+                    None => Ok(None)
+                    Some(params) => match quote_resolved(1000, core::ctx_len(ctx), params, Nil) {
+                      Err(e) => Err(e)
+                      Ok(param_tms) => match apply_type_args(
+                        1000,
+                        core::Tm::Const(name),
+                        param_tms
+                      ) {
+                        Err(e) => Err(e)
+                        Ok(fun_tm) => match core::infer(1000, globals, ctx, fun_tm) {
+                          Err(e) => Err(Kernel(e))
+                          Ok(fun_ty2) => Ok(Some(IApplied(fun_tm, fun_ty2)))
+                        }
+                      }
+                    }
+                  }
+                }
+                core::Val::VNil => Ok(None)
+                core::Val::VCons(_, _) => Ok(None)
+                core::Val::VVar(_) => Ok(None)
+                core::Val::VConst(_) => Ok(None)
+                core::Val::VType(_) => Ok(None)
+                core::Val::VProp => Ok(None)
+                core::Val::VInd(_, _) => Ok(None)
+                core::Val::VCtor(_, _, _) => Ok(None)
+                core::Val::VPi(_, _, _, _) => Ok(None)
+                core::Val::VLam(_, _, _, _) => Ok(None)
+                core::Val::VApp(_, _) => Ok(None)
+                core::Val::VError(e) => Err(Kernel(e))
+              }
+            }
+          }
+          }
+        }
+      }
+    }
+  }
+      }
+}
+
+pub fn demo_elab_implicit_identity(): U32 {
+  match elab_program(b"fn f(x: U32): U32 {\n  identity(x)\n}\n") {
+    Ok(_) => 1u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_elab_implicit_identity_bad(): U32 {
+  match elab_program(b"fn f(x: U32): U32 {\n  identity(True)\n}\n") {
+    Ok(_) => 0u32
+    Err(_) => 1u32
   }
 }

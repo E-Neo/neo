@@ -136,5 +136,7 @@ fn elaborator_slice_passes() {
         assert_eq!(u32_of(&globals, "elab::demo_elab_option_is_none"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_result_is_ok"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_result_is_err"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_implicit_identity"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_implicit_identity_bad"), 1);
     });
 }
