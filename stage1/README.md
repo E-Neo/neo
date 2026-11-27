@@ -152,6 +152,9 @@ without adding new value constructors.
 `dump_program` prints each elaborated definition's name and type using the
 kernel pretty printer, providing the basis for differential type dumps.
 
+`merge_programs` combines separately parsed `Surf` programs into one item
+stream, so multi-file elaboration can be built without a runtime loader.
+
 The parser prefixes functions declared inside inline modules with their module
 path and splices inline module items into the surrounding item stream, so
 `mod m { pub fn id(...) } fn f() { m::id(...) }` elaborates, including nested

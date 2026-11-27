@@ -1473,32 +1473,105 @@ fn check_enum_positivity(
   }
 }
 
-pub fn elab_program(bytes: Bytes): Result[ProgramElab, ElabError] {
-  match entry::parse_source(bytes) {
-    Err(_) => Err(Unsupported)
-    Ok(surf) => {
-      let items = surface::program_items(1000, surf)
-      match collect_enums(1000, items) {
-        Err(e) => Err(e)
-        Ok(enums) => match collect_sigs(1000, items) {
+fn surf_list(fuel: Nat, items: List[Surf]): Surf {
+  match fuel {
+    Zero => Surf::SNil
+    Succ(k) => match items {
+      Nil => Surf::SNil
+      Cons(item, rest) => Surf::SCons(item, surf_list(k, rest))
+    }
+  }
+}
+
+pub fn merge_programs(
+  fuel: Nat,
+  programs: List[Surf],
+  acc: List[Surf]
+): Surf {
+  match fuel {
+    Zero => Surf::SProgram(surf_list(1000, list_reverse[Surf](acc, Nil)))
+    Succ(k) => match programs {
+      Nil => Surf::SProgram(surf_list(1000, list_reverse[Surf](acc, Nil)))
+      Cons(program, rest) => match program {
+        Surf::SProgram(items) => merge_programs(
+          k,
+          rest,
+          surface::to_list(1000, items).reverse().append(acc)
+        )
+        Surf::SNil => merge_programs(k, rest, acc)
+        Surf::SCons(_, _) => merge_programs(k, rest, acc)
+        Surf::ONone => merge_programs(k, rest, acc)
+        Surf::OSome(_) => merge_programs(k, rest, acc)
+        Surf::SMod(_, _, _) => merge_programs(k, rest, acc)
+        Surf::SUse(_, _) => merge_programs(k, rest, acc)
+        Surf::SUseName(_, _) => merge_programs(k, rest, acc)
+        Surf::SUseGlob(_) => merge_programs(k, rest, acc)
+        Surf::SUseGroup(_, _) => merge_programs(k, rest, acc)
+        Surf::SEnum(_, _, _, _, _) => merge_programs(k, rest, acc)
+        Surf::SCtor(_, _, _) => merge_programs(k, rest, acc)
+        Surf::SField(_, _) => merge_programs(k, rest, acc)
+        Surf::SFn(_, _, _, _, _, _, _) => merge_programs(k, rest, acc)
+        Surf::SImpl(_, _, _) => merge_programs(k, rest, acc)
+        Surf::SExtern(_, _, _, _, _, _) => merge_programs(k, rest, acc)
+        Surf::SParam(_, _, _) => merge_programs(k, rest, acc)
+        Surf::SBlock(_, _) => merge_programs(k, rest, acc)
+        Surf::SBinding(_, _, _) => merge_programs(k, rest, acc)
+        Surf::SBinder(_, _, _) => merge_programs(k, rest, acc)
+        Surf::SArm(_, _) => merge_programs(k, rest, acc)
+        Surf::SPatWild => merge_programs(k, rest, acc)
+        Surf::SPatVar(_) => merge_programs(k, rest, acc)
+        Surf::SPatCtor(_, _) => merge_programs(k, rest, acc)
+        Surf::SVar(_) => merge_programs(k, rest, acc)
+        Surf::SPath(_) => merge_programs(k, rest, acc)
+        Surf::SNum(_) => merge_programs(k, rest, acc)
+        Surf::SNumU32(_) => merge_programs(k, rest, acc)
+        Surf::SStr(_) => merge_programs(k, rest, acc)
+        Surf::SBytes(_) => merge_programs(k, rest, acc)
+        Surf::SType(_) => merge_programs(k, rest, acc)
+        Surf::SProp => merge_programs(k, rest, acc)
+        Surf::SFnType(_, _) => merge_programs(k, rest, acc)
+        Surf::SFnLam(_, _) => merge_programs(k, rest, acc)
+        Surf::SApp(_, _, _) => merge_programs(k, rest, acc)
+        Surf::SMethod(_, _, _, _, _) => merge_programs(k, rest, acc)
+        Surf::SBin(_, _, _) => merge_programs(k, rest, acc)
+        Surf::SMatch(_, _) => merge_programs(k, rest, acc)
+        Surf::SEq(_, _) => merge_programs(k, rest, acc)
+        Surf::SRefl => merge_programs(k, rest, acc)
+        Surf::SAscribe(_, _) => merge_programs(k, rest, acc)
+        Surf::SParen(_) => merge_programs(k, rest, acc)
+      }
+    }
+  }
+}
+
+pub fn elab_surf(surf: Surf): Result[ProgramElab, ElabError] {
+  let items = surface::program_items(1000, surf)
+  match collect_enums(1000, items) {
+    Err(e) => Err(e)
+    Ok(enums) => match collect_sigs(1000, items) {
+      Err(e) => Err(e)
+      Ok(sigs) => {
+        let ctors = collect_ctor_sigs(1000, enums).append(prelude_ctor_sigs())
+        let globals = program_globals2(sigs, enums, ctors)
+        match collect_defs(1000, globals, ctors, Nil, sigs) {
           Err(e) => Err(e)
-          Ok(sigs) => {
-            let ctors = collect_ctor_sigs(1000, enums).append(prelude_ctor_sigs())
-            let globals = program_globals2(sigs, enums, ctors)
-            match collect_defs(1000, globals, ctors, Nil, sigs) {
+          Ok(defs) => match core::check_termination(defs_to_fns(1000, defs)) {
+            Err(e) => Err(Termination(e))
+            Ok(Unit) => match check_enum_positivity(1000, enums, globals) {
               Err(e) => Err(e)
-              Ok(defs) => match core::check_termination(defs_to_fns(1000, defs)) {
-                Err(e) => Err(Termination(e))
-                Ok(Unit) => match check_enum_positivity(1000, enums, globals) {
-                  Err(e) => Err(e)
-                  Ok(Unit) => Ok(PElab(sigs, defs))
-                }
-              }
+              Ok(Unit) => Ok(PElab(sigs, defs))
             }
           }
         }
       }
     }
+  }
+}
+
+pub fn elab_program(bytes: Bytes): Result[ProgramElab, ElabError] {
+  match entry::parse_source(bytes) {
+    Err(_) => Err(Unsupported)
+    Ok(surf) => elab_surf(surf)
   }
 }
 
@@ -6177,5 +6250,20 @@ pub fn demo_elab_implicit_identity_bad(): U32 {
   match elab_program(b"fn f(x: U32): U32 {\n  identity(True)\n}\n") {
     Ok(_) => 0u32
     Err(_) => 1u32
+  }
+}
+
+pub fn demo_elab_two_programs(): U32 {
+  match entry::parse_source(b"fn id(x: U32): U32 {\n  x\n}\n") {
+    Err(_) => 0u32
+    Ok(first) => match entry::parse_source(b"fn f(): U32 {\n  id(3u32)\n}\n") {
+      Err(_) => 0u32
+      Ok(second) => match elab_surf(
+        merge_programs(1000, Cons(first, Cons(second, Nil)), Nil)
+      ) {
+        Ok(_) => 1u32
+        Err(_) => 0u32
+      }
+    }
   }
 }
