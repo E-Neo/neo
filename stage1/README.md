@@ -50,7 +50,10 @@ and conversion, written in Neo.
   `J` checks the proof and reduces to its `refl_case`; it also applies the
   motive to both sides, checks `refl_case` against `motive(lhs)`, and checks
   the expected type against `motive(rhs)`. `infer` can infer a non-dependent
-  match from its first branch and a J result from its motive.
+  match from its first branch and a J result from its motive. A `J` on an
+  unreduced proof is kept stuck as an encoded application spine headed by
+  `prim:J`; `quote` reconstructs a `J` term from that spine and `conv` compares
+  stuck spines structurally, matching Stage 0's neutral `J`.
 - A conservative positivity check over enum constructor telescopes. Direct
   positive occurrences are accepted; negative occurrences in function
   domains and nested occurrences under another type constructor are rejected.

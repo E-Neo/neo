@@ -67,6 +67,9 @@ fn kernel_slices_pass() {
         assert_eq!(u32_of(&globals, "core::demo_eq_bad"), 1);
         assert_eq!(u32_of(&globals, "core::demo_j_eval"), 1);
         assert_eq!(u32_of(&globals, "core::demo_j_check"), 1);
+        assert_eq!(u32_of(&globals, "core::demo_j_stuck_eval"), 1);
+        assert_eq!(u32_of(&globals, "core::demo_j_stuck_conv"), 1);
+        assert_eq!(u32_of(&globals, "core::demo_j_stuck_conv_diff"), 1);
         assert_eq!(u32_of(&globals, "core::demo_positive_bool"), 1);
         assert_eq!(u32_of(&globals, "core::demo_negative_positivity"), 1);
         assert_eq!(u32_of(&globals, "core::demo_nested_positivity"), 1);

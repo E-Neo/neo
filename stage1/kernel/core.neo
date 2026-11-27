@@ -364,6 +364,169 @@ fn apply_builtin(name: String, x: Val, y: Val): Val {
   }
 }
 
+fn is_refl_value(value: Val): Bool {
+  match value {
+    VCtor(name, _, _) => name == "Refl"
+    VNil => False
+    VCons(_, _) => False
+    VVar(_) => False
+    VConst(_) => False
+    VType(_) => False
+    VProp => False
+    VInd(_, _) => False
+    VPi(_, _, _, _) => False
+    VLam(_, _, _, _) => False
+    VApp(_, _) => False
+    VError(_) => False
+  }
+}
+
+fn j_stuck(
+  fuel: Nat,
+  env: fn(U32) -> Val,
+  ty: Tm,
+  lhs: Tm,
+  rhs: Tm,
+  proof: Val,
+  motive: Tm,
+  refl_case: Tm
+): Result[Val, KernelError] {
+  match eval(fuel, env, ty) {
+    Ok(vty) => match eval(fuel, env, lhs) {
+      Ok(vlhs) => match eval(fuel, env, rhs) {
+        Ok(vrhs) => match eval(fuel, env, motive) {
+          Ok(vmotive) => match eval(fuel, env, refl_case) {
+            Ok(vrefl) => Ok(j_value(vty, vlhs, vrhs, proof, vmotive, vrefl))
+            Err(e) => Err(e)
+          }
+          Err(e) => Err(e)
+        }
+        Err(e) => Err(e)
+      }
+      Err(e) => Err(e)
+    }
+    Err(e) => Err(e)
+  }
+}
+
+fn j_value(
+  ty: Val,
+  lhs: Val,
+  rhs: Val,
+  proof: Val,
+  motive: Val,
+  refl_case: Val
+): Val {
+  VApp(
+    VApp(
+      VApp(
+        VApp(
+          VApp(VApp(VConst("prim:J"), ty), lhs),
+          rhs
+        ),
+        proof
+      ),
+      motive
+    ),
+    refl_case
+  )
+}
+
+fn j_spine(fuel: Nat, value: Val, acc: List[Val]): Option[List[Val]] {
+  match fuel {
+    Zero => None
+    Succ(k) => match value {
+      VApp(f, a) => j_spine(k, f, Cons(a, acc))
+      VConst(name) => match name == "prim:J" {
+        True => Some(acc.reverse())
+        False => None
+      }
+      VNil => None
+      VCons(_, _) => None
+      VVar(_) => None
+      VType(_) => None
+      VProp => None
+      VInd(_, _) => None
+      VCtor(_, _, _) => None
+      VPi(_, _, _, _) => None
+      VLam(_, _, _, _) => None
+      VError(_) => None
+    }
+  }
+}
+
+pub enum JBind {
+  JSix(Val, Val, Val, Val, Val, Val)
+  JNone
+}
+
+fn list_six(values: List[Val]): JBind {
+  match values {
+    Nil => JNone
+    Cons(a1, r1) => match r1 {
+      Nil => JNone
+      Cons(a2, r2) => match r2 {
+        Nil => JNone
+        Cons(a3, r3) => match r3 {
+          Nil => JNone
+          Cons(a4, r4) => match r4 {
+            Nil => JNone
+            Cons(a5, r5) => match r5 {
+              Nil => JNone
+              Cons(a6, r6) => match r6 {
+                Nil => JSix(a1, a2, a3, a4, a5, a6)
+                Cons(_, _) => JNone
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+fn quote_j_args(
+  fuel: Nat,
+  level: U32,
+  args: List[Val]
+): Result[Option[Tm], KernelError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match list_six(args) {
+      JNone => Ok(None)
+      JSix(a1, a2, a3, a4, a5, a6) => match quote(k, level, a1) {
+        Ok(t1) => match quote(k, level, a2) {
+          Ok(t2) => match quote(k, level, a3) {
+            Ok(t3) => match quote(k, level, a4) {
+              Ok(t4) => match quote(k, level, a5) {
+                Ok(t5) => match quote(k, level, a6) {
+                  Ok(t6) => Ok(Some(J(t1, t2, t3, t4, t5, t6)))
+                  Err(e) => Err(e)
+                }
+                Err(e) => Err(e)
+              }
+              Err(e) => Err(e)
+            }
+            Err(e) => Err(e)
+          }
+          Err(e) => Err(e)
+        }
+        Err(e) => Err(e)
+      }
+    }
+  }
+}
+
+fn quote_app(fuel: Nat, level: U32, f: Val, a: Val): Result[Tm, KernelError] {
+  match quote(fuel, level, f) {
+    Ok(qf) => match quote(fuel, level, a) {
+      Ok(qa) => Ok(App(qf, qa))
+      Err(e) => Err(e)
+    }
+    Err(e) => Err(e)
+  }
+}
+
 pub fn eval(fuel: Nat, env: fn(U32) -> Val, tm: Tm): Result[Val, KernelError] {
   match fuel {
     Zero => Err(OutOfFuel)
@@ -433,22 +596,11 @@ pub fn eval(fuel: Nat, env: fn(U32) -> Val, tm: Tm): Result[Val, KernelError] {
         Ok(v) => Ok(VCtor("Refl", 0u32, VCons(v, VNil)))
         Err(e) => Err(e)
       }
-      J(_, _, _, proof, _, refl_case) => match eval(k, env, proof) {
-        Ok(VCtor(name, _, _)) => match name == "Refl" {
+      J(ty, lhs, rhs, proof, motive, refl_case) => match eval(k, env, proof) {
+        Ok(proof_val) => match is_refl_value(proof_val) {
           True => eval(k, env, refl_case)
-          False => Err(Unsupported)
+          False => j_stuck(k, env, ty, lhs, rhs, proof_val, motive, refl_case)
         }
-        Ok(VNil) => Err(Unsupported)
-        Ok(VCons(_, _)) => Err(Unsupported)
-        Ok(VVar(_)) => Err(Unsupported)
-        Ok(VConst(_)) => Err(Unsupported)
-        Ok(VType(_)) => Err(Unsupported)
-        Ok(VProp) => Err(Unsupported)
-        Ok(VInd(_, _)) => Err(Unsupported)
-        Ok(VPi(_, _, _, _)) => Err(Unsupported)
-        Ok(VLam(_, _, _, _)) => Err(Unsupported)
-        Ok(VApp(_, _)) => Err(Unsupported)
-        Ok(VError(e)) => Err(e)
         Err(e) => Err(e)
       }
     }
@@ -502,12 +654,13 @@ pub fn quote(fuel: Nat, level: U32, value: Val): Result[Tm, KernelError] {
         }
         Err(e) => Err(e)
       }
-      VApp(f, a) => match quote(k, level, f) {
-        Ok(qf) => match quote(k, level, a) {
-          Ok(qa) => Ok(App(qf, qa))
+      VApp(f, a) => match j_spine(k, value, Nil) {
+        Some(spine_args) => match quote_j_args(k, level, spine_args) {
+          Ok(Some(tm)) => Ok(tm)
+          Ok(None) => quote_app(k, level, f, a)
           Err(e) => Err(e)
         }
-        Err(e) => Err(e)
+        None => quote_app(k, level, f, a)
       }
       VError(e) => Err(e)
     }
@@ -2527,6 +2680,68 @@ pub fn demo_j_check(): U32 {
   ) {
     Ok(Unit) => 1u32
     Err(_) => 0u32
+  }
+}
+
+fn stuck_j(refl_case: Tm): Tm {
+  J(
+    Ty(0u32),
+    Ty(0u32),
+    Ty(0u32),
+    Const("p"),
+    Lam("x", Ty(0u32), Ty(1u32)),
+    refl_case
+  )
+}
+
+pub fn demo_j_stuck_eval(): U32 {
+  match normalize(100, stuck_j(Ty(0u32))) {
+    Ok(J(_, _, _, _, _, _)) => 1u32
+    Ok(TNil) => 0u32
+    Ok(TCons(_, _)) => 0u32
+    Ok(Var(_)) => 0u32
+    Ok(Const(_)) => 0u32
+    Ok(Ty(_)) => 0u32
+    Ok(PropTy) => 0u32
+    Ok(Ind(_, _)) => 0u32
+    Ok(Ctor(_, _, _)) => 0u32
+    Ok(Pi(_, _, _)) => 0u32
+    Ok(Lam(_, _, _)) => 0u32
+    Ok(App(_, _)) => 0u32
+    Ok(Match(_, _)) => 0u32
+    Ok(TBrNil) => 0u32
+    Ok(TBrCons(_, _, _, _)) => 0u32
+    Ok(Eq(_, _)) => 0u32
+    Ok(ReflTm(_)) => 0u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_j_stuck_conv(): U32 {
+  match eval(100, env_empty, stuck_j(Ty(0u32))) {
+    Err(_) => 0u32
+    Ok(left) => match eval(100, env_empty, stuck_j(Ty(0u32))) {
+      Err(_) => 0u32
+      Ok(right) => match conv(100, 0u32, left, right) {
+        Ok(True) => 1u32
+        Ok(False) => 0u32
+        Err(_) => 0u32
+      }
+    }
+  }
+}
+
+pub fn demo_j_stuck_conv_diff(): U32 {
+  match eval(100, env_empty, stuck_j(Ty(0u32))) {
+    Err(_) => 0u32
+    Ok(left) => match eval(100, env_empty, stuck_j(Ty(1u32))) {
+      Err(_) => 0u32
+      Ok(right) => match conv(100, 0u32, left, right) {
+        Ok(True) => 0u32
+        Ok(False) => 1u32
+        Err(_) => 0u32
+      }
+    }
   }
 }
 
