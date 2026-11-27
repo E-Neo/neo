@@ -336,6 +336,13 @@ fn opt_string(value: Option[String]): String {
   }
 }
 
+fn join_module(prefix: String, name: String): String {
+  match prefix == "" {
+    True => name
+    False => prefix.concat("::").concat(name)
+  }
+}
+
 fn parse_pub(tokens: List[full_lexer::Token]): Parsed[Bool] {
   match at(tokens, TPub) {
     True => P(True, advance(tokens))
@@ -585,6 +592,7 @@ fn skip_commas(fuel: Nat, tokens: List[full_lexer::Token]): List[full_lexer::Tok
 fn parse_mod(
   fuel: Nat,
   tokens: List[full_lexer::Token],
+  prefix: String,
   is_pub: Bool
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
@@ -597,7 +605,7 @@ fn parse_mod(
           True => Ok(P(Surf::SMod(name, is_pub, Surf::ONone), advance(rest)))
           False => match expect(rest, TLBrace) {
             Err(e) => Err(e)
-            Ok(after_brace) => match parse_items_until_brace(k, after_brace, Nil) {
+            Ok(after_brace) => match parse_items_until_brace(k, after_brace, join_module(prefix, name), Nil) {
               Err(e) => Err(e)
               Ok(P(items, after)) => Ok(P(Surf::SMod(name, is_pub, Surf::OSome(items)), after))
             }
@@ -790,6 +798,7 @@ fn finish_ctor(
 fn parse_fn(
   fuel: Nat,
   tokens: List[full_lexer::Token],
+  prefix: String,
   is_pub: Bool
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
@@ -798,7 +807,7 @@ fn parse_fn(
       Err(e) => Err(e)
       Ok(after_fn) => match expect_ident(after_fn) {
         Err(e) => Err(e)
-        Ok(P(name, rest)) => parse_fn_params(k, rest, name, is_pub, Nil)
+        Ok(P(name, rest)) => parse_fn_params(k, rest, prefix, join_module(prefix, name), is_pub, Nil)
       }
     }
   }
@@ -807,6 +816,7 @@ fn parse_fn(
 fn parse_fn_params(
   fuel: Nat,
   tokens: List[full_lexer::Token],
+  module: String,
   name: String,
   is_pub: Bool,
   acc: List[Surf]
@@ -816,7 +826,7 @@ fn parse_fn_params(
     Succ(k) => match at(tokens, TLBracket) {
       True => match parse_params(k, tokens, TLBracket, TRBracket, True) {
         Err(e) => Err(e)
-        Ok(P(params, rest)) => parse_fn_params(k, rest, name, is_pub, acc.append(params))
+        Ok(P(params, rest)) => parse_fn_params(k, rest, module, name, is_pub, acc.append(params))
       }
       False => match parse_params(k, tokens, TLParen, TRParen, False) {
         Err(e) => Err(e)
@@ -831,7 +841,7 @@ fn parse_fn_params(
                 Ok(body_tokens) => match parse_block(k, body_tokens) {
                   Err(e) => Err(e)
                   Ok(P(body, after_body)) => Ok(P(
-                    Surf::SFn("", "", name, is_pub, surf_of_list(k, acc.append(params)), ret, body),
+                    Surf::SFn("", module, name, is_pub, surf_of_list(k, acc.append(params)), ret, body),
                     after_body
                   ))
                 }
@@ -846,7 +856,8 @@ fn parse_fn_params(
 
 fn parse_impl(
   fuel: Nat,
-  tokens: List[full_lexer::Token]
+  tokens: List[full_lexer::Token],
+  prefix: String
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
     Zero => Err(OutOfFuel)
@@ -855,9 +866,9 @@ fn parse_impl(
       Ok(after_impl) => match at(after_impl, TLBracket) {
         True => match parse_params(k, after_impl, TLBracket, TRBracket, True) {
           Err(e) => Err(e)
-          Ok(P(params, rest)) => parse_impl_target(k, rest, params)
+          Ok(P(params, rest)) => parse_impl_target(k, rest, prefix, params)
         }
-        False => parse_impl_target(k, after_impl, Nil)
+        False => parse_impl_target(k, after_impl, prefix, Nil)
       }
     }
   }
@@ -866,6 +877,7 @@ fn parse_impl(
 fn parse_impl_target(
   fuel: Nat,
   tokens: List[full_lexer::Token],
+  prefix: String,
   params: List[Surf]
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
@@ -876,7 +888,7 @@ fn parse_impl_target(
         Err(e) => Err(e)
         Ok(after_newlines) => match expect(after_newlines, TLBrace) {
           Err(e) => Err(e)
-          Ok(after_brace) => parse_impl_methods(k, after_brace, params, target, Nil)
+          Ok(after_brace) => parse_impl_methods(k, after_brace, prefix, params, target, Nil)
         }
       }
     }
@@ -886,6 +898,7 @@ fn parse_impl_target(
 fn parse_impl_methods(
   fuel: Nat,
   tokens: List[full_lexer::Token],
+  prefix: String,
   params: List[Surf],
   target: Surf,
   acc: List[Surf]
@@ -900,9 +913,9 @@ fn parse_impl_methods(
           True => Err(Unexpected)
           False => match parse_pub(after_newlines) {
             P(is_pub, after_pub) => match at(after_pub, TFn) {
-              True => match parse_fn(k, after_pub, is_pub) {
+              True => match parse_fn(k, after_pub, prefix, is_pub) {
                 Err(e) => Err(e)
-                Ok(P(method, rest)) => parse_impl_methods(k, rest, params, target, Cons(method, acc))
+                Ok(P(method, rest)) => parse_impl_methods(k, rest, prefix, params, target, Cons(method, acc))
               }
               False => Err(Unexpected)
             }
@@ -999,12 +1012,13 @@ fn parse_import(
 
 fn parse_item(
   fuel: Nat,
-  tokens: List[full_lexer::Token]
+  tokens: List[full_lexer::Token],
+  prefix: String
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
     Zero => Err(OutOfFuel)
     Succ(k) => match parse_pub(tokens) {
-      P(is_pub, rest) => parse_item_at(k, rest, is_pub, token_code(peek(rest)))
+      P(is_pub, rest) => parse_item_at(k, rest, prefix, is_pub, token_code(peek(rest)))
     }
   }
 }
@@ -1012,13 +1026,14 @@ fn parse_item(
 fn parse_item_at(
   fuel: Nat,
   tokens: List[full_lexer::Token],
+  prefix: String,
   is_pub: Bool,
   code: U32
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
     Zero => Err(OutOfFuel)
     Succ(k) => match code == 12u32 {
-      True => parse_mod(k, tokens, is_pub)
+      True => parse_mod(k, tokens, prefix, is_pub)
       False => match code == 16u32 {
         True => parse_use(k, tokens, is_pub)
         False => match code == 6u32 {
@@ -1026,11 +1041,11 @@ fn parse_item_at(
           False => match code == 7u32 {
             True => parse_extern(k, tokens, is_pub)
             False => match code == 8u32 {
-              True => parse_fn(k, tokens, is_pub)
+              True => parse_fn(k, tokens, prefix, is_pub)
               False => match code == 9u32 {
                 True => match is_pub {
                   True => Err(Unexpected)
-                  False => parse_impl(k, tokens)
+                  False => parse_impl(k, tokens, prefix)
                 }
                 False => Err(Unexpected)
               }
@@ -1045,6 +1060,7 @@ fn parse_item_at(
 fn parse_items_until_end(
   fuel: Nat,
   tokens: List[full_lexer::Token],
+  prefix: String,
   acc: List[Surf]
 ): Result[Parsed[List[Surf]], ParseError] {
   match fuel {
@@ -1053,9 +1069,9 @@ fn parse_items_until_end(
       Err(e) => Err(e)
       Ok(after_newlines) => match at(after_newlines, TEof) {
         True => Ok(P(list_reverse[Surf](acc, Nil), after_newlines))
-        False => match parse_item(k, after_newlines) {
+        False => match parse_item(k, after_newlines, prefix) {
           Err(e) => Err(e)
-          Ok(P(item, rest)) => parse_items_until_end(k, rest, Cons(item, acc))
+          Ok(P(item, rest)) => parse_items_until_end(k, rest, prefix, Cons(item, acc))
         }
       }
     }
@@ -1065,6 +1081,7 @@ fn parse_items_until_end(
 fn parse_items_until_brace(
   fuel: Nat,
   tokens: List[full_lexer::Token],
+  prefix: String,
   acc: List[Surf]
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
@@ -1075,9 +1092,9 @@ fn parse_items_until_brace(
         True => Ok(P(surf_of_list(k, list_reverse[Surf](acc, Nil)), advance(after_newlines)))
         False => match at(after_newlines, TEof) {
           True => Err(Unexpected)
-          False => match parse_item(k, after_newlines) {
+          False => match parse_item(k, after_newlines, prefix) {
             Err(e) => Err(e)
-            Ok(P(item, rest)) => parse_items_until_brace(k, rest, Cons(item, acc))
+            Ok(P(item, rest)) => parse_items_until_brace(k, rest, prefix, Cons(item, acc))
           }
         }
       }
@@ -1853,7 +1870,7 @@ fn parse_binding_value(
 pub fn parse_source(fuel: Nat, bytes: Bytes): Result[Surf, ParseError] {
   match full_lexer::lex_source_with(fuel, bytes) {
     Err(e) => Err(Lex(e))
-    Ok(tokens) => match parse_items_until_end(fuel, tokens, Nil) {
+    Ok(tokens) => match parse_items_until_end(fuel, tokens, "", Nil) {
       Err(e) => Err(e)
       Ok(P(items, _)) => Ok(Surf::SProgram(surf_of_list(fuel, items)))
     }
