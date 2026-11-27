@@ -94,6 +94,11 @@ and conversion, written in Neo.
   and constructor checks instantiate the constructor's parameters from that
   expected type. The application spine is kept in source order and recursive
   calls are not delta-reduced.
+- Enums and externs declared inside inline modules are prefixed like functions.
+  User constructors have qualified keys (`Color::Red`), lookup accepts exact or
+  suffix paths, and check-mode construction selects the constructor belonging
+  to the expected enum, so duplicate constructor names across enums are
+  disambiguated.
 
 ## Next
 

@@ -111,6 +111,10 @@ fn kernel_type_and_verdict_differential() {
                 ("identity", "fn id(x: U32): U32 { x }"),
                 ("pi_app", "fn f(g: fn(U32) -> U32, x: U32): U32 { g(x) }"),
                 (
+                    "qualified_ctor",
+                    "enum Color {\n  Red\n  Green\n}\nfn f(c: Color): Nat {\n  match c {\n    Color::Red => Zero\n    Color::Green => Succ(Zero)\n  }\n}\nfn g(): Color {\n  Color::Red\n}",
+                ),
+                (
                     "enum_match",
                     "enum Color {\n  Red\n  Green\n}\nfn f(c: Color): Nat {\n  match c {\n    Red => Zero\n    Green => Succ(Zero)\n  }\n}",
                 ),

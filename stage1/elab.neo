@@ -2326,7 +2326,9 @@ fn elab_ctor(
   match fuel {
     Zero => Err(OutOfFuel)
     Succ(k) => match surf {
-      Surf::SCtor(name, fields, result_surf) => match elab_fields(
+      Surf::SCtor(name, fields, result_surf) => {
+        let ctor_key = enum_name.concat("::").concat(name)
+        match elab_fields(
         k,
         enum_ctx,
         enum_names,
@@ -2338,7 +2340,7 @@ fn elab_ctor(
           Some(result) => match elab_type(k, ctx, names, result) {
             Err(e) => Err(e)
             Ok(result_tm) => Ok(core::CtorInfo::CtorData(
-              name,
+              ctor_key,
               enum_name,
               index,
               param_len(1000, infos),
@@ -2347,7 +2349,7 @@ fn elab_ctor(
             ))
           }
           None => Ok(core::CtorInfo::CtorData(
-            name,
+            ctor_key,
             enum_name,
             index,
             param_len(1000, infos),
@@ -2364,6 +2366,7 @@ fn elab_ctor(
             )
           ))
         }
+      }
       }
       Surf::SNil => Err(Unsupported)
       Surf::SCons(_, _) => Err(Unsupported)
@@ -2408,7 +2411,7 @@ fn elab_ctor(
       Surf::SParen(_) => Err(Unsupported)
     }
   }
-}
+  }
 
 fn elab_ctors(
   fuel: Nat,
@@ -2635,15 +2638,103 @@ fn collect_ctor_sigs(fuel: Nat, enums: List[EnumSig]): List[CtorSig] {
   }
 }
 
-fn find_ctor_sig(name: String, ctors: List[CtorSig]): Option[CtorSig] {
+fn ends_with(value: String, suffix: String): Bool {
+  match value.length() >= suffix.length() {
+    True => value.slice(value.length() - suffix.length(), value.length()) == suffix
+    False => False
+  }
+}
+
+fn path_matches(query: String, key: String): Bool {
+  match query == key {
+    True => True
+    False => match ends_with(key, query) {
+      True => match key.length() > query.length() {
+        True => key.slice(key.length() - query.length() - 2u32, key.length() - query.length()) == "::"
+        False => False
+      }
+      False => False
+    }
+  }
+}
+
+fn find_ctor_sig_exact(name: String, ctors: List[CtorSig]): Option[CtorSig] {
   match ctors {
     Nil => None
     Cons(sig, rest) => match sig {
       CSig(other, _, _, _, _, _) => match other == name {
         True => Some(sig)
-        False => find_ctor_sig(name, rest)
+        False => find_ctor_sig_exact(name, rest)
       }
     }
+  }
+}
+
+fn find_ctor_sig_suffix(name: String, ctors: List[CtorSig]): Option[CtorSig] {
+  match ctors {
+    Nil => None
+    Cons(sig, rest) => match sig {
+      CSig(other, _, _, _, _, _) => match path_matches(name, other) {
+        True => Some(sig)
+        False => find_ctor_sig_suffix(name, rest)
+      }
+    }
+  }
+}
+
+fn find_ctor_sig(name: String, ctors: List[CtorSig]): Option[CtorSig] {
+  match find_ctor_sig_exact(name, ctors) {
+    Some(sig) => Some(sig)
+    None => find_ctor_sig_suffix(name, ctors)
+  }
+}
+
+fn find_ctor_sig_in_exact(
+  enum_name: String,
+  name: String,
+  ctors: List[CtorSig]
+): Option[CtorSig] {
+  match ctors {
+    Nil => None
+    Cons(sig, rest) => match sig {
+      CSig(other, owner, _, _, _, _) => match owner == enum_name {
+        True => match other == name {
+          True => Some(sig)
+          False => find_ctor_sig_in_exact(enum_name, name, rest)
+        }
+        False => find_ctor_sig_in_exact(enum_name, name, rest)
+      }
+    }
+  }
+}
+
+fn find_ctor_sig_in_suffix(
+  enum_name: String,
+  name: String,
+  ctors: List[CtorSig]
+): Option[CtorSig] {
+  match ctors {
+    Nil => None
+    Cons(sig, rest) => match sig {
+      CSig(other, owner, _, _, _, _) => match owner == enum_name {
+        True => match path_matches(name, other) {
+          True => Some(sig)
+          False => find_ctor_sig_in_suffix(enum_name, name, rest)
+        }
+        False => find_ctor_sig_in_suffix(enum_name, name, rest)
+      }
+    }
+  }
+}
+
+fn find_ctor_sig_in(
+  enum_name: String,
+  name: String,
+  ctors: List[CtorSig]
+): Option[CtorSig] {
+  match find_ctor_sig_in_exact(enum_name, name, ctors) {
+    Some(sig) => Some(sig)
+    None => find_ctor_sig_in_suffix(enum_name, name, ctors)
   }
 }
 
@@ -3685,8 +3776,8 @@ fn pattern_names(fuel: Nat, pats: List[Surf]): List[String] {
 
 fn pattern_is_ctor(ctor_name: String, pattern: Surf): Bool {
   match pattern {
-    Surf::SPatCtor(name, _) => name == ctor_name
-    Surf::SPatVar(name) => name == ctor_name
+    Surf::SPatCtor(name, _) => path_matches(name, ctor_name)
+    Surf::SPatVar(name) => path_matches(name, ctor_name)
     Surf::SNil => False
     Surf::SCons(_, _) => False
     Surf::ONone => False
@@ -3734,7 +3825,7 @@ fn zero_ctor_name(name: String, ctors: List[core::CtorInfo]): Bool {
   match ctors {
     Nil => False
     Cons(info, rest) => match info {
-      core::CtorInfo::CtorData(ctor_name, _, _, _, num_fields, _) => match ctor_name == name {
+      core::CtorInfo::CtorData(ctor_name, _, _, _, num_fields, _) => match path_matches(name, ctor_name) {
         True => num_fields == 0u32
         False => zero_ctor_name(name, rest)
       }
@@ -4275,9 +4366,9 @@ fn first_nested_index(
 fn field_matches_ctor(pat: Surf, ctor_name: String, ctors: List[core::CtorInfo]): Bool {
   match pat {
     Surf::SPatWild => True
-    Surf::SPatCtor(name, _) => name == ctor_name
+    Surf::SPatCtor(name, _) => path_matches(name, ctor_name)
     Surf::SPatVar(name) => match zero_ctor_name(name, ctors) {
-      True => name == ctor_name
+      True => path_matches(name, ctor_name)
       False => True
     }
     Surf::SNil => False
@@ -4335,11 +4426,11 @@ fn arms_for_ctor(
       Cons(arm, rest) => match arm_pattern(arm) {
         None => arms_for_ctor(k, ctor_name, rest, acc)
         Some(pattern) => match pattern {
-          Surf::SPatCtor(name, _) => match name == ctor_name {
+          Surf::SPatCtor(name, _) => match path_matches(name, ctor_name) {
             True => arms_for_ctor(k, ctor_name, rest, Cons(arm, acc))
             False => arms_for_ctor(k, ctor_name, rest, acc)
           }
-          Surf::SPatVar(name) => match name == ctor_name {
+          Surf::SPatVar(name) => match path_matches(name, ctor_name) {
             True => list_reverse[Surf](Cons(arm, acc), Nil)
             False => list_reverse[Surf](acc, Nil)
           }
@@ -5382,53 +5473,54 @@ fn elab_ctor_check(
 ): Result[core::Tm, ElabError] {
   match fuel {
     Zero => Err(OutOfFuel)
-    Succ(k) => match find_ctor_sig(name, ctors) {
-      None => Err(Unsupported)
-      Some(CSig(_, enum_name, index, num_params, num_fields, ty)) => match expected {
-        core::Val::VInd(expected_enum, expected_params) => match expected_enum == enum_name {
-          True => match surf_len(1000, args) == num_fields {
-            True => match core::eval(1000, core::env_empty, ty) {
-              Err(e) => Err(Kernel(e))
-              Ok(ctor_ty) => match apply_ctor_params(1000, ctor_ty, expected_params) {
+    Succ(k) => match expected {
+      core::Val::VInd(expected_enum, expected_params) => match find_ctor_sig_in(
+        expected_enum,
+        name,
+        ctors
+      ) {
+        None => Err(Unsupported)
+        Some(CSig(_, enum_name, index, num_params, num_fields, ty)) => match surf_len(1000, args) == num_fields {
+          True => match core::eval(1000, core::env_empty, ty) {
+            Err(e) => Err(Kernel(e))
+            Ok(ctor_ty) => match apply_ctor_params(1000, ctor_ty, expected_params) {
+              Err(e) => Err(e)
+              Ok(field_ty) => match quote_params(1000, core::ctx_len(ctx), expected_params, Nil) {
                 Err(e) => Err(e)
-                Ok(field_ty) => match quote_params(1000, core::ctx_len(ctx), expected_params, Nil) {
+                Ok(param_tms) => match ctor_arg_tms(
+                  k,
+                  globals,
+                  ctors,
+                  ctx,
+                  names,
+                  field_ty,
+                  args,
+                  Nil
+                ) {
                   Err(e) => Err(e)
-                  Ok(param_tms) => match ctor_arg_tms(
-                    k,
-                    globals,
-                    ctors,
-                    ctx,
-                    names,
-                    field_ty,
-                    args,
-                    Nil
-                  ) {
-                    Err(e) => Err(e)
-                    Ok(field_tms) => Ok(core::Tm::Ctor(
-                      enum_name,
-                      index,
-                      tm_list(1000, param_tms.append(field_tms))
-                    ))
-                  }
+                  Ok(field_tms) => Ok(core::Tm::Ctor(
+                    enum_name,
+                    index,
+                    tm_list(1000, param_tms.append(field_tms))
+                  ))
                 }
               }
             }
-            False => Err(Unsupported)
           }
           False => Err(Unsupported)
         }
-        core::Val::VNil => Err(Unsupported)
-        core::Val::VCons(_, _) => Err(Unsupported)
-        core::Val::VVar(_) => Err(Unsupported)
-        core::Val::VConst(_) => Err(Unsupported)
-        core::Val::VType(_) => Err(Unsupported)
-        core::Val::VProp => Err(Unsupported)
-        core::Val::VCtor(_, _, _) => Err(Unsupported)
-        core::Val::VPi(_, _, _, _) => Err(Unsupported)
-        core::Val::VLam(_, _, _, _) => Err(Unsupported)
-        core::Val::VApp(_, _) => Err(Unsupported)
-        core::Val::VError(e) => Err(Kernel(e))
       }
+      core::Val::VNil => Err(Unsupported)
+      core::Val::VCons(_, _) => Err(Unsupported)
+      core::Val::VVar(_) => Err(Unsupported)
+      core::Val::VConst(_) => Err(Unsupported)
+      core::Val::VType(_) => Err(Unsupported)
+      core::Val::VProp => Err(Unsupported)
+      core::Val::VCtor(_, _, _) => Err(Unsupported)
+      core::Val::VPi(_, _, _, _) => Err(Unsupported)
+      core::Val::VLam(_, _, _, _) => Err(Unsupported)
+      core::Val::VApp(_, _) => Err(Unsupported)
+      core::Val::VError(e) => Err(Kernel(e))
     }
   }
 }
