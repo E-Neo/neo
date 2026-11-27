@@ -117,5 +117,10 @@ fn elaborator_slice_passes() {
         );
         assert_eq!(u32_of(&globals, "elab::demo_elab_inline_module"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_nested_inline_module"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_list_reverse_call"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_list_len_call"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_list_append_call"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_list_is_empty_call"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_list_call_bad"), 1);
     });
 }
