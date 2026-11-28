@@ -7,6 +7,7 @@
 use super::frontend::entry
 use super::frontend::surface
 use super::frontend::surface::Surf
+use super::frontend::resolve
 use super::kernel::core
 use list_reverse
 
@@ -2001,7 +2002,7 @@ fn check_sigs(
 }
 
 pub fn elab_surf(surf: Surf): Result[ProgramElab, ElabError] {
-  let items = surface::program_items(1000, surf)
+  let items = resolve::resolve_program(surface::program_items(1000, surf))
   match collect_enums(1000, items) {
     Err(e) => Err(e)
     Ok(enums0) => {
@@ -8225,5 +8226,19 @@ pub fn dump_text(bytes: Bytes): String {
   match dump_program(bytes) {
     Ok(text) => text
     Err(_) => ""
+  }
+}
+
+pub fn demo_elab_module_local_ref(): U32 {
+  match elab_program(b"mod m {\n  fn helper(x: U32): U32 {\n    x\n  }\n  fn id(x: U32): U32 {\n    helper(x)\n  }\n}\nfn f(): U32 {\n  m::id(3u32)\n}\n") {
+    Ok(_) => 1u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_elab_module_enum(): U32 {
+  match elab_program(b"mod m {\n  enum Color {\n    Red\n    Green\n  }\n  fn f(c: Color): Nat {\n    match c {\n      Color::Red => Zero\n      Color::Green => Succ(Zero)\n    }\n  }\n}\nfn g(): m::Color {\n  m::Color::Red\n}\n") {
+    Ok(_) => 1u32
+    Err(_) => 0u32
   }
 }

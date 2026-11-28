@@ -99,6 +99,12 @@ and conversion, written in Neo.
   suffix paths, and check-mode construction selects the constructor belonging
   to the expected enum, so duplicate constructor names across enums are
   disambiguated.
+- `frontend/resolve.neo` collects declarations, constructor keys, and `use`
+  aliases, then rewrites bare references with their module prefix and
+  constructor references with their qualified key. It tracks parameters,
+  lambda binders, block bindings, and pattern variables so locals are never
+  prefixed. Inline modules with local calls and local enums elaborate through
+  it. `use super::...` absolutization and the file loader remain.
 
 ## Next
 
