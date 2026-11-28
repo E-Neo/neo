@@ -13,7 +13,7 @@ use neo::value::V;
 
 fn with_stack(f: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new()
-        .stack_size(64 * 1024 * 1024)
+        .stack_size(256 * 1024 * 1024)
         .spawn(f)
         .expect("spawn worker")
         .join()
@@ -119,6 +119,8 @@ fn elaborator_slice_passes() {
         assert_eq!(u32_of(&globals, "elab::demo_elab_nested_inline_module"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_module_local_ref"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_module_enum"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_module_use"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_module_use_group"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_list_reverse_call"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_list_len_call"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_list_append_call"), 1);

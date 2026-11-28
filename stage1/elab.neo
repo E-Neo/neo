@@ -1826,8 +1826,11 @@ fn elab_body(
             let lowered = lower_ctors(1000, ctors, body_tm)
             let reduced = delta_reduce(1000, defs, lowered)
             match core::check(1000, globals, ctx, reduced, ret_val) {
-              Err(e) => Err(Kernel(e))
               Ok(Unit) => Ok(GDef(name, ty, reduced))
+              Err(_) => match core::check(1000, globals, ctx, lowered, ret_val) {
+                Ok(Unit) => Ok(GDef(name, ty, lowered))
+                Err(e) => Err(Kernel(e))
+              }
             }
           }
         }
@@ -6944,6 +6947,31 @@ fn apply_args(fuel: Nat, f: core::Tm, args: List[core::Tm]): core::Tm {
   }
 }
 
+fn tm_size(fuel: Nat, tm: core::Tm): U32 {
+  match fuel {
+    Zero => 0u32
+    Succ(k) => match tm {
+      core::Tm::Var(_) => 1u32
+      core::Tm::Const(_) => 1u32
+      core::Tm::Ty(_) => 1u32
+      core::Tm::PropTy => 1u32
+      core::Tm::Ind(_, args) => 1u32 + tm_size(k, args)
+      core::Tm::Ctor(_, _, args) => 1u32 + tm_size(k, args)
+      core::Tm::Pi(_, dom, cod) => 1u32 + tm_size(k, dom) + tm_size(k, cod)
+      core::Tm::Lam(_, dom, body) => 1u32 + tm_size(k, dom) + tm_size(k, body)
+      core::Tm::App(f, a) => 1u32 + tm_size(k, f) + tm_size(k, a)
+      core::Tm::Match(scrut, branches) => 1u32 + tm_size(k, scrut) + tm_size(k, branches)
+      core::Tm::TNil => 1u32
+      core::Tm::TCons(head, tail) => 1u32 + tm_size(k, head) + tm_size(k, tail)
+      core::Tm::TBrNil => 1u32
+      core::Tm::TBrCons(_, _, body, rest) => 1u32 + tm_size(k, body) + tm_size(k, rest)
+      core::Tm::Eq(lhs, rhs) => 1u32 + tm_size(k, lhs) + tm_size(k, rhs)
+      core::Tm::ReflTm(value) => 1u32 + tm_size(k, value)
+      core::Tm::J(a, b, c, d, e, f) => 1u32 + tm_size(k, a) + tm_size(k, b) + tm_size(k, c) + tm_size(k, d) + tm_size(k, e) + tm_size(k, f)
+    }
+  }
+}
+
 fn delta_at(
   defs: List[GlobalDef],
   name: String,
@@ -6954,7 +6982,10 @@ fn delta_at(
     None => fallback
     Some(GDef(_, ty, body)) => match tm_contains(1000, name, body) {
       True => fallback
-      False => apply_args(1000, wrap_lams(1000, ty, body), args)
+      False => match tm_size(1000, body) < 80u32 {
+        True => apply_args(1000, wrap_lams(1000, ty, body), args)
+        False => fallback
+      }
     }
   }
 }
@@ -8242,3 +8273,247 @@ pub fn demo_elab_module_enum(): U32 {
     Err(_) => 0u32
   }
 }
+
+pub fn demo_elab_module_use(): U32 {
+  match elab_program(b"mod a {\n  fn helper(x: U32): U32 {\n    x\n  }\n}\nmod b {\n  use super::a::helper\n  fn f(x: U32): U32 {\n    helper(x)\n  }\n}\nfn g(): U32 {\n  b::f(3u32)\n}\n") {
+    Ok(_) => 1u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_elab_module_use_group(): U32 {
+  match elab_program(b"mod a {\n  fn helper(x: U32): U32 {\n    x\n  }\n}\nmod b {\n  use super::a::{helper}\n  fn f(x: U32): U32 {\n    helper(x)\n  }\n}\nfn g(): U32 {\n  b::f(3u32)\n}\n") {
+    Ok(_) => 1u32
+    Err(_) => 0u32
+  }
+}
+
+pub enum DebugName {
+  DName(String)
+}
+
+fn debug_enums(fuel: Nat, items: List[Surf]): Result[List[EnumSig], DebugName] {
+  match fuel {
+    Zero => Err(DName("enum:fuel"))
+    Succ(k) => match items {
+      Nil => Ok(Nil)
+      Cons(item, rest) => match item {
+        Surf::SEnum(name, _, _, _, _) => match elab_enum(k, item) {
+          Err(_) => Err(DName(name))
+          Ok(sig) => match debug_enums(k, rest) {
+            Err(e) => Err(e)
+            Ok(more) => Ok(Cons(sig, more))
+          }
+        }
+        Surf::SNil => debug_enums(k, rest)
+        Surf::SCons(_, _) => debug_enums(k, rest)
+        Surf::ONone => debug_enums(k, rest)
+        Surf::OSome(_) => debug_enums(k, rest)
+        Surf::SProgram(_) => debug_enums(k, rest)
+        Surf::SMod(_, _, _) => debug_enums(k, rest)
+        Surf::SUse(_, _) => debug_enums(k, rest)
+        Surf::SUseName(_, _) => debug_enums(k, rest)
+        Surf::SUseGlob(_) => debug_enums(k, rest)
+        Surf::SUseGroup(_, _) => debug_enums(k, rest)
+        Surf::SCtor(_, _, _) => debug_enums(k, rest)
+        Surf::SField(_, _) => debug_enums(k, rest)
+        Surf::SFn(_, _, _, _, _, _, _) => debug_enums(k, rest)
+        Surf::SImpl(_, _, _) => debug_enums(k, rest)
+        Surf::SExtern(_, _, _, _, _, _) => debug_enums(k, rest)
+        Surf::SParam(_, _, _) => debug_enums(k, rest)
+        Surf::SBlock(_, _) => debug_enums(k, rest)
+        Surf::SBinding(_, _, _) => debug_enums(k, rest)
+        Surf::SBinder(_, _, _) => debug_enums(k, rest)
+        Surf::SArm(_, _) => debug_enums(k, rest)
+        Surf::SPatWild => debug_enums(k, rest)
+        Surf::SPatVar(_) => debug_enums(k, rest)
+        Surf::SPatCtor(_, _) => debug_enums(k, rest)
+        Surf::SVar(_) => debug_enums(k, rest)
+        Surf::SPath(_) => debug_enums(k, rest)
+        Surf::SNum(_) => debug_enums(k, rest)
+        Surf::SNumU32(_) => debug_enums(k, rest)
+        Surf::SStr(_) => debug_enums(k, rest)
+        Surf::SBytes(_) => debug_enums(k, rest)
+        Surf::SType(_) => debug_enums(k, rest)
+        Surf::SProp => debug_enums(k, rest)
+        Surf::SFnType(_, _) => debug_enums(k, rest)
+        Surf::SFnLam(_, _) => debug_enums(k, rest)
+        Surf::SApp(_, _, _) => debug_enums(k, rest)
+        Surf::SMethod(_, _, _, _, _) => debug_enums(k, rest)
+        Surf::SBin(_, _, _) => debug_enums(k, rest)
+        Surf::SMatch(_, _) => debug_enums(k, rest)
+        Surf::SEq(_, _) => debug_enums(k, rest)
+        Surf::SRefl => debug_enums(k, rest)
+        Surf::SAscribe(_, _) => debug_enums(k, rest)
+        Surf::SParen(_) => debug_enums(k, rest)
+      }
+    }
+  }
+}
+
+fn debug_sigs(
+  fuel: Nat,
+  enums: List[EnumSig],
+  ctors: List[CtorSig],
+  items: List[Surf]
+): Result[List[GlobalSig], DebugName] {
+  match fuel {
+    Zero => Err(DName("sig:fuel"))
+    Succ(k) => match items {
+      Nil => Ok(Nil)
+      Cons(item, rest) => match item {
+        Surf::SFn(_, _, name, _, _, _, _) => match elab_signature(k, item) {
+          Err(_) => Err(DName(name))
+          Ok(sig) => match lower_sig(k, enums, ctors, sig) {
+            Err(_) => Err(DName(name))
+            Ok(low) => match debug_sigs(k, enums, ctors, rest) {
+              Err(e) => Err(e)
+              Ok(more) => Ok(Cons(low, more))
+            }
+          }
+        }
+        Surf::SNil => debug_sigs(k, enums, ctors, rest)
+        Surf::SCons(_, _) => debug_sigs(k, enums, ctors, rest)
+        Surf::ONone => debug_sigs(k, enums, ctors, rest)
+        Surf::OSome(_) => debug_sigs(k, enums, ctors, rest)
+        Surf::SProgram(_) => debug_sigs(k, enums, ctors, rest)
+        Surf::SMod(_, _, _) => debug_sigs(k, enums, ctors, rest)
+        Surf::SUse(_, _) => debug_sigs(k, enums, ctors, rest)
+        Surf::SUseName(_, _) => debug_sigs(k, enums, ctors, rest)
+        Surf::SUseGlob(_) => debug_sigs(k, enums, ctors, rest)
+        Surf::SUseGroup(_, _) => debug_sigs(k, enums, ctors, rest)
+        Surf::SEnum(_, _, _, _, _) => debug_sigs(k, enums, ctors, rest)
+        Surf::SCtor(_, _, _) => debug_sigs(k, enums, ctors, rest)
+        Surf::SField(_, _) => debug_sigs(k, enums, ctors, rest)
+        Surf::SImpl(_, _, _) => debug_sigs(k, enums, ctors, rest)
+        Surf::SExtern(_, _, _, _, _, _) => debug_sigs(k, enums, ctors, rest)
+        Surf::SParam(_, _, _) => debug_sigs(k, enums, ctors, rest)
+        Surf::SBlock(_, _) => debug_sigs(k, enums, ctors, rest)
+        Surf::SBinding(_, _, _) => debug_sigs(k, enums, ctors, rest)
+        Surf::SBinder(_, _, _) => debug_sigs(k, enums, ctors, rest)
+        Surf::SArm(_, _) => debug_sigs(k, enums, ctors, rest)
+        Surf::SPatWild => debug_sigs(k, enums, ctors, rest)
+        Surf::SPatVar(_) => debug_sigs(k, enums, ctors, rest)
+        Surf::SPatCtor(_, _) => debug_sigs(k, enums, ctors, rest)
+        Surf::SVar(_) => debug_sigs(k, enums, ctors, rest)
+        Surf::SPath(_) => debug_sigs(k, enums, ctors, rest)
+        Surf::SNum(_) => debug_sigs(k, enums, ctors, rest)
+        Surf::SNumU32(_) => debug_sigs(k, enums, ctors, rest)
+        Surf::SStr(_) => debug_sigs(k, enums, ctors, rest)
+        Surf::SBytes(_) => debug_sigs(k, enums, ctors, rest)
+        Surf::SType(_) => debug_sigs(k, enums, ctors, rest)
+        Surf::SProp => debug_sigs(k, enums, ctors, rest)
+        Surf::SFnType(_, _) => debug_sigs(k, enums, ctors, rest)
+        Surf::SFnLam(_, _) => debug_sigs(k, enums, ctors, rest)
+        Surf::SApp(_, _, _) => debug_sigs(k, enums, ctors, rest)
+        Surf::SMethod(_, _, _, _, _) => debug_sigs(k, enums, ctors, rest)
+        Surf::SBin(_, _, _) => debug_sigs(k, enums, ctors, rest)
+        Surf::SMatch(_, _) => debug_sigs(k, enums, ctors, rest)
+        Surf::SEq(_, _) => debug_sigs(k, enums, ctors, rest)
+        Surf::SRefl => debug_sigs(k, enums, ctors, rest)
+        Surf::SAscribe(_, _) => debug_sigs(k, enums, ctors, rest)
+        Surf::SParen(_) => debug_sigs(k, enums, ctors, rest)
+      }
+    }
+  }
+}
+
+fn debug_defs(
+  fuel: Nat,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctors: List[CtorSig],
+  defs: List[GlobalDef],
+  sigs: List[GlobalSig]
+): Result[List[GlobalDef], DebugName] {
+  match fuel {
+    Zero => Err(DName("def:fuel"))
+    Succ(k) => match sigs {
+      Nil => Ok(Nil)
+      Cons(sig, rest) => match sig {
+        GSig(name, _, _, _, _) => match elab_body(k, globals, ctors, defs, sig) {
+          Err(_) => Err(DName(name))
+          Ok(def) => match debug_defs(k, globals, ctors, Cons(def, defs), rest) {
+            Err(e) => Err(e)
+            Ok(more) => Ok(Cons(def, more))
+          }
+        }
+      }
+    }
+  }
+}
+
+fn debug_defs_phase(
+  fuel: Nat,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctors: List[CtorSig],
+  defs: List[GlobalDef],
+  sigs: List[GlobalSig]
+): Result[List[GlobalDef], DebugName] {
+  match fuel {
+    Zero => Err(DName("def:fuel"))
+    Succ(k) => match sigs {
+      Nil => Ok(Nil)
+      Cons(sig, rest) => match sig {
+        GSig(name, ty, PParams(ctx, names, infos), ret_tm, body) => match elab_eval(ctx, ret_tm) {
+          Err(_) => Err(DName("ret:".concat(name)))
+          Ok(ret_val) => match elab_check(4000, globals, ctors, ctx, names, body, ret_val) {
+            Err(OutOfFuel) => Err(DName("fuel:".concat(name)))
+            Err(_) => Err(DName("elab:".concat(name)))
+            Ok(body_tm) => {
+              let lowered = lower_ctors(1000, ctors, body_tm)
+              let reduced = delta_reduce(1000, defs, lowered)
+              let chosen: Option[core::Tm] = match core::check(4000, globals, ctx, reduced, ret_val) {
+                Ok(Unit) => Some(reduced)
+                Err(_) => match core::check(4000, globals, ctx, lowered, ret_val) {
+                  Ok(Unit) => Some(lowered)
+                  Err(_) => None
+                }
+              }
+              match chosen {
+                None => Err(DName("kernel:".concat(name)))
+                Some(term) => match debug_defs_phase(k, globals, ctors, Cons(GDef(name, ty, term), defs), rest) {
+                  Err(e) => Err(e)
+                  Ok(more) => Ok(Cons(GDef(name, ty, term), more))
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn debug_fail_name(bytes: Bytes): String {
+  match entry::parse_source(bytes) {
+    Err(_) => "parse"
+    Ok(surf) => {
+      let items = resolve::resolve_program(surface::program_items(1000, surf))
+      match debug_enums(1000, items) {
+        Err(DName(name)) => "enum:".concat(name)
+        Ok(enums0) => {
+          let ctors = collect_ctor_sigs(1000, enums0).append(prelude_ctor_sigs())
+          let enums = lower_enum_sigs(1000, enums0, ctors, Nil)
+          match debug_sigs(1000, enums, ctors, items) {
+            Err(DName(name)) => "sig:".concat(name)
+            Ok(sigs) => {
+              let globals = program_globals2(sigs, enums, ctors)
+              match debug_defs_phase(2000, globals, ctors, Nil, sigs) {
+                Err(DName(name)) => "def:".concat(name)
+                Ok(defs) => match core::check_termination(defs_to_fns(1000, defs)) {
+                  Err(_) => "termination"
+                  Ok(Unit) => match check_enum_positivity(1000, enums, globals) {
+                    Err(_) => "positivity"
+                    Ok(Unit) => "ok"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+

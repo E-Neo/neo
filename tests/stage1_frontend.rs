@@ -15,7 +15,7 @@ use neo::value::{V, Val, vprimlit};
 
 fn with_stack(f: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new()
-        .stack_size(64 * 1024 * 1024)
+        .stack_size(256 * 1024 * 1024)
         .spawn(f)
         .expect("spawn worker")
         .join()

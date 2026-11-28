@@ -25,7 +25,7 @@ fn main() -> ExitCode {
 #[cfg(not(target_family = "wasm"))]
 fn run_with_stack(args: Vec<String>) -> Result<String> {
     std::thread::Builder::new()
-        .stack_size(64 * 1024 * 1024)
+        .stack_size(256 * 1024 * 1024)
         .spawn(move || run(&args))
         .map_err(|e| Error::new(format!("cannot start worker thread: {e}")))?
         .join()

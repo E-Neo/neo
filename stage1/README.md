@@ -103,8 +103,14 @@ and conversion, written in Neo.
   aliases, then rewrites bare references with their module prefix and
   constructor references with their qualified key. It tracks parameters,
   lambda binders, block bindings, and pattern variables so locals are never
-  prefixed. Inline modules with local calls and local enums elaborate through
-  it. `use super::...` absolutization and the file loader remain.
+  prefixed. Inline modules with local calls, local enums, `use super::...`,
+  and `use ...::{a}` groups elaborate through it.
+- A Rust test harness expands the real `stage1/` file-module tree into inline
+  modules and asks Stage 1 to elaborate the combined source. The harness also
+  reports the first failing declaration and phase. Self-elaboration currently
+  stops at `kernel::core::eval` with elaborator fuel exhaustion; the harness
+  tests are ignored until that is fixed. The runtime file loader and Neo-side
+  `impl` lowering remain.
 
 ## Next
 

@@ -446,12 +446,142 @@ fn use_tree_aliases(fuel: Nat, tree: Surf, acc: List[Alias]): List[Alias] {
   }
 }
 
+fn use_group_flat(fuel: Nat, prefix: String, trees: List[Surf], acc: List[Alias]): List[Alias] {
+  match fuel {
+    Zero => acc
+    Succ(k) => match trees {
+      Nil => acc
+      Cons(tree, rest) => match tree {
+        Surf::SUseName(path, alias) => {
+          let full = join_path(prefix, path)
+          let name = match alias == "" {
+            True => short_name(path)
+            False => alias
+          }
+          use_group_flat(k, prefix, rest, Cons(AliasEntry(name, full), acc))
+        }
+        Surf::SUseGlob(path) => use_group_flat(
+          k,
+          prefix,
+          rest,
+          Cons(AliasEntry(short_name(path), join_path(prefix, path)), acc)
+        )
+        Surf::SNil => use_group_flat(k, prefix, rest, acc)
+        Surf::SCons(_, _) => use_group_flat(k, prefix, rest, acc)
+        Surf::ONone => use_group_flat(k, prefix, rest, acc)
+        Surf::OSome(_) => use_group_flat(k, prefix, rest, acc)
+        Surf::SProgram(_) => use_group_flat(k, prefix, rest, acc)
+        Surf::SMod(_, _, _) => use_group_flat(k, prefix, rest, acc)
+        Surf::SUse(_, _) => use_group_flat(k, prefix, rest, acc)
+        Surf::SUseGroup(_, _) => use_group_flat(k, prefix, rest, acc)
+        Surf::SEnum(_, _, _, _, _) => use_group_flat(k, prefix, rest, acc)
+        Surf::SCtor(_, _, _) => use_group_flat(k, prefix, rest, acc)
+        Surf::SField(_, _) => use_group_flat(k, prefix, rest, acc)
+        Surf::SFn(_, _, _, _, _, _, _) => use_group_flat(k, prefix, rest, acc)
+        Surf::SImpl(_, _, _) => use_group_flat(k, prefix, rest, acc)
+        Surf::SExtern(_, _, _, _, _, _) => use_group_flat(k, prefix, rest, acc)
+        Surf::SParam(_, _, _) => use_group_flat(k, prefix, rest, acc)
+        Surf::SBlock(_, _) => use_group_flat(k, prefix, rest, acc)
+        Surf::SBinding(_, _, _) => use_group_flat(k, prefix, rest, acc)
+        Surf::SBinder(_, _, _) => use_group_flat(k, prefix, rest, acc)
+        Surf::SArm(_, _) => use_group_flat(k, prefix, rest, acc)
+        Surf::SPatWild => use_group_flat(k, prefix, rest, acc)
+        Surf::SPatVar(_) => use_group_flat(k, prefix, rest, acc)
+        Surf::SPatCtor(_, _) => use_group_flat(k, prefix, rest, acc)
+        Surf::SVar(_) => use_group_flat(k, prefix, rest, acc)
+        Surf::SPath(_) => use_group_flat(k, prefix, rest, acc)
+        Surf::SNum(_) => use_group_flat(k, prefix, rest, acc)
+        Surf::SNumU32(_) => use_group_flat(k, prefix, rest, acc)
+        Surf::SStr(_) => use_group_flat(k, prefix, rest, acc)
+        Surf::SBytes(_) => use_group_flat(k, prefix, rest, acc)
+        Surf::SType(_) => use_group_flat(k, prefix, rest, acc)
+        Surf::SProp => use_group_flat(k, prefix, rest, acc)
+        Surf::SFnType(_, _) => use_group_flat(k, prefix, rest, acc)
+        Surf::SFnLam(_, _) => use_group_flat(k, prefix, rest, acc)
+        Surf::SApp(_, _, _) => use_group_flat(k, prefix, rest, acc)
+        Surf::SMethod(_, _, _, _, _) => use_group_flat(k, prefix, rest, acc)
+        Surf::SBin(_, _, _) => use_group_flat(k, prefix, rest, acc)
+        Surf::SMatch(_, _) => use_group_flat(k, prefix, rest, acc)
+        Surf::SEq(_, _) => use_group_flat(k, prefix, rest, acc)
+        Surf::SRefl => use_group_flat(k, prefix, rest, acc)
+        Surf::SAscribe(_, _) => use_group_flat(k, prefix, rest, acc)
+        Surf::SParen(_) => use_group_flat(k, prefix, rest, acc)
+      }
+    }
+  }
+}
+
 fn use_group_aliases(fuel: Nat, prefix: String, trees: List[Surf], acc: List[Alias]): List[Alias] {
   match fuel {
     Zero => acc
     Succ(k) => match trees {
       Nil => acc
-      Cons(tree, rest) => use_group_aliases(k, prefix, rest, use_tree_aliases(k, tree, acc))
+      Cons(tree, rest) => match tree {
+        Surf::SUseName(path, alias) => {
+          let full = join_path(prefix, path)
+          let name = match alias == "" {
+            True => short_name(path)
+            False => alias
+          }
+          use_group_aliases(k, prefix, rest, Cons(AliasEntry(name, full), acc))
+        }
+        Surf::SUseGlob(path) => use_group_aliases(
+          k,
+          prefix,
+          rest,
+          Cons(AliasEntry(short_name(path), join_path(prefix, path)), acc)
+        )
+        Surf::SUseGroup(inner, inner_trees) => use_group_aliases(
+          k,
+          prefix,
+          rest,
+          use_group_flat(
+            k,
+            join_path(prefix, inner),
+            surface::to_list(1000, inner_trees),
+            acc
+          )
+        )
+        Surf::SNil => use_group_aliases(k, prefix, rest, acc)
+        Surf::SCons(_, _) => use_group_aliases(k, prefix, rest, acc)
+        Surf::ONone => use_group_aliases(k, prefix, rest, acc)
+        Surf::OSome(_) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SProgram(_) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SMod(_, _, _) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SUse(_, _) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SEnum(_, _, _, _, _) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SCtor(_, _, _) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SField(_, _) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SFn(_, _, _, _, _, _, _) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SImpl(_, _, _) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SExtern(_, _, _, _, _, _) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SParam(_, _, _) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SBlock(_, _) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SBinding(_, _, _) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SBinder(_, _, _) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SArm(_, _) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SPatWild => use_group_aliases(k, prefix, rest, acc)
+        Surf::SPatVar(_) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SPatCtor(_, _) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SVar(_) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SPath(_) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SNum(_) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SNumU32(_) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SStr(_) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SBytes(_) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SType(_) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SProp => use_group_aliases(k, prefix, rest, acc)
+        Surf::SFnType(_, _) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SFnLam(_, _) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SApp(_, _, _) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SMethod(_, _, _, _, _) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SBin(_, _, _) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SMatch(_, _) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SEq(_, _) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SRefl => use_group_aliases(k, prefix, rest, acc)
+        Surf::SAscribe(_, _) => use_group_aliases(k, prefix, rest, acc)
+        Surf::SParen(_) => use_group_aliases(k, prefix, rest, acc)
+      }
     }
   }
 }
