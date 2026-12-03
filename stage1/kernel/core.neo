@@ -46,21 +46,57 @@ pub enum Val {
   VProp
   VInd(String, Val)
   VCtor(String, U32, Val)
-  VPi(String, Val, Tm, fn(U32) -> Val)
-  VLam(String, Val, Tm, fn(U32) -> Val)
+  VPi(String, Val, Tm, Val)
+  VLam(String, Val, Tm, Val)
   VApp(Val, Val)
   VError(KernelError)
 }
 
-pub fn env_empty(index: U32): Val {
-  VError(Unbound)
+fn shift_lookup(level: U32, index: U32): Val {
+  match index < level {
+    True => VVar(level - 1u32 - index)
+    False => VError(Unbound)
+  }
 }
 
-pub fn env_ext(env: fn(U32) -> Val, value: Val): fn(U32) -> Val {
-  fn(index: U32) => match index == 0u32 {
-    True => value
-    False => env(index - 1u32)
+pub fn env_lookup(fuel: U32, env: Val, index: U32): Val {
+  match fuel == 0u32 {
+    True => VError(Unbound)
+    False => match index == 0u32 {
+      True => match env {
+        VCons(value, _) => value
+        VNil => VError(Unbound)
+        VVar(level) => shift_lookup(level, index)
+        VConst(_) => VError(Unbound)
+        VType(_) => VError(Unbound)
+        VProp => VError(Unbound)
+        VInd(_, _) => VError(Unbound)
+        VCtor(_, _, _) => VError(Unbound)
+        VPi(_, _, _, _) => VError(Unbound)
+        VLam(_, _, _, _) => VError(Unbound)
+        VApp(_, _) => VError(Unbound)
+        VError(_) => VError(Unbound)
+      }
+      False => match env {
+        VCons(_, rest) => env_lookup(fuel - 1u32, rest, index - 1u32)
+        VNil => VError(Unbound)
+        VVar(level) => shift_lookup(level, index)
+        VConst(_) => VError(Unbound)
+        VType(_) => VError(Unbound)
+        VProp => VError(Unbound)
+        VInd(_, _) => VError(Unbound)
+        VCtor(_, _, _) => VError(Unbound)
+        VPi(_, _, _, _) => VError(Unbound)
+        VLam(_, _, _, _) => VError(Unbound)
+        VApp(_, _) => VError(Unbound)
+        VError(_) => VError(Unbound)
+      }
+    }
   }
+}
+
+pub fn env_ext(env: Val, value: Val): Val {
+  VCons(value, env)
 }
 
 pub fn u32_ty(): Val {
@@ -85,7 +121,7 @@ pub fn prim_arrow(domains: List[String], result: String): Val {
       "x",
       VInd(dom, VNil),
       prim_tm_arrow(rest, result),
-      env_empty
+      VNil
     )
   }
 }
@@ -399,7 +435,7 @@ fn is_refl_value(value: Val): Bool {
 
 fn j_stuck(
   fuel: U32,
-  env: fn(U32) -> Val,
+  env: Val,
   ty: Tm,
   lhs: Tm,
   rhs: Tm,
@@ -543,7 +579,7 @@ fn quote_app(fuel: U32, level: U32, f: Val, a: Val): Result[Tm, KernelError] {
   }
 }
 
-pub fn eval(fuel: U32, env: fn(U32) -> Val, tm: Tm): Result[Val, KernelError] {
+pub fn eval(fuel: U32, env: Val, tm: Tm): Result[Val, KernelError] {
   match fuel == 0u32 {
     True => Err(OutOfFuel)
     False => match tm {
@@ -555,7 +591,7 @@ pub fn eval(fuel: U32, env: fn(U32) -> Val, tm: Tm): Result[Val, KernelError] {
         }
         Err(e) => Err(e)
       }
-      Var(index) => Ok(env(index))
+      Var(index) => Ok(env_lookup(fuel - 1u32, env, index))
       Const(name) => Ok(VConst(name))
       Ty(level) => Ok(VType(level))
       PropTy => Ok(VProp)
@@ -684,7 +720,7 @@ pub fn quote(fuel: U32, level: U32, value: Val): Result[Tm, KernelError] {
 }
 
 pub fn normalize(fuel: U32, tm: Tm): Result[Tm, KernelError] {
-  match eval(fuel, env_empty, tm) {
+  match eval(fuel, VNil, tm) {
     Ok(value) => quote(fuel, 0u32, value)
     Err(e) => Err(e)
   }
@@ -1057,8 +1093,8 @@ pub fn conv(fuel: U32, level: U32, a: Val, b: Val): Result[Bool, KernelError] {
 pub fn demo_conv_alpha(): U32 {
   let left = Lam("x", Ty(0u32), Var(0u32))
   let right = Lam("y", Ty(0u32), Var(0u32))
-  match eval(100, env_empty, left) {
-    Ok(vleft) => match eval(100, env_empty, right) {
+  match eval(100, VNil, left) {
+    Ok(vleft) => match eval(100, VNil, right) {
       Ok(vright) => match conv(100, 0u32, vleft, vright) {
         Ok(True) => 1u32
         Ok(False) => 0u32
@@ -1071,8 +1107,8 @@ pub fn demo_conv_alpha(): U32 {
 }
 
 pub fn demo_conv_diff(): U32 {
-  match eval(100, env_empty, Ty(0u32)) {
-    Ok(v0) => match eval(100, env_empty, Ty(1u32)) {
+  match eval(100, VNil, Ty(0u32)) {
+    Ok(v0) => match eval(100, VNil, Ty(1u32)) {
       Ok(v1) => match conv(100, 0u32, v0, v1) {
         Ok(True) => 0u32
         Ok(False) => 1u32
@@ -1200,9 +1236,8 @@ pub fn ctx_len(ctx: List[Val]): U32 {
   }
 }
 
-pub fn ctx_env(ctx: List[Val]): fn(U32) -> Val {
-  let level = ctx_len(ctx)
-  fn(index: U32) => VVar(level - 1u32 - index)
+pub fn ctx_env(ctx: List[Val]): Val {
+  VVar(ctx_len(ctx))
 }
 
 pub fn ctx_get(ctx: List[Val], index: U32): Result[Val, KernelError] {
@@ -1268,7 +1303,7 @@ pub fn branch_at(branches: Tm, index: U32): BranchLookup {
   }
 }
 
-pub fn env_extend_list(fuel: U32, env: fn(U32) -> Val, args: Val): fn(U32) -> Val {
+pub fn env_extend_list(fuel: U32, env: Val, args: Val): Val {
   match fuel == 0u32 {
     True => env
     False => match args {
@@ -1325,7 +1360,7 @@ pub fn constructor_fields(
 ): Result[List[Val], KernelError] {
   match globals(enum_name) {
     Some(EnumData(_, _, _, _, ctors)) => match ctor_at(ctors, index) {
-      Some(CtorData(_, _, _, _, _, ty)) => match eval(fuel, env_empty, ty) {
+      Some(CtorData(_, _, _, _, _, ty)) => match eval(fuel, VNil, ty) {
         Ok(vty) => match apply_type(fuel, vty, params) {
           Ok(fields) => ctor_fields(fuel, fields, 0u32, Nil)
           Err(e) => Err(e)
@@ -1621,7 +1656,7 @@ pub fn infer(
           True => Ok(VInd("Bytes", VNil))
           False => match globals(name) {
             Some(EnumData(_, _, _, _, ctors)) => match ctor_at(ctors, 0u32) {
-              Some(CtorData(_, _, _, _, _, ty)) => eval(fuel - 1u32, env_empty, ty)
+              Some(CtorData(_, _, _, _, _, ty)) => eval(fuel - 1u32, VNil, ty)
               None => Err(UnknownCtor)
             }
             None => match prim_ty(name) {
@@ -1646,7 +1681,7 @@ pub fn infer(
               False => match globals(name) {
                 Some(EnumData(_, _, sort, _, ctors)) => match ctor_at(ctors, 0u32) {
                   Some(CtorData(ctor_name, _, _, _, _, ty)) => match ctor_name == name {
-                    True => match eval(fuel - 1u32, env_empty, ty) {
+                    True => match eval(fuel - 1u32, VNil, ty) {
                       Ok(vty) => infer_ctor_apply(fuel - 1u32, globals, ctx, vty, args)
                       Err(e) => Err(e)
                     }
@@ -1672,7 +1707,7 @@ pub fn infer(
             True => Ok(VInd("Bytes", VNil))
             False => match globals(name) {
           Some(EnumData(_, _, _, _, ctors)) => match ctor_at(ctors, index) {
-            Some(CtorData(_, _, _, _, _, ty)) => match eval(fuel - 1u32, env_empty, ty) {
+            Some(CtorData(_, _, _, _, _, ty)) => match eval(fuel - 1u32, VNil, ty) {
               Ok(vty) => infer_ctor_apply(fuel - 1u32, globals, ctx, vty, args)
               Err(e) => Err(e)
             }
@@ -2260,7 +2295,7 @@ pub fn refine_constructor(
 ): Result[Refinement, KernelError] {
   match globals(enum_name) {
     Some(EnumData(_, _, _, _, ctors)) => match ctor_at(ctors, index) {
-      Some(CtorData(_, _, _, _, _, ty)) => match eval(fuel, env_empty, ty) {
+      Some(CtorData(_, _, _, _, _, ty)) => match eval(fuel, VNil, ty) {
         Ok(vty) => match apply_type(fuel, vty, params) {
           Ok(field_ty) => match ctor_telescope(fuel, field_ty, ctx_len(ctx), Nil) {
             Ok(Telesc(fields, result)) => match unify(
@@ -2551,7 +2586,7 @@ fn check_infer(
 }
 
 fn identity_pi(): Val {
-  VPi("x", VType(0u32), Ty(0u32), env_empty)
+  VPi("x", VType(0u32), Ty(0u32), VNil)
 }
 
 pub fn demo_check_identity(): U32 {
@@ -2853,9 +2888,9 @@ pub fn demo_j_stuck_eval(): U32 {
 }
 
 pub fn demo_j_stuck_conv(): U32 {
-  match eval(100, env_empty, stuck_j(Ty(0u32))) {
+  match eval(100, VNil, stuck_j(Ty(0u32))) {
     Err(_) => 0u32
-    Ok(left) => match eval(100, env_empty, stuck_j(Ty(0u32))) {
+    Ok(left) => match eval(100, VNil, stuck_j(Ty(0u32))) {
       Err(_) => 0u32
       Ok(right) => match conv(100, 0u32, left, right) {
         Ok(True) => 1u32
@@ -2867,9 +2902,9 @@ pub fn demo_j_stuck_conv(): U32 {
 }
 
 pub fn demo_j_stuck_conv_diff(): U32 {
-  match eval(100, env_empty, stuck_j(Ty(0u32))) {
+  match eval(100, VNil, stuck_j(Ty(0u32))) {
     Err(_) => 0u32
-    Ok(left) => match eval(100, env_empty, stuck_j(Ty(1u32))) {
+    Ok(left) => match eval(100, VNil, stuck_j(Ty(1u32))) {
       Err(_) => 0u32
       Ok(right) => match conv(100, 0u32, left, right) {
         Ok(True) => 0u32
@@ -4322,7 +4357,7 @@ pub fn demo_u32_add_eval(): U32 {
   let two = Ctor("U32", 2u32, TNil)
   let three = Ctor("U32", 3u32, TNil)
   let sum = App(App(Const("u32_add"), two), three)
-  match eval(100, env_empty, sum) {
+  match eval(100, VNil, sum) {
     Ok(VCtor(name, index, args)) => match name == "U32" {
       True => match index == 5u32 {
         True => match args {
@@ -4376,7 +4411,7 @@ pub fn demo_u32_type(): U32 {
 pub fn demo_u32_div_zero(): U32 {
   let one = Ctor("U32", 1u32, TNil)
   let zero = Ctor("U32", 0u32, TNil)
-  match eval(100, env_empty, App(App(Const("u32_div"), one), zero)) {
+  match eval(100, VNil, App(App(Const("u32_div"), one), zero)) {
     Ok(VCtor(name, index, args)) => match name == "U32" {
       True => match index == 0u32 {
         True => match args {
@@ -4405,7 +4440,7 @@ pub fn demo_u32_div_zero(): U32 {
 pub fn demo_u32_lt(): U32 {
   let one = Ctor("U32", 1u32, TNil)
   let two = Ctor("U32", 2u32, TNil)
-  match eval(100, env_empty, App(App(Const("u32_lt"), one), two)) {
+  match eval(100, VNil, App(App(Const("u32_lt"), one), two)) {
     Ok(VCtor(name, index, args)) => match name == "True" {
       True => match index == 1u32 {
         True => match args {
