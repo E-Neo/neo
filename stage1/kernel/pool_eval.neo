@@ -260,6 +260,64 @@ fn branch_binders(fuel: U32, tp: &Array[U32], branches: U32, index: U32): U32 {
   }
 }
 
+fn is_refl(fuel: U32, vp: &Array[U32], value: U32): Bool {
+  match fuel == 0u32 {
+    True => False
+    False => match pool::pool_tag(vp, value) == arena::val_ctor_tag() {
+      True => match pool::pool_field(vp, value, 0u32) == symbol_intern("Refl") {
+        True => True
+        False => False
+      }
+      False => False
+    }
+  }
+}
+
+fn j_value(
+  vp: &mut Array[U32],
+  ty: U32,
+  lhs: U32,
+  rhs: U32,
+  proof: U32,
+  motive: U32,
+  refl: U32
+): U32 {
+  let base = arena::val_const(vp, symbol_intern("prim:J"))
+  let a1 = arena::val_app(vp, base, ty)
+  let a2 = arena::val_app(vp, a1, lhs)
+  let a3 = arena::val_app(vp, a2, rhs)
+  let a4 = arena::val_app(vp, a3, proof)
+  let a5 = arena::val_app(vp, a4, motive)
+  arena::val_app(vp, a5, refl)
+}
+
+fn j_stuck_pool(
+  fuel: U32,
+  tp: &Array[U32],
+  vp: &mut Array[U32],
+  ep: &mut Array[U32],
+  tm: U32,
+  env: U32,
+  proof: U32
+): Result[U32, U32] {
+  match eval(fuel, tp, vp, ep, pool::pool_field(tp, tm, 0u32), env) {
+    Err(e) => Err(e)
+    Ok(vty) => match eval(fuel, tp, vp, ep, pool::pool_field(tp, tm, 1u32), env) {
+      Err(e) => Err(e)
+      Ok(vlhs) => match eval(fuel, tp, vp, ep, pool::pool_field(tp, tm, 2u32), env) {
+        Err(e) => Err(e)
+        Ok(vrhs) => match eval(fuel, tp, vp, ep, pool::pool_field(tp, tm, 4u32), env) {
+          Err(e) => Err(e)
+          Ok(vmotive) => match eval(fuel, tp, vp, ep, pool::pool_field(tp, tm, 5u32), env) {
+            Err(e) => Err(e)
+            Ok(vrefl) => Ok(j_value(vp, vty, vlhs, vrhs, proof, vmotive, vrefl))
+          }
+        }
+      }
+    }
+  }
+}
+
 fn eval(
   fuel: U32,
   tp: &Array[U32],
@@ -446,7 +504,41 @@ fn eval(
                                       }
                                     }
                                   }
-                                  False => Err(err_unsupported())
+                                  False => match tag == arena::tm_j_tag() {
+                                    True => {
+                                      let proof = eval(
+                                        fuel - 1u32,
+                                        tp,
+                                        vp,
+                                        ep,
+                                        pool::pool_field(tp, tm, 3u32),
+                                        env
+                                      )
+                                      match proof {
+                                        Err(e) => Err(e)
+                                        Ok(vproof) => match is_refl(fuel - 1u32, vp, vproof) {
+                                          True => eval(
+                                            fuel - 1u32,
+                                            tp,
+                                            vp,
+                                            ep,
+                                            pool::pool_field(tp, tm, 5u32),
+                                            env
+                                          )
+                                          False => j_stuck_pool(
+                                            fuel - 1u32,
+                                            tp,
+                                            vp,
+                                            ep,
+                                            tm,
+                                            env,
+                                            vproof
+                                          )
+                                        }
+                                      }
+                                    }
+                                    False => Err(err_unsupported())
+                                  }
                                 }
                               }
                             }
@@ -457,6 +549,109 @@ fn eval(
                   }
                 }
               }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub enum JSix {
+  JSix6(U32, U32, U32, U32, U32, U32)
+  JSixNone
+}
+
+fn list_six(values: List[U32]): JSix {
+  match values {
+    Nil => JSixNone
+    Cons(a, r1) => match r1 {
+      Nil => JSixNone
+      Cons(b, r2) => match r2 {
+        Nil => JSixNone
+        Cons(c, r3) => match r3 {
+          Nil => JSixNone
+          Cons(d, r4) => match r4 {
+            Nil => JSixNone
+            Cons(e, r5) => match r5 {
+              Nil => JSixNone
+              Cons(f, r6) => match r6 {
+                Nil => JSix6(a, b, c, d, e, f)
+                Cons(_, _) => JSixNone
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+fn j_spine(fuel: U32, vp: &Array[U32], value: U32, acc: List[U32]): Option[List[U32]] {
+  match fuel == 0u32 {
+    True => None
+    False => match pool::pool_tag(vp, value) == arena::val_app_tag() {
+      True => j_spine(
+        fuel - 1u32,
+        vp,
+        pool::pool_field(vp, value, 0u32),
+        Cons(pool::pool_field(vp, value, 1u32), acc)
+      )
+      False => match pool::pool_tag(vp, value) == arena::val_const_tag() {
+        True => match pool::pool_field(vp, value, 0u32) == symbol_intern("prim:J") {
+          True => Some(acc)
+          False => None
+        }
+        False => None
+      }
+    }
+  }
+}
+
+fn quote_app(
+  fuel: U32,
+  level: U32,
+  tp: &mut Array[U32],
+  vp: &mut Array[U32],
+  ep: &mut Array[U32],
+  f: U32,
+  a: U32
+): Result[U32, U32] {
+  match quote(fuel, level, tp, vp, ep, f) {
+    Err(e) => Err(e)
+    Ok(qf) => match quote(fuel, level, tp, vp, ep, a) {
+      Err(e) => Err(e)
+      Ok(qa) => Ok(arena::tm_app(tp, qf, qa))
+    }
+  }
+}
+
+fn quote_j(
+  fuel: U32,
+  level: U32,
+  tp: &mut Array[U32],
+  vp: &mut Array[U32],
+  ep: &mut Array[U32],
+  ty: U32,
+  lhs: U32,
+  rhs: U32,
+  proof: U32,
+  motive: U32,
+  refl: U32
+): Result[U32, U32] {
+  match quote(fuel, level, tp, vp, ep, ty) {
+    Err(e) => Err(e)
+    Ok(qty) => match quote(fuel, level, tp, vp, ep, lhs) {
+      Err(e) => Err(e)
+      Ok(qlhs) => match quote(fuel, level, tp, vp, ep, rhs) {
+        Err(e) => Err(e)
+        Ok(qrhs) => match quote(fuel, level, tp, vp, ep, proof) {
+          Err(e) => Err(e)
+          Ok(qproof) => match quote(fuel, level, tp, vp, ep, motive) {
+            Err(e) => Err(e)
+            Ok(qmotive) => match quote(fuel, level, tp, vp, ep, refl) {
+              Err(e) => Err(e)
+              Ok(qrefl) => Ok(arena::tm_j(tp, qty, qlhs, qrhs, qproof, qmotive, qrefl))
             }
           }
         }
@@ -634,29 +829,40 @@ fn quote(
                             }
                           }
                           False => match tag == arena::val_app_tag() {
-                            True => {
-                              let f = quote(
-                                fuel - 1u32,
-                                level,
-                                tp,
-                                vp,
-                                ep,
-                                pool::pool_field(vp, value, 0u32)
-                              )
-                              match f {
-                                Err(e) => Err(e)
-                                Ok(qf) => match quote(
+                            True => match j_spine(fuel - 1u32, vp, value, Nil) {
+                              Some(args) => match list_six(args) {
+                                JSix6(ty, lhs, rhs, proof, motive, refl) => quote_j(
                                   fuel - 1u32,
                                   level,
                                   tp,
                                   vp,
                                   ep,
+                                  ty,
+                                  lhs,
+                                  rhs,
+                                  proof,
+                                  motive,
+                                  refl
+                                )
+                                JSixNone => quote_app(
+                                  fuel - 1u32,
+                                  level,
+                                  tp,
+                                  vp,
+                                  ep,
+                                  pool::pool_field(vp, value, 0u32),
                                   pool::pool_field(vp, value, 1u32)
-                                ) {
-                                  Err(e) => Err(e)
-                                  Ok(qa) => Ok(arena::tm_app(tp, qf, qa))
-                                }
+                                )
                               }
+                              None => quote_app(
+                                fuel - 1u32,
+                                level,
+                                tp,
+                                vp,
+                                ep,
+                                pool::pool_field(vp, value, 0u32),
+                                pool::pool_field(vp, value, 1u32)
+                              )
                             }
                             False => match tag == arena::val_error_tag() {
                               True => Err(pool::pool_field(vp, value, 0u32))
@@ -1010,6 +1216,25 @@ fn arith_demo(tp: &mut Array[U32], vp: &mut Array[U32], ep: &mut Array[U32]): Bo
   }
 }
 
+fn j_demo(tp: &mut Array[U32], vp: &mut Array[U32], ep: &mut Array[U32]): Bool {
+  let nil_env = arena::env_init(ep)
+  let ty = arena::tm_ty(tp, 0u32)
+  let lhs = arena::tm_ctor(tp, symbol_intern("U32"), 1u32, arena::tm_nil(tp))
+  let rhs = arena::tm_ctor(tp, symbol_intern("U32"), 1u32, arena::tm_nil(tp))
+  let inner = arena::tm_ctor(tp, symbol_intern("U32"), 1u32, arena::tm_nil(tp))
+  let proof = arena::tm_refl(tp, inner)
+  let motive = arena::tm_ty(tp, 0u32)
+  let refl_case = arena::tm_ctor(tp, symbol_intern("U32"), 7u32, arena::tm_nil(tp))
+  let j = arena::tm_j(tp, ty, lhs, rhs, proof, motive, refl_case)
+  match eval(100u32, tp, vp, ep, j, nil_env) {
+    Err(_) => False
+    Ok(result) => match pool::pool_tag(vp, result) == arena::val_ctor_tag() {
+      True => pool::pool_field(vp, result, 1u32) == 7u32
+      False => False
+    }
+  }
+}
+
 pub fn demo_eval(): U32 {
   let mut tp = pool::pool_empty()
   let mut vp = pool::pool_empty()
@@ -1020,6 +1245,7 @@ pub fn demo_eval(): U32 {
   let quoted = quote_demo(tp, vp, ep)
   let converted = conv_demo(tp, vp, ep)
   let arith = arith_demo(tp, vp, ep)
+  let j = j_demo(tp, vp, ep)
 
-  check(and(beta, and(matched, and(quoted, and(converted, arith)))))
+  check(and(beta, and(matched, and(quoted, and(converted, and(arith, j))))))
 }
