@@ -48,6 +48,105 @@ fn env_extend_list(
   }
 }
 
+fn u32_of(vp: &Array[U32], value: U32): Option[U32] {
+  match pool::pool_tag(vp, value) == arena::val_ctor_tag() {
+    True => match pool::pool_field(vp, value, 0u32) == symbol_intern("U32") {
+      True => match pool::pool_tag(vp, pool::pool_field(vp, value, 2u32)) == arena::val_nil_tag() {
+        True => Some(pool::pool_field(vp, value, 1u32))
+        False => None
+      }
+      False => None
+    }
+    False => None
+  }
+}
+
+fn bool_val(vp: &mut Array[U32], value: Bool): U32 {
+  match value {
+    True => arena::val_ctor(vp, symbol_intern("True"), 1u32, arena::val_nil(vp))
+    False => arena::val_ctor(vp, symbol_intern("False"), 0u32, arena::val_nil(vp))
+  }
+}
+
+fn u32_binop(vp: &mut Array[U32], name: U32, a: U32, b: U32): U32 {
+  match name == symbol_intern("u32_add") {
+    True => arena::val_ctor(vp, symbol_intern("U32"), a + b, arena::val_nil(vp))
+    False => match name == symbol_intern("u32_sub") {
+      True => arena::val_ctor(vp, symbol_intern("U32"), a - b, arena::val_nil(vp))
+      False => match name == symbol_intern("u32_mul") {
+        True => arena::val_ctor(vp, symbol_intern("U32"), a * b, arena::val_nil(vp))
+        False => match name == symbol_intern("u32_div") {
+          True => arena::val_ctor(vp, symbol_intern("U32"), a / b, arena::val_nil(vp))
+          False => match name == symbol_intern("u32_rem") {
+            True => arena::val_ctor(vp, symbol_intern("U32"), a % b, arena::val_nil(vp))
+            False => match name == symbol_intern("u32_and") {
+              True => arena::val_ctor(vp, symbol_intern("U32"), a & b, arena::val_nil(vp))
+              False => match name == symbol_intern("u32_or") {
+                True => arena::val_ctor(vp, symbol_intern("U32"), a | b, arena::val_nil(vp))
+                False => match name == symbol_intern("u32_xor") {
+                  True => arena::val_ctor(vp, symbol_intern("U32"), a ^ b, arena::val_nil(vp))
+                  False => match name == symbol_intern("u32_shl") {
+                    True => arena::val_ctor(
+                      vp,
+                      symbol_intern("U32"),
+                      a << (b & 31u32),
+                      arena::val_nil(vp)
+                    )
+                    False => match name == symbol_intern("u32_shr") {
+                      True => arena::val_ctor(
+                        vp,
+                        symbol_intern("U32"),
+                        a >> (b & 31u32),
+                        arena::val_nil(vp)
+                      )
+                      False => match name == symbol_intern("u32_lt") {
+                        True => bool_val(vp, a < b)
+                        False => match name == symbol_intern("u32_le") {
+                          True => bool_val(vp, a <= b)
+                          False => match name == symbol_intern("u32_gt") {
+                            True => bool_val(vp, a > b)
+                            False => match name == symbol_intern("u32_ge") {
+                              True => bool_val(vp, a >= b)
+                              False => match name == symbol_intern("u32_eq") {
+                                True => bool_val(vp, a == b)
+                                False => bool_val(vp, a != b)
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+fn apply_builtin(
+  fuel: U32,
+  vp: &mut Array[U32],
+  name: U32,
+  x: U32,
+  y: U32,
+  neutral: U32
+): Result[U32, U32] {
+  match fuel == 0u32 {
+    True => Err(err_fuel())
+    False => match u32_of(vp, x) {
+      Some(a) => match u32_of(vp, y) {
+        Some(b) => Ok(u32_binop(vp, name, a, b))
+        None => Ok(neutral)
+      }
+      None => Ok(neutral)
+    }
+  }
+}
+
 fn apply(
   fuel: U32,
   tp: &Array[U32],
@@ -65,7 +164,21 @@ fn apply(
         let extended = arena::env_cons(ep, a, closure_env)
         eval(fuel - 1u32, tp, vp, ep, body, extended)
       }
-      False => Ok(arena::val_app(vp, f, a))
+      False => match pool::pool_tag(vp, f) == arena::val_app_tag() {
+        True => {
+          let head = pool::pool_field(vp, f, 0u32)
+          let x = pool::pool_field(vp, f, 1u32)
+          match pool::pool_tag(vp, head) == arena::val_const_tag() {
+            True => {
+              let name = pool::pool_field(vp, head, 0u32)
+              let neutral = arena::val_app(vp, f, a)
+              apply_builtin(fuel - 1u32, vp, name, x, a, neutral)
+            }
+            False => Ok(arena::val_app(vp, f, a))
+          }
+        }
+        False => Ok(arena::val_app(vp, f, a))
+      }
     }
   }
 }
@@ -830,6 +943,22 @@ fn conv_demo(tp: &mut Array[U32], vp: &mut Array[U32], ep: &mut Array[U32]): Boo
   }
 }
 
+fn arith_demo(tp: &mut Array[U32], vp: &mut Array[U32], ep: &mut Array[U32]): Bool {
+  let nil_env = arena::env_init(ep)
+  let add = arena::tm_const(tp, symbol_intern("u32_add"))
+  let left = arena::tm_ctor(tp, symbol_intern("U32"), 41u32, arena::tm_nil(tp))
+  let right = arena::tm_ctor(tp, symbol_intern("U32"), 1u32, arena::tm_nil(tp))
+  let partial = arena::tm_app(tp, add, left)
+  let full = arena::tm_app(tp, partial, right)
+  match eval(100u32, tp, vp, ep, full, nil_env) {
+    Err(_) => False
+    Ok(result) => match pool::pool_tag(vp, result) == arena::val_ctor_tag() {
+      True => pool::pool_field(vp, result, 1u32) == 42u32
+      False => False
+    }
+  }
+}
+
 pub fn demo_eval(): U32 {
   let mut tp = pool::pool_empty()
   let mut vp = pool::pool_empty()
@@ -839,6 +968,7 @@ pub fn demo_eval(): U32 {
   let matched = match_demo(tp, vp, ep)
   let quoted = quote_demo(tp, vp, ep)
   let converted = conv_demo(tp, vp, ep)
+  let arith = arith_demo(tp, vp, ep)
 
-  check(and(beta, and(matched, and(quoted, converted))))
+  check(and(beta, and(matched, and(quoted, and(converted, arith)))))
 }
