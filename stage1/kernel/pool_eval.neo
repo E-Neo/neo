@@ -1,22 +1,17 @@
-// A closure-free evaluator over flat pools.
+// A closure-free evaluator over the kernel arena encodings.
 //
-// Terms, values, and environments are all word offsets into pools. A lambda
-// value stores its body term and defining environment, so application never
-// reaches for a host closure: it extends the environment and evaluates the
-// body. This is the shape the real kernel will use.
+// Terms, values, and environments are word offsets. A lambda value stores its
+// body term and defining environment, so application extends the environment
+// and evaluates the body instead of invoking a host closure.
 
+use super::arena
 use super::pool
-
-// Term tags.
-// Tv = 1, Tlit = 2, Tlam = 3, Tapp = 4.
-// Value tags.
-// Vv = 1, Vlit = 2, Vlam = 3, Vapp = 4.
-// Environment tags: Enil = 0, Econs = 1.
+use symbol_intern
 
 fn env_lookup(fuel: U32, ep: &Array[U32], env: U32, index: U32): U32 {
   match fuel == 0u32 {
     True => 0u32
-    False => match pool::pool_tag(ep, env) == 1u32 {
+    False => match pool::pool_tag(ep, env) == arena::env_cons_tag() {
       True => match index == 0u32 {
         True => pool::pool_field(ep, env, 0u32)
         False => env_lookup(fuel - 1u32, ep, pool::pool_field(ep, env, 1u32), index - 1u32)
@@ -29,14 +24,14 @@ fn env_lookup(fuel: U32, ep: &Array[U32], env: U32, index: U32): U32 {
 fn apply(fuel: U32, tp: &Array[U32], vp: &mut Array[U32], ep: &mut Array[U32], f: U32, a: U32): U32 {
   match fuel == 0u32 {
     True => 0u32
-    False => match pool::pool_tag(vp, f) == 3u32 {
+    False => match pool::pool_tag(vp, f) == arena::val_lam_tag() {
       True => {
-        let body = pool::pool_field(vp, f, 0u32)
-        let closure_env = pool::pool_field(vp, f, 1u32)
-        let extended = pool::pool_add2(ep, 1u32, a, closure_env)
+        let body = pool::pool_field(vp, f, 2u32)
+        let closure_env = pool::pool_field(vp, f, 3u32)
+        let extended = arena::env_cons(ep, a, closure_env)
         eval(fuel - 1u32, tp, vp, ep, body, extended)
       }
-      False => pool::pool_add2(vp, 4u32, f, a)
+      False => arena::val_app(vp, f, a)
     }
   }
 }
@@ -53,17 +48,26 @@ fn eval(
     True => 0u32
     False => {
       let tag = pool::pool_tag(tp, tm)
-      match tag == 1u32 {
+      match tag == arena::tm_var_tag() {
         True => env_lookup(fuel - 1u32, ep, env, pool::pool_field(tp, tm, 0u32))
-        False => match tag == 2u32 {
-          True => pool::pool_add1(vp, 2u32, pool::pool_field(tp, tm, 0u32))
-          False => match tag == 3u32 {
-            True => pool::pool_add2(vp, 3u32, pool::pool_field(tp, tm, 0u32), env)
-            False => match tag == 4u32 {
+        False => match tag == arena::tm_lam_tag() {
+          True => {
+            let name = pool::pool_field(tp, tm, 0u32)
+            let dom = eval(fuel - 1u32, tp, vp, ep, pool::pool_field(tp, tm, 1u32), env)
+            let body = pool::pool_field(tp, tm, 2u32)
+            arena::val_lam(vp, name, dom, body, env)
+          }
+          False => match tag == arena::tm_app_tag() {
+            True => {
+              let f = eval(fuel - 1u32, tp, vp, ep, pool::pool_field(tp, tm, 0u32), env)
+              let a = eval(fuel - 1u32, tp, vp, ep, pool::pool_field(tp, tm, 1u32), env)
+              apply(fuel - 1u32, tp, vp, ep, f, a)
+            }
+            False => match tag == arena::tm_ctor_tag() {
               True => {
-                let f = eval(fuel - 1u32, tp, vp, ep, pool::pool_field(tp, tm, 0u32), env)
-                let a = eval(fuel - 1u32, tp, vp, ep, pool::pool_field(tp, tm, 1u32), env)
-                apply(fuel - 1u32, tp, vp, ep, f, a)
+                let name = pool::pool_field(tp, tm, 0u32)
+                let index = pool::pool_field(tp, tm, 1u32)
+                arena::val_ctor(vp, name, index, arena::val_nil(vp))
               }
               False => 0u32
             }
@@ -79,15 +83,19 @@ pub fn demo_eval(): U32 {
   let mut vp = pool::pool_empty()
   let mut ep = pool::pool_empty()
 
-  let nil = pool::pool_add0(ep, 0u32)
-  let var0 = pool::pool_add1(tp, 1u32, 0u32)
-  let lam = pool::pool_add1(tp, 3u32, var0)
-  let lit = pool::pool_add1(tp, 2u32, 42u32)
-  let app = pool::pool_add2(tp, 4u32, lam, lit)
+  let nil_env = arena::env_init(ep)
+  let var0 = arena::tm_var(tp, 0u32)
+  let binder = symbol_intern("x")
+  let dom = arena::tm_prop(tp)
+  let lam = arena::tm_lam(tp, binder, dom, var0)
+  let ctor_name = symbol_intern("U32")
+  let ctor_args = arena::tm_nil(tp)
+  let lit = arena::tm_ctor(tp, ctor_name, 42u32, ctor_args)
+  let app = arena::tm_app(tp, lam, lit)
 
-  let result = eval(100u32, tp, vp, ep, app, nil)
-  match pool::pool_tag(vp, result) == 2u32 {
-    True => match pool::pool_field(vp, result, 0u32) == 42u32 {
+  let result = eval(100u32, tp, vp, ep, app, nil_env)
+  match pool::pool_tag(vp, result) == arena::val_ctor_tag() {
+    True => match pool::pool_field(vp, result, 1u32) == 42u32 {
       True => 1u32
       False => 0u32
     }
