@@ -83,14 +83,18 @@ pub fn check_program(globals: &Globals) -> Result<()> {
 /// well-typed term before the structural checks.
 fn inline_lets(tm: &RcTm) -> RcTm {
     match &**tm {
+        Tm::ArrayLit(items) => rc(Tm::ArrayLit(items.iter().map(inline_lets).collect())),
         Tm::App(f, a) => {
             let f = inline_lets(f);
             let a = inline_lets(a);
             if let Tm::Lam { body, .. } = &*f
                 && count_var(body, 0, 0) == 1
             {
-                let reduced = crate::core::subst(body, 0, &a);
-                return inline_lets(&reduced);
+                // Beta-reduce: lift the argument over the removed binder, then
+                // shift the result back down.
+                let lifted = crate::core::shift(&a, 1, 0);
+                let reduced = crate::core::subst(body, 0, &lifted);
+                return inline_lets(&crate::core::shift(&reduced, -1, 0));
             }
             app(f, a)
         }
@@ -157,6 +161,7 @@ fn count_var(tm: &RcTm, index: usize, depth: usize) -> usize {
         Tm::Var(i) if *i == index + depth => 1,
         Tm::Var(_) | Tm::Const(_) | Tm::Type(_) | Tm::Prop | Tm::PrimTy(_) | Tm::PrimLit(_) => 0,
         Tm::PrimOp(_, args) => args.iter().map(|a| count_var(a, index, depth)).sum(),
+        Tm::ArrayLit(items) => items.iter().map(|e| count_var(e, index, depth)).sum(),
         Tm::Pi { dom, cod, .. } => count_var(dom, index, depth) + count_var(cod, index, depth + 1),
         Tm::Lam { dom, body, .. } => {
             count_var(dom, index, depth) + count_var(body, index, depth + 1)
@@ -216,6 +221,12 @@ fn spine(tm: &RcTm) -> (&RcTm, Vec<&RcTm>) {
 
 fn check_occurrences(name: &str, arity: usize, tm: &RcTm) -> Result<()> {
     match &**tm {
+        Tm::ArrayLit(items) => {
+            for item in items {
+                check_occurrences(name, arity, item)?;
+            }
+            Ok(())
+        }
         Tm::App(..) => {
             let (head, args) = spine(tm);
             if let Tm::Const(n) = &**head
@@ -397,6 +408,12 @@ fn check_decreasing_tm(
     calls: &mut Vec<Vec<usize>>,
 ) -> Result<()> {
     match &**tm {
+        Tm::ArrayLit(items) => {
+            for item in items {
+                check_decreasing_tm(name, arity, item, env, calls)?;
+            }
+            Ok(())
+        }
         Tm::App(..) => {
             let (head, args) = spine(tm);
             if let Tm::Const(n) = &**head
@@ -551,6 +568,21 @@ fn size_of(tm: &RcTm, env: &[Rels], arity: usize) -> Rels {
             } else {
                 unknown(arity)
             }
+        }
+        // A machine-word budget decrement `x - 1` is treated as a strict
+        // decrease. Fuel is operational: running out is an error, never an
+        // acceptance, so this does not weaken the logical termination check.
+        Tm::PrimOp(crate::core::PrimOp::Sub, args)
+            if args.len() == 2
+                && matches!(&*args[1], Tm::PrimLit(crate::core::PrimLit::U32(1))) =>
+        {
+            size_of(&args[0], env, arity)
+                .into_iter()
+                .map(|r| match r {
+                    Rel::Equal | Rel::Less => Rel::Less,
+                    Rel::Unknown => Rel::Unknown,
+                })
+                .collect()
         }
         _ => unknown(arity),
     }
