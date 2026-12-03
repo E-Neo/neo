@@ -7,7 +7,6 @@
 pub mod elab;
 pub mod lexer;
 pub mod load;
-pub mod modes;
 pub mod ownership;
 pub mod parser;
 pub mod prelude;

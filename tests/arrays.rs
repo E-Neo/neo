@@ -194,6 +194,112 @@ fn array_truncate_preserves_prefix() {
 }
 
 #[test]
+fn allows_shared_reborrow_of_an_array() {
+    let globals = define(
+        r#"
+fn len(a: &Array[U32]): U32 {
+  a.length()
+}
+
+fn probe(a: &Array[U32]): U32 {
+  len(a) + len(a)
+}
+"#,
+    );
+    let array = Rc::new(Val::Array(Rc::new(RefCell::new(vec![
+        u32_value(10),
+        u32_value(20),
+    ]))));
+    let result = call(&globals, "probe", &[array]);
+    match &*result {
+        Val::PrimLit(PrimLit::U32(n)) => assert_eq!(*n, 4),
+        other => panic!("expected U32 4, got {other:?}"),
+    }
+}
+
+#[test]
+fn rejects_mutation_through_owned_receiver() {
+    let err = elaborate_error(
+        r#"
+fn probe(x: Array[U32]): Unit {
+  x.push(1u32)
+}
+"#,
+    );
+    assert!(err.message.contains("mutable place"), "{}", err.message);
+}
+
+#[test]
+fn rejects_mutation_through_shared_receiver() {
+    let err = elaborate_error(
+        r#"
+fn probe(x: &Array[U32]): Unit {
+  x.push(1u32)
+}
+"#,
+    );
+    assert!(err.message.contains("mutable place"), "{}", err.message);
+}
+
+#[test]
+fn rejects_mutation_through_immutable_binding() {
+    let err = elaborate_error(
+        r#"
+fn probe(): Unit {
+  let empty: List[U32] = Nil
+  let pool = empty.to_array()
+  pool.push(1u32)
+}
+"#,
+    );
+    assert!(err.message.contains("mutable place"), "{}", err.message);
+}
+
+#[test]
+fn rejects_borrow_escaping_as_owned_return() {
+    let err = elaborate_error(
+        r#"
+fn leak(x: &Array[U32]): Array[U32] {
+  x
+}
+"#,
+    );
+    assert!(err.message.contains("borrow"), "{}", err.message);
+}
+
+#[test]
+fn rejects_borrow_passed_to_owned_parameter() {
+    let err = elaborate_error(
+        r#"
+fn take(x: Array[U32]): U32 {
+  x.length()
+}
+
+fn probe(x: &Array[U32]): U32 {
+  take(x)
+}
+"#,
+    );
+    assert!(err.message.contains("borrow"), "{}", err.message);
+}
+
+#[test]
+fn rejects_overlapping_mutable_borrows() {
+    let err = elaborate_error(
+        r#"
+fn touch(a: &mut Array[U32], b: &mut Array[U32]): Unit {
+  a.push(1u32)
+}
+
+fn probe(x: &mut Array[U32]): Unit {
+  touch(x, x)
+}
+"#,
+    );
+    assert!(err.message.contains("more than once"), "{}", err.message);
+}
+
+#[test]
 fn rejects_assignment_through_immutable_place() {
     let err = elaborate_error(
         r#"

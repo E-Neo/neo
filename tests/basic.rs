@@ -1011,6 +1011,35 @@ fn main(): U32 {
 }
 
 #[test]
+fn allows_reborrowing_parameters() {
+    let globals = define(
+        r#"
+fn read(x: &U32): U32 {
+  x
+}
+
+fn write(x: &mut U32): U32 {
+  x
+}
+
+fn reborrow(y: &mut U32): U32 {
+  read(y) + write(y)
+}
+
+fn main(): U32 {
+  let mut n = 3u32
+  reborrow(n)
+}
+"#,
+    );
+    let result = call(&globals, "main", &[]);
+    match &*result {
+        Val::PrimLit(PrimLit::U32(n)) => assert_eq!(*n, 6),
+        other => panic!("expected U32 6, got {other:?}"),
+    }
+}
+
+#[test]
 fn rejects_borrow_for_owned_parameter() {
     let err = elaborate_error(
         r#"

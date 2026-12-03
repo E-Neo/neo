@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::check::{self, Ctx};
+use crate::check::{self, Access, Ctx, Place};
 use crate::conv::{conv, conv_ty};
 use crate::core::{
     Branch, PrimLit, PrimOp, PrimTy, RcTm, Tm, abstract_term, app, const_, eq, extern_call, ind,
@@ -16,7 +16,6 @@ use neo_common::error::{Error, Result, Span};
 
 /// Elaborate and register every declaration in a user program.
 pub fn elaborate_program(globals: &mut Globals, program: &Program) -> Result<()> {
-    crate::modes::check_program(program)?;
     let resolution = resolve::resolve(globals, program, Mode::Program)?;
     let saved = globals.clone();
     resolution.commit(globals);
@@ -386,6 +385,146 @@ fn surface_type_head(expr: &Expr) -> Option<&str> {
     }
 }
 
+/// Atoms are unrestricted: moving one out of a borrow is a copy, not a move.
+fn is_atom_ty(globals: &Globals, ty: &V) -> bool {
+    match &*force(globals, ty.clone()) {
+        Val::PrimTy(_) | Val::Type(_) | Val::Prop | Val::Pi(..) | Val::Eq(..) | Val::Refl(_) => {
+            true
+        }
+        Val::Ind(name, _) => name == "Bool" || name == "Unit",
+        _ => false,
+    }
+}
+
+/// Resolve an expression to a place, if it denotes one.
+fn place_expr(globals: &Globals, ctx: &Ctx, expr: &Expr) -> Option<(Place, V)> {
+    match expr {
+        Expr::Var(name, _) => {
+            let index = ctx.lookup_index(name)?;
+            Some((ctx.place(index)?, ctx.local_ty(index)?.clone()))
+        }
+        Expr::Paren(inner, _) => place_expr(globals, ctx, inner),
+        Expr::Index { base, .. } => {
+            let (place, ty) = place_expr(globals, ctx, base)?;
+            match &*force(globals, ty) {
+                Val::Ind(name, params) if name == "Array" && params.len() == 1 => {
+                    Some((place, params[0].clone()))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The root local of a place expression, used for borrow uniqueness.
+fn root_index(ctx: &Ctx, expr: &Expr) -> Option<usize> {
+    match expr {
+        Expr::Var(name, _) => ctx.lookup_index(name),
+        Expr::Paren(inner, _) => root_index(ctx, inner),
+        Expr::Index { base, .. } => root_index(ctx, base),
+        _ => None,
+    }
+}
+
+/// Reject moving an aggregate out of a shared or unique borrow.
+fn check_owned_use(globals: &Globals, ctx: &Ctx, expr: &Expr) -> Result<()> {
+    let Some((place, ty)) = place_expr(globals, ctx, expr) else {
+        return Ok(());
+    };
+    if place.access == Access::Owned || is_atom_ty(globals, &ty) {
+        return Ok(());
+    }
+    Err(Error::at(
+        expr.span(),
+        "cannot move an aggregate out of a borrow; clone it to make an owned copy",
+    ))
+}
+
+/// Reject a borrow escaping through a function's return position.
+fn check_return_expr(globals: &Globals, ctx: &Ctx, expr: &Expr) -> Result<()> {
+    match expr {
+        Expr::Paren(inner, _) => check_return_expr(globals, ctx, inner),
+        Expr::Ascribe(inner, _, _) => check_return_expr(globals, ctx, inner),
+        Expr::Match(_, arms, _) => {
+            for arm in arms {
+                check_return_expr(globals, ctx, &arm.body)?;
+            }
+            Ok(())
+        }
+        Expr::Block(block) => check_return_expr(globals, ctx, &block.tail),
+        _ => check_owned_use(globals, ctx, expr),
+    }
+}
+
+fn is_borrow_syntax(expr: &Expr) -> bool {
+    match expr {
+        Expr::Borrow { .. } => true,
+        Expr::Paren(inner, _) => is_borrow_syntax(inner),
+        _ => false,
+    }
+}
+
+/// Check a direct call's arguments against the callee's declared modes.
+///
+/// Methods reach this through the synthetic application built by
+/// `elab_method`, so the receiver is checked as argument zero.
+fn check_call_modes(globals: &Globals, ctx: &Ctx, name: &str, args: &[Expr]) -> Result<()> {
+    // `&`/`&mut` are modes, not expressions. Let elaboration report the
+    // dedicated diagnostic instead of a mode mismatch.
+    if args.iter().any(is_borrow_syntax) {
+        return Ok(());
+    }
+    let (Some(modes), Some(num_explicit)) = (
+        globals.get_fn_modes(name),
+        globals.get_fn_num_explicit(name),
+    ) else {
+        return Ok(());
+    };
+    if args.len() != num_explicit {
+        return Ok(());
+    }
+    let explicit = &modes[modes.len().saturating_sub(num_explicit)..];
+    let mut unique_roots = Vec::new();
+    for (index, (arg, mode)) in args.iter().zip(explicit).enumerate() {
+        match mode {
+            Ownership::MutBorrowed => {
+                let Some((place, _)) = place_expr(globals, ctx, arg) else {
+                    return Err(Error::at(
+                        arg.span(),
+                        "this parameter is `inout`; pass a mutable place (`let mut` or a `&mut` parameter)",
+                    ));
+                };
+                if !place.mutable {
+                    return Err(Error::at(
+                        arg.span(),
+                        "this parameter is `inout`; pass a mutable place (`let mut` or a `&mut` parameter)",
+                    ));
+                }
+                if let Some(root) = root_index(ctx, arg) {
+                    unique_roots.push((root, index));
+                }
+            }
+            Ownership::Owned => check_owned_use(globals, ctx, arg)?,
+            Ownership::Borrowed => {}
+        }
+    }
+    for (root, borrowed) in &unique_roots {
+        for (index, arg) in args.iter().enumerate() {
+            if index == *borrowed {
+                continue;
+            }
+            if root_index(ctx, arg) == Some(*root) {
+                return Err(Error::at(
+                    arg.span(),
+                    "cannot borrow a place mutably more than once in one call",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn check_method_decl(globals: &Globals, decl: &FnDecl, name: &str) -> Result<()> {
     let Some(ns) = &decl.namespace else {
         return Ok(());
@@ -553,13 +692,19 @@ fn elab_fn_signature(globals: &mut Globals, decl: &FnDecl) -> Result<FnTypeInfo>
 
 fn elab_fn_body(globals: &mut Globals, decl: &FnDecl, name: &str, info: &FnTypeInfo) -> Result<()> {
     let mut ctx = Ctx::new();
-    for (pname, dom, _) in &info.domains {
+    for ((pname, dom, _), param) in info.domains.iter().zip(&decl.params) {
         let dom_v = eval(globals, &ctx.env, dom);
-        ctx.push(pname.clone(), dom_v);
+        let place = match param.mode {
+            ParamMode::Owned => Place::owned(),
+            ParamMode::Borrowed => Place::shared(),
+            ParamMode::MutBorrowed => Place::unique(),
+        };
+        ctx.push_place(pname.clone(), dom_v, place);
     }
     let ret_v = eval(globals, &ctx.env, &info.ret);
     let body_expr = Expr::Block(decl.body.clone());
     let mut body = elab_check(globals, &mut ctx, &body_expr, &ret_v)?;
+    check_return_expr(globals, &ctx, &decl.body.tail)?;
     for (pname, dom, _) in info.domains.iter().rev() {
         body = lam(pname.clone(), dom.clone(), body);
     }
@@ -912,6 +1057,7 @@ fn elab_io_pure(
             format!("`io_pure` takes one argument, got {}", args.len()),
         ));
     };
+    check_owned_use(globals, ctx, value)?;
     if let Some(expected) = expected {
         let expected = force(globals, expected.clone());
         if let Val::Io(result) = &*expected {
@@ -940,6 +1086,7 @@ fn elab_io_bind(
             format!("`io_bind` takes two arguments, got {}", args.len()),
         ));
     };
+    check_owned_use(globals, ctx, action)?;
     let (action_tm, action_ty) = elab_infer(globals, ctx, action)?;
     let action_ty = force(globals, action_ty);
     let produced_ty = match &*action_ty {
@@ -1034,6 +1181,7 @@ fn elab_extern_call(
                 ));
             }
         };
+        check_owned_use(globals, ctx, arg)?;
         let tm = elab_check(globals, ctx, arg, &dom)?;
         let v = eval(globals, &ctx.env, &tm);
         ty = force(globals, eval_closure(globals, &closure, v));
@@ -1187,6 +1335,12 @@ fn elab_app_with(
         }
         let ty = check::prim_result_ty(globals, op)?;
         return Ok((prim_op(op, tm_args), ty));
+    }
+
+    if let Expr::Var(name, _) = f
+        && ctx.lookup_index(name).is_none()
+    {
+        check_call_modes(globals, ctx, name, args)?;
     }
 
     let (mut f_tm, mut f_ty) = elab_infer(globals, ctx, f)?;
@@ -1906,6 +2060,15 @@ fn elab_assign(
             ));
         }
     };
+    if let Some((place, _)) = place_expr(globals, ctx, base)
+        && !place.mutable
+    {
+        return Err(Error::at(
+            base.span(),
+            "cannot assign through an immutable place; bind it with `let mut` or take a `&mut` parameter",
+        ));
+    }
+    check_owned_use(globals, ctx, value)?;
     let (base_tm, base_ty) = elab_infer(globals, ctx, base)?;
     let base_ty = force(globals, base_ty);
     let element = match &*base_ty {
@@ -1990,6 +2153,7 @@ fn elab_bindings(
     for stmt in &block.stmts {
         match stmt {
             Stmt::Let(b) => {
+                check_owned_use(globals, ctx, &b.value)?;
                 let (value_tm, value_ty, dom) = match &b.ty {
                     Some(ty_expr) => {
                         let dom = elab_type(globals, ctx, ty_expr)?;
@@ -2004,7 +2168,12 @@ fn elab_bindings(
                     }
                 };
                 saved.push((b.name.clone(), dom, value_tm));
-                ctx.push(b.name.clone(), value_ty);
+                let place = if b.mutable {
+                    Place::owned_mut()
+                } else {
+                    Place::owned()
+                };
+                ctx.push_place(b.name.clone(), value_ty, place);
             }
             Stmt::Expr(e) => {
                 let (value_tm, value_ty) = elab_infer(globals, ctx, e)?;
@@ -2221,6 +2390,7 @@ fn elab_ctor_fields(
             Val::Pi(dom, closure, _) => (dom.clone(), closure.clone()),
             _ => return Err(Error::new("constructor field mismatch")),
         };
+        check_owned_use(globals, ctx, arg)?;
         let tm = elab_check(globals, ctx, arg, &dom)?;
         let v = eval(globals, &ctx.env, &tm);
         field_ty = eval_closure(globals, &closure, v);

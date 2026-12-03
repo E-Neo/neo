@@ -8,10 +8,61 @@ use crate::quote::quote;
 use crate::value::*;
 use neo_common::error::{Error, Result};
 
+/// How a local may be accessed.
+///
+/// Atoms (`U32`, `Bool`, `Unit`, `String`, `Bytes`) are unrestricted, so the
+/// distinction only matters for aggregates: an owned binding may be moved, a
+/// shared binding is read-only, and a unique binding is a mutable borrow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    Owned,
+    Shared,
+    Unique,
+}
+
+/// A local place: its access mode and whether it may be mutated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub access: Access,
+    pub mutable: bool,
+}
+
+impl Place {
+    pub const fn owned() -> Self {
+        Self {
+            access: Access::Owned,
+            mutable: false,
+        }
+    }
+
+    pub const fn owned_mut() -> Self {
+        Self {
+            access: Access::Owned,
+            mutable: true,
+        }
+    }
+
+    pub const fn shared() -> Self {
+        Self {
+            access: Access::Shared,
+            mutable: false,
+        }
+    }
+
+    pub const fn unique() -> Self {
+        Self {
+            access: Access::Unique,
+            mutable: true,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Ctx {
     pub locals: Vec<(String, V)>,
     pub env: Env,
+    /// Access mode of each local, parallel to `locals`.
+    pub places: Vec<Place>,
 }
 
 impl Default for Ctx {
@@ -25,6 +76,7 @@ impl Ctx {
         Self {
             locals: Vec::new(),
             env: Vec::new(),
+            places: Vec::new(),
         }
     }
 
@@ -33,16 +85,28 @@ impl Ctx {
     }
 
     pub fn push(&mut self, name: impl Into<String>, ty: V) -> V {
+        self.push_place(name, ty, Place::owned())
+    }
+
+    pub fn push_place(&mut self, name: impl Into<String>, ty: V, place: Place) -> V {
         let level = self.locals.len();
         let var = vvar(level);
         self.locals.push((name.into(), ty));
         self.env.push(var.clone());
+        self.places.push(place);
         var
     }
 
     pub fn pop(&mut self) {
         self.locals.pop();
         self.env.pop();
+        self.places.pop();
+    }
+
+    pub fn place(&self, index: usize) -> Option<Place> {
+        self.places
+            .get(self.places.len().checked_sub(1 + index)?)
+            .copied()
     }
 
     pub fn lookup_index(&self, name: &str) -> Option<usize> {
