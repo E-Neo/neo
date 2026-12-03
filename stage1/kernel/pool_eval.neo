@@ -68,6 +68,55 @@ fn bool_val(vp: &mut Array[U32], value: Bool): U32 {
   }
 }
 
+fn is_u32_binop(name: U32): Bool {
+  match name == symbol_intern("u32_add") {
+    True => True
+    False => match name == symbol_intern("u32_sub") {
+      True => True
+      False => match name == symbol_intern("u32_mul") {
+        True => True
+        False => match name == symbol_intern("u32_div") {
+          True => True
+          False => match name == symbol_intern("u32_rem") {
+            True => True
+            False => match name == symbol_intern("u32_and") {
+              True => True
+              False => match name == symbol_intern("u32_or") {
+                True => True
+                False => match name == symbol_intern("u32_xor") {
+                  True => True
+                  False => match name == symbol_intern("u32_shl") {
+                    True => True
+                    False => match name == symbol_intern("u32_shr") {
+                      True => True
+                      False => match name == symbol_intern("u32_lt") {
+                        True => True
+                        False => match name == symbol_intern("u32_le") {
+                          True => True
+                          False => match name == symbol_intern("u32_gt") {
+                            True => True
+                            False => match name == symbol_intern("u32_ge") {
+                              True => True
+                              False => match name == symbol_intern("u32_eq") {
+                                True => True
+                                False => name == symbol_intern("u32_ne")
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 fn u32_binop(vp: &mut Array[U32], name: U32, a: U32, b: U32): U32 {
   match name == symbol_intern("u32_add") {
     True => arena::val_ctor(vp, symbol_intern("U32"), a + b, arena::val_nil(vp))
@@ -133,16 +182,19 @@ fn apply_builtin(
   name: U32,
   x: U32,
   y: U32,
-  neutral: U32
+  spine: U32
 ): Result[U32, U32] {
   match fuel == 0u32 {
     True => Err(err_fuel())
-    False => match u32_of(vp, x) {
-      Some(a) => match u32_of(vp, y) {
-        Some(b) => Ok(u32_binop(vp, name, a, b))
-        None => Ok(neutral)
+    False => match is_u32_binop(name) {
+      True => match u32_of(vp, x) {
+        Some(a) => match u32_of(vp, y) {
+          Some(b) => Ok(u32_binop(vp, name, a, b))
+          None => Ok(arena::val_app(vp, spine, y))
+        }
+        None => Ok(arena::val_app(vp, spine, y))
       }
-      None => Ok(neutral)
+      False => Ok(arena::val_app(vp, spine, y))
     }
   }
 }
@@ -171,8 +223,7 @@ fn apply(
           match pool::pool_tag(vp, head) == arena::val_const_tag() {
             True => {
               let name = pool::pool_field(vp, head, 0u32)
-              let neutral = arena::val_app(vp, f, a)
-              apply_builtin(fuel - 1u32, vp, name, x, a, neutral)
+              apply_builtin(fuel - 1u32, vp, name, x, a, f)
             }
             False => Ok(arena::val_app(vp, f, a))
           }
