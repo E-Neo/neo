@@ -43,6 +43,21 @@ const NUM_IMPORTS: u32 = 20;
 
 const HEAP_START: u32 = 65_536;
 
+/// Global holding the scratch bump pointer (0 = no scratch region is live).
+const SCRATCH_TOP_GLOBAL: u32 = 0;
+/// Global holding the string-interning bucket array pointer (0 = uninitialised).
+const INTERN_GLOBAL: u32 = 1;
+/// Global holding the persistent bump pointer (never reset).
+const PERSIST_TOP_GLOBAL: u32 = 2;
+/// Global selecting which bump pointer `alloc` uses (0 = persistent, 1 = scratch).
+const ALLOC_MODE_GLOBAL: u32 = 3;
+/// Global holding the base of the live scratch region (0 = no scratch region).
+const SCRATCH_BASE_GLOBAL: u32 = 4;
+const INTERN_BUCKETS: i32 = 16_384;
+/// Address space kept free above the persistent region while a scratch region
+/// is live. The guard in `alloc` traps if persistent data ever reaches it.
+const SCRATCH_MARGIN: u32 = 1 << 20;
+
 const IMPORT_GET_STDOUT: u32 = 0;
 const IMPORT_GET_STDERR: u32 = 1;
 const IMPORT_WRITE_FLUSH: u32 = 2;
@@ -141,12 +156,18 @@ struct Codegen<'g> {
     data: Vec<u8>,
     strings: HashMap<String, (i32, i32)>,
     literals: HashMap<Vec<u8>, i32>,
+    /// Nullary constructor tag -> static cell address in the data segment.
+    /// Nullary values are immutable and identity-free, so they are shared.
+    nullary: HashMap<usize, i32>,
 
     alloc_id: usize,
+    persist_alloc_id: usize,
     memcpy_id: usize,
     slice_id: usize,
     concat_id: usize,
     eq_id: usize,
+    mem_eq_id: usize,
+    intern_id: usize,
     get_id: usize,
     utf8_id: usize,
     print_bytes_id: usize,
@@ -183,11 +204,15 @@ impl<'g> Codegen<'g> {
             data: Vec::new(),
             strings: HashMap::new(),
             literals: HashMap::new(),
+            nullary: HashMap::new(),
             alloc_id: 0,
+            persist_alloc_id: 0,
             memcpy_id: 0,
             slice_id: 0,
             concat_id: 0,
             eq_id: 0,
+            mem_eq_id: 0,
+            intern_id: 0,
             get_id: 0,
             utf8_id: 0,
             print_bytes_id: 0,
@@ -252,6 +277,22 @@ impl<'g> Codegen<'g> {
         defined(self.alloc_id)
     }
 
+    fn persist_alloc_fn(&self) -> u32 {
+        defined(self.persist_alloc_id)
+    }
+
+    /// Address of a shared static cell holding a nullary constructor tag.
+    /// Nullary values carry no data, so one cell per tag is enough.
+    fn nullary_ctor(&mut self, index: usize) -> i32 {
+        if let Some(&ptr) = self.nullary.get(&index) {
+            return ptr;
+        }
+        let ptr = DATA_BASE + self.data.len() as u32;
+        self.data.extend_from_slice(&(index as u32).to_le_bytes());
+        self.nullary.insert(index, ptr as i32);
+        ptr as i32
+    }
+
     /// Intern a primitive `String` or `Bytes` literal and return the address of
     /// its descriptor. Equal bytes share one descriptor.
     fn intern_literal(&mut self, bytes: &[u8]) -> i32 {
@@ -279,6 +320,7 @@ impl<'g> Codegen<'g> {
 
     fn init_builtins(&mut self) -> Result<()> {
         self.alloc_id = self.new_func(&[ValType::I32], &[ValType::I32]);
+        self.persist_alloc_id = self.new_func(&[ValType::I32], &[ValType::I32]);
         self.print_bytes_id = self.new_func(&[ValType::I32, ValType::I32], &[]);
         self.print_u32_id = self.new_func(&[ValType::I32], &[]);
         self.print_nat_id = self.new_func(&[ValType::I32], &[]);
@@ -292,6 +334,7 @@ impl<'g> Codegen<'g> {
         self.run_id = self.new_func(&[], &[ValType::I32]);
 
         self.gen_alloc();
+        self.gen_persist_alloc();
         self.gen_runtime();
         self.gen_realloc();
         self.gen_write_stream();
@@ -308,36 +351,61 @@ impl<'g> Codegen<'g> {
     fn gen_alloc(&mut self) {
         let mut fc = FnCompiler::new(self, 1);
         let ptr = fc.local();
-        fc.emit(I::GlobalGet(0));
+        let end = fc.local();
+
+        // Persistent branch, selected while the mode global is zero. Scratch
+        // allocation is the hot path and stays straight-line below.
+        fc.emit(I::GlobalGet(ALLOC_MODE_GLOBAL));
+        fc.emit(I::I32Eqz);
+        fc.emit(I::If(BlockType::Empty));
+        fc.emit(I::GlobalGet(PERSIST_TOP_GLOBAL));
         fc.emit(I::LocalSet(ptr));
-        fc.emit(I::GlobalGet(0));
+        fc.emit(I::LocalGet(ptr));
         fc.emit(I::LocalGet(0));
         fc.emit(I::I32Add);
-        fc.emit(I::GlobalSet(0));
-
-        // Grow the memory if the new heap end is above the current size.
-        fc.emit(I::GlobalGet(0));
-        fc.emit(I::MemorySize(0));
-        fc.emit(I::I32Const(65_536));
-        fc.emit(I::I32Mul);
-        fc.emit(I::I32GtU);
-        fc.emit(I::If(BlockType::Empty));
-        fc.emit(I::GlobalGet(0));
-        fc.emit(I::MemorySize(0));
-        fc.emit(I::I32Const(65_536));
-        fc.emit(I::I32Mul);
-        fc.emit(I::I32Sub);
-        fc.emit(I::I32Const(65_535));
-        fc.emit(I::I32Add);
-        fc.emit(I::I32Const(16));
-        fc.emit(I::I32ShrU);
-        fc.emit(I::MemoryGrow(0));
-        fc.emit(I::Drop);
+        fc.emit(I::LocalSet(end));
+        emit_persist_guard(&mut fc, end);
+        fc.emit(I::LocalGet(end));
+        fc.emit(I::GlobalSet(PERSIST_TOP_GLOBAL));
+        emit_grow(&mut fc, end);
+        fc.emit(I::LocalGet(ptr));
+        fc.emit(I::Return);
         fc.emit(I::End);
 
+        fc.emit(I::GlobalGet(SCRATCH_TOP_GLOBAL));
+        fc.emit(I::LocalSet(ptr));
+        fc.emit(I::LocalGet(ptr));
+        fc.emit(I::LocalGet(0));
+        fc.emit(I::I32Add);
+        fc.emit(I::LocalSet(end));
+        fc.emit(I::LocalGet(end));
+        fc.emit(I::GlobalSet(SCRATCH_TOP_GLOBAL));
+        emit_grow(&mut fc, end);
         fc.emit(I::LocalGet(ptr));
         let body = fc.finish();
         let id = self.alloc_id;
+        self.set_body(id, body);
+    }
+
+    /// Allocation that always lands in the persistent region, used by interned
+    /// string content and host `realloc` requests.
+    fn gen_persist_alloc(&mut self) {
+        let mut fc = FnCompiler::new(self, 1);
+        let ptr = fc.local();
+        let end = fc.local();
+        fc.emit(I::GlobalGet(PERSIST_TOP_GLOBAL));
+        fc.emit(I::LocalSet(ptr));
+        fc.emit(I::LocalGet(ptr));
+        fc.emit(I::LocalGet(0));
+        fc.emit(I::I32Add);
+        fc.emit(I::LocalSet(end));
+        emit_persist_guard(&mut fc, end);
+        fc.emit(I::LocalGet(end));
+        fc.emit(I::GlobalSet(PERSIST_TOP_GLOBAL));
+        emit_grow(&mut fc, end);
+        fc.emit(I::LocalGet(ptr));
+        let body = fc.finish();
+        let id = self.persist_alloc_id;
         self.set_body(id, body);
     }
 
@@ -574,6 +642,8 @@ impl<'g> Codegen<'g> {
         self.slice_id = self.new_func(&[ValType::I32; 3], &[ValType::I32]);
         self.concat_id = self.new_func(&[ValType::I32; 2], &[ValType::I32]);
         self.eq_id = self.new_func(&[ValType::I32; 2], &[ValType::I32]);
+        self.mem_eq_id = self.new_func(&[ValType::I32; 3], &[ValType::I32]);
+        self.intern_id = self.new_func(&[ValType::I32; 3], &[ValType::I32]);
         self.get_id = self.new_func(&[ValType::I32; 2], &[ValType::I32]);
         self.utf8_id = self.new_func(&[ValType::I32], &[ValType::I32]);
 
@@ -581,6 +651,8 @@ impl<'g> Codegen<'g> {
         self.gen_slice();
         self.gen_concat();
         self.gen_eq();
+        self.gen_mem_eq();
+        self.gen_intern();
         self.gen_get();
         self.gen_utf8_check();
     }
@@ -590,13 +662,14 @@ impl<'g> Codegen<'g> {
         let mut fc = FnCompiler::new(self, 4);
         let ptr = fc.local();
         let copy = fc.local();
+        let end = fc.local();
         // A zero-sized allocation still returns an aligned, non-null pointer.
         fc.emit(I::LocalGet(3));
         fc.emit(I::I32Eqz);
         fc.emit(I::If(BlockType::Result(ValType::I32)));
         fc.emit(I::LocalGet(2));
         fc.emit(I::Else);
-        fc.emit(I::GlobalGet(0));
+        fc.emit(I::GlobalGet(PERSIST_TOP_GLOBAL));
         fc.emit(I::LocalGet(2));
         fc.emit(I::I32Add);
         fc.emit(I::I32Const(1));
@@ -609,15 +682,18 @@ impl<'g> Codegen<'g> {
         fc.emit(I::LocalGet(ptr));
         fc.emit(I::LocalGet(3));
         fc.emit(I::I32Add);
-        fc.emit(I::GlobalSet(0));
+        fc.emit(I::LocalSet(end));
+        emit_persist_guard(&mut fc, end);
+        fc.emit(I::LocalGet(end));
+        fc.emit(I::GlobalSet(PERSIST_TOP_GLOBAL));
 
-        fc.emit(I::GlobalGet(0));
+        fc.emit(I::GlobalGet(PERSIST_TOP_GLOBAL));
         fc.emit(I::MemorySize(0));
         fc.emit(I::I32Const(65_536));
         fc.emit(I::I32Mul);
         fc.emit(I::I32GtU);
         fc.emit(I::If(BlockType::Empty));
-        fc.emit(I::GlobalGet(0));
+        fc.emit(I::GlobalGet(PERSIST_TOP_GLOBAL));
         fc.emit(I::MemorySize(0));
         fc.emit(I::I32Const(65_536));
         fc.emit(I::I32Mul);
@@ -689,10 +765,9 @@ impl<'g> Codegen<'g> {
     }
 
     fn gen_slice(&mut self) {
-        let alloc = self.alloc_fn();
+        let intern = defined(self.intern_id);
         let mut fc = FnCompiler::new(self, 3);
         let len = fc.local();
-        let out = fc.local();
         // `len = desc.len`
         fc.emit(I::LocalGet(0));
         fc.emit(I::I32Load(mem(8)));
@@ -707,26 +782,17 @@ impl<'g> Codegen<'g> {
         fc.emit(I::LocalGet(1));
         fc.emit(I::LocalSet(2));
         fc.emit(I::End);
-        // `out = alloc(12)`, then fill the descriptor.
-        fc.emit(I::I32Const(12));
-        fc.emit(I::Call(alloc));
-        fc.emit(I::LocalSet(out));
-        fc.emit(I::LocalGet(out));
+        // Intern the view `(data + desc.offset + start, end - start)`.
         fc.emit(I::LocalGet(0));
         fc.emit(I::I32Load(mem(0)));
-        fc.emit(I::I32Store(mem(0)));
-        fc.emit(I::LocalGet(out));
         fc.emit(I::LocalGet(0));
         fc.emit(I::I32Load(mem(4)));
         fc.emit(I::LocalGet(1));
         fc.emit(I::I32Add);
-        fc.emit(I::I32Store(mem(4)));
-        fc.emit(I::LocalGet(out));
         fc.emit(I::LocalGet(2));
         fc.emit(I::LocalGet(1));
         fc.emit(I::I32Sub);
-        fc.emit(I::I32Store(mem(8)));
-        fc.emit(I::LocalGet(out));
+        fc.emit(I::Call(intern));
         let body = fc.finish();
         let id = self.slice_id;
         self.set_body(id, body);
@@ -734,13 +800,13 @@ impl<'g> Codegen<'g> {
 
     fn gen_concat(&mut self) {
         let alloc = self.alloc_fn();
+        let intern = defined(self.intern_id);
         let memcpy = defined(self.memcpy_id);
         let mut fc = FnCompiler::new(self, 2);
         let alen = fc.local();
         let blen = fc.local();
         let total = fc.local();
         let buf = fc.local();
-        let out = fc.local();
         fc.emit(I::LocalGet(0));
         fc.emit(I::I32Load(mem(8)));
         fc.emit(I::LocalSet(alen));
@@ -774,19 +840,11 @@ impl<'g> Codegen<'g> {
         fc.emit(I::I32Add);
         fc.emit(I::LocalGet(blen));
         fc.emit(I::Call(memcpy));
-        fc.emit(I::I32Const(12));
-        fc.emit(I::Call(alloc));
-        fc.emit(I::LocalSet(out));
-        fc.emit(I::LocalGet(out));
+        // Intern the freshly built buffer.
         fc.emit(I::LocalGet(buf));
-        fc.emit(I::I32Store(mem(0)));
-        fc.emit(I::LocalGet(out));
         fc.emit(I::I32Const(0));
-        fc.emit(I::I32Store(mem(4)));
-        fc.emit(I::LocalGet(out));
         fc.emit(I::LocalGet(total));
-        fc.emit(I::I32Store(mem(8)));
-        fc.emit(I::LocalGet(out));
+        fc.emit(I::Call(intern));
         let body = fc.finish();
         let id = self.concat_id;
         self.set_body(id, body);
@@ -859,6 +917,192 @@ impl<'g> Codegen<'g> {
         fc.emit(I::I32Const(0));
         let body = fc.finish();
         let id = self.eq_id;
+        self.set_body(id, body);
+    }
+
+    /// Byte-wise equality of two memory regions of the same length.
+    fn gen_mem_eq(&mut self) {
+        let mut fc = FnCompiler::new(self, 3);
+        let i = fc.local();
+        fc.emit(I::Block(BlockType::Empty));
+        fc.emit(I::Loop(BlockType::Empty));
+        fc.emit(I::LocalGet(i));
+        fc.emit(I::LocalGet(2));
+        fc.emit(I::I32GeU);
+        fc.emit(I::If(BlockType::Empty));
+        fc.emit(I::I32Const(1));
+        fc.emit(I::Return);
+        fc.emit(I::End);
+        fc.emit(I::LocalGet(0));
+        fc.emit(I::LocalGet(i));
+        fc.emit(I::I32Add);
+        fc.emit(I::I32Load8U(mem8(0)));
+        fc.emit(I::LocalGet(1));
+        fc.emit(I::LocalGet(i));
+        fc.emit(I::I32Add);
+        fc.emit(I::I32Load8U(mem8(0)));
+        fc.emit(I::I32Ne);
+        fc.emit(I::If(BlockType::Empty));
+        fc.emit(I::I32Const(0));
+        fc.emit(I::Return);
+        fc.emit(I::End);
+        fc.emit(I::LocalGet(i));
+        fc.emit(I::I32Const(1));
+        fc.emit(I::I32Add);
+        fc.emit(I::LocalSet(i));
+        fc.emit(I::Br(0));
+        fc.emit(I::End);
+        fc.emit(I::End);
+        fc.emit(I::I32Const(0));
+        let body = fc.finish();
+        let id = self.mem_eq_id;
+        self.set_body(id, body);
+    }
+
+    /// Intern a byte range `(data, offset, len)` and return a shared descriptor.
+    /// String and byte slices with equal contents share one descriptor, which
+    /// removes the per-slice 12-byte descriptor allocation from hot paths.
+    fn gen_intern(&mut self) {
+        let persist = self.persist_alloc_fn();
+        let mem_eq = defined(self.mem_eq_id);
+        let memcpy = defined(self.memcpy_id);
+        let mut fc = FnCompiler::new(self, 3);
+        let h = fc.local();
+        let i = fc.local();
+        let b = fc.local();
+        let bp = fc.local();
+        let node = fc.local();
+        let r = fc.local();
+        let buf = fc.local();
+
+        // Lazily allocate the zeroed bucket array.
+        fc.emit(I::GlobalGet(INTERN_GLOBAL));
+        fc.emit(I::I32Eqz);
+        fc.emit(I::If(BlockType::Empty));
+        fc.emit(I::I32Const(INTERN_BUCKETS * 4));
+        fc.emit(I::Call(persist));
+        fc.emit(I::GlobalSet(INTERN_GLOBAL));
+        fc.emit(I::End);
+
+        // FNV-1a over the bytes.
+        fc.emit(I::I32Const(2166136261u32 as i32));
+        fc.emit(I::LocalSet(h));
+        fc.emit(I::Block(BlockType::Empty));
+        fc.emit(I::Loop(BlockType::Empty));
+        fc.emit(I::LocalGet(i));
+        fc.emit(I::LocalGet(2));
+        fc.emit(I::I32GeU);
+        fc.emit(I::If(BlockType::Empty));
+        fc.emit(I::Br(2));
+        fc.emit(I::End);
+        fc.emit(I::LocalGet(h));
+        fc.emit(I::LocalGet(0));
+        fc.emit(I::LocalGet(1));
+        fc.emit(I::I32Add);
+        fc.emit(I::LocalGet(i));
+        fc.emit(I::I32Add);
+        fc.emit(I::I32Load8U(mem8(0)));
+        fc.emit(I::I32Xor);
+        fc.emit(I::I32Const(16777619));
+        fc.emit(I::I32Mul);
+        fc.emit(I::LocalSet(h));
+        fc.emit(I::LocalGet(i));
+        fc.emit(I::I32Const(1));
+        fc.emit(I::I32Add);
+        fc.emit(I::LocalSet(i));
+        fc.emit(I::Br(0));
+        fc.emit(I::End);
+        fc.emit(I::End);
+
+        fc.emit(I::LocalGet(h));
+        fc.emit(I::I32Const(INTERN_BUCKETS - 1));
+        fc.emit(I::I32And);
+        fc.emit(I::LocalSet(b));
+        fc.emit(I::GlobalGet(INTERN_GLOBAL));
+        fc.emit(I::LocalGet(b));
+        fc.emit(I::I32Const(4));
+        fc.emit(I::I32Mul);
+        fc.emit(I::I32Add);
+        fc.emit(I::LocalSet(bp));
+        fc.emit(I::LocalGet(bp));
+        fc.emit(I::I32Load(mem(0)));
+        fc.emit(I::LocalSet(node));
+
+        // Walk the bucket chain.
+        fc.emit(I::Block(BlockType::Empty));
+        fc.emit(I::Loop(BlockType::Empty));
+        fc.emit(I::LocalGet(node));
+        fc.emit(I::I32Eqz);
+        fc.emit(I::If(BlockType::Empty));
+        fc.emit(I::Br(2));
+        fc.emit(I::End);
+        fc.emit(I::LocalGet(node));
+        fc.emit(I::I32Load(mem(8)));
+        fc.emit(I::LocalGet(2));
+        fc.emit(I::I32Eq);
+        fc.emit(I::If(BlockType::Empty));
+        fc.emit(I::LocalGet(node));
+        fc.emit(I::I32Load(mem(0)));
+        fc.emit(I::LocalGet(node));
+        fc.emit(I::I32Load(mem(4)));
+        fc.emit(I::I32Add);
+        fc.emit(I::LocalGet(0));
+        fc.emit(I::LocalGet(1));
+        fc.emit(I::I32Add);
+        fc.emit(I::LocalGet(2));
+        fc.emit(I::Call(mem_eq));
+        fc.emit(I::If(BlockType::Empty));
+        fc.emit(I::LocalGet(node));
+        fc.emit(I::LocalSet(r));
+        fc.emit(I::Br(3));
+        fc.emit(I::End);
+        fc.emit(I::End);
+        fc.emit(I::LocalGet(node));
+        fc.emit(I::I32Load(mem(12)));
+        fc.emit(I::LocalSet(node));
+        fc.emit(I::Br(0));
+        fc.emit(I::End);
+        fc.emit(I::End);
+
+        // Miss: copy the bytes into the persistent region so the interned
+        // descriptor never points into scratch, then prepend a node.
+        fc.emit(I::LocalGet(r));
+        fc.emit(I::I32Eqz);
+        fc.emit(I::If(BlockType::Empty));
+        fc.emit(I::LocalGet(2));
+        fc.emit(I::Call(persist));
+        fc.emit(I::LocalSet(buf));
+        fc.emit(I::LocalGet(buf));
+        fc.emit(I::LocalGet(0));
+        fc.emit(I::LocalGet(1));
+        fc.emit(I::I32Add);
+        fc.emit(I::LocalGet(2));
+        fc.emit(I::Call(memcpy));
+        fc.emit(I::I32Const(16));
+        fc.emit(I::Call(persist));
+        fc.emit(I::LocalSet(node));
+        fc.emit(I::LocalGet(node));
+        fc.emit(I::LocalGet(buf));
+        fc.emit(I::I32Store(mem(0)));
+        fc.emit(I::LocalGet(node));
+        fc.emit(I::I32Const(0));
+        fc.emit(I::I32Store(mem(4)));
+        fc.emit(I::LocalGet(node));
+        fc.emit(I::LocalGet(2));
+        fc.emit(I::I32Store(mem(8)));
+        fc.emit(I::LocalGet(node));
+        fc.emit(I::LocalGet(bp));
+        fc.emit(I::I32Load(mem(0)));
+        fc.emit(I::I32Store(mem(12)));
+        fc.emit(I::LocalGet(bp));
+        fc.emit(I::LocalGet(node));
+        fc.emit(I::I32Store(mem(0)));
+        fc.emit(I::LocalGet(node));
+        fc.emit(I::LocalSet(r));
+        fc.emit(I::End);
+        fc.emit(I::LocalGet(r));
+        let body = fc.finish();
+        let id = self.intern_id;
         self.set_body(id, body);
     }
 
@@ -1638,14 +1882,16 @@ impl<'g> Codegen<'g> {
         });
 
         let mut globals = GlobalSection::new();
-        globals.global(
-            GlobalType {
-                val_type: ValType::I32,
-                mutable: true,
-                shared: false,
-            },
-            &ConstExpr::i32_const(heap_start as i32),
-        );
+        for init in [0, 0, heap_start as i32, 0, 0] {
+            globals.global(
+                GlobalType {
+                    val_type: ValType::I32,
+                    mutable: true,
+                    shared: false,
+                },
+                &ConstExpr::i32_const(init),
+            );
+        }
 
         let mut exports = ExportSection::new();
         exports.export("memory", ExportKind::Memory, 0);
@@ -1749,6 +1995,43 @@ fn emit_hex_nibble(fc: &mut FnCompiler<'_, '_>, nib: u32, addr: i32) {
     fc.emit(I::I32Store8(mem8(0)));
 }
 
+/// Grow the linear memory so it covers `end`.
+fn emit_grow(fc: &mut FnCompiler<'_, '_>, end: u32) {
+    fc.emit(I::LocalGet(end));
+    fc.emit(I::MemorySize(0));
+    fc.emit(I::I32Const(65_536));
+    fc.emit(I::I32Mul);
+    fc.emit(I::I32GtU);
+    fc.emit(I::If(BlockType::Empty));
+    fc.emit(I::LocalGet(end));
+    fc.emit(I::MemorySize(0));
+    fc.emit(I::I32Const(65_536));
+    fc.emit(I::I32Mul);
+    fc.emit(I::I32Sub);
+    fc.emit(I::I32Const(65_535));
+    fc.emit(I::I32Add);
+    fc.emit(I::I32Const(16));
+    fc.emit(I::I32ShrU);
+    fc.emit(I::MemoryGrow(0));
+    fc.emit(I::Drop);
+    fc.emit(I::End);
+}
+
+/// Trap if a persistent allocation would reach the live scratch region.
+fn emit_persist_guard(fc: &mut FnCompiler<'_, '_>, end: u32) {
+    fc.emit(I::GlobalGet(SCRATCH_BASE_GLOBAL));
+    fc.emit(I::I32Eqz);
+    fc.emit(I::If(BlockType::Empty));
+    fc.emit(I::Else);
+    fc.emit(I::LocalGet(end));
+    fc.emit(I::GlobalGet(SCRATCH_BASE_GLOBAL));
+    fc.emit(I::I32GtU);
+    fc.emit(I::If(BlockType::Empty));
+    fc.emit(I::Unreachable);
+    fc.emit(I::End);
+    fc.emit(I::End);
+}
+
 struct FnCompiler<'a, 'g> {
     cg: &'a mut Codegen<'g>,
     code: Vec<I<'static>>,
@@ -1801,15 +2084,8 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
     /// Build a constructor block whose fields are the given places.
     fn build_ctor(&mut self, index: usize, fields: &[Place]) {
         if fields.is_empty() {
-            let size = 4i32;
-            self.emit(I::I32Const(size));
-            self.emit(I::Call(self.cg.alloc_fn()));
-            let ptr = self.local();
-            self.emit(I::LocalSet(ptr));
-            self.emit(I::LocalGet(ptr));
-            self.emit(I::I32Const(index as i32));
-            self.emit(I::I32Store(mem(0)));
-            self.emit(I::LocalGet(ptr));
+            let ptr = self.cg.nullary_ctor(index);
+            self.emit(I::I32Const(ptr));
             return;
         }
 
@@ -1870,6 +2146,9 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
                 } else {
                     self.emit(I::I32Const(0));
                 }
+            }
+            Tm::ArrayLit(_) => {
+                return Err(Error::new("array literal is not supported by wasm codegen"));
             }
             Tm::Type(_) | Tm::Prop | Tm::Pi { .. } | Tm::Ind(..) | Tm::Eq(..) | Tm::Refl(_) => {
                 self.emit(I::I32Const(0));
@@ -2958,24 +3237,16 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
             self.cg.globals.bool_ctor(true).ok_or_else(|| {
                 Error::new("primitive comparisons require the prelude `Bool` type")
             })?;
+        let true_ptr = self.cg.nullary_ctor(true_index);
+        let false_ptr = self.cg.nullary_ctor(false_index);
         let flag = self.local();
         self.emit(I::LocalSet(flag));
         self.emit(I::LocalGet(flag));
         self.emit(I::If(BlockType::Result(ValType::I32)));
-        self.emit(I::I32Const(true_index as i32));
+        self.emit(I::I32Const(true_ptr));
         self.emit(I::Else);
-        self.emit(I::I32Const(false_index as i32));
+        self.emit(I::I32Const(false_ptr));
         self.emit(I::End);
-        let tag = self.local();
-        self.emit(I::LocalSet(tag));
-        self.emit(I::I32Const(4));
-        self.emit(I::Call(self.cg.alloc_fn()));
-        let ptr = self.local();
-        self.emit(I::LocalSet(ptr));
-        self.emit(I::LocalGet(ptr));
-        self.emit(I::LocalGet(tag));
-        self.emit(I::I32Store(mem(0)));
-        self.emit(I::LocalGet(ptr));
         Ok(())
     }
 
@@ -3092,6 +3363,95 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
                 let get = defined(self.cg.get_id);
                 self.emit(I::Call(get));
             }
+            PrimOp::ArrayFromList => {
+                self.compile_array_from_list(arg(0)?)?;
+            }
+            PrimOp::ArrayLength => {
+                self.compile(arg(0)?)?;
+                self.emit(I::I32Load(mem(4)));
+            }
+            PrimOp::ArrayGet => {
+                self.compile(arg(0)?)?;
+                self.emit(I::I32Load(mem(0)));
+                self.compile(arg(1)?)?;
+                self.emit(I::I32Const(4));
+                self.emit(I::I32Mul);
+                self.emit(I::I32Add);
+                self.emit(I::I32Load(mem(0)));
+            }
+            PrimOp::ArrayPush => {
+                self.compile_array_push(arg(0)?, arg(1)?)?;
+            }
+            PrimOp::ArraySet => {
+                let desc = self.local();
+                let index = self.local();
+                let value = self.local();
+                self.compile(arg(0)?)?;
+                self.emit(I::LocalSet(desc));
+                self.compile(arg(1)?)?;
+                self.emit(I::LocalSet(index));
+                self.compile(arg(2)?)?;
+                self.emit(I::LocalSet(value));
+                self.emit(I::LocalGet(desc));
+                self.emit(I::I32Load(mem(0)));
+                self.emit(I::LocalGet(index));
+                self.emit(I::I32Const(4));
+                self.emit(I::I32Mul);
+                self.emit(I::I32Add);
+                self.emit(I::LocalGet(value));
+                self.emit(I::I32Store(mem(0)));
+                self.emit_unit_value();
+            }
+            PrimOp::ArrayTruncate => {
+                let desc = self.local();
+                let len = self.local();
+                self.compile(arg(0)?)?;
+                self.emit(I::LocalSet(desc));
+                self.compile(arg(1)?)?;
+                self.emit(I::LocalSet(len));
+                self.emit(I::LocalGet(len));
+                self.emit(I::LocalGet(desc));
+                self.emit(I::I32Load(mem(4)));
+                self.emit(I::I32LtU);
+                self.emit(I::If(BlockType::Empty));
+                self.emit(I::LocalGet(desc));
+                self.emit(I::LocalGet(len));
+                self.emit(I::I32Store(mem(4)));
+                self.emit(I::End);
+                self.emit_unit_value();
+            }
+            PrimOp::RegionBegin => {
+                self.emit(I::I32Const(0));
+                self.emit(I::GlobalSet(ALLOC_MODE_GLOBAL));
+                self.emit(I::I32Const(0));
+                self.emit(I::GlobalSet(SCRATCH_TOP_GLOBAL));
+                self.emit(I::I32Const(0));
+                self.emit(I::GlobalSet(SCRATCH_BASE_GLOBAL));
+                self.emit_unit_value();
+            }
+            PrimOp::RegionPersist => {
+                self.emit(I::I32Const(0));
+                self.emit(I::GlobalSet(ALLOC_MODE_GLOBAL));
+                self.emit_unit_value();
+            }
+            PrimOp::RegionScratch => {
+                self.emit(I::GlobalGet(PERSIST_TOP_GLOBAL));
+                self.emit(I::I32Const(SCRATCH_MARGIN as i32));
+                self.emit(I::I32Add);
+                self.emit(I::I32Const(3));
+                self.emit(I::I32Add);
+                self.emit(I::I32Const(-4));
+                self.emit(I::I32And);
+                self.emit(I::GlobalSet(SCRATCH_BASE_GLOBAL));
+                self.emit(I::GlobalGet(SCRATCH_BASE_GLOBAL));
+                self.emit(I::GlobalSet(SCRATCH_TOP_GLOBAL));
+                self.emit(I::I32Const(1));
+                self.emit(I::GlobalSet(ALLOC_MODE_GLOBAL));
+                self.emit_unit_value();
+            }
+            PrimOp::Clone => {
+                return Err(Error::new("`clone` is not yet supported by wasm codegen"));
+            }
             PrimOp::BytesFromU32 => {
                 self.compile(arg(0)?)?;
                 let byte = self.local();
@@ -3119,6 +3479,204 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
                 self.emit(I::LocalGet(desc));
             }
         }
+        Ok(())
+    }
+
+    /// The shared nullary `Unit` constructor value.
+    fn emit_unit_value(&mut self) {
+        let ptr = self.cg.nullary_ctor(0);
+        self.emit(I::I32Const(ptr));
+    }
+
+    fn list_ctor_index(&self, name: &str) -> Result<usize> {
+        let info = self
+            .cg
+            .globals
+            .get_enum("List")
+            .ok_or_else(|| Error::new("arrays require the prelude `List` type"))?;
+        info.ctors
+            .iter()
+            .position(|c| c.name == name)
+            .ok_or_else(|| Error::new(format!("the prelude `List` has no `{name}` constructor")))
+    }
+
+    /// Build an array descriptor from a `List` value. The descriptor layout is
+    /// `[data, length, capacity]`; elements are one 4-byte word each.
+    fn compile_array_from_list(&mut self, list: &RcTm) -> Result<()> {
+        let cons = self.list_ctor_index("Cons")?;
+        let nil = self.list_ctor_index("Nil")?;
+        let list_local = self.local();
+        let count = self.local();
+        let cur = self.local();
+        let data = self.local();
+        let desc = self.local();
+        let i = self.local();
+
+        self.compile(list)?;
+        self.emit(I::LocalSet(list_local));
+
+        // First pass: count the cells.
+        self.emit(I::LocalGet(list_local));
+        self.emit(I::LocalSet(cur));
+        self.emit(I::I32Const(0));
+        self.emit(I::LocalSet(count));
+        self.emit(I::Block(BlockType::Empty));
+        self.emit(I::Loop(BlockType::Empty));
+        self.emit(I::LocalGet(cur));
+        self.emit(I::I32Load(mem(0)));
+        self.emit(I::I32Const(cons as i32));
+        self.emit(I::I32Ne);
+        self.emit(I::BrIf(1));
+        self.emit(I::LocalGet(count));
+        self.emit(I::I32Const(1));
+        self.emit(I::I32Add);
+        self.emit(I::LocalSet(count));
+        self.emit(I::LocalGet(cur));
+        self.emit(I::I32Load(mem(12)));
+        self.emit(I::LocalSet(cur));
+        self.emit(I::Br(0));
+        self.emit(I::End);
+        self.emit(I::End);
+
+        // Allocate the backing store (at least four slots so growth can start).
+        self.emit(I::LocalGet(count));
+        self.emit(I::I32Const(4));
+        self.emit(I::I32LtU);
+        self.emit(I::If(BlockType::Result(ValType::I32)));
+        self.emit(I::I32Const(4));
+        self.emit(I::Else);
+        self.emit(I::LocalGet(count));
+        self.emit(I::End);
+        self.emit(I::I32Const(4));
+        self.emit(I::I32Mul);
+        self.emit(I::Call(self.cg.alloc_fn()));
+        self.emit(I::LocalSet(data));
+
+        self.emit(I::I32Const(12));
+        self.emit(I::Call(self.cg.alloc_fn()));
+        self.emit(I::LocalSet(desc));
+        self.emit(I::LocalGet(desc));
+        self.emit(I::LocalGet(data));
+        self.emit(I::I32Store(mem(0)));
+        self.emit(I::LocalGet(desc));
+        self.emit(I::LocalGet(count));
+        self.emit(I::I32Store(mem(4)));
+        self.emit(I::LocalGet(desc));
+        self.emit(I::LocalGet(count));
+        self.emit(I::I32Const(4));
+        self.emit(I::I32LtU);
+        self.emit(I::If(BlockType::Result(ValType::I32)));
+        self.emit(I::I32Const(4));
+        self.emit(I::Else);
+        self.emit(I::LocalGet(count));
+        self.emit(I::End);
+        self.emit(I::I32Store(mem(8)));
+
+        // Second pass: copy the heads.
+        self.emit(I::LocalGet(list_local));
+        self.emit(I::LocalSet(cur));
+        self.emit(I::I32Const(0));
+        self.emit(I::LocalSet(i));
+        self.emit(I::Block(BlockType::Empty));
+        self.emit(I::Loop(BlockType::Empty));
+        self.emit(I::LocalGet(cur));
+        self.emit(I::I32Load(mem(0)));
+        self.emit(I::I32Const(cons as i32));
+        self.emit(I::I32Ne);
+        self.emit(I::BrIf(1));
+        self.emit(I::LocalGet(data));
+        self.emit(I::LocalGet(i));
+        self.emit(I::I32Const(4));
+        self.emit(I::I32Mul);
+        self.emit(I::I32Add);
+        self.emit(I::LocalGet(cur));
+        self.emit(I::I32Load(mem(8)));
+        self.emit(I::I32Store(mem(0)));
+        self.emit(I::LocalGet(i));
+        self.emit(I::I32Const(1));
+        self.emit(I::I32Add);
+        self.emit(I::LocalSet(i));
+        self.emit(I::LocalGet(cur));
+        self.emit(I::I32Load(mem(12)));
+        self.emit(I::LocalSet(cur));
+        self.emit(I::Br(0));
+        self.emit(I::End);
+        self.emit(I::End);
+
+        let _ = nil;
+        self.emit(I::LocalGet(desc));
+        Ok(())
+    }
+
+    /// Append one element, growing the backing store by doubling when full.
+    fn compile_array_push(&mut self, array: &RcTm, value: &RcTm) -> Result<()> {
+        let desc = self.local();
+        let value_local = self.local();
+        let len = self.local();
+        let cap = self.local();
+        let newcap = self.local();
+        let newdata = self.local();
+
+        self.compile(array)?;
+        self.emit(I::LocalSet(desc));
+        self.compile(value)?;
+        self.emit(I::LocalSet(value_local));
+
+        self.emit(I::LocalGet(desc));
+        self.emit(I::I32Load(mem(4)));
+        self.emit(I::LocalSet(len));
+        self.emit(I::LocalGet(desc));
+        self.emit(I::I32Load(mem(8)));
+        self.emit(I::LocalSet(cap));
+
+        self.emit(I::LocalGet(len));
+        self.emit(I::LocalGet(cap));
+        self.emit(I::I32Eq);
+        self.emit(I::If(BlockType::Empty));
+        self.emit(I::LocalGet(cap));
+        self.emit(I::I32Const(1));
+        self.emit(I::I32Shl);
+        self.emit(I::LocalSet(newcap));
+        self.emit(I::LocalGet(newcap));
+        self.emit(I::I32Eqz);
+        self.emit(I::If(BlockType::Empty));
+        self.emit(I::I32Const(4));
+        self.emit(I::LocalSet(newcap));
+        self.emit(I::End);
+        self.emit(I::LocalGet(newcap));
+        self.emit(I::I32Const(4));
+        self.emit(I::I32Mul);
+        self.emit(I::Call(self.cg.alloc_fn()));
+        self.emit(I::LocalSet(newdata));
+        self.emit(I::LocalGet(newdata));
+        self.emit(I::LocalGet(desc));
+        self.emit(I::I32Load(mem(0)));
+        self.emit(I::LocalGet(len));
+        self.emit(I::I32Const(4));
+        self.emit(I::I32Mul);
+        self.emit(I::Call(defined(self.cg.memcpy_id)));
+        self.emit(I::LocalGet(desc));
+        self.emit(I::LocalGet(newdata));
+        self.emit(I::I32Store(mem(0)));
+        self.emit(I::LocalGet(desc));
+        self.emit(I::LocalGet(newcap));
+        self.emit(I::I32Store(mem(8)));
+        self.emit(I::End);
+
+        self.emit(I::LocalGet(desc));
+        self.emit(I::I32Load(mem(0)));
+        self.emit(I::LocalGet(len));
+        self.emit(I::I32Const(4));
+        self.emit(I::I32Mul);
+        self.emit(I::I32Add);
+        self.emit(I::LocalGet(value_local));
+        self.emit(I::I32Store(mem(0)));
+        self.emit(I::LocalGet(desc));
+        self.emit(I::LocalGet(len));
+        self.emit(I::I32Const(1));
+        self.emit(I::I32Add);
+        self.emit(I::I32Store(mem(4)));
+        self.emit_unit_value();
         Ok(())
     }
 
@@ -3416,6 +3974,7 @@ fn value_key(v: &V) -> String {
             }
             _ => "Neutral".to_string(),
         },
+        Val::Array(items) => format!("Array({})", items.borrow().len()),
         Val::Pi(..) | Val::Lam(..) | Val::Glob(_) => "Opaque".to_string(),
     }
 }
@@ -3427,6 +3986,7 @@ fn contains_neutral(v: &V) -> bool {
         Val::Ctor(_, _, args) => args.iter().any(contains_neutral),
         Val::Eq(a, b, c) => contains_neutral(a) || contains_neutral(b) || contains_neutral(c),
         Val::Refl(a) => contains_neutral(a),
+        Val::Array(items) => items.borrow().iter().any(contains_neutral),
         Val::Pi(dom, _, _) => contains_neutral(dom),
         Val::Lam(_) => false,
         Val::Io(a) => contains_neutral(a),

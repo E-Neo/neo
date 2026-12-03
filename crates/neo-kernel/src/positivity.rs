@@ -32,6 +32,7 @@ fn contains(enum_name: &str, tm: &RcTm) -> bool {
             false
         }
         Tm::PrimOp(_, args) => args.iter().any(|a| contains(enum_name, a)),
+        Tm::ArrayLit(items) => items.iter().any(|e| contains(enum_name, e)),
         Tm::Io(t) => contains(enum_name, t),
         Tm::IoPure(v) => contains(enum_name, v),
         Tm::IoBind { m, k } => contains(enum_name, m) || contains(enum_name, k),
@@ -74,6 +75,7 @@ fn contains(enum_name: &str, tm: &RcTm) -> bool {
 
 fn bad_occurrence(enum_name: &str, tm: &RcTm) -> bool {
     match &**tm {
+        Tm::ArrayLit(items) => items.iter().any(|e| bad_occurrence(enum_name, e)),
         Tm::Var(_) | Tm::Const(_) | Tm::Type(_) | Tm::Prop | Tm::PrimTy(_) | Tm::PrimLit(_) => {
             false
         }

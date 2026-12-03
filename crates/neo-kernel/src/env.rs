@@ -50,6 +50,15 @@ pub struct EnumInfo {
     pub prop_eliminable: bool,
 }
 
+/// How a call argument is passed. This is calling-convention metadata used by
+/// the backend to decide ownership and destruction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ownership {
+    Owned,
+    Borrowed,
+    MutBorrowed,
+}
+
 #[derive(Clone, Debug)]
 pub enum GlobalDef {
     Fn {
@@ -60,6 +69,8 @@ pub enum GlobalDef {
         /// full argument list without confusing a function-valued result with
         /// more declared parameters.
         num_explicit: usize,
+        /// Ownership of each parameter, in declaration order, for the backend.
+        modes: Vec<Ownership>,
         /// A body may only be unfolded once it has passed the authoritative
         /// recursion and kernel checks. Unchecked bodies stay opaque.
         checked: bool,
@@ -146,6 +157,7 @@ impl Globals {
                 body: None,
                 num_params,
                 num_explicit,
+                modes: Vec::new(),
                 checked: false,
             },
         );
@@ -160,6 +172,19 @@ impl Globals {
         {
             *b = Some(body);
             *checked = true;
+        }
+    }
+
+    pub fn set_fn_modes(&mut self, name: &str, modes: Vec<Ownership>) {
+        if let Some(GlobalDef::Fn { modes: m, .. }) = self.defs.get_mut(name) {
+            *m = modes;
+        }
+    }
+
+    pub fn get_fn_modes(&self, name: &str) -> Option<&[Ownership]> {
+        match self.defs.get(name) {
+            Some(GlobalDef::Fn { modes, .. }) => Some(modes),
+            _ => None,
         }
     }
 

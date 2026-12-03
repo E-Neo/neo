@@ -5,6 +5,9 @@ use neo_common::error::{Error, Result};
 pub struct Parser {
     tokens: Vec<Token>,
     pos: usize,
+    /// True while parsing a type: `T[...]` there is implicit application, not
+    /// an array subscript.
+    in_type: bool,
 }
 
 pub fn parse_source(src: &str) -> Result<Program> {
@@ -34,7 +37,11 @@ pub fn parse_expr_source(src: &str) -> Result<Expr> {
 
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
-        Self { tokens, pos: 0 }
+        Self {
+            tokens,
+            pos: 0,
+            in_type: false,
+        }
     }
 
     pub fn parse_program(&mut self) -> Result<Program> {
@@ -211,7 +218,7 @@ impl Parser {
         let sort = if self.at(&Tok::Colon) {
             self.advance();
             self.skip_newlines();
-            Some(self.parse_expr()?)
+            Some(self.parse_type_expr()?)
         } else {
             None
         };
@@ -250,7 +257,7 @@ impl Parser {
         let result = if self.at(&Tok::Colon) {
             self.advance();
             self.skip_newlines();
-            Some(self.parse_expr()?)
+            Some(self.parse_type_expr()?)
         } else {
             None
         };
@@ -285,7 +292,7 @@ impl Parser {
         params.extend(self.parse_params(Tok::LParen, Tok::RParen, false)?);
         self.expect(&Tok::Colon, "expected `:` after function parameters")?;
         self.skip_newlines();
-        let ret = self.parse_expr()?;
+        let ret = self.parse_type_expr()?;
         self.skip_newlines();
         let body = self.parse_block()?;
         Ok(FnDecl {
@@ -308,7 +315,13 @@ impl Parser {
         } else {
             Vec::new()
         };
-        let target = self.parse_app()?;
+        let target = {
+            let saved = self.in_type;
+            self.in_type = true;
+            let result = self.parse_app();
+            self.in_type = saved;
+            result?
+        };
         self.skip_newlines();
         self.expect(&Tok::LBrace, "expected `{` after the impl target")?;
         let mut methods = Vec::new();
@@ -364,7 +377,13 @@ impl Parser {
         self.skip_newlines();
         // The return type is a type, so stop before a top-level `=`. The `=`
         // token is otherwise the equality-type former.
-        let ret = self.parse_cmp()?;
+        let ret = {
+            let saved = self.in_type;
+            self.in_type = true;
+            let result = self.parse_cmp();
+            self.in_type = saved;
+            result?
+        };
         self.skip_newlines();
         self.expect(&Tok::Eq, "expected `=` and an import string")?;
         self.skip_newlines();
@@ -412,12 +431,14 @@ impl Parser {
             let name = self.expect_ident("expected parameter name")?;
             self.expect(&Tok::Colon, "expected `:` after parameter name")?;
             self.skip_newlines();
-            let ty = self.parse_expr()?;
+            let ty = self.parse_type_expr()?;
+            let (mode, ty) = split_param_mode(ty);
             params.push(Param {
                 name,
                 ty,
                 span,
                 implicit,
+                mode,
             });
             if self.at(&Tok::Comma) {
                 self.advance();
@@ -445,14 +466,14 @@ impl Parser {
                 let name = self.expect_ident("expected field name")?;
                 self.expect(&Tok::Colon, "expected `:` after field name")?;
                 self.skip_newlines();
-                let ty = self.parse_expr()?;
+                let ty = self.parse_type_expr()?;
                 fields.push(Field {
                     name: Some(name),
                     ty,
                     span,
                 });
             } else {
-                let ty = self.parse_expr()?;
+                let ty = self.parse_type_expr()?;
                 fields.push(Field {
                     name: None,
                     ty,
@@ -473,7 +494,7 @@ impl Parser {
     fn parse_block(&mut self) -> Result<Block> {
         let span = self.peek().span;
         self.expect(&Tok::LBrace, "expected `{`")?;
-        let mut bindings = Vec::new();
+        let mut stmts = Vec::new();
         loop {
             self.skip_newlines();
             if self.at(&Tok::RBrace) {
@@ -488,6 +509,10 @@ impl Parser {
             if self.at(&Tok::Let) {
                 let bspan = self.peek().span;
                 self.advance();
+                let mutable = self.at(&Tok::Mut);
+                if mutable {
+                    self.advance();
+                }
                 let name = self.expect_ident("expected a binding name after `let`")?;
                 let ty = if self.at(&Tok::Colon) {
                     self.advance();
@@ -499,12 +524,13 @@ impl Parser {
                 self.expect(&Tok::Eq, "expected `=` after the binding pattern")?;
                 self.skip_newlines();
                 let value = self.parse_expr()?;
-                bindings.push(Binding {
+                stmts.push(Stmt::Let(Binding {
                     name,
                     ty,
                     value,
                     span: bspan,
-                });
+                    mutable,
+                }));
                 if self.at(&Tok::Newline) {
                     self.advance();
                 } else if self.at(&Tok::RBrace) {
@@ -522,10 +548,19 @@ impl Parser {
             }
 
             let tail = self.parse_expr()?;
-            self.skip_newlines();
+            if self.at(&Tok::Newline) {
+                self.advance();
+                self.skip_newlines();
+                if !self.at(&Tok::RBrace) {
+                    stmts.push(Stmt::Expr(tail));
+                    continue;
+                }
+            } else {
+                self.skip_newlines();
+            }
             self.expect(&Tok::RBrace, "expected `}` after block")?;
             return Ok(Block {
-                bindings,
+                stmts,
                 tail: Box::new(tail),
                 span,
             });
@@ -539,6 +574,16 @@ impl Parser {
         self.parse_equality()
     }
 
+    /// Parse a type. Inside a type, `T[...]` is implicit application rather
+    /// than an array subscript.
+    fn parse_type_expr(&mut self) -> Result<Expr> {
+        let saved = self.in_type;
+        self.in_type = true;
+        let result = self.parse_expr();
+        self.in_type = saved;
+        result
+    }
+
     /// Types in `let` annotations are parsed below `=`, so the binding
     /// separator stays unambiguous. Function and equality types therefore need
     /// parentheses in annotations.
@@ -549,7 +594,11 @@ impl Parser {
                 "parenthesize a function-type annotation",
             ));
         }
-        self.parse_cmp()
+        let saved = self.in_type;
+        self.in_type = true;
+        let result = self.parse_cmp();
+        self.in_type = saved;
+        result
     }
 
     fn parse_fn_expr(&mut self) -> Result<Expr> {
@@ -599,7 +648,7 @@ impl Parser {
                 let name = self.expect_ident("expected binder name")?;
                 self.expect(&Tok::Colon, "expected `:` after binder name")?;
                 self.skip_newlines();
-                let ty = self.parse_expr()?;
+                let ty = self.parse_type_expr()?;
                 binders.push(Binder {
                     name: Some(name),
                     ty,
@@ -607,7 +656,7 @@ impl Parser {
                     implicit,
                 });
             } else {
-                let ty = self.parse_expr()?;
+                let ty = self.parse_type_expr()?;
                 binders.push(Binder {
                     name: None,
                     ty,
@@ -632,6 +681,16 @@ impl Parser {
             return Ok(lhs);
         }
         let span = self.peek().span;
+        if !self.in_type && is_place(&lhs) {
+            self.advance();
+            self.skip_newlines();
+            let value = self.parse_cmp()?;
+            return Ok(Expr::Assign {
+                place: Box::new(lhs),
+                value: Box::new(value),
+                span,
+            });
+        }
         self.advance();
         self.skip_newlines();
         let rhs = self.parse_cmp()?;
@@ -797,18 +856,35 @@ impl Parser {
             if self.at(&Tok::LBracket) || self.at(&Tok::LParen) {
                 let span = self.peek().span;
                 if self.at(&Tok::LBracket) {
-                    let implicit = self.parse_args(Tok::LBracket, Tok::RBracket, true)?;
-                    let args = if self.at(&Tok::LParen) {
-                        self.parse_args(Tok::LParen, Tok::RParen, false)?
+                    if self.in_type || self.bracket_starts_call() {
+                        let saved = self.in_type;
+                        self.in_type = true;
+                        let implicit = self.parse_args(Tok::LBracket, Tok::RBracket, true);
+                        self.in_type = saved;
+                        let implicit = implicit?;
+                        let args = if self.at(&Tok::LParen) {
+                            self.parse_args(Tok::LParen, Tok::RParen, false)?
+                        } else {
+                            Vec::new()
+                        };
+                        f = Expr::App {
+                            f: Box::new(f),
+                            implicit,
+                            args,
+                            span,
+                        };
                     } else {
-                        Vec::new()
-                    };
-                    f = Expr::App {
-                        f: Box::new(f),
-                        implicit,
-                        args,
-                        span,
-                    };
+                        self.advance();
+                        self.skip_newlines();
+                        let index = self.parse_expr()?;
+                        self.skip_newlines();
+                        self.expect(&Tok::RBracket, "expected `]` after the index")?;
+                        f = Expr::Index {
+                            base: Box::new(f),
+                            index: Box::new(index),
+                            span,
+                        };
+                    }
                 } else {
                     let args = self.parse_args(Tok::LParen, Tok::RParen, false)?;
                     f = Expr::App {
@@ -851,6 +927,28 @@ impl Parser {
         Ok(f)
     }
 
+    /// True when a `[` at the cursor closes just before a `(`, so it is an
+    /// implicit argument list (`f[T](x)`) rather than a subscript.
+    fn bracket_starts_call(&self) -> bool {
+        let mut depth = 0usize;
+        let mut i = self.pos;
+        while i < self.tokens.len() {
+            match self.tokens[i].tok {
+                Tok::LBracket => depth += 1,
+                Tok::RBracket => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return matches!(self.tokens.get(i + 1).map(|t| &t.tok), Some(Tok::LParen));
+                    }
+                }
+                Tok::Eof => return false,
+                _ => {}
+            }
+            i += 1;
+        }
+        false
+    }
+
     fn parse_args(&mut self, open: Tok, close: Tok, implicit: bool) -> Result<Vec<Expr>> {
         self.expect(&open, "expected an argument list")?;
         let mut args = Vec::new();
@@ -878,6 +976,21 @@ impl Parser {
     }
 
     fn parse_atom(&mut self) -> Result<Expr> {
+        if self.at(&Tok::Amp) {
+            let span = self.peek().span;
+            self.advance();
+            let mutable = self.at(&Tok::Mut);
+            if mutable {
+                self.advance();
+            }
+            self.skip_newlines();
+            let inner = self.parse_atom()?;
+            return Ok(Expr::Borrow {
+                mutable,
+                inner: Box::new(inner),
+                span,
+            });
+        }
         match self.peek().tok.clone() {
             Tok::Ident(name) => {
                 let span = self.peek().span;
@@ -941,7 +1054,7 @@ impl Parser {
                 if self.at(&Tok::Colon) {
                     self.advance();
                     self.skip_newlines();
-                    let ty = self.parse_expr()?;
+                    let ty = self.parse_type_expr()?;
                     self.expect(&Tok::RParen, "expected `)` after ascription")?;
                     Ok(Expr::Ascribe(Box::new(e), Box::new(ty), span))
                 } else {
@@ -1082,5 +1195,66 @@ impl Parser {
             }
             _ => Err(Error::at(self.peek().span, msg)),
         }
+    }
+}
+
+fn is_place(expr: &Expr) -> bool {
+    match expr {
+        Expr::Index { .. } => true,
+        Expr::Paren(inner, _) => is_place(inner),
+        _ => false,
+    }
+}
+
+/// `&T` is a parameter marker. Because `&` is parsed as an atom, `&Array[T]`
+/// arrives as `App(Borrow(Array), [T])`; reattach the marker to the whole type.
+fn split_param_mode(ty: Expr) -> (ParamMode, Expr) {
+    match ty {
+        Expr::Borrow {
+            mutable,
+            inner,
+            span: _,
+        } => (
+            if mutable {
+                ParamMode::MutBorrowed
+            } else {
+                ParamMode::Borrowed
+            },
+            *inner,
+        ),
+        Expr::App {
+            f,
+            implicit,
+            args,
+            span,
+        } => match *f {
+            Expr::Borrow {
+                mutable,
+                inner,
+                span: _,
+            } => (
+                if mutable {
+                    ParamMode::MutBorrowed
+                } else {
+                    ParamMode::Borrowed
+                },
+                Expr::App {
+                    f: inner,
+                    implicit,
+                    args,
+                    span,
+                },
+            ),
+            other => (
+                ParamMode::Owned,
+                Expr::App {
+                    f: Box::new(other),
+                    implicit,
+                    args,
+                    span,
+                },
+            ),
+        },
+        other => (ParamMode::Owned, other),
     }
 }

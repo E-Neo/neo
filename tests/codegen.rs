@@ -267,6 +267,57 @@ fn main(): IO[U32] {
 }
 
 #[test]
+fn builds_array_subscript_and_assignment() {
+    check(
+        r#"
+fn probe(): U32 {
+  let empty: List[U32] = Nil
+  let mut pool = empty.to_array()
+  let u0 = pool.push(10u32)
+  let u1 = pool.push(20u32)
+  let u2 = pool.push(30u32)
+  let a = pool[0]
+  let b = pool[1]
+  let c = pool[2]
+  pool[1] = 25u32
+  a + b + c + pool[1] + pool.length()
+}
+
+fn main(): IO[U32] {
+  IO::pure(probe())
+}
+"#,
+        "array-subscript",
+        "88\n",
+    );
+}
+
+#[test]
+fn builds_array_truncate() {
+    check(
+        r#"
+fn probe(): U32 {
+  let empty: List[U32] = Nil
+  let mut pool = empty.to_array()
+  let u0 = pool.push(10u32)
+  let u1 = pool.push(20u32)
+  let u2 = pool.push(30u32)
+  let shrink = pool.truncate(1u32)
+  let len = pool.length()
+  let first = pool[0]
+  len + first
+}
+
+fn main(): IO[U32] {
+  IO::pure(probe())
+}
+"#,
+        "array-truncate",
+        "11\n",
+    );
+}
+
+#[test]
 fn builds_u32_division_by_zero() {
     check(
         r#"

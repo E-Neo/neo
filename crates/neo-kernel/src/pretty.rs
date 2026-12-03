@@ -16,6 +16,14 @@ pub fn show_term(globals: &Globals, tm: &RcTm) -> String {
 
 fn term_at(globals: &Globals, names: &mut Vec<String>, tm: &RcTm) -> String {
     match &**tm {
+        Tm::ArrayLit(items) => format!(
+            "[{}]",
+            items
+                .iter()
+                .map(|e| term_at(globals, names, e))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
         Tm::Var(i) => {
             if *i < names.len() {
                 names[names.len() - 1 - i].clone()

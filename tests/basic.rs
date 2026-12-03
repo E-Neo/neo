@@ -965,3 +965,89 @@ fn main(): Bytes {
         other => panic!("expected Bytes, got {other:?}"),
     }
 }
+
+#[test]
+fn accepts_borrow_parameter_syntax() {
+    let globals = define(
+        r#"
+fn id(x: &U32): U32 {
+  x
+}
+
+fn keep(x: &mut U32): U32 {
+  x
+}
+
+fn main(): U32 {
+  let mut n = 3u32
+  let a = id(n)
+  let b = keep(n)
+  a
+}
+"#,
+    );
+    let result = call(&globals, "main", &[]);
+    match &*result {
+        Val::PrimLit(PrimLit::U32(n)) => assert_eq!(*n, 3),
+        other => panic!("expected U32, got {other:?}"),
+    }
+}
+
+#[test]
+fn rejects_missing_mutable_borrow() {
+    let err = elaborate_error(
+        r#"
+fn keep(x: &mut U32): U32 {
+  x
+}
+
+fn main(): U32 {
+  let n = 3u32
+  keep(n)
+}
+"#,
+    );
+    assert!(err.message.contains("mutable place"), "{}", err.message);
+}
+
+#[test]
+fn rejects_borrow_for_owned_parameter() {
+    let err = elaborate_error(
+        r#"
+fn id(x: U32): U32 {
+  x
+}
+
+fn main(): U32 {
+  let n = 3u32
+  id(&n)
+}
+"#,
+    );
+    assert!(
+        err.message.contains("parameter/return modes"),
+        "{}",
+        err.message
+    );
+}
+
+#[test]
+fn rejects_shared_borrow_for_mut_parameter() {
+    let err = elaborate_error(
+        r#"
+fn keep(x: &mut U32): U32 {
+  x
+}
+
+fn main(): U32 {
+  let mut n = 3u32
+  keep(&mut n)
+}
+"#,
+    );
+    assert!(
+        err.message.contains("parameter/return modes"),
+        "{}",
+        err.message
+    );
+}

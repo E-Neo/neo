@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::core::{Branch, PrimLit, PrimOp, PrimTy, RcTm};
@@ -28,6 +29,9 @@ pub enum Val {
     Glob(String),
     /// The opaque action type `IO[A]`.
     Io(V),
+    /// A growable contiguous array. The cell lets `&mut Array[T]` mutate in
+    /// place; value semantics ensure the borrow is unique in well-typed code.
+    Array(Rc<RefCell<Vec<V>>>),
     /// A deferred action value.
     Action(Rc<Action>),
 }

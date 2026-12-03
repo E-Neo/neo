@@ -6,7 +6,7 @@ use crate::core::{
     Branch, PrimLit, PrimOp, PrimTy, RcTm, Tm, abstract_term, app, const_, eq, extern_call, ind,
     io, io_bind, io_pure, lam, pi, pi_with, prim_lit, prim_op, prim_ty, rc, shift, var,
 };
-use crate::env::{CtorInfo, EnumInfo, ExternInfo, GlobalDef, Globals, Sort};
+use crate::env::{CtorInfo, EnumInfo, ExternInfo, GlobalDef, Globals, Ownership, Sort};
 use crate::eval::{apply_pi, eval, eval_closure, force, vapp};
 use crate::quote::quote;
 use crate::resolve::{self, Mode};
@@ -16,6 +16,7 @@ use neo_common::error::{Error, Result, Span};
 
 /// Elaborate and register every declaration in a user program.
 pub fn elaborate_program(globals: &mut Globals, program: &Program) -> Result<()> {
+    crate::modes::check_program(program)?;
     let resolution = resolve::resolve(globals, program, Mode::Program)?;
     let saved = globals.clone();
     resolution.commit(globals);
@@ -380,6 +381,7 @@ fn surface_type_head(expr: &Expr) -> Option<&str> {
         Expr::Var(name, _) => Some(name),
         Expr::App { f, .. } => surface_type_head(f),
         Expr::Paren(e, _) => surface_type_head(e),
+        Expr::Borrow { inner, .. } => surface_type_head(inner),
         _ => None,
     }
 }
@@ -536,6 +538,16 @@ fn elab_fn_signature(globals: &mut Globals, decl: &FnDecl) -> Result<FnTypeInfo>
         .filter(|(_, _, implicit)| !implicit)
         .count();
     globals.add_fn_placeholder(&name, info.ty.clone(), info.domains.len(), num_explicit);
+    let modes: Vec<Ownership> = decl
+        .params
+        .iter()
+        .map(|p| match p.mode {
+            ParamMode::Owned => Ownership::Owned,
+            ParamMode::Borrowed => Ownership::Borrowed,
+            ParamMode::MutBorrowed => Ownership::MutBorrowed,
+        })
+        .collect();
+    globals.set_fn_modes(&name, modes);
     Ok(info)
 }
 
@@ -699,6 +711,12 @@ pub fn elab_infer(globals: &Globals, ctx: &mut Ctx, expr: &Expr) -> Result<(RcTm
             Ok((tm, v))
         }
         Expr::Block(b) => elab_block_infer(globals, ctx, b),
+        Expr::Index { base, index, span } => elab_index(globals, ctx, base, index, *span),
+        Expr::Assign { place, value, span } => elab_assign(globals, ctx, place, value, *span),
+        Expr::Borrow { span, .. } => Err(Error::at(
+            *span,
+            "`&`/`&mut` are parameter/return modes; call sites borrow automatically",
+        )),
         Expr::Paren(e, _) => elab_infer(globals, ctx, e),
     }
 }
@@ -779,6 +797,40 @@ fn elab_var(globals: &Globals, ctx: &Ctx, name: &str, span: Span) -> Result<(RcT
         ));
     }
     Err(Error::at(span, format!("unknown name `{}`", name)))
+}
+
+fn elab_array_prim(
+    globals: &Globals,
+    ctx: &mut Ctx,
+    op: PrimOp,
+    args: &[Expr],
+    span: Span,
+) -> Result<(RcTm, V)> {
+    let expected = match op {
+        PrimOp::ArrayFromList | PrimOp::ArrayLength => 1,
+        PrimOp::ArrayGet | PrimOp::ArrayPush | PrimOp::ArrayTruncate => 2,
+        PrimOp::ArraySet => 3,
+        _ => return Err(Error::at(span, "internal: not an array primitive")),
+    };
+    if args.len() != expected {
+        return Err(Error::at(
+            span,
+            format!(
+                "primitive `{}` takes {} argument(s), got {}",
+                op.name(),
+                expected,
+                args.len()
+            ),
+        ));
+    }
+    let mut tm_args = Vec::with_capacity(args.len());
+    for arg in args {
+        let (tm, _) = elab_infer(globals, ctx, arg)?;
+        tm_args.push(tm);
+    }
+    let tm = prim_op(op, tm_args);
+    let ty = check::infer(globals, ctx, &tm)?;
+    Ok((tm, ty))
 }
 
 fn elab_enum_app(
@@ -1100,6 +1152,17 @@ fn elab_app_with(
                 format!("primitive `{}` takes no implicit arguments", op.name()),
             ));
         }
+        if matches!(
+            op,
+            PrimOp::ArrayFromList
+                | PrimOp::ArrayLength
+                | PrimOp::ArrayGet
+                | PrimOp::ArrayPush
+                | PrimOp::ArraySet
+                | PrimOp::ArrayTruncate
+        ) {
+            return elab_array_prim(globals, ctx, op, args, span);
+        }
         let domains = op.domains();
         if args.len() != domains.len() {
             let noun = if domains.len() == 1 {
@@ -1189,6 +1252,17 @@ fn elab_method(
         return Err(Error::new("internal: expected a method call"));
     };
     let span = *span;
+    if name == "clone" {
+        if !implicit.is_empty() || !args.is_empty() {
+            return Err(Error::at(span, "`clone` takes no arguments"));
+        }
+        let (rec_tm, rec_ty) = elab_infer(globals, ctx, receiver)?;
+        if !is_cloneable(globals, &rec_ty) {
+            let shown = crate::pretty::show_val(globals, ctx.level(), &rec_ty);
+            return Err(Error::at(span, format!("`{}` is not cloneable", shown)));
+        }
+        return Ok((prim_op(PrimOp::Clone, vec![rec_tm]), rec_ty));
+    }
     let method = method_global_name(globals, ctx, receiver, name, site, span)?;
     let arity = globals
         .get_fn_num_explicit(&method)
@@ -1217,6 +1291,16 @@ fn elab_method(
     call_args.push((**receiver).clone());
     call_args.extend_from_slice(args);
     elab_app_with(globals, ctx, &f, implicit, &call_args, expected, span)
+}
+
+fn is_cloneable(globals: &Globals, ty: &V) -> bool {
+    let ty = force(globals, ty.clone());
+    match &*ty {
+        Val::PrimTy(_) => true,
+        Val::Ind(name, _) => name != "IO",
+        Val::Eq(..) | Val::Refl(..) => true,
+        _ => false,
+    }
 }
 
 fn method_global_name(
@@ -1636,6 +1720,11 @@ fn collect_free_levels(tm: &RcTm, level: usize, depth: usize, out: &mut Vec<usiz
             out.push(level + depth - 1 - *i);
         }
         Tm::Var(_) | Tm::Const(_) | Tm::Type(_) | Tm::Prop | Tm::PrimTy(_) | Tm::PrimLit(_) => {}
+        Tm::ArrayLit(items) => {
+            for item in items {
+                collect_free_levels(item, level, depth, out);
+            }
+        }
         Tm::PrimOp(_, args) => {
             for arg in args {
                 collect_free_levels(arg, level, depth, out);
@@ -1775,6 +1864,66 @@ fn elab_eq(globals: &Globals, ctx: &mut Ctx, lhs: &Expr, rhs: &Expr) -> Result<(
     Ok((eq(ty_tm, lhs_tm, rhs_tm), vprop()))
 }
 
+/// `base[index]` reads an element. It is a projection, not a copy: the
+/// interpreter shares the element and codegen will produce a borrow.
+fn elab_index(
+    globals: &Globals,
+    ctx: &mut Ctx,
+    base: &Expr,
+    index: &Expr,
+    span: Span,
+) -> Result<(RcTm, V)> {
+    let (base_tm, base_ty) = elab_infer(globals, ctx, base)?;
+    let base_ty = force(globals, base_ty);
+    if !matches!(&*base_ty, Val::Ind(name, params) if name == "Array" && params.len() == 1) {
+        let shown = crate::pretty::show_val(globals, ctx.level(), &base_ty);
+        return Err(Error::at(
+            span,
+            format!("`[]` indexes an array, found `{}`", shown),
+        ));
+    }
+    let index_tm = elab_check(globals, ctx, index, &vprimty(PrimTy::U32))?;
+    let tm = prim_op(PrimOp::ArrayGet, vec![base_tm, index_tm]);
+    let ty = check::infer(globals, ctx, &tm)?;
+    Ok((tm, ty))
+}
+
+/// `place = value`, where `place` is an array projection.
+fn elab_assign(
+    globals: &Globals,
+    ctx: &mut Ctx,
+    place: &Expr,
+    value: &Expr,
+    span: Span,
+) -> Result<(RcTm, V)> {
+    let (base, index) = match place {
+        Expr::Index { base, index, .. } => (base, index),
+        Expr::Paren(inner, _) => return elab_assign(globals, ctx, inner, value, span),
+        _ => {
+            return Err(Error::at(
+                span,
+                "the left-hand side of `=` must be a mutable place such as `a[i]`",
+            ));
+        }
+    };
+    let (base_tm, base_ty) = elab_infer(globals, ctx, base)?;
+    let base_ty = force(globals, base_ty);
+    let element = match &*base_ty {
+        Val::Ind(name, params) if name == "Array" && params.len() == 1 => params[0].clone(),
+        _ => {
+            let shown = crate::pretty::show_val(globals, ctx.level(), &base_ty);
+            return Err(Error::at(
+                span,
+                format!("`[]` indexes an array, found `{}`", shown),
+            ));
+        }
+    };
+    let index_tm = elab_check(globals, ctx, index, &vprimty(PrimTy::U32))?;
+    let value_tm = elab_check(globals, ctx, value, &element)?;
+    let tm = prim_op(PrimOp::ArraySet, vec![base_tm, index_tm, value_tm]);
+    Ok((tm, vind("Unit", Vec::new())))
+}
+
 fn elab_block_infer(globals: &Globals, ctx: &mut Ctx, block: &Block) -> Result<(RcTm, V)> {
     let saved = elab_bindings(globals, ctx, block)?;
     let (tail_tm, tail_ty) = elab_infer(globals, ctx, &block.tail)?;
@@ -1782,7 +1931,7 @@ fn elab_block_infer(globals: &Globals, ctx: &mut Ctx, block: &Block) -> Result<(
     // the let-chain would lose the implicit-parameter metadata of a function
     // value, so substitute through the binding types instead.
     let ty = type_after_bindings(globals, ctx, &saved, &tail_ty)?;
-    for _ in &block.bindings {
+    for _ in &block.stmts {
         ctx.pop();
     }
     let mut tm = tail_tm;
@@ -1822,7 +1971,7 @@ fn type_after_bindings(
 fn elab_block_check(globals: &Globals, ctx: &mut Ctx, block: &Block, expected: &V) -> Result<RcTm> {
     let saved = elab_bindings(globals, ctx, block)?;
     let tail_tm = elab_check(globals, ctx, &block.tail, expected)?;
-    for _ in &block.bindings {
+    for _ in &block.stmts {
         ctx.pop();
     }
     let mut tm = tail_tm;
@@ -1838,22 +1987,43 @@ fn elab_bindings(
     block: &Block,
 ) -> Result<Vec<(String, RcTm, RcTm)>> {
     let mut saved = Vec::new();
-    for b in &block.bindings {
-        let (value_tm, value_ty, dom) = match &b.ty {
-            Some(ty_expr) => {
-                let dom = elab_type(globals, ctx, ty_expr)?;
-                let value_ty = eval(globals, &ctx.env, &dom);
-                let value_tm = elab_check(globals, ctx, &b.value, &value_ty)?;
-                (value_tm, value_ty, dom)
+    for stmt in &block.stmts {
+        match stmt {
+            Stmt::Let(b) => {
+                let (value_tm, value_ty, dom) = match &b.ty {
+                    Some(ty_expr) => {
+                        let dom = elab_type(globals, ctx, ty_expr)?;
+                        let value_ty = eval(globals, &ctx.env, &dom);
+                        let value_tm = elab_check(globals, ctx, &b.value, &value_ty)?;
+                        (value_tm, value_ty, dom)
+                    }
+                    None => {
+                        let (value_tm, value_ty) = elab_infer(globals, ctx, &b.value)?;
+                        let dom = quote(globals, ctx.level(), &value_ty);
+                        (value_tm, value_ty, dom)
+                    }
+                };
+                saved.push((b.name.clone(), dom, value_tm));
+                ctx.push(b.name.clone(), value_ty);
             }
-            None => {
-                let (value_tm, value_ty) = elab_infer(globals, ctx, &b.value)?;
-                let dom = quote(globals, ctx.level(), &value_ty);
-                (value_tm, value_ty, dom)
+            Stmt::Expr(e) => {
+                let (value_tm, value_ty) = elab_infer(globals, ctx, e)?;
+                let unit = vind("Unit", Vec::new());
+                if !conv_ty(globals, ctx.level(), &value_ty, &unit) {
+                    let found = crate::pretty::show_val(globals, ctx.level(), &value_ty);
+                    return Err(Error::at(
+                        e.span(),
+                        format!(
+                            "a statement expression must have type `Unit`, found `{}`",
+                            found
+                        ),
+                    ));
+                }
+                let dom = ind("Unit", Vec::new());
+                saved.push(("_".to_string(), dom, value_tm));
+                ctx.push("_".to_string(), unit);
             }
-        };
-        saved.push((b.name.clone(), dom, value_tm));
-        ctx.push(b.name.clone(), value_ty);
+        }
     }
     Ok(saved)
 }
@@ -1940,6 +2110,10 @@ pub fn elab_check(globals: &Globals, ctx: &mut Ctx, expr: &Expr, expected: &V) -
             }
         }
         Expr::Block(b) => elab_block_check(globals, ctx, b, expected),
+        Expr::Borrow { span, .. } => Err(Error::at(
+            *span,
+            "`&`/`&mut` are parameter/return modes; call sites borrow automatically",
+        )),
         Expr::Paren(e, _) => elab_check(globals, ctx, e, expected),
         _ => infer_and_check(globals, ctx, expr, expected),
     }

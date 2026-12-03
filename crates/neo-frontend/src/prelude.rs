@@ -31,6 +31,28 @@ pub fn install(globals: &mut Globals) -> Result<()> {
 
 pub fn new_globals() -> Result<Globals> {
     let mut globals = Globals::new();
+    install_array_builtin(&mut globals);
     install(&mut globals)?;
     Ok(globals)
+}
+
+/// `Array[T]` is a builtin type former backed by primitive operations; its
+/// values are contiguous arrays produced by `array_from_list`.
+fn install_array_builtin(globals: &mut Globals) {
+    use std::rc::Rc;
+
+    use crate::core::Tm;
+    use crate::env::{EnumInfo, Sort};
+
+    globals.enums.insert(
+        "Array".to_string(),
+        EnumInfo {
+            name: "Array".to_string(),
+            param_names: vec!["T".to_string()],
+            param_tys: vec![Rc::new(Tm::Type(0))],
+            sort: Sort::Type(0),
+            ctors: Vec::new(),
+            prop_eliminable: false,
+        },
+    );
 }

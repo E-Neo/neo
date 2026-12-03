@@ -79,6 +79,23 @@ pub fn infer(globals: &Globals, ctx: &mut Ctx, tm: &RcTm) -> Result<V> {
         PrimTy(_) => Ok(vtype(0)),
         PrimLit(lit) => Ok(vprimty(lit.ty())),
         PrimOp(op, args) => {
+            if matches!(op, crate::core::PrimOp::Clone) {
+                if args.len() != 1 {
+                    return Err(Error::new("`clone` expects one argument"));
+                }
+                return infer(globals, ctx, &args[0]);
+            }
+            if matches!(
+                op,
+                crate::core::PrimOp::ArrayFromList
+                    | crate::core::PrimOp::ArrayLength
+                    | crate::core::PrimOp::ArrayGet
+                    | crate::core::PrimOp::ArrayPush
+                    | crate::core::PrimOp::ArraySet
+                    | crate::core::PrimOp::ArrayTruncate
+            ) {
+                return infer_array_prim(globals, ctx, *op, args);
+            }
             let domains = op.domains();
             if args.len() != domains.len() {
                 return Err(Error::new(format!(
@@ -274,6 +291,7 @@ pub fn infer(globals: &Globals, ctx: &mut Ctx, tm: &RcTm) -> Result<V> {
             scrut,
             branches,
         } => infer_match(globals, ctx, motive, scrut, branches),
+        ArrayLit(_) => Err(Error::new("array literal is not a source term")),
         Eq(ty, lhs, rhs) => {
             infer_sort(globals, ctx, ty)?;
             let ty_v = eval(globals, &ctx.env, ty);
@@ -743,7 +761,9 @@ fn occurs(globals: &Globals, var: usize, value: &V) -> bool {
             Neutral::PrimOp(_, args) => args.iter().any(|a| occurs(globals, var, a)),
             Neutral::Match { .. } | Neutral::J { .. } => true,
         },
-        Val::Ind(_, args) | Val::Ctor(_, _, args) => args.iter().any(|a| occurs(globals, var, a)),
+        Val::Ind(_, args) => args.iter().any(|a| occurs(globals, var, a)),
+        Val::Ctor(_, _, args) => args.iter().any(|a| occurs(globals, var, a)),
+        Val::Array(items) => items.borrow().iter().any(|e| occurs(globals, var, e)),
         Val::Eq(a, b, c) => {
             occurs(globals, var, a) || occurs(globals, var, b) || occurs(globals, var, c)
         }
@@ -926,6 +946,87 @@ fn infer_match(
     Ok(vapp(globals, motive_v, scrut_v))
 }
 
+fn infer_array_prim(globals: &Globals, ctx: &mut Ctx, op: PrimOp, args: &[RcTm]) -> Result<V> {
+    match op {
+        PrimOp::ArrayFromList => {
+            if args.len() != 1 {
+                return Err(Error::new("`array_from_list` expects one argument"));
+            }
+            let ty = force(globals, infer(globals, ctx, &args[0])?);
+            match &*ty {
+                Val::Ind(name, params) if name == "List" && params.len() == 1 => {
+                    Ok(vind("Array", vec![params[0].clone()]))
+                }
+                _ => Err(Error::new("`array_from_list` expects a list")),
+            }
+        }
+        PrimOp::ArrayLength => {
+            if args.len() != 1 {
+                return Err(Error::new("`array_length` expects one argument"));
+            }
+            let ty = force(globals, infer(globals, ctx, &args[0])?);
+            match &*ty {
+                Val::Ind(name, _) if name == "Array" => Ok(vprimty(PrimTy::U32)),
+                _ => Err(Error::new("`array_length` expects an array")),
+            }
+        }
+        PrimOp::ArrayGet => {
+            if args.len() != 2 {
+                return Err(Error::new("`array_get` expects two arguments"));
+            }
+            let ty = force(globals, infer(globals, ctx, &args[0])?);
+            match &*ty {
+                Val::Ind(name, params) if name == "Array" && params.len() == 1 => {
+                    check(globals, ctx, &args[1], &vprimty(PrimTy::U32))?;
+                    Ok(params[0].clone())
+                }
+                _ => Err(Error::new("`array_get` expects an array")),
+            }
+        }
+        PrimOp::ArrayPush => {
+            if args.len() != 2 {
+                return Err(Error::new("`array_push` expects two arguments"));
+            }
+            let ty = force(globals, infer(globals, ctx, &args[0])?);
+            match &*ty {
+                Val::Ind(name, params) if name == "Array" && params.len() == 1 => {
+                    check(globals, ctx, &args[1], &params[0])?;
+                    Ok(vind("Unit", Vec::new()))
+                }
+                _ => Err(Error::new("`array_push` expects an array")),
+            }
+        }
+        PrimOp::ArraySet => {
+            if args.len() != 3 {
+                return Err(Error::new("`array_set` expects three arguments"));
+            }
+            let ty = force(globals, infer(globals, ctx, &args[0])?);
+            match &*ty {
+                Val::Ind(name, params) if name == "Array" && params.len() == 1 => {
+                    check(globals, ctx, &args[1], &vprimty(PrimTy::U32))?;
+                    check(globals, ctx, &args[2], &params[0])?;
+                    Ok(vind("Unit", Vec::new()))
+                }
+                _ => Err(Error::new("`array_set` expects an array")),
+            }
+        }
+        PrimOp::ArrayTruncate => {
+            if args.len() != 2 {
+                return Err(Error::new("`array_truncate` expects two arguments"));
+            }
+            let ty = force(globals, infer(globals, ctx, &args[0])?);
+            match &*ty {
+                Val::Ind(name, params) if name == "Array" && params.len() == 1 => {
+                    check(globals, ctx, &args[1], &vprimty(PrimTy::U32))?;
+                    Ok(vind("Unit", Vec::new()))
+                }
+                _ => Err(Error::new("`array_truncate` expects an array")),
+            }
+        }
+        _ => Err(Error::new("internal: not an array primitive")),
+    }
+}
+
 pub fn check(globals: &Globals, ctx: &mut Ctx, tm: &RcTm, expected: &V) -> Result<()> {
     use Tm::*;
     match &**tm {
@@ -977,6 +1078,7 @@ pub fn prim_result_ty(globals: &Globals, op: PrimOp) -> Result<V> {
         PrimRet::U32 => Ok(vprimty(PrimTy::U32)),
         PrimRet::Str => Ok(vprimty(PrimTy::String)),
         PrimRet::Bytes => Ok(vprimty(PrimTy::Bytes)),
+        PrimRet::Unit => Ok(vind("Unit", Vec::new())),
         PrimRet::Bool => {
             let (enum_name, _) = globals
                 .bool_ctor(true)

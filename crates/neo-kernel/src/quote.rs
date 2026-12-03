@@ -52,6 +52,13 @@ pub fn quote(globals: &Globals, level: usize, v: &V) -> RcTm {
         )),
         Val::Refl(x) => Rc::new(Tm::Refl(quote(globals, level, x))),
         Val::Glob(name) => Rc::new(Tm::Const(name.clone())),
+        Val::Array(items) => Rc::new(Tm::ArrayLit(
+            items
+                .borrow()
+                .iter()
+                .map(|e| quote(globals, level, e))
+                .collect(),
+        )),
         Val::Io(t) => Rc::new(Tm::Io(quote(globals, level, t))),
         Val::Action(a) => quote_action(globals, level, a),
     }
@@ -152,6 +159,12 @@ fn close_under(globals: &Globals, level: usize, env: &Env, tm: &RcTm, extra: usi
     // `extra` is the number of binders inside `tm` that are already accounted
     // for by the caller; `env` is the substitution for variables below them.
     match &**tm {
+        Tm::ArrayLit(items) => Rc::new(Tm::ArrayLit(
+            items
+                .iter()
+                .map(|e| close_under(globals, level, env, e, extra))
+                .collect(),
+        )),
         Tm::Var(i) => {
             if *i < extra {
                 Rc::new(Tm::Var(*i))

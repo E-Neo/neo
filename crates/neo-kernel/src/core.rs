@@ -87,6 +87,7 @@ pub enum PrimRet {
     Bool,
     Str,
     Bytes,
+    Unit,
 }
 
 /// A primitive operation. Operations must be fully applied; they are not
@@ -124,9 +125,20 @@ pub enum PrimOp {
     StrFromBytes,
     BytesUtf8Check,
     BytesFromU32,
+    ArrayFromList,
+    ArrayLength,
+    ArrayGet,
+    ArrayPush,
+    ArraySet,
+    ArrayTruncate,
+    RegionBegin,
+    RegionPersist,
+    RegionScratch,
+    Clone,
 }
 
 const U32_BINARY: [PrimTy; 2] = [PrimTy::U32, PrimTy::U32];
+const EMPTY_DOMAINS: [PrimTy; 0] = [];
 const U32_UNARY: [PrimTy; 1] = [PrimTy::U32];
 const STR_UNARY: [PrimTy; 1] = [PrimTy::String];
 const STR_BINARY: [PrimTy; 2] = [PrimTy::String, PrimTy::String];
@@ -137,7 +149,7 @@ const BYTES_SLICE: [PrimTy; 3] = [PrimTy::Bytes, PrimTy::U32, PrimTy::U32];
 const BYTES_GET: [PrimTy; 2] = [PrimTy::Bytes, PrimTy::U32];
 
 impl PrimOp {
-    pub const ALL: [PrimOp; 31] = [
+    pub const ALL: [PrimOp; 41] = [
         PrimOp::Add,
         PrimOp::Sub,
         PrimOp::Mul,
@@ -169,6 +181,16 @@ impl PrimOp {
         PrimOp::StrFromBytes,
         PrimOp::BytesUtf8Check,
         PrimOp::BytesFromU32,
+        PrimOp::ArrayFromList,
+        PrimOp::ArrayLength,
+        PrimOp::ArrayGet,
+        PrimOp::ArrayPush,
+        PrimOp::ArraySet,
+        PrimOp::ArrayTruncate,
+        PrimOp::RegionBegin,
+        PrimOp::RegionPersist,
+        PrimOp::RegionScratch,
+        PrimOp::Clone,
     ];
 
     pub fn name(self) -> &'static str {
@@ -204,6 +226,16 @@ impl PrimOp {
             PrimOp::StrFromBytes => "str_from_bytes",
             PrimOp::BytesUtf8Check => "bytes_utf8_check",
             PrimOp::BytesFromU32 => "bytes_from_u32",
+            PrimOp::ArrayFromList => "array_from_list",
+            PrimOp::ArrayLength => "array_length",
+            PrimOp::ArrayGet => "array_get",
+            PrimOp::ArrayPush => "array_push",
+            PrimOp::ArraySet => "array_set",
+            PrimOp::ArrayTruncate => "array_truncate",
+            PrimOp::RegionBegin => "region_begin",
+            PrimOp::RegionPersist => "region_persist",
+            PrimOp::RegionScratch => "region_scratch",
+            PrimOp::Clone => "clone",
         }
     }
 
@@ -215,6 +247,15 @@ impl PrimOp {
     /// Internal operations cannot be written by name in a program.
     pub fn is_internal(self) -> bool {
         self.operator().is_some()
+    }
+
+    /// Whether this operation is a compiler intrinsic callable by name from
+    /// user code (the region allocator hooks used by the self-hosted compiler).
+    pub fn is_compiler_intrinsic(self) -> bool {
+        matches!(
+            self,
+            PrimOp::RegionBegin | PrimOp::RegionPersist | PrimOp::RegionScratch
+        )
     }
 
     /// The surface operator that implements this operation, if any.
@@ -243,6 +284,7 @@ impl PrimOp {
     /// The argument types of this operation, in order.
     pub fn domains(self) -> &'static [PrimTy] {
         match self {
+            PrimOp::RegionBegin | PrimOp::RegionPersist | PrimOp::RegionScratch => &EMPTY_DOMAINS,
             PrimOp::StrLength => &STR_UNARY,
             PrimOp::StrSlice => &STR_SLICE,
             PrimOp::StrConcat | PrimOp::StrEq | PrimOp::StrNe => &STR_BINARY,
@@ -259,6 +301,7 @@ impl PrimOp {
 
     pub fn result(self) -> PrimRet {
         match self {
+            PrimOp::RegionBegin | PrimOp::RegionPersist | PrimOp::RegionScratch => PrimRet::Unit,
             PrimOp::Lt
             | PrimOp::Le
             | PrimOp::Gt
@@ -344,6 +387,16 @@ impl PrimOp {
                 U32(utf8_error(arg_bytes(args, 0)).map_or(0, |i| i as u32 + 1))
             }
             PrimOp::BytesFromU32 => Bytes(Rc::from([x as u8])),
+            PrimOp::ArrayFromList
+            | PrimOp::ArrayLength
+            | PrimOp::ArrayGet
+            | PrimOp::ArrayPush
+            | PrimOp::ArraySet
+            | PrimOp::ArrayTruncate
+            | PrimOp::RegionBegin
+            | PrimOp::RegionPersist
+            | PrimOp::RegionScratch
+            | PrimOp::Clone => U32(0),
         }
     }
 }
@@ -459,6 +512,8 @@ pub enum Tm {
         scrut: RcTm,
         branches: Vec<Branch>,
     },
+    /// Reified array value, produced by quoting `Val::Array`.
+    ArrayLit(Vec<RcTm>),
     Eq(RcTm, RcTm, RcTm),
     Refl(RcTm),
     J {
@@ -580,6 +635,9 @@ pub fn shift(tm: &RcTm, delta: isize, cutoff: usize) -> RcTm {
         Tm::PrimOp(op, args) => {
             prim_op(*op, args.iter().map(|a| shift(a, delta, cutoff)).collect())
         }
+        Tm::ArrayLit(items) => rc(Tm::ArrayLit(
+            items.iter().map(|e| shift(e, delta, cutoff)).collect(),
+        )),
         Tm::Io(t) => io(shift(t, delta, cutoff)),
         Tm::IoPure(v) => io_pure(shift(v, delta, cutoff)),
         Tm::IoBind { m, k } => io_bind(shift(m, delta, cutoff), shift(k, delta, cutoff)),
@@ -677,6 +735,12 @@ fn subst_at(tm: &RcTm, index: usize, replacement: &RcTm, depth: usize) -> RcTm {
                 .map(|a| subst_at(a, index, replacement, depth))
                 .collect(),
         ),
+        Tm::ArrayLit(items) => rc(Tm::ArrayLit(
+            items
+                .iter()
+                .map(|e| subst_at(e, index, replacement, depth))
+                .collect(),
+        )),
         Tm::Io(t) => io(subst_at(t, index, replacement, depth)),
         Tm::IoPure(v) => io_pure(subst_at(v, index, replacement, depth)),
         Tm::IoBind { m, k } => io_bind(
@@ -785,6 +849,12 @@ fn abstract_at(target: &RcTm, replacement: &RcTm, tm: &RcTm, depth: usize) -> Rc
                 .map(|a| abstract_at(target, replacement, a, depth))
                 .collect(),
         ),
+        Tm::ArrayLit(items) => rc(Tm::ArrayLit(
+            items
+                .iter()
+                .map(|e| abstract_at(target, replacement, e, depth))
+                .collect(),
+        )),
         Tm::Io(t) => io(abstract_at(target, replacement, t, depth)),
         Tm::IoPure(v) => io_pure(abstract_at(target, replacement, v, depth)),
         Tm::IoBind { m, k } => io_bind(

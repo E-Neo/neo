@@ -135,12 +135,20 @@ impl ExternDecl {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParamMode {
+    Owned,
+    Borrowed,
+    MutBorrowed,
+}
+
 #[derive(Clone, Debug)]
 pub struct Param {
     pub name: String,
     pub ty: Expr,
     pub span: Span,
     pub implicit: bool,
+    pub mode: ParamMode,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,9 +212,26 @@ impl BinOp {
 
 #[derive(Clone, Debug)]
 pub struct Block {
-    pub bindings: Vec<Binding>,
+    pub stmts: Vec<Stmt>,
     pub tail: Box<Expr>,
     pub span: Span,
+}
+
+/// A block statement: a `let` binding or a sequenced expression whose value
+/// must be `Unit` (for example a place assignment).
+#[derive(Clone, Debug)]
+pub enum Stmt {
+    Let(Binding),
+    Expr(Expr),
+}
+
+impl Stmt {
+    pub fn span(&self) -> Span {
+        match self {
+            Stmt::Let(b) => b.span,
+            Stmt::Expr(e) => e.span(),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -215,6 +240,7 @@ pub struct Binding {
     pub ty: Option<Expr>,
     pub value: Expr,
     pub span: Span,
+    pub mutable: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -262,6 +288,25 @@ pub enum Expr {
     Eq(Box<Expr>, Box<Expr>, Span),
     Refl(Span),
     Ascribe(Box<Expr>, Box<Expr>, Span),
+    /// `base[index]`, a projection into an array. In a borrow context this is
+    /// an `inout`/`let` projection; in value position it reads the element.
+    Index {
+        base: Box<Expr>,
+        index: Box<Expr>,
+        span: Span,
+    },
+    /// `place = value`, assigning through a mutable projection.
+    Assign {
+        place: Box<Expr>,
+        value: Box<Expr>,
+        span: Span,
+    },
+    /// `&e` or `&mut e`, in an argument or type position.
+    Borrow {
+        mutable: bool,
+        inner: Box<Expr>,
+        span: Span,
+    },
     Block(Block),
     Paren(Box<Expr>, Span),
 }
@@ -285,6 +330,9 @@ impl Expr {
             | Expr::Eq(_, _, s)
             | Expr::Refl(s)
             | Expr::Ascribe(_, _, s)
+            | Expr::Index { span: s, .. }
+            | Expr::Assign { span: s, .. }
+            | Expr::Borrow { span: s, .. }
             | Expr::Paren(_, s) => *s,
             Expr::Block(b) => b.span,
         }

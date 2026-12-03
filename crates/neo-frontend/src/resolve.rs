@@ -1139,13 +1139,20 @@ impl Tree<'_> {
     ) -> Result<()> {
         let base = locals.len();
         let mut pushed = Vec::new();
-        for binding in &mut block.bindings {
-            if let Some(ty) = &mut binding.ty {
-                self.resolve_expr(module, locals, ty, deps)?;
-            }
-            self.resolve_expr(module, locals, &mut binding.value, deps)?;
-            if locals.insert(binding.name.clone()) {
-                pushed.push(binding.name.clone());
+        for stmt in &mut block.stmts {
+            match stmt {
+                Stmt::Let(binding) => {
+                    if let Some(ty) = &mut binding.ty {
+                        self.resolve_expr(module, locals, ty, deps)?;
+                    }
+                    self.resolve_expr(module, locals, &mut binding.value, deps)?;
+                    if locals.insert(binding.name.clone()) {
+                        pushed.push(binding.name.clone());
+                    }
+                }
+                Stmt::Expr(expr) => {
+                    self.resolve_expr(module, locals, expr, deps)?;
+                }
             }
         }
         self.resolve_expr(module, locals, &mut block.tail, deps)?;
@@ -1203,6 +1210,15 @@ impl Tree<'_> {
             | Expr::Type(..)
             | Expr::Prop(..) => Ok(()),
             Expr::Refl(_) => Ok(()),
+            Expr::Borrow { inner, .. } => self.resolve_expr(module, locals, inner, deps),
+            Expr::Index { base, index, .. } => {
+                self.resolve_expr(module, locals, base, deps)?;
+                self.resolve_expr(module, locals, index, deps)
+            }
+            Expr::Assign { place, value, .. } => {
+                self.resolve_expr(module, locals, place, deps)?;
+                self.resolve_expr(module, locals, value, deps)
+            }
             Expr::FnType(binders, body, _) | Expr::FnLam(binders, body, _) => {
                 let mut added = Vec::new();
                 for binder in binders.iter_mut() {
@@ -1354,7 +1370,7 @@ impl Tree<'_> {
                 return Ok(ResolvedName::Local);
             }
             if let Some(op) = PrimOp::from_name(name) {
-                if self.mode == Mode::Prelude || op.is_internal() {
+                if self.mode == Mode::Prelude || op.is_internal() || op.is_compiler_intrinsic() {
                     return Ok(ResolvedName::Local);
                 }
                 return Err(Error::new(format!(
@@ -1718,7 +1734,7 @@ fn target_sort_key(target: &NameTarget) -> (u8, String) {
 }
 
 fn builtin_name(name: &str) -> bool {
-    matches!(name, "IO") || PrimTy::from_name(name).is_some()
+    matches!(name, "IO" | "Array") || PrimTy::from_name(name).is_some()
 }
 
 fn display_segments(segments: &[String]) -> String {
