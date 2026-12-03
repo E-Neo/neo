@@ -1,0 +1,141 @@
+// Flat tagged-record pools for the kernel IR.
+//
+// A pool is a word array. A node is a variable-length record:
+//
+//   [tag, arity, field0, ..., field_{arity-1}]
+//
+// and an id is the word offset of `tag`. Records are stored inline, so
+// truncating the pool at a mark releases everything allocated after it.
+
+pub fn pool_empty(): Array[U32] {
+  let empty: List[U32] = Nil
+  empty.to_array()
+}
+
+pub fn pool_mark(p: &Array[U32]): U32 {
+  p.length()
+}
+
+pub fn pool_truncate(p: &mut Array[U32], mark: U32): Unit {
+  p.truncate(mark)
+}
+
+pub fn pool_tag(p: &Array[U32], id: U32): U32 {
+  p[id]
+}
+
+pub fn pool_arity(p: &Array[U32], id: U32): U32 {
+  p[id + 1u32]
+}
+
+pub fn pool_field(p: &Array[U32], id: U32, index: U32): U32 {
+  p[id + 2u32 + index]
+}
+
+pub fn pool_next(p: &Array[U32], id: U32): U32 {
+  id + 2u32 + p[id + 1u32]
+}
+
+pub fn pool_add0(p: &mut Array[U32], tag: U32): U32 {
+  let id = p.length()
+  p.push(tag)
+  p.push(0u32)
+  id
+}
+
+pub fn pool_add1(p: &mut Array[U32], tag: U32, a: U32): U32 {
+  let id = p.length()
+  p.push(tag)
+  p.push(1u32)
+  p.push(a)
+  id
+}
+
+pub fn pool_add2(p: &mut Array[U32], tag: U32, a: U32, b: U32): U32 {
+  let id = p.length()
+  p.push(tag)
+  p.push(2u32)
+  p.push(a)
+  p.push(b)
+  id
+}
+
+pub fn pool_add3(p: &mut Array[U32], tag: U32, a: U32, b: U32, c: U32): U32 {
+  let id = p.length()
+  p.push(tag)
+  p.push(3u32)
+  p.push(a)
+  p.push(b)
+  p.push(c)
+  id
+}
+
+pub fn pool_add4(p: &mut Array[U32], tag: U32, a: U32, b: U32, c: U32, d: U32): U32 {
+  let id = p.length()
+  p.push(tag)
+  p.push(4u32)
+  p.push(a)
+  p.push(b)
+  p.push(c)
+  p.push(d)
+  id
+}
+
+pub fn pool_add5(p: &mut Array[U32], tag: U32, a: U32, b: U32, c: U32, d: U32, e: U32): U32 {
+  let id = p.length()
+  p.push(tag)
+  p.push(5u32)
+  p.push(a)
+  p.push(b)
+  p.push(c)
+  p.push(d)
+  p.push(e)
+  id
+}
+
+pub fn pool_add6(
+  p: &mut Array[U32],
+  tag: U32,
+  a: U32,
+  b: U32,
+  c: U32,
+  d: U32,
+  e: U32,
+  f: U32
+): U32 {
+  let id = p.length()
+  p.push(tag)
+  p.push(6u32)
+  p.push(a)
+  p.push(b)
+  p.push(c)
+  p.push(d)
+  p.push(e)
+  p.push(f)
+  id
+}
+
+pub fn demo_pool(): U32 {
+  let mut p = pool_empty()
+  let mark = pool_mark(p)
+  let a = pool_add1(p, 7u32, 42u32)
+  let b = pool_add2(p, 9u32, a, 3u32)
+  let tag_ok = pool_tag(p, b) == 9u32
+  let field_ok = pool_field(p, b, 0u32) == a
+  let next_ok = pool_next(p, a) == b
+  pool_truncate(p, mark)
+  let empty_ok = p.length() == 0u32
+  match tag_ok {
+    True => match field_ok {
+      True => match next_ok {
+        True => match empty_ok {
+          True => 1u32
+          False => 0u32
+        }
+        False => 0u32
+      }
+      False => 0u32
+    }
+    False => 0u32
+  }
+}

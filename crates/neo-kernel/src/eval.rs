@@ -161,6 +161,24 @@ pub fn reduce_prim(globals: &Globals, op: PrimOp, args: &[V]) -> V {
             None => vprimop(op, args.to_vec()),
         };
     }
+    if matches!(op, PrimOp::StrIntern) {
+        return match forced.first().map(|v| &**v) {
+            Some(Val::PrimLit(PrimLit::Str(bytes))) => {
+                let id = globals.symbols.borrow_mut().intern(bytes);
+                vprimlit(PrimLit::U32(id))
+            }
+            _ => vprimop(op, forced),
+        };
+    }
+    if matches!(op, PrimOp::StrFromId) {
+        return match forced.first().map(|v| &**v) {
+            Some(Val::PrimLit(PrimLit::U32(id))) => match globals.symbols.borrow().get(*id) {
+                Some(bytes) => vprimlit(PrimLit::Str(bytes)),
+                None => vprimlit(PrimLit::Str(Rc::from(&[][..]))),
+            },
+            _ => vprimop(op, forced),
+        };
+    }
     if op.is_compiler_intrinsic() {
         return vctor("Unit", 0, Vec::new());
     }

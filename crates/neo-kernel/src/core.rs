@@ -115,6 +115,8 @@ pub enum PrimOp {
     StrConcat,
     StrEq,
     StrNe,
+    StrIntern,
+    StrFromId,
     StrToBytes,
     BytesLength,
     BytesSlice,
@@ -149,7 +151,7 @@ const BYTES_SLICE: [PrimTy; 3] = [PrimTy::Bytes, PrimTy::U32, PrimTy::U32];
 const BYTES_GET: [PrimTy; 2] = [PrimTy::Bytes, PrimTy::U32];
 
 impl PrimOp {
-    pub const ALL: [PrimOp; 41] = [
+    pub const ALL: [PrimOp; 43] = [
         PrimOp::Add,
         PrimOp::Sub,
         PrimOp::Mul,
@@ -171,6 +173,8 @@ impl PrimOp {
         PrimOp::StrConcat,
         PrimOp::StrEq,
         PrimOp::StrNe,
+        PrimOp::StrIntern,
+        PrimOp::StrFromId,
         PrimOp::StrToBytes,
         PrimOp::BytesLength,
         PrimOp::BytesSlice,
@@ -216,6 +220,8 @@ impl PrimOp {
             PrimOp::StrConcat => "str_concat",
             PrimOp::StrEq => "str_eq",
             PrimOp::StrNe => "str_ne",
+            PrimOp::StrIntern => "str_intern",
+            PrimOp::StrFromId => "str_from_id",
             PrimOp::StrToBytes => "str_to_bytes",
             PrimOp::BytesLength => "bytes_length",
             PrimOp::BytesSlice => "bytes_slice",
@@ -288,6 +294,8 @@ impl PrimOp {
             PrimOp::StrLength => &STR_UNARY,
             PrimOp::StrSlice => &STR_SLICE,
             PrimOp::StrConcat | PrimOp::StrEq | PrimOp::StrNe => &STR_BINARY,
+            PrimOp::StrIntern => &STR_UNARY,
+            PrimOp::StrFromId => &U32_UNARY,
             PrimOp::StrToBytes => &STR_UNARY,
             PrimOp::BytesLength => &BYTES_UNARY,
             PrimOp::BytesSlice => &BYTES_SLICE,
@@ -315,7 +323,9 @@ impl PrimOp {
             PrimOp::StrLength | PrimOp::BytesLength | PrimOp::BytesGet | PrimOp::BytesUtf8Check => {
                 PrimRet::U32
             }
-            PrimOp::StrSlice | PrimOp::StrConcat | PrimOp::StrFromBytes => PrimRet::Str,
+            PrimOp::StrSlice | PrimOp::StrConcat | PrimOp::StrFromBytes | PrimOp::StrFromId => {
+                PrimRet::Str
+            }
             PrimOp::StrToBytes
             | PrimOp::BytesSlice
             | PrimOp::BytesConcat
@@ -379,6 +389,9 @@ impl PrimOp {
             PrimOp::StrEq | PrimOp::BytesEq => Bool(arg_bytes(args, 0) == arg_bytes(args, 1)),
             PrimOp::StrNe | PrimOp::BytesNe => Bool(arg_bytes(args, 0) != arg_bytes(args, 1)),
             PrimOp::StrToBytes | PrimOp::StrFromBytes => Bytes(Rc::from(arg_bytes(args, 0))),
+            // Interning is stateful, so it never reduces through `apply`.
+            PrimOp::StrIntern => U32(0),
+            PrimOp::StrFromId => Bytes(Rc::from(&[][..])),
             PrimOp::BytesGet => {
                 let byte = arg_bytes(args, 0).get(y as usize).copied().unwrap_or(0);
                 U32(byte as u32)

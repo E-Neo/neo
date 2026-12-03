@@ -62,6 +62,37 @@ fn as_nat(globals: &Globals, v: &V) -> u64 {
 }
 
 #[test]
+fn symbols_intern_and_show() {
+    let globals = define(
+        r#"
+use symbol_intern
+use symbol_show
+
+fn probe(): U32 {
+  let a = symbol_intern("abc")
+  let b = symbol_intern("abc")
+  let c = symbol_intern("abd")
+  match a == b {
+    True => match a == c {
+      True => 0u32
+      False => match symbol_show(a) == "abc" {
+        True => 1u32
+        False => 2u32
+      }
+    }
+    False => 3u32
+  }
+}
+"#,
+    );
+    let result = call(&globals, "probe", &[]);
+    match &*result {
+        Val::PrimLit(PrimLit::U32(n)) => assert_eq!(*n, 1),
+        other => panic!("expected U32 1, got {other:?}"),
+    }
+}
+
+#[test]
 fn prelude_installs() {
     let globals = new_globals().unwrap();
     assert!(globals.get_enum("Nat").is_some());

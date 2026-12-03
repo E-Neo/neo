@@ -1,4 +1,6 @@
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use crate::core::RcTm;
 
@@ -130,12 +132,39 @@ pub struct SurfaceNames {
     pub root_modules: HashSet<String>,
 }
 
+/// A content-addressed table for interned names. The interpreter uses dense
+/// indices, while compiled code uses the runtime interner's descriptor
+/// pointers; both satisfy the same invariant: equal bytes map to one id, and
+/// `show` recovers the bytes.
+#[derive(Clone, Debug, Default)]
+pub struct SymbolTable {
+    bytes: Vec<Rc<[u8]>>,
+    index: HashMap<Vec<u8>, u32>,
+}
+
+impl SymbolTable {
+    pub fn intern(&mut self, bytes: &[u8]) -> u32 {
+        if let Some(&id) = self.index.get(bytes) {
+            return id;
+        }
+        let id = self.bytes.len() as u32;
+        self.bytes.push(Rc::from(bytes));
+        self.index.insert(bytes.to_vec(), id);
+        id
+    }
+
+    pub fn get(&self, id: u32) -> Option<Rc<[u8]>> {
+        self.bytes.get(id as usize).cloned()
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Globals {
     pub defs: HashMap<String, GlobalDef>,
     pub enums: HashMap<String, EnumInfo>,
     pub externs: HashMap<String, ExternInfo>,
     pub names: SurfaceNames,
+    pub symbols: Rc<RefCell<SymbolTable>>,
 }
 
 impl Globals {

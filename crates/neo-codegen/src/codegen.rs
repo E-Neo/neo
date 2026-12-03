@@ -3332,6 +3332,22 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
                 }
                 self.bool_from_flag()?;
             }
+            PrimOp::StrIntern => {
+                let desc = self.local();
+                self.compile(arg(0)?)?;
+                self.emit(I::LocalSet(desc));
+                self.emit(I::LocalGet(desc));
+                self.emit(I::I32Load(mem(0)));
+                self.emit(I::LocalGet(desc));
+                self.emit(I::I32Load(mem(4)));
+                self.emit(I::LocalGet(desc));
+                self.emit(I::I32Load(mem(8)));
+                let intern = defined(self.cg.intern_id);
+                self.emit(I::Call(intern));
+            }
+            PrimOp::StrFromId => {
+                self.compile(arg(0)?)?;
+            }
             PrimOp::StrLength | PrimOp::BytesLength => {
                 self.compile(arg(0)?)?;
                 self.emit(I::I32Load(mem(8)));

@@ -387,6 +387,33 @@ fn main(): IO[String] {
 }
 
 #[test]
+fn builds_symbol_interning() {
+    check(
+        r#"
+use symbol_intern
+use symbol_show
+
+fn main(): IO[String] {
+  let a = symbol_intern("abc")
+  let b = symbol_intern("abc")
+  let c = symbol_intern("abd")
+  let same = match a == b {
+    True => " same"
+    False => " bad"
+  }
+  let diff = match a == c {
+    True => " bad"
+    False => " diff"
+  }
+  IO::pure(symbol_show(a).concat(same).concat(diff))
+}
+"#,
+        "symbols",
+        "abc same diff\n",
+    );
+}
+
+#[test]
 fn builds_bytes_operations() {
     check(
         r#"
