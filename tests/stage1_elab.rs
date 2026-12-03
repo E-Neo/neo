@@ -144,5 +144,6 @@ fn elaborator_slice_passes() {
         assert_eq!(u32_of(&globals, "elab::demo_elab_implicit_identity_bad"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_two_programs"), 1);
         assert_eq!(u32_of(&globals, "elab::demo_elab_nested_pattern"), 1);
+        assert_eq!(u32_of(&globals, "elab::demo_elab_borrow_params"), 1);
     });
 }

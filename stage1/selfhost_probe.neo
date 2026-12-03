@@ -1,0 +1,21 @@
+mod kernel;
+mod frontend;
+mod elab;
+
+fn after_read(r: Result[Bytes, IoError]): IO[U32] {
+  match r {
+    Ok(bytes) => IO::pure(elab::verdict_code(bytes))
+    Err(e) => IO::pure(99u32)
+  }
+}
+
+fn after_args(args: List[String]): IO[U32] {
+  match args {
+    Cons(path, rest) => IO::bind(file::read(path), after_read)
+    Nil => IO::pure(98u32)
+  }
+}
+
+fn main(): IO[U32] {
+  IO::bind(env::args(), after_args)
+}

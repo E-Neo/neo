@@ -648,13 +648,33 @@ fn parent_module(value: String): String {
   }
 }
 
-fn abs_use_path(fuel: Nat, prefix: String, path: String): String {
+pub enum BasePath {
+  Base(String, String)
+}
+
+fn strip_super(fuel: Nat, prefix: String, path: String): BasePath {
   match fuel {
-    Zero => path
+    Zero => Base(prefix, path)
     Succ(k) => match path == "super" {
+      True => Base(parent_module(prefix), "")
+      False => match starts_with(path, "super::") {
+        True => strip_super(k, parent_module(prefix), drop_prefix(path, "super::"))
+        False => Base(prefix, path)
+      }
+    }
+  }
+}
+
+fn abs_use_path(fuel: Nat, prefix: String, path: String): String {
+  match path == "super" {
     True => parent_module(prefix)
     False => match starts_with(path, "super::") {
-      True => abs_use_path(k, parent_module(prefix), drop_prefix(path, "super::"))
+      True => match strip_super(fuel, prefix, path) {
+        Base(base, rest) => match rest == "" {
+          True => base
+          False => join_module(base, rest)
+        }
+      }
       False => match path == "self" {
         True => prefix
         False => match starts_with(path, "self::") {
@@ -663,7 +683,6 @@ fn abs_use_path(fuel: Nat, prefix: String, path: String): String {
         }
       }
     }
-  }
   }
 }
 
@@ -1708,13 +1727,29 @@ fn parse_args_loop(
   }
 }
 
+fn is_mut_token(tokens: List[full_lexer::Token]): Bool {
+  match payload(peek(tokens)) {
+    PIdent(name) => name == "mut"
+    PNum(_) => False
+    PNumU32(_) => False
+    PStr(_) => False
+    PBytes(_) => False
+    PNone => False
+  }
+}
+
 fn parse_atom(
   fuel: Nat,
   tokens: List[full_lexer::Token]
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
     Zero => Err(OutOfFuel)
-    Succ(k) => match token_code(peek(tokens)) == 0u32 {
+    Succ(k) => match at(tokens, TAmp) {
+      True => match is_mut_token(advance(tokens)) {
+        True => parse_atom(k, advance(advance(tokens)))
+        False => parse_atom(k, advance(tokens))
+      }
+      False => match token_code(peek(tokens)) == 0u32 {
       True => match parse_path(k, tokens) {
         Err(e) => Err(e)
         Ok(P(PathSingle(name), rest)) => match name == "Refl" {
@@ -1810,6 +1845,7 @@ fn parse_atom(
         }
       }
     }
+  }
   }
 }
 
@@ -1996,7 +2032,22 @@ fn parse_binding(
     Zero => Err(OutOfFuel)
     Succ(k) => match expect(tokens, TLet) {
       Err(e) => Err(e)
-      Ok(after_let) => match expect_ident(after_let) {
+      Ok(after_let) => match is_mut_token(after_let) {
+        True => parse_binding_name(k, advance(after_let), acc)
+        False => parse_binding_name(k, after_let, acc)
+      }
+    }
+  }
+}
+
+fn parse_binding_name(
+  fuel: Nat,
+  tokens: List[full_lexer::Token],
+  acc: List[Surf]
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(OutOfFuel)
+    Succ(k) => match expect_ident(tokens) {
         Err(e) => Err(e)
         Ok(P(name, rest)) => match at(rest, TColon) {
           True => match skip_newlines(k, advance(rest)) {
@@ -2011,7 +2062,6 @@ fn parse_binding(
       }
     }
   }
-}
 
 fn parse_binding_value(
   fuel: Nat,

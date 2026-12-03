@@ -146,6 +146,10 @@ fn kernel_type_and_verdict_differential() {
                     "nested_list_surf",
                     "enum S {\n  A\n  B(U32)\n}\nfn p(xs: List[S]): U32 {\n  match xs {\n    Nil => 0u32\n    Cons(A, rest) => 1u32\n    Cons(B(n), rest) => n\n  }\n}",
                 ),
+                (
+                    "module_qualified_ctors",
+                    "mod m {\n  pub enum Surf {\n    SNil\n    SCons(Surf, Surf)\n  }\n  pub fn scons(head: Surf, tail: Surf): Surf {\n    SCons(head, tail)\n  }\n}\nfn f(): m::Surf {\n  m::scons(m::Surf::SNil, m::Surf::SNil)\n}",
+                ),
                 ("nat", "fn f(): Nat { 2 }"),
                 ("bool", "fn f(): Bool { True }"),
                 ("list", "fn f(): List[U32] { Cons(1u32, Nil) }"),
