@@ -5,23 +5,24 @@
 
 use super::wasm
 
-/// Signed LEB128 for a non-negative `i32` value (0 .. 2^31-1).
+/// Signed LEB128. Small non-negative values use one byte; larger values use a
+/// fixed five-byte (non-minimal, but valid) encoding.
 pub fn sleb(value: U32): Bytes {
-  sleb_step(8u32, value, b"")
-}
-
-fn sleb_step(fuel: U32, value: U32, acc: Bytes): Bytes {
-  match fuel == 0u32 {
-    True => acc
-    False => {
-      let low = value % 128u32
-      let rest = value / 128u32
-      match rest == 0u32 {
-        True => match low >= 64u32 {
-          True => acc.concat((low + 128u32).to_byte()).concat(0u32.to_byte())
-          False => acc.concat(low.to_byte())
+  let g0 = value % 128u32
+  let g1 = (value / 128u32) % 128u32
+  let g2 = (value / 16384u32) % 128u32
+  let g3 = (value / 2097152u32) % 128u32
+  let g4 = (value / 268435456u32) % 16u32
+  match value < 64u32 {
+    True => g0.to_byte()
+    False => match value < 8192u32 {
+      True => (g0 + 128u32).to_byte().concat(g1.to_byte())
+      False => match value < 1048576u32 {
+        True => (g0 + 128u32).to_byte().concat((g1 + 128u32).to_byte()).concat(g2.to_byte())
+        False => match value < 134217728u32 {
+          True => (g0 + 128u32).to_byte().concat((g1 + 128u32).to_byte()).concat((g2 + 128u32).to_byte()).concat(g3.to_byte())
+          False => (g0 + 128u32).to_byte().concat((g1 + 128u32).to_byte()).concat((g2 + 128u32).to_byte()).concat((g3 + 128u32).to_byte()).concat(g4.to_byte())
         }
-        False => sleb_step(fuel - 1u32, rest, acc.concat((low + 128u32).to_byte()))
       }
     }
   }

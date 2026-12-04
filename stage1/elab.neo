@@ -1342,7 +1342,7 @@ pub enum GlobalDef {
 }
 
 pub enum ProgramElab {
-  PElab(List[GlobalSig], List[GlobalDef], List[CtorSig])
+  PElab(List[GlobalSig], List[GlobalDef], List[GlobalDef], List[CtorSig])
 }
 
 fn prelude_only_globals(name: String): Option[core::EnumInfo] {
@@ -2029,15 +2029,19 @@ fn check_body_termination(def: GlobalDef): Result[Unit, ElabError] {
   }
 }
 
+pub enum DefLists {
+  DLists(List[GlobalDef], List[GlobalDef])
+}
+
 fn collect_defs(
   globals: fn(String) -> Option[core::EnumInfo],
   ctors: List[CtorSig],
   defs: List[GlobalDef],
   defs_table: List[List[GlobalDef]],
   sigs: List[GlobalSig]
-): Result[List[GlobalDef], ElabError] {
+): Result[DefLists, ElabError] {
   match sigs {
-    Nil => Ok(Nil)
+    Nil => Ok(DefLists::DLists(Nil, Nil))
     Cons(sig, rest) => {
       let dropped = region_scratch()
       match elab_body(8000, globals, ctors, defs_table, sig) {
@@ -2048,14 +2052,18 @@ fn collect_defs(
             Ok(Unit) => {
               let kept = region_persist()
               let stored = copy_def(def)
+              let stored_low = copy_def(lowered_def)
               let table = def_table_insert(defs_table, stored)
               match collect_defs(globals, ctors, defs, table, rest) {
                 Err(e) => Err(e)
-                Ok(more) => {
-                  let kept2 = region_persist()
-                  let out: List[GlobalDef] = Cons(stored, more)
-                  let dropped2 = region_scratch()
-                  Ok(out)
+                Ok(more) => match more {
+                  DefLists::DLists(more_reduced, more_lowered) => {
+                    let kept2 = region_persist()
+                    let out_reduced: List[GlobalDef] = Cons(stored, more_reduced)
+                    let out_lowered: List[GlobalDef] = Cons(stored_low, more_lowered)
+                    let dropped2 = region_scratch()
+                    Ok(DefLists::DLists(out_reduced, out_lowered))
+                  }
                 }
               }
             }
@@ -2260,11 +2268,13 @@ pub fn elab_surf(surf: Surf): Result[ProgramElab, ElabError] {
           Err(e) => Err(e)
           Ok(Unit) => match collect_defs(globals, ctors, Nil, def_bucket_list(64u32, 64u32, Nil), sigs) {
             Err(e) => Err(e)
-            Ok(defs) => match check_enum_positivity(1000, enums, globals) {
-              Err(e) => Err(e)
-              Ok(Unit) => {
-                let kept = region_persist()
-                Ok(PElab(sigs, defs, ctors))
+            Ok(defs) => match defs {
+              DefLists::DLists(reduced, lowered) => match check_enum_positivity(1000, enums, globals) {
+                Err(e) => Err(e)
+                Ok(Unit) => {
+                  let kept = region_persist()
+                  Ok(PElab(sigs, reduced, lowered, ctors))
+                }
               }
             }
           }
@@ -5699,7 +5709,7 @@ fn first_body(defs: List[GlobalDef]): Option[core::Tm] {
 pub fn demo_elab_nat_eval(): U32 {
   match elab_program(b"fn f(): Nat {\n  2\n}\n") {
     Err(_) => 0u32
-    Ok(PElab(_, defs, _)) => match first_body(defs) {
+    Ok(PElab(_, defs, _, _)) => match first_body(defs) {
       None => 0u32
       Some(body) => match core::eval(10000, core::Val::VNil, body) {
         Ok(core::Val::VCtor(name, index, args)) => match name == "Nat" {
@@ -5719,7 +5729,7 @@ pub fn demo_elab_nat_eval(): U32 {
 pub fn demo_elab_bool_eval(): U32 {
   match elab_program(b"fn f(): Bool {\n  True\n}\n") {
     Err(_) => 0u32
-    Ok(PElab(_, defs, _)) => match first_body(defs) {
+    Ok(PElab(_, defs, _, _)) => match first_body(defs) {
       None => 0u32
       Some(body) => match core::eval(10000, core::Val::VNil, body) {
         Ok(core::Val::VCtor(name, index, args)) => match name == "Bool" {
@@ -5739,7 +5749,7 @@ pub fn demo_elab_bool_eval(): U32 {
 pub fn demo_elab_enum_ctor_eval(): U32 {
   match elab_program(b"enum Color {\n  Red\n}\n\nfn f(): Color {\n  Red\n}\n") {
     Err(_) => 0u32
-    Ok(PElab(_, defs, _)) => match first_body(defs) {
+    Ok(PElab(_, defs, _, _)) => match first_body(defs) {
       None => 0u32
       Some(body) => match core::eval(10000, core::Val::VNil, body) {
         Ok(core::Val::VCtor(name, index, args)) => match name == "Color" {
@@ -6463,7 +6473,7 @@ pub fn demo_elab_list_bad(): U32 {
 pub fn demo_elab_list_eval(): U32 {
   match elab_program(b"fn f(): List[U32] {\n  Cons(1u32, Nil)\n}\n") {
     Err(_) => 0u32
-    Ok(PElab(_, defs, _)) => match first_body(defs) {
+    Ok(PElab(_, defs, _, _)) => match first_body(defs) {
       None => 0u32
       Some(body) => match core::eval(10000, core::Val::VNil, body) {
         Ok(core::Val::VCtor(name, index, args)) => match name == "List" {
@@ -7720,7 +7730,7 @@ fn delta_reduce(fuel: U32, defs_table: List[List[GlobalDef]], tm: core::Tm): cor
 pub fn demo_elab_delta_eval(): U32 {
   match elab_program(b"fn add1(x: U32): U32 {\n  x + 1u32\n}\n\nfn f(): U32 {\n  add1(2u32)\n}\n") {
     Err(_) => 0u32
-    Ok(PElab(_, defs, _)) => match find_def("f", defs) {
+    Ok(PElab(_, defs, _, _)) => match find_def("f", defs) {
       None => 0u32
       Some(GDef(_, _, body)) => match core::eval(10000, core::Val::VNil, body) {
         Ok(core::Val::VCtor(name, index, _)) => match name == "U32" {
@@ -7923,7 +7933,7 @@ fn dump_defs(fuel: U32, defs: List[GlobalDef], acc: String): String {
 pub fn dump_program(bytes: Bytes): Result[String, ElabError] {
   match elab_program(bytes) {
     Err(e) => Err(e)
-    Ok(PElab(_, defs, _)) => Ok(dump_defs(1000, defs, ""))
+    Ok(PElab(_, defs, _, _)) => Ok(dump_defs(1000, defs, ""))
   }
 }
 

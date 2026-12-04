@@ -38,29 +38,27 @@ pub fn list_bytes(fuel: U32, values: List[U32]): Bytes {
   }
 }
 
-fn uleb_acc(fuel: U32, value: U32, acc: Bytes): Bytes {
-  match value >= 1048576u32 {
-    True => b""
-    False => uleb_acc_go(fuel, value, acc)
-  }
-}
-
-fn uleb_acc_go(fuel: U32, value: U32, acc: Bytes): Bytes {
-  match fuel == 0u32 {
-    True => acc
-    False => match value < 128u32 {
-      True => acc.concat(value.to_byte())
-      False => uleb_acc_go(
-        fuel - 1u32,
-        value / 128u32,
-        acc.concat(((value % 128u32) + 128u32).to_byte())
-      )
+/// LEB128. Small values use one byte; larger values use a fixed five-byte
+/// (non-minimal, but valid) encoding so the emitter has no loops.
+pub fn uleb_bytes(value: U32): Bytes {
+  let g0 = value % 128u32
+  let g1 = (value / 128u32) % 128u32
+  let g2 = (value / 16384u32) % 128u32
+  let g3 = (value / 2097152u32) % 128u32
+  let g4 = (value / 268435456u32) % 16u32
+  match value < 128u32 {
+    True => g0.to_byte()
+    False => match value < 16384u32 {
+      True => (g0 + 128u32).to_byte().concat(g1.to_byte())
+      False => match value < 2097152u32 {
+        True => (g0 + 128u32).to_byte().concat((g1 + 128u32).to_byte()).concat(g2.to_byte())
+        False => match value < 268435456u32 {
+          True => (g0 + 128u32).to_byte().concat((g1 + 128u32).to_byte()).concat((g2 + 128u32).to_byte()).concat(g3.to_byte())
+          False => (g0 + 128u32).to_byte().concat((g1 + 128u32).to_byte()).concat((g2 + 128u32).to_byte()).concat((g3 + 128u32).to_byte()).concat(g4.to_byte())
+        }
+      }
     }
   }
-}
-
-pub fn uleb_bytes(value: U32): Bytes {
-  uleb_acc(8u32, value, b"")
 }
 
 pub fn section(id: U32, payload: Bytes): Bytes {

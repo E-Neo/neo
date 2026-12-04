@@ -583,6 +583,21 @@ fn stage1_lowers_u32_programs() {
                 "42",
             ),
             (
+                "bytes_to_str",
+                "fn main(): U32 {\n  match b\"AB\".to_str() {\n    Ok(s) => str_length(s)\n    Err(e) => 0u32\n  }\n}",
+                "2",
+            ),
+            (
+                "list_reverse",
+                "fn main(): U32 {\n  let xs: List[U32] = Cons(1u32, Cons(2u32, Nil))\n  match xs.reverse() {\n    Cons(x, _) => x\n    Nil => 0u32\n  }\n}",
+                "2",
+            ),
+            (
+                "list_append",
+                "fn main(): U32 {\n  let xs: List[U32] = Cons(1u32, Nil)\n  let ys: List[U32] = xs.append(Cons(2u32, Nil))\n  match ys {\n    Cons(x, rest) => match rest {\n      Cons(y, _) => x + y\n      Nil => 0u32\n    }\n    Nil => 0u32\n  }\n}",
+                "3",
+            ),
+            (
                 "comparison_match",
                 "fn main(): U32 {\n  match 1u32 < 2u32 {\n    True => 42u32\n    False => 0u32\n  }\n}",
                 "42",
