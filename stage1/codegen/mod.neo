@@ -1,2 +1,1403 @@
 pub mod wasm;
 pub mod component;
+
+// Stage 1 lowering slice: elaborated kernel terms -> wasm functions.
+//
+// P3.2 covers U32 values, direct calls between top-level functions, `let`
+// (an immediately-applied lambda), primitive U32 operations, and literals.
+// Every value is one `i32`, matching the Stage 0 backend. Closures that
+// capture an environment are not part of this slice yet.
+
+use super::elab
+use super::kernel::core
+
+pub enum LowerError {
+  LErElabRejected
+  LErOutOfFuel
+  LErUnsupported
+  LErUnbound
+  LErCallArity
+  LErNoEntry
+  LErCtorMissing
+}
+
+/// A top-level function: source name, wasm function index, and arity.
+pub enum FnEntry {
+  FEntry(String, U32, U32)
+}
+
+/// Generated code plus the next free local index.
+pub enum Gen {
+  G(Bytes, U32)
+}
+
+/// The head of an application spine and its arguments, in application order.
+pub enum AppSpine {
+  ASp(core::Tm, List[core::Tm])
+}
+
+/// A string or bytes literal discovered in a definition body.
+pub enum LitInfo {
+  LInfo(String, Bytes)
+}
+
+/// A literal's name and the wasm address of its 12-byte runtime descriptor.
+pub enum LitEntry {
+  LEntry(String, U32)
+}
+
+/// Laid-out literal descriptors plus the data blob and its end offset.
+pub enum Layout {
+  Lay(List[LitEntry], Bytes, U32)
+}
+
+/// A constructor as codegen needs it: source name, enum, tag index, the
+/// number of leading type parameters to erase, and the number of fields.
+pub enum CtorEntry {
+  CEntry(String, String, U32, U32, U32)
+}
+
+fn prefix_of(value: String, prefix: String): Bool {
+  match value.length() >= prefix.length() {
+    True => value.slice(0u32, prefix.length()) == prefix
+    False => False
+  }
+}
+
+fn hex_value(ch: String): Option[U32] {
+  match ch == "0" {
+    True => Some(0u32)
+    False => match ch == "1" {
+    True => Some(1u32)
+    False => match ch == "2" {
+    True => Some(2u32)
+    False => match ch == "3" {
+    True => Some(3u32)
+    False => match ch == "4" {
+    True => Some(4u32)
+    False => match ch == "5" {
+    True => Some(5u32)
+    False => match ch == "6" {
+    True => Some(6u32)
+    False => match ch == "7" {
+    True => Some(7u32)
+    False => match ch == "8" {
+    True => Some(8u32)
+    False => match ch == "9" {
+    True => Some(9u32)
+    False => match ch == "a" {
+    True => Some(10u32)
+    False => match ch == "b" {
+    True => Some(11u32)
+    False => match ch == "c" {
+    True => Some(12u32)
+    False => match ch == "d" {
+    True => Some(13u32)
+    False => match ch == "e" {
+    True => Some(14u32)
+    False => match ch == "f" {
+    True => Some(15u32)
+    False => match ch == "A" {
+    True => Some(10u32)
+    False => match ch == "B" {
+    True => Some(11u32)
+    False => match ch == "C" {
+    True => Some(12u32)
+    False => match ch == "D" {
+    True => Some(13u32)
+    False => match ch == "E" {
+    True => Some(14u32)
+    False => match ch == "F" {
+    True => Some(15u32)
+    False => None
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+}
+
+fn hex_decode(fuel: U32, text: String, index: U32, acc: Bytes): Bytes {
+  match fuel == 0u32 {
+    True => acc
+    False => match index + 1u32 < text.length() {
+      True => match hex_value(text.slice(index, index + 1u32)) {
+        None => acc
+        Some(hi) => match hex_value(text.slice(index + 1u32, index + 2u32)) {
+          None => acc
+          Some(lo) => hex_decode(
+            fuel - 1u32,
+            text,
+            index + 2u32,
+            acc.concat((hi * 16u32 + lo).to_byte())
+          )
+        }
+      }
+      False => acc
+    }
+  }
+}
+
+/// The raw bytes behind a literal's kernel name, if it has one.
+fn literal_bytes(name: String): Option[Bytes] {
+  match prefix_of(name, "String:") {
+    True => Some(name.slice(7u32, name.length()).to_bytes())
+    False => match prefix_of(name, "Bytes:") {
+      True => Some(hex_decode(name.length(), name.slice(6u32, name.length()), 0u32, b""))
+      False => None
+    }
+  }
+}
+
+fn lit_known(lits: List[LitInfo], name: String): Bool {
+  match lits {
+    Nil => False
+    Cons(info, rest) => match info {
+      LitInfo::LInfo(other, _) => match other == name {
+        True => True
+        False => lit_known(rest, name)
+      }
+    }
+  }
+}
+
+fn add_lit(lits: List[LitInfo], name: String): List[LitInfo] {
+  match lit_known(lits, name) {
+    True => lits
+    False => match literal_bytes(name) {
+      None => lits
+      Some(bytes) => Cons(LitInfo::LInfo(name, bytes), lits)
+    }
+  }
+}
+
+fn collect_lits_tm(fuel: U32, tm: core::Tm, acc: List[LitInfo]): List[LitInfo] {
+  match fuel == 0u32 {
+    True => acc
+    False => match tm {
+      core::Tm::Const(name) => add_lit(acc, name)
+      core::Tm::TNil => acc
+      core::Tm::TCons(head, tail) => collect_lits_tm(
+        fuel - 1u32,
+        tail,
+        collect_lits_tm(fuel - 1u32, head, acc)
+      )
+      core::Tm::Var(_) => acc
+      core::Tm::Ty(_) => acc
+      core::Tm::PropTy => acc
+      core::Tm::Ind(_, args) => collect_lits_tm(fuel - 1u32, args, acc)
+      core::Tm::Ctor(_, _, args) => collect_lits_tm(fuel - 1u32, args, acc)
+      core::Tm::Pi(_, dom, cod) => collect_lits_tm(
+        fuel - 1u32,
+        cod,
+        collect_lits_tm(fuel - 1u32, dom, acc)
+      )
+      core::Tm::Lam(_, dom, body) => collect_lits_tm(
+        fuel - 1u32,
+        body,
+        collect_lits_tm(fuel - 1u32, dom, acc)
+      )
+      core::Tm::App(f, a) => collect_lits_tm(
+        fuel - 1u32,
+        a,
+        collect_lits_tm(fuel - 1u32, f, acc)
+      )
+      core::Tm::Match(scrut, branches) => collect_lits_tm(
+        fuel - 1u32,
+        branches,
+        collect_lits_tm(fuel - 1u32, scrut, acc)
+      )
+      core::Tm::TBrNil => acc
+      core::Tm::TBrCons(_, _, body, rest) => collect_lits_tm(
+        fuel - 1u32,
+        rest,
+        collect_lits_tm(fuel - 1u32, body, acc)
+      )
+      core::Tm::Eq(a, b) => collect_lits_tm(
+        fuel - 1u32,
+        b,
+        collect_lits_tm(fuel - 1u32, a, acc)
+      )
+      core::Tm::ReflTm(a) => collect_lits_tm(fuel - 1u32, a, acc)
+      core::Tm::J(a, b, c, d, e, f) => collect_lits_tm(
+        fuel - 1u32,
+        f,
+        collect_lits_tm(
+          fuel - 1u32,
+          e,
+          collect_lits_tm(
+            fuel - 1u32,
+            d,
+            collect_lits_tm(
+              fuel - 1u32,
+              c,
+              collect_lits_tm(
+                fuel - 1u32,
+                b,
+                collect_lits_tm(fuel - 1u32, a, acc)
+              )
+            )
+          )
+        )
+      )
+    }
+  }
+}
+
+fn collect_lits_defs(fuel: U32, defs: List[elab::GlobalDef], acc: List[LitInfo]): List[LitInfo] {
+  match fuel == 0u32 {
+    True => acc
+    False => match defs {
+      Nil => acc
+      Cons(def, rest) => match def {
+        elab::GlobalDef::GDef(_, _, body) => collect_lits_defs(
+          fuel - 1u32,
+          rest,
+          collect_lits_tm(fuel - 1u32, body, acc)
+        )
+      }
+    }
+  }
+}
+
+fn le32_bytes(value: U32): Bytes {
+  let b0 = (value % 256u32).to_byte()
+  let b1 = ((value / 256u32) % 256u32).to_byte()
+  let b2 = ((value / 65536u32) % 256u32).to_byte()
+  let b3 = (value / 16777216u32).to_byte()
+  b0.concat(b1).concat(b2).concat(b3)
+}
+
+/// Assign every literal a data address and a 12-byte descriptor
+/// `[data_ptr, 0, length]`, matching the Stage 0 runtime layout.
+fn layout_lits(
+  fuel: U32,
+  lits: List[LitInfo],
+  offset: U32,
+  entries: List[LitEntry],
+  blob: Bytes
+): Layout {
+  match fuel == 0u32 {
+    True => Layout::Lay(entries, blob, offset)
+    False => match lits {
+      Nil => Layout::Lay(entries, blob, offset)
+      Cons(info, rest) => match info {
+        LitInfo::LInfo(name, bytes) => {
+          let desc_ptr = offset + bytes.length()
+          let d0 = le32_bytes(offset)
+          let d1 = le32_bytes(0u32)
+          let d2 = le32_bytes(bytes.length())
+          let desc = d0.concat(d1).concat(d2)
+          layout_lits(
+            fuel - 1u32,
+            rest,
+            desc_ptr + 12u32,
+            Cons(LitEntry::LEntry(name, desc_ptr), entries),
+            blob.concat(bytes).concat(desc)
+          )
+        }
+      }
+    }
+  }
+}
+
+fn lit_ptr(lits: List[LitEntry], name: String): Option[U32] {
+  match lits {
+    Nil => None
+    Cons(entry, rest) => match entry {
+      LitEntry::LEntry(other, ptr) => match other == name {
+        True => Some(ptr)
+        False => lit_ptr(rest, name)
+      }
+    }
+  }
+}
+
+fn i32_load(offset: U32): Bytes {
+  b"\x28\x02".concat(wasm::uleb_bytes(offset))
+}
+
+fn i32_store(offset: U32): Bytes {
+  b"\x36\x02".concat(wasm::uleb_bytes(offset))
+}
+
+fn align_up(value: U32, align: U32): U32 {
+  ((value + align - 1u32) / align) * align
+}
+
+fn ctor_by_name(ctors: List[CtorEntry], name: String): Option[CtorEntry] {
+  match ctors {
+    Nil => None
+    Cons(entry, rest) => match entry {
+      CtorEntry::CEntry(other, _, _, _, _) => match other == name {
+        True => Some(entry)
+        False => ctor_by_name(rest, name)
+      }
+    }
+  }
+}
+
+fn ctor_by_index(
+  ctors: List[CtorEntry],
+  enum_name: String,
+  index: U32
+): Option[CtorEntry] {
+  match ctors {
+    Nil => None
+    Cons(entry, rest) => match entry {
+      CtorEntry::CEntry(_, other_enum, other_index, _, _) => match other_enum == enum_name {
+        True => match other_index == index {
+          True => Some(entry)
+          False => ctor_by_index(rest, enum_name, index)
+        }
+        False => ctor_by_index(rest, enum_name, index)
+      }
+    }
+  }
+}
+
+fn ctor_max_index(ctors: List[CtorEntry]): U32 {
+  match ctors {
+    Nil => 0u32
+    Cons(entry, rest) => match entry {
+      CtorEntry::CEntry(_, _, index, _, _) => match index > ctor_max_index(rest) {
+        True => index
+        False => ctor_max_index(rest)
+      }
+    }
+  }
+}
+
+/// Erase the leading type parameters of a constructor application.
+fn ctor_fields(num_params: U32, args: List[core::Tm]): List[core::Tm] {
+  match num_params == 0u32 {
+    True => args
+    False => match args {
+      Nil => Nil
+      Cons(_, rest) => ctor_fields(num_params - 1u32, rest)
+    }
+  }
+}
+
+/// `Tm` encodes lists as `TNil`/`TCons`; codegen works on real lists.
+fn tm_list_to_list(fuel: U32, tm: core::Tm): List[core::Tm] {
+  match fuel == 0u32 {
+    True => Nil
+    False => match tm {
+      core::Tm::TCons(head, tail) => Cons(
+        head,
+        tm_list_to_list(fuel - 1u32, tail)
+      )
+      core::Tm::TNil => Nil
+      core::Tm::Var(_) => Nil
+      core::Tm::Const(_) => Nil
+      core::Tm::Ty(_) => Nil
+      core::Tm::PropTy => Nil
+      core::Tm::Ind(_, _) => Nil
+      core::Tm::Ctor(_, _, _) => Nil
+      core::Tm::Pi(_, _, _) => Nil
+      core::Tm::Lam(_, _, _) => Nil
+      core::Tm::App(_, _) => Nil
+      core::Tm::Match(_, _) => Nil
+      core::Tm::TBrNil => Nil
+      core::Tm::TBrCons(_, _, _, _) => Nil
+      core::Tm::Eq(_, _) => Nil
+      core::Tm::ReflTm(_) => Nil
+      core::Tm::J(_, _, _, _, _, _) => Nil
+    }
+  }
+}
+
+/// `[base, base+1, ..., base+count-1]`.
+fn range_locals(count: U32, base: U32, acc: List[U32]): List[U32] {
+  match count == 0u32 {
+    True => acc
+    False => range_locals(count - 1u32, base, Cons(base + count - 1u32, acc))
+  }
+}
+
+/// Static tag cells: word `i` holds `i`, so a nullary constructor is a pointer
+/// to its cell and every constructor value is a pointer with the tag first.
+fn tag_blob(count: U32, index: U32, acc: Bytes): Bytes {
+  match count == 0u32 {
+    True => acc
+    False => tag_blob(count - 1u32, index + 1u32, acc.concat(le32_bytes(index)))
+  }
+}
+
+fn i32_eqz(): Bytes {
+  b"\x45"
+}
+
+fn i32_eq(): Bytes {
+  b"\x46"
+}
+
+fn i32_ne(): Bytes {
+  b"\x47"
+}
+
+fn pages_for(end: U32): U32 {
+  match end == 0u32 {
+    True => 0u32
+    False => {
+      let pages = (end + 65535u32) / 65536u32
+      match pages == 0u32 {
+        True => 1u32
+        False => pages
+      }
+    }
+  }
+}
+
+
+fn i32_const(value: U32): Bytes {
+  b"\x41".concat(wasm::uleb_bytes(value))
+}
+
+fn local_get(index: U32): Bytes {
+  b"\x20".concat(wasm::uleb_bytes(index))
+}
+
+fn local_set(index: U32): Bytes {
+  b"\x21".concat(wasm::uleb_bytes(index))
+}
+
+fn call(index: U32): Bytes {
+  b"\x10".concat(wasm::uleb_bytes(index))
+}
+
+/// The wasm opcode for a primitive U32 operation, if `name` is one.
+fn u32_op_byte(name: String): Option[U32] {
+  match name == "u32_add" {
+    True => Some(106u32)
+    False => match name == "u32_sub" {
+      True => Some(107u32)
+      False => match name == "u32_mul" {
+        True => Some(108u32)
+        False => match name == "u32_div" {
+          True => Some(110u32)
+          False => match name == "u32_rem" {
+            True => Some(112u32)
+            False => match name == "u32_and" {
+              True => Some(113u32)
+              False => match name == "u32_or" {
+                True => Some(114u32)
+                False => match name == "u32_xor" {
+                  True => Some(115u32)
+                  False => match name == "u32_shl" {
+                    True => Some(116u32)
+                    False => match name == "u32_shr" {
+                      True => Some(118u32)
+                      False => match name == "u32_eq" {
+                        True => Some(70u32)
+                        False => match name == "u32_ne" {
+                          True => Some(71u32)
+                          False => match name == "u32_lt" {
+                            True => Some(72u32)
+                            False => match name == "u32_gt" {
+                              True => Some(74u32)
+                              False => match name == "u32_le" {
+                                True => Some(76u32)
+                                False => match name == "u32_ge" {
+                                  True => Some(78u32)
+                                  False => None
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+fn pi_doms(fuel: U32, ty: core::Tm): List[core::Tm] {
+  match fuel == 0u32 {
+    True => Nil
+    False => match ty {
+      core::Tm::Pi(_, dom, cod) => Cons(dom, pi_doms(fuel - 1u32, cod))
+      core::Tm::TNil => Nil
+      core::Tm::TCons(_, _) => Nil
+      core::Tm::Var(_) => Nil
+      core::Tm::Const(_) => Nil
+      core::Tm::Ty(_) => Nil
+      core::Tm::PropTy => Nil
+      core::Tm::Ind(_, _) => Nil
+      core::Tm::Ctor(_, _, _) => Nil
+      core::Tm::Lam(_, _, _) => Nil
+      core::Tm::App(_, _) => Nil
+      core::Tm::Match(_, _) => Nil
+      core::Tm::TBrNil => Nil
+      core::Tm::TBrCons(_, _, _, _) => Nil
+      core::Tm::Eq(_, _) => Nil
+      core::Tm::ReflTm(_) => Nil
+      core::Tm::J(_, _, _, _, _, _) => Nil
+    }
+  }
+}
+
+fn count_types(types: List[core::Tm]): U32 {
+  match types {
+    Nil => 0u32
+    Cons(_, rest) => 1u32 + count_types(rest)
+  }
+}
+
+fn count_args(args: List[core::Tm]): U32 {
+  match args {
+    Nil => 0u32
+    Cons(_, rest) => 1u32 + count_args(rest)
+  }
+}
+
+/// Locals 0..n-1 are the parameters in order. De Bruijn index 0 is the last
+/// parameter, so the environment is built head-last.
+fn entry_env(fuel: U32, types: List[core::Tm], index: U32, acc: List[U32]): List[U32] {
+  match fuel == 0u32 {
+    True => acc
+    False => match types {
+      Nil => acc
+      Cons(_, rest) => entry_env(fuel - 1u32, rest, index + 1u32, Cons(index, acc))
+    }
+  }
+}
+
+fn nth(fuel: U32, env: List[U32], index: U32): Option[U32] {
+  match fuel == 0u32 {
+    True => None
+    False => match env {
+      Nil => None
+      Cons(local, rest) => match index == 0u32 {
+        True => Some(local)
+        False => nth(fuel - 1u32, rest, index - 1u32)
+      }
+    }
+  }
+}
+
+fn app_spine(fuel: U32, head: core::Tm, acc: List[core::Tm]): AppSpine {
+  match fuel == 0u32 {
+    True => AppSpine::ASp(head, acc)
+    False => match head {
+      core::Tm::App(f, a) => app_spine(fuel - 1u32, f, Cons(a, acc))
+      core::Tm::TNil => AppSpine::ASp(core::Tm::TNil, acc)
+      core::Tm::TCons(a, b) => AppSpine::ASp(core::Tm::TCons(a, b), acc)
+      core::Tm::Var(i) => AppSpine::ASp(core::Tm::Var(i), acc)
+      core::Tm::Const(s) => AppSpine::ASp(core::Tm::Const(s), acc)
+      core::Tm::Ty(u) => AppSpine::ASp(core::Tm::Ty(u), acc)
+      core::Tm::PropTy => AppSpine::ASp(core::Tm::PropTy, acc)
+      core::Tm::Ind(s, t) => AppSpine::ASp(core::Tm::Ind(s, t), acc)
+      core::Tm::Ctor(s, u, t) => AppSpine::ASp(core::Tm::Ctor(s, u, t), acc)
+      core::Tm::Pi(s, a, b) => AppSpine::ASp(core::Tm::Pi(s, a, b), acc)
+      core::Tm::Lam(s, a, b) => AppSpine::ASp(core::Tm::Lam(s, a, b), acc)
+      core::Tm::Match(a, b) => AppSpine::ASp(core::Tm::Match(a, b), acc)
+      core::Tm::TBrNil => AppSpine::ASp(core::Tm::TBrNil, acc)
+      core::Tm::TBrCons(a, b, c, d) => AppSpine::ASp(core::Tm::TBrCons(a, b, c, d), acc)
+      core::Tm::Eq(a, b) => AppSpine::ASp(core::Tm::Eq(a, b), acc)
+      core::Tm::ReflTm(a) => AppSpine::ASp(core::Tm::ReflTm(a), acc)
+      core::Tm::J(a, b, c, d, e, f) => AppSpine::ASp(core::Tm::J(a, b, c, d, e, f), acc)
+    }
+  }
+}
+
+fn find_fn(entries: List[FnEntry], name: String): Option[FnEntry] {
+  match entries {
+    Nil => None
+    Cons(entry, rest) => match entry {
+      FnEntry::FEntry(current, _, _) => match current == name {
+        True => Some(entry)
+        False => find_fn(rest, name)
+      }
+    }
+  }
+}
+
+fn repeat_i32(fuel: U32, count: U32): List[U32] {
+  match fuel == 0u32 {
+    True => Nil
+    False => match count == 0u32 {
+      True => Nil
+      False => Cons(wasm::i32_type(), repeat_i32(fuel - 1u32, count - 1u32))
+    }
+  }
+}
+
+fn gen_args(
+  fuel: U32,
+  args: List[core::Tm],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match fuel == 0u32 {
+    True => Err(LErOutOfFuel)
+    False => match args {
+      Nil => Ok(Gen::G(b"", next))
+      Cons(arg, rest) => match gen(fuel - 1u32, arg, ctors, entries, lits, tag_base, env, next) {
+        Err(e) => Err(e)
+        Ok(compiled) => match compiled {
+          Gen::G(code, next_one) => match gen_args(fuel - 1u32, rest, ctors, entries, lits, tag_base, env, next_one) {
+            Err(e) => Err(e)
+            Ok(more) => match more {
+              Gen::G(more_code, next_two) => Ok(
+                Gen::G(code.concat(more_code), next_two)
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+fn gen_len_app(
+  fuel: U32,
+  args: List[core::Tm],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match args {
+    Cons(arg, Nil) => match gen(fuel, arg, ctors, entries, lits, tag_base, env, next) {
+      Err(e) => Err(e)
+      Ok(compiled) => match compiled {
+        Gen::G(code, next_one) => Ok(
+          Gen::G(code.concat(i32_load(8u32)), next_one)
+        )
+      }
+    }
+    Nil => Err(LErUnsupported)
+    Cons(_, Cons(_, _)) => Err(LErUnsupported)
+  }
+}
+
+fn tag_cell(tag_base: U32, index: U32): U32 {
+  tag_base + index * 4u32
+}
+
+fn bool_tag_index(ctors: List[CtorEntry], short: String, full: String): Option[U32] {
+  match ctor_by_name(ctors, short) {
+    Some(entry) => match entry {
+      CtorEntry::CEntry(_, _, index, _, _) => Some(index)
+    }
+    None => match ctor_by_name(ctors, full) {
+      Some(entry) => match entry {
+        CtorEntry::CEntry(_, _, index, _, _) => Some(index)
+      }
+      None => None
+    }
+  }
+}
+
+/// Turn a 0/1 comparison flag into a `Bool` constructor pointer.
+fn bool_from_flag(ctors: List[CtorEntry], tag_base: U32): Option[Bytes] {
+  match bool_tag_index(ctors, "True", "Bool::True") {
+    None => None
+    Some(t) => match bool_tag_index(ctors, "False", "Bool::False") {
+      None => None
+      Some(f) => {
+        let branch = b"\x04\x7f"
+        let tcode = i32_const(tag_cell(tag_base, t))
+        let fcode = i32_const(tag_cell(tag_base, f))
+        Some(branch.concat(tcode).concat(b"\x05").concat(fcode).concat(b"\x0b"))
+      }
+    }
+  }
+}
+
+fn is_comparison(op: U32): Bool {
+  match op >= 70u32 {
+    True => op <= 78u32
+    False => False
+  }
+}
+
+fn gen_ctor_fields(
+  fuel: U32,
+  fields: List[core::Tm],
+  ptr: U32,
+  offset: U32,
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32,
+  acc: Bytes
+): Result[Gen, LowerError] {
+  match fuel == 0u32 {
+    True => Err(LErOutOfFuel)
+    False => match fields {
+      Nil => Ok(Gen::G(acc, next))
+      Cons(field, rest) => match gen(
+        fuel - 1u32,
+        field,
+        ctors,
+        entries,
+        lits,
+        tag_base,
+        env,
+        next
+      ) {
+        Err(e) => Err(e)
+        Ok(compiled) => match compiled {
+          Gen::G(field_code, next_one) => {
+            let store = local_get(ptr).concat(field_code).concat(i32_store(offset))
+            gen_ctor_fields(
+              fuel - 1u32,
+              rest,
+              ptr,
+              offset + 4u32,
+              ctors,
+              entries,
+              lits,
+              tag_base,
+              env,
+              next_one,
+              acc.concat(store)
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+fn gen_ctor_app(
+  fuel: U32,
+  index: U32,
+  fields: List[core::Tm],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match count_args(fields) == 0u32 {
+    True => Ok(Gen::G(i32_const(tag_cell(tag_base, index)), next))
+    False => {
+      let size = 4u32 * (1u32 + count_args(fields))
+      let ptr = next
+      let alloc = i32_const(size).concat(call(0u32)).concat(local_set(ptr))
+      let front = alloc.concat(local_get(ptr)).concat(i32_const(index)).concat(i32_store(0u32))
+      match gen_ctor_fields(
+        fuel - 1u32,
+        fields,
+        ptr,
+        4u32,
+        ctors,
+        entries,
+        lits,
+        tag_base,
+        env,
+        next + 1u32,
+        front
+      ) {
+        Err(e) => Err(e)
+        Ok(compiled) => match compiled {
+          Gen::G(code, next_one) => Ok(Gen::G(code.concat(local_get(ptr)), next_one))
+        }
+      }
+    }
+  }
+}
+
+fn bind_branch_locals(scrut: U32, binders: U32, remaining: U32, base: U32): Bytes {
+  match remaining == 0u32 {
+    True => b""
+    False => {
+      let position = binders - remaining
+      let field = binders - 1u32 - position
+      let head = local_get(scrut).concat(i32_load(4u32 + 4u32 * field))
+      let stored = head.concat(local_set(base + position))
+      stored.concat(bind_branch_locals(scrut, binders, remaining - 1u32, base))
+    }
+  }
+}
+
+fn gen_branches(
+  fuel: U32,
+  scrut: U32,
+  branches: core::Tm,
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match fuel == 0u32 {
+    True => Err(LErOutOfFuel)
+    False => match branches {
+      core::Tm::TBrNil => Ok(Gen::G(b"\x00", next))
+      core::Tm::TBrCons(index, binders, body, rest) => {
+        let loads = bind_branch_locals(scrut, binders, binders, next)
+        let env_new = range_locals(binders, next, env)
+        let next_body = next + binders
+        match gen(
+          fuel - 1u32,
+          body,
+          ctors,
+          entries,
+          lits,
+          tag_base,
+          env_new,
+          next_body
+        ) {
+          Err(e) => Err(e)
+          Ok(compiled) => match compiled {
+            Gen::G(body_code, next_after) => match gen_branches(
+              fuel - 1u32,
+              scrut,
+              rest,
+              ctors,
+              entries,
+              lits,
+              tag_base,
+              env,
+              next_after
+            ) {
+              Err(e) => Err(e)
+              Ok(rest_compiled) => match rest_compiled {
+                Gen::G(else_code, next_end) => {
+                  let test = local_get(scrut).concat(i32_load(0u32)).concat(i32_const(index)).concat(i32_eq())
+                  let joined = test.concat(b"\x04\x7f").concat(loads).concat(body_code).concat(b"\x05").concat(else_code).concat(b"\x0b")
+                  Ok(Gen::G(joined, next_end))
+                }
+              }
+            }
+          }
+        }
+      }
+      core::Tm::TNil => Err(LErUnsupported)
+      core::Tm::TCons(_, _) => Err(LErUnsupported)
+      core::Tm::Var(_) => Err(LErUnsupported)
+      core::Tm::Const(_) => Err(LErUnsupported)
+      core::Tm::Ty(_) => Err(LErUnsupported)
+      core::Tm::PropTy => Err(LErUnsupported)
+      core::Tm::Ind(_, _) => Err(LErUnsupported)
+      core::Tm::Ctor(_, _, _) => Err(LErUnsupported)
+      core::Tm::Pi(_, _, _) => Err(LErUnsupported)
+      core::Tm::Lam(_, _, _) => Err(LErUnsupported)
+      core::Tm::App(_, _) => Err(LErUnsupported)
+      core::Tm::Match(_, _) => Err(LErUnsupported)
+      core::Tm::Eq(_, _) => Err(LErUnsupported)
+      core::Tm::ReflTm(_) => Err(LErUnsupported)
+      core::Tm::J(_, _, _, _, _, _) => Err(LErUnsupported)
+    }
+  }
+}
+
+fn gen_match(
+  fuel: U32,
+  scrut_tm: core::Tm,
+  branches: core::Tm,
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match gen(fuel - 1u32, scrut_tm, ctors, entries, lits, tag_base, env, next) {
+    Err(e) => Err(e)
+    Ok(compiled) => match compiled {
+      Gen::G(scrut_code, next_one) => {
+        let local = next_one
+        match gen_branches(
+          fuel - 1u32,
+          local,
+          branches,
+          ctors,
+          entries,
+          lits,
+          tag_base,
+          env,
+          next_one + 1u32
+        ) {
+          Err(e) => Err(e)
+          Ok(rest_compiled) => match rest_compiled {
+            Gen::G(code, next_two) => Ok(
+              Gen::G(scrut_code.concat(local_set(local)).concat(code), next_two)
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+fn gen_const_app(
+  fuel: U32,
+  name: String,
+  args: List[core::Tm],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match ctor_by_name(ctors, name) {
+    Some(entry) => match entry {
+      CtorEntry::CEntry(_, _, index, num_params, _) => gen_ctor_app(
+        fuel,
+        index,
+        ctor_fields(num_params, args),
+        ctors,
+        entries,
+        lits,
+        tag_base,
+        env,
+        next
+      )
+    }
+    None => match name == "str_length" {
+      True => gen_len_app(fuel, args, ctors, entries, lits, tag_base, env, next)
+      False => match name == "bytes_length" {
+        True => gen_len_app(fuel, args, ctors, entries, lits, tag_base, env, next)
+        False => match u32_op_byte(name) {
+          Some(opcode) => match args {
+            Cons(_, Cons(_, Nil)) => match gen_args(
+              fuel,
+              args,
+              ctors,
+              entries,
+              lits,
+              tag_base,
+              env,
+              next
+            ) {
+              Err(e) => Err(e)
+              Ok(compiled) => match compiled {
+                Gen::G(code, next_one) => match is_comparison(opcode) {
+                  True => match bool_from_flag(ctors, tag_base) {
+                    None => Err(LErUnsupported)
+                    Some(coerce) => Ok(
+                      Gen::G(code.concat(opcode.to_byte()).concat(coerce), next_one)
+                    )
+                  }
+                  False => Ok(Gen::G(code.concat(opcode.to_byte()), next_one))
+                }
+              }
+            }
+            Nil => Err(LErUnsupported)
+            Cons(_, Nil) => Err(LErUnsupported)
+            Cons(_, Cons(_, Cons(_, _))) => Err(LErUnsupported)
+          }
+          None => match find_fn(entries, name) {
+            None => Err(LErNoEntry)
+            Some(entry) => match entry {
+              FnEntry::FEntry(_, index, arity) => match arity == count_args(args) {
+                True => match gen_args(
+                  fuel,
+                  args,
+                  ctors,
+                  entries,
+                  lits,
+                  tag_base,
+                  env,
+                  next
+                ) {
+                  Err(e) => Err(e)
+                  Ok(compiled) => match compiled {
+                    Gen::G(code, next_one) => Ok(
+                      Gen::G(code.concat(call(index)), next_one)
+                    )
+                  }
+                }
+                False => Err(LErCallArity)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+fn gen_spine(
+  fuel: U32,
+  head: core::Tm,
+  args: List[core::Tm],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match fuel == 0u32 {
+    True => Err(LErOutOfFuel)
+    False => match head {
+      core::Tm::Const(name) => gen_const_app(fuel - 1u32, name, args, ctors, entries, lits, tag_base, env, next)
+      core::Tm::Lam(_, _, body) => match args {
+        Nil => gen(fuel - 1u32, body, ctors, entries, lits, tag_base, env, next)
+        Cons(value, rest) => match gen(fuel - 1u32, value, ctors, entries, lits, tag_base, env, next) {
+          Err(e) => Err(e)
+          Ok(compiled) => match compiled {
+            Gen::G(value_code, next_one) => {
+              let slot = next_one
+              let bound = local_set(slot)
+              let env_one: List[U32] = Cons(slot, env)
+              let inner = match rest {
+                Nil => gen(fuel - 1u32, body, ctors, entries, lits, tag_base, env_one, next_one + 1u32)
+                Cons(_, _) => gen_spine(
+                  fuel - 1u32,
+                  body,
+                  rest,
+                  ctors,
+                  entries,
+                  lits,
+                  tag_base,
+                  env_one,
+                  next_one + 1u32
+                )
+              }
+              match inner {
+                Err(e) => Err(e)
+                Ok(result) => match result {
+                  Gen::G(body_code, next_two) => Ok(
+                    Gen::G(value_code.concat(bound).concat(body_code), next_two)
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+      core::Tm::TNil => Err(LErUnsupported)
+      core::Tm::TCons(_, _) => Err(LErUnsupported)
+      core::Tm::Var(_) => Err(LErUnsupported)
+      core::Tm::Ty(_) => Err(LErUnsupported)
+      core::Tm::PropTy => Err(LErUnsupported)
+      core::Tm::Ind(_, _) => Err(LErUnsupported)
+      core::Tm::Ctor(_, _, _) => Err(LErUnsupported)
+      core::Tm::Pi(_, _, _) => Err(LErUnsupported)
+      core::Tm::App(_, _) => Err(LErUnsupported)
+      core::Tm::Match(_, _) => Err(LErUnsupported)
+      core::Tm::TBrNil => Err(LErUnsupported)
+      core::Tm::TBrCons(_, _, _, _) => Err(LErUnsupported)
+      core::Tm::Eq(_, _) => Err(LErUnsupported)
+      core::Tm::ReflTm(_) => Err(LErUnsupported)
+      core::Tm::J(_, _, _, _, _, _) => Err(LErUnsupported)
+    }
+  }
+}
+
+fn gen(
+  fuel: U32,
+  tm: core::Tm,
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match fuel == 0u32 {
+    True => Err(LErOutOfFuel)
+    False => match tm {
+      core::Tm::Var(index) => match nth(fuel - 1u32, env, index) {
+        None => Err(LErUnbound)
+        Some(local) => Ok(Gen::G(local_get(local), next))
+      }
+      core::Tm::App(f, a) => match app_spine(fuel - 1u32, f, Cons(a, Nil)) {
+        AppSpine::ASp(head, args) => gen_spine(fuel - 1u32, head, args, ctors, entries, lits, tag_base, env, next)
+      }
+      core::Tm::Const(name) => match literal_bytes(name) {
+        Some(_) => match lit_ptr(lits, name) {
+          Some(ptr) => Ok(Gen::G(i32_const(ptr), next))
+          None => Err(LErNoEntry)
+        }
+        None => match ctor_by_name(ctors, name) {
+          Some(entry) => match entry {
+            CtorEntry::CEntry(_, _, index, num_params, _) => gen_ctor_app(
+              fuel - 1u32,
+              index,
+              ctor_fields(num_params, Nil),
+              ctors,
+              entries,
+              lits,
+              tag_base,
+              env,
+              next
+            )
+          }
+          None => match find_fn(entries, name) {
+            None => Err(LErNoEntry)
+            Some(entry) => match entry {
+              FnEntry::FEntry(_, index, arity) => match arity == 0u32 {
+                True => Ok(Gen::G(call(index), next))
+                False => Err(LErUnsupported)
+              }
+            }
+          }
+        }
+      }
+      core::Tm::Ctor(name, index, args) => match name == "U32" {
+        True => Ok(Gen::G(i32_const(index), next))
+        False => match ctor_by_index(ctors, name, index) {
+          Some(entry) => match entry {
+            CtorEntry::CEntry(_, _, tag, num_params, _) => gen_ctor_app(
+              fuel - 1u32,
+              tag,
+              ctor_fields(num_params, tm_list_to_list(fuel - 1u32, args)),
+              ctors,
+              entries,
+              lits,
+              tag_base,
+              env,
+              next
+            )
+          }
+          None => Err(LErCtorMissing)
+        }
+      }
+      core::Tm::Ty(_) => Ok(Gen::G(i32_const(0u32), next))
+      core::Tm::PropTy => Ok(Gen::G(i32_const(0u32), next))
+      core::Tm::TNil => Err(LErUnsupported)
+      core::Tm::TCons(_, _) => Err(LErUnsupported)
+      core::Tm::Ind(_, _) => Err(LErUnsupported)
+      core::Tm::Pi(_, _, _) => Err(LErUnsupported)
+      core::Tm::Lam(_, _, _) => Err(LErUnsupported)
+      core::Tm::Match(scrut_tm, branches) => gen_match(
+        fuel - 1u32,
+        scrut_tm,
+        branches,
+        ctors,
+        entries,
+        lits,
+        tag_base,
+        env,
+        next
+      )
+      core::Tm::TBrNil => Err(LErUnsupported)
+      core::Tm::TBrCons(_, _, _, _) => Err(LErUnsupported)
+      core::Tm::Eq(_, _) => Err(LErUnsupported)
+      core::Tm::ReflTm(_) => Err(LErUnsupported)
+      core::Tm::J(_, _, _, _, _, _) => Err(LErUnsupported)
+    }
+  }
+}
+
+fn build_ctors(sigs: List[elab::CtorSig]): List[CtorEntry] {
+  match sigs {
+    Nil => Nil
+    Cons(sig, rest) => match sig {
+      elab::CtorSig::CSig(name, enum_name, index, num_params, num_fields, _) => Cons(
+        CtorEntry::CEntry(name, enum_name, index, num_params, num_fields),
+        build_ctors(rest)
+      )
+    }
+  }
+}
+
+fn build_entries(defs: List[elab::GlobalDef], index: U32): List[FnEntry] {  match defs {
+    Nil => Nil
+    Cons(def, rest) => match def {
+      elab::GlobalDef::GDef(name, ty, _) => Cons(
+        FnEntry::FEntry(name, index, count_types(pi_doms(1000u32, ty))),
+        build_entries(rest, index + 1u32)
+      )
+    }
+  }
+}
+
+fn def_sig(def: elab::GlobalDef): wasm::FnSig {
+  match def {
+    elab::GlobalDef::GDef(_, ty, _) => wasm::FnSig::Sig(
+      repeat_i32(1000u32, count_types(pi_doms(1000u32, ty))),
+      Cons(wasm::i32_type(), Nil)
+    )
+  }
+}
+
+fn build_sigs(defs: List[elab::GlobalDef]): List[wasm::FnSig] {
+  match defs {
+    Nil => Nil
+    Cons(def, rest) => Cons(def_sig(def), build_sigs(rest))
+  }
+}
+
+fn build_exports(defs: List[elab::GlobalDef], index: U32): List[wasm::ExportDef] {
+  match defs {
+    Nil => Nil
+    Cons(def, rest) => match def {
+      elab::GlobalDef::GDef(name, _, _) => Cons(
+        wasm::ExportDef::Exp(name, wasm::ExportKind::EFunc, index),
+        build_exports(rest, index + 1u32)
+      )
+    }
+  }
+}
+
+fn compile_def(
+  fuel: U32,
+  def: elab::GlobalDef,
+  index: U32,
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32
+): Result[wasm::FuncDef, LowerError] {
+  match def {
+    elab::GlobalDef::GDef(_, ty, body) => {
+      let doms = pi_doms(fuel, ty)
+      let arity = count_types(doms)
+      let env = entry_env(fuel, doms, 0u32, Nil)
+      match gen(fuel, body, ctors, entries, lits, tag_base, env, arity) {
+        Err(e) => Err(e)
+        Ok(compiled) => match compiled {
+          Gen::G(code, next) => Ok(
+            wasm::FuncDef::Fn(index, repeat_i32(fuel, next - arity), code)
+          )
+        }
+      }
+    }
+  }
+}
+
+fn compile_funcs(
+  fuel: U32,
+  defs: List[elab::GlobalDef],
+  index: U32,
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32
+): Result[List[wasm::FuncDef], LowerError] {
+  match defs {
+    Nil => Ok(Nil)
+    Cons(def, rest) => match compile_def(fuel, def, index, ctors, entries, lits, tag_base) {
+      Err(e) => Err(e)
+      Ok(func) => match compile_funcs(
+        fuel - 1u32,
+        rest,
+        index + 1u32,
+        ctors,
+        entries,
+        lits,
+        tag_base
+      ) {
+        Err(e) => Err(e)
+        Ok(funcs) => Ok(Cons(func, funcs))
+      }
+    }
+  }
+}
+
+fn alloc_sig(): wasm::FnSig {
+  wasm::FnSig::Sig(
+    Cons(wasm::i32_type(), Nil),
+    Cons(wasm::i32_type(), Nil)
+  )
+}
+
+/// Bump allocator over a persistent linear-memory heap. The next free address
+/// lives at address 8; memory grows on demand. Function index 0.
+fn alloc_func(): wasm::FuncDef {
+  let start = i32_const(8u32).concat(i32_load(0u32)).concat(local_set(1u32))
+  let endp = local_get(1u32).concat(local_get(0u32)).concat(b"\x6a").concat(local_set(2u32))
+  let pages = local_get(2u32).concat(i32_const(65535u32)).concat(b"\x6a").concat(i32_const(16u32)).concat(b"\x76").concat(b"\x3f\x00").concat(b"\x6b").concat(b"\x40\x00").concat(b"\x1a")
+  let store = i32_const(8u32).concat(local_get(2u32)).concat(i32_store(0u32))
+  let body = start.concat(endp).concat(pages).concat(store).concat(local_get(1u32))
+  wasm::FuncDef::Fn(
+    0u32,
+    Cons(wasm::i32_type(), Cons(wasm::i32_type(), Nil)),
+    body
+  )
+}
+
+fn compile_defs(
+  fuel: U32,
+  defs: List[elab::GlobalDef],
+  ctors: List[CtorEntry]
+): Result[Bytes, LowerError] {
+  let entries = build_entries(defs, 1u32)
+  let sigs: List[wasm::FnSig] = Cons(alloc_sig(), build_sigs(defs))
+  let exports = build_exports(defs, 1u32)
+  let info = collect_lits_defs(fuel, defs, Nil)
+  match layout_lits(fuel, info, 1024u32, Nil, b"") {
+    Layout::Lay(lits, blob, end) => {
+      let tag_base = align_up(end, 4u32)
+      let tags = tag_blob(ctor_max_index(ctors) + 1u32, 0u32, b"")
+      let after_tags = tag_base + tags.length()
+      let heap_base = match after_tags < 65536u32 {
+        True => 65536u32
+        False => after_tags
+      }
+      let heap_start = align_up(heap_base, 16u32)
+      let blob_datas: List[wasm::DataDef] = match blob.length() == 0u32 {
+        True => Nil
+        False => Cons(wasm::DataDef::Dat(1024u32, blob), Nil)
+      }
+      let tag_datas: List[wasm::DataDef] = Cons(
+        wasm::DataDef::Dat(tag_base, tags),
+        Nil
+      )
+      let datas: List[wasm::DataDef] = Cons(
+        wasm::DataDef::Dat(8u32, le32_bytes(heap_start)),
+        blob_datas.append(tag_datas)
+      )
+      match compile_funcs(fuel, defs, 1u32, ctors, entries, lits, tag_base) {
+        Err(e) => Err(e)
+        Ok(funcs) => Ok(
+          wasm::encode_module(
+            wasm::ModuleDef::Mod(
+              sigs,
+              Cons(alloc_func(), funcs),
+              exports,
+              datas,
+              pages_for(heap_start)
+            )
+          )
+        )
+      }
+    }
+  }
+}
+
+/// Elaborate `bytes` and lower the resulting top-level functions to a wasm
+/// core module. Every function is exported under its source name.
+pub fn compile_source(fuel: U32, bytes: Bytes): Result[Bytes, LowerError] {
+  match elab::elab_program(bytes) {
+    Err(_) => Err(LErElabRejected)
+    Ok(program) => match program {
+      elab::ProgramElab::PElab(_, defs, ctors) => compile_defs(fuel, defs, build_ctors(ctors))
+    }
+  }
+}

@@ -487,3 +487,118 @@ fn full_parser_matches_stage0_acceptance() {
         }
     });
 }
+
+fn call_u32_bytes(globals: &Globals, name: &str, n: u32, bytes: &[u8]) -> V {
+    let mut value: V = Rc::new(Val::Glob(name.to_string()));
+    value = neo::eval::vapp(globals, value, vprimlit(PrimLit::U32(n)));
+    value = neo::eval::vapp(globals, value, bytes_value(bytes));
+    force(globals, value)
+}
+
+#[test]
+fn stage1_lowers_u32_programs() {
+    with_stack(|| {
+        let globals = load("stage1/driver.neo");
+        let cases = [
+            ("literal", "fn main(): U32 { 42u32 }", "42"),
+            ("add", "fn main(): U32 { 40u32 + 2u32 }", "42"),
+            (
+                "call",
+                "fn add(a: U32, b: U32): U32 { a + b }\nfn main(): U32 { add(40u32, 2u32) }",
+                "42",
+            ),
+            (
+                "let",
+                "fn main(): U32 {\n  let x: U32 = 40u32\n  x + 2u32\n}",
+                "42",
+            ),
+            (
+                "str_length",
+                "fn main(): U32 { str_length(\"hello\") }",
+                "5",
+            ),
+            (
+                "empty_str_length",
+                "fn main(): U32 { str_length(\"\") }",
+                "0",
+            ),
+            (
+                "str_ctor_suffix",
+                "fn main(): U32 { str_length(\"Bool::True\") }",
+                "10",
+            ),
+            (
+                "bytes_length",
+                "fn main(): U32 { bytes_length(b\"\\x01\\x02\\x03\") }",
+                "3",
+            ),
+            (
+                "bytes_hex_length",
+                "fn main(): U32 { bytes_length(b\"\\xde\\xad\\xbe\\xef\") }",
+                "4",
+            ),
+            (
+                "ctor_match",
+                "enum Pair {\n  P(U32, U32)\n}\nfn main(): U32 {\n  match P(40u32, 2u32) {\n    P(a, b) => a + b\n  }\n}",
+                "42",
+            ),
+            (
+                "nullary_match",
+                "enum Color {\n  Red\n  Green\n}\nfn main(): U32 {\n  match Green {\n    Red => 0u32\n    Green => 42u32\n  }\n}",
+                "42",
+            ),
+            (
+                "comparison_match",
+                "fn main(): U32 {\n  match 1u32 < 2u32 {\n    True => 42u32\n    False => 0u32\n  }\n}",
+                "42",
+            ),
+        ];
+        let dir = std::env::temp_dir().join(format!("neo-stage1-lower-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let tools = Command::new("wasm-tools").arg("--version").output().is_ok();
+        for (name, source, expected) in cases {
+            let value = call_u32_bytes(
+                &globals,
+                "codegen::compile_source",
+                20_000,
+                source.as_bytes(),
+            );
+            let Val::Ctor(kind, index, args) = &*value else {
+                panic!("{name}: expected a Result, got {value:?}");
+            };
+            assert_eq!(kind, "Result");
+            assert_eq!(*index, 0usize, "{name}: lowering failed: {value:?}");
+            let bytes = match &*args[args.len() - 1] {
+                Val::PrimLit(PrimLit::Bytes(bytes)) => bytes.clone(),
+                other => panic!("{name}: expected Bytes, got {other:?}"),
+            };
+            let module = dir.join(format!("{name}.wasm"));
+            std::fs::write(&module, &*bytes).expect("write module");
+            if tools {
+                let valid = Command::new("wasm-tools")
+                    .arg("validate")
+                    .arg(&module)
+                    .output()
+                    .expect("validate");
+                assert!(
+                    valid.status.success(),
+                    "{name}: {}",
+                    String::from_utf8_lossy(&valid.stderr)
+                );
+            }
+            let run = Command::new("wasmtime")
+                .arg("--invoke")
+                .arg("main")
+                .arg(&module)
+                .output()
+                .expect("run module");
+            assert_eq!(
+                String::from_utf8_lossy(&run.stdout).trim(),
+                expected,
+                "{name}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}

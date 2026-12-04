@@ -150,33 +150,44 @@ pub fn eval_closure(globals: &Globals, closure: &Closure, arg: V) -> V {
     eval(globals, &env, &closure.body)
 }
 
+/// Force every argument, preserving the old neutral representation on the
+/// stuck paths.
+fn force_all(globals: &Globals, args: &[V]) -> Vec<V> {
+    args.iter().map(|a| force(globals, a.clone())).collect()
+}
+
 /// Reduce a primitive operation whose arguments are already values. The
 /// operation reduces when every argument is a literal of the expected type;
 /// otherwise it stays neutral.
 pub fn reduce_prim(globals: &Globals, op: PrimOp, args: &[V]) -> V {
-    let forced: Vec<V> = args.iter().map(|a| force(globals, a.clone())).collect();
     if matches!(op, PrimOp::Clone) {
         return match args.first() {
             Some(value) => deep_clone(globals, value),
-            None => vprimop(op, args.to_vec()),
+            None => vprimop(op, force_all(globals, args)),
         };
     }
     if matches!(op, PrimOp::StrIntern) {
-        return match forced.first().map(|v| &**v) {
-            Some(Val::PrimLit(PrimLit::Str(bytes))) => {
-                let id = globals.symbols.borrow_mut().intern(bytes);
-                vprimlit(PrimLit::U32(id))
-            }
-            _ => vprimop(op, forced),
+        return match args.first().map(|v| force(globals, v.clone())) {
+            Some(v) => match &*v {
+                Val::PrimLit(PrimLit::Str(bytes)) => {
+                    let id = globals.symbols.borrow_mut().intern(bytes);
+                    vprimlit(PrimLit::U32(id))
+                }
+                _ => vprimop(op, force_all(globals, args)),
+            },
+            None => vprimop(op, force_all(globals, args)),
         };
     }
     if matches!(op, PrimOp::StrFromId) {
-        return match forced.first().map(|v| &**v) {
-            Some(Val::PrimLit(PrimLit::U32(id))) => match globals.symbols.borrow().get(*id) {
-                Some(bytes) => vprimlit(PrimLit::Str(bytes)),
-                None => vprimlit(PrimLit::Str(Rc::from(&[][..]))),
+        return match args.first().map(|v| force(globals, v.clone())) {
+            Some(v) => match &*v {
+                Val::PrimLit(PrimLit::U32(id)) => match globals.symbols.borrow().get(*id) {
+                    Some(bytes) => vprimlit(PrimLit::Str(bytes)),
+                    None => vprimlit(PrimLit::Str(Rc::from(&[][..]))),
+                },
+                _ => vprimop(op, force_all(globals, args)),
             },
-            _ => vprimop(op, forced),
+            None => vprimop(op, force_all(globals, args)),
         };
     }
     if op.is_compiler_intrinsic() {
@@ -191,8 +202,9 @@ pub fn reduce_prim(globals: &Globals, op: PrimOp, args: &[V]) -> V {
             | PrimOp::ArraySet
             | PrimOp::ArrayTruncate
     ) {
-        return reduce_array(globals, op, &forced);
+        return reduce_array(globals, op, args);
     }
+    let forced = force_all(globals, args);
     let literals: Option<Vec<PrimLit>> = forced
         .iter()
         .map(|v| match &**v {
@@ -261,14 +273,14 @@ fn reduce_array(globals: &Globals, op: PrimOp, args: &[V]) -> V {
     match op {
         PrimOp::ArrayFromList => match args.first().and_then(|v| list_to_vec(globals, v)) {
             Some(elements) => Rc::new(Val::Array(Rc::new(RefCell::new(elements)))),
-            None => vprimop(op, args.to_vec()),
+            None => vprimop(op, force_all(globals, args)),
         },
         PrimOp::ArrayLength => match args.first().map(|v| force(globals, v.clone())) {
             Some(v) => match &*v {
                 Val::Array(elements) => vprimlit(PrimLit::U32(elements.borrow().len() as u32)),
-                _ => vprimop(op, args.to_vec()),
+                _ => vprimop(op, force_all(globals, args)),
             },
-            None => vprimop(op, args.to_vec()),
+            None => vprimop(op, force_all(globals, args)),
         },
         PrimOp::ArrayGet => {
             let array = args.first().map(|v| force(globals, v.clone()));
@@ -278,12 +290,12 @@ fn reduce_array(globals: &Globals, op: PrimOp, args: &[V]) -> V {
                     (Val::Array(elements), Val::PrimLit(PrimLit::U32(i))) => {
                         match elements.borrow().get(*i as usize) {
                             Some(element) => element.clone(),
-                            None => vprimop(op, args.to_vec()),
+                            None => vprimop(op, force_all(globals, args)),
                         }
                     }
-                    _ => vprimop(op, args.to_vec()),
+                    _ => vprimop(op, force_all(globals, args)),
                 },
-                _ => vprimop(op, args.to_vec()),
+                _ => vprimop(op, force_all(globals, args)),
             }
         }
         PrimOp::ArrayPush => {
@@ -291,12 +303,12 @@ fn reduce_array(globals: &Globals, op: PrimOp, args: &[V]) -> V {
             match (array, args.get(1)) {
                 (Some(array), Some(value)) => match &*array {
                     Val::Array(elements) => {
-                        elements.borrow_mut().push(value.clone());
+                        elements.borrow_mut().push(force(globals, value.clone()));
                         vctor("Unit", 0, Vec::new())
                     }
-                    _ => vprimop(op, args.to_vec()),
+                    _ => vprimop(op, force_all(globals, args)),
                 },
-                _ => vprimop(op, args.to_vec()),
+                _ => vprimop(op, force_all(globals, args)),
             }
         }
         PrimOp::ArrayTruncate => {
@@ -311,9 +323,9 @@ fn reduce_array(globals: &Globals, op: PrimOp, args: &[V]) -> V {
                         }
                         vctor("Unit", 0, Vec::new())
                     }
-                    _ => vprimop(op, args.to_vec()),
+                    _ => vprimop(op, force_all(globals, args)),
                 },
-                _ => vprimop(op, args.to_vec()),
+                _ => vprimop(op, force_all(globals, args)),
             }
         }
         PrimOp::ArraySet => {
@@ -327,15 +339,15 @@ fn reduce_array(globals: &Globals, op: PrimOp, args: &[V]) -> V {
                                 *slot = value.clone();
                                 vctor("Unit", 0, Vec::new())
                             }
-                            None => vprimop(op, args.to_vec()),
+                            None => vprimop(op, force_all(globals, args)),
                         }
                     }
-                    _ => vprimop(op, args.to_vec()),
+                    _ => vprimop(op, force_all(globals, args)),
                 },
-                _ => vprimop(op, args.to_vec()),
+                _ => vprimop(op, force_all(globals, args)),
             }
         }
-        _ => vprimop(op, args.to_vec()),
+        _ => vprimop(op, force_all(globals, args)),
     }
 }
 

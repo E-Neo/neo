@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use crate::env::Globals;
 use crate::eval::{eval_closure, force, vapp};
 use crate::value::*;
@@ -5,6 +7,9 @@ use crate::value::*;
 pub fn conv(globals: &Globals, level: usize, a: &V, b: &V) -> bool {
     let a = force(globals, a.clone());
     let b = force(globals, b.clone());
+    if Rc::ptr_eq(&a, &b) {
+        return true;
+    }
     match (&*a, &*b) {
         (Val::Type(u), Val::Type(v)) => u == v,
         (Val::Prop, Val::Prop) => true,
@@ -100,6 +105,9 @@ fn conv_action(globals: &Globals, level: usize, a: &Action, b: &Action) -> bool 
 pub fn conv_ty(globals: &Globals, level: usize, a: &V, b: &V) -> bool {
     let a = force(globals, a.clone());
     let b = force(globals, b.clone());
+    if Rc::ptr_eq(&a, &b) {
+        return true;
+    }
     match (&*a, &*b) {
         (Val::Type(u), Val::Type(v)) => u <= v,
         (Val::Prop, Val::Prop) => true,
@@ -125,6 +133,9 @@ pub fn conv_ty(globals: &Globals, level: usize, a: &V, b: &V) -> bool {
 }
 
 fn conv_neutral(globals: &Globals, level: usize, a: &Neutral, b: &Neutral) -> bool {
+    if std::ptr::eq(a, b) {
+        return true;
+    }
     match (a, b) {
         (Neutral::Var(i), Neutral::Var(j)) => i == j,
         (Neutral::Global(x), Neutral::Global(y)) => x == y,

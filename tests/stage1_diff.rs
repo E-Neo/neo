@@ -74,8 +74,7 @@ fn stage0_verdict(source: &str) -> bool {
     stage0_globals(source).is_some()
 }
 
-fn check_verdicts(name: &str, expected: bool, cases: &[(&str, &str)]) {
-    let globals = load("stage1/driver.neo");
+fn check_verdicts(globals: &Globals, name: &str, expected: bool, cases: &[(&str, &str)]) {
     let mut mismatches = Vec::new();
     for (case, source) in cases {
         if neo::parser::parse_source(source).is_err() {
@@ -85,7 +84,7 @@ fn check_verdicts(name: &str, expected: bool, cases: &[(&str, &str)]) {
             continue;
         }
         let stage0 = stage0_verdict(source);
-        let stage1 = stage1_verdict(&globals, source);
+        let stage1 = stage1_verdict(globals, source);
         if stage0 != expected {
             mismatches.push(format!(
                 "stage0 verdict for `{name}/{case}` is {stage0}, expected {expected}\nsource:\n{source}"
@@ -94,7 +93,7 @@ fn check_verdicts(name: &str, expected: bool, cases: &[(&str, &str)]) {
         if stage1 != stage0 {
             mismatches.push(format!(
                 "verdict differs for `{name}/{case}`: stage0 = {stage0}, stage1 = {stage1} (code {})\nsource:\n{source}",
-                stage1_error_code(&globals, source)
+                stage1_error_code(globals, source)
             ));
         }
     }
@@ -104,7 +103,9 @@ fn check_verdicts(name: &str, expected: bool, cases: &[(&str, &str)]) {
 #[test]
 fn kernel_type_and_verdict_differential() {
     with_stack(|| {
+        let globals = load("stage1/driver.neo");
         check_verdicts(
+            &globals,
             "accept",
             true,
             &[
@@ -185,6 +186,7 @@ fn kernel_type_and_verdict_differential() {
             ],
         );
         check_verdicts(
+            &globals,
             "reject",
             false,
             &[
