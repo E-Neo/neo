@@ -583,6 +583,21 @@ fn stage1_lowers_u32_programs() {
                 "42",
             ),
             (
+                "local_lambda",
+                "fn main(): U32 {\n  let a = 40u32\n  let f = fn(x: U32) => x + a\n  f(2u32)\n}",
+                "42",
+            ),
+            (
+                "return_closure",
+                "fn make(): fn(U32) -> U32 {\n  fn(x: U32) => x + 40u32\n}\nfn main(): U32 {\n  let f = make()\n  f(2u32)\n}",
+                "42",
+            ),
+            (
+                "return_capture",
+                "fn make(n: U32): fn(U32) -> U32 {\n  fn(x: U32) => x + n\n}\nfn main(): U32 {\n  let f = make(40u32)\n  f(2u32)\n}",
+                "42",
+            ),
+            (
                 "bytes_to_str",
                 "fn main(): U32 {\n  match b\"AB\".to_str() {\n    Ok(s) => str_length(s)\n    Err(e) => 0u32\n  }\n}",
                 "2",

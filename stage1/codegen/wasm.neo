@@ -10,12 +10,64 @@ pub fn append(left: Builder, right: Builder): Builder {
   Node(left, right)
 }
 
-pub fn render(builder: Builder): Bytes {
+fn builder_chunks(builder: Builder, acc: List[Bytes]): List[Bytes] {
   match builder {
-    Empty => b""
-    Chunk(bytes) => bytes
-    Node(left, right) => render(left).concat(render(right))
+    Empty => acc
+    Chunk(bytes) => Cons(bytes, acc)
+    Node(left, right) => builder_chunks(left, builder_chunks(right, acc))
   }
+}
+
+fn chunk_count(items: List[Bytes]): U32 {
+  match items {
+    Nil => 0u32
+    Cons(_, rest) => 1u32 + chunk_count(rest)
+  }
+}
+
+fn chunk_take(count: U32, items: List[Bytes]): List[Bytes] {
+  match count == 0u32 {
+    True => Nil
+    False => match items {
+      Nil => Nil
+      Cons(item, rest) => Cons(item, chunk_take(count - 1u32, rest))
+    }
+  }
+}
+
+fn chunk_drop(count: U32, items: List[Bytes]): List[Bytes] {
+  match count == 0u32 {
+    True => items
+    False => match items {
+      Nil => Nil
+      Cons(_, rest) => chunk_drop(count - 1u32, rest)
+    }
+  }
+}
+
+fn chunk_fallback(items: List[Bytes]): Bytes {
+  match items {
+    Nil => b""
+    Cons(item, rest) => item.concat(chunk_fallback(rest))
+  }
+}
+
+fn join_chunks(fuel: Nat, items: List[Bytes]): Bytes {
+  match fuel {
+    Zero => chunk_fallback(items)
+    Succ(k) => match items {
+      Nil => b""
+      Cons(item, Nil) => item
+      Cons(_, _) => {
+        let half = chunk_count(items) / 2u32
+        join_chunks(k, chunk_take(half, items)).concat(join_chunks(k, chunk_drop(half, items)))
+      }
+    }
+  }
+}
+
+pub fn render(builder: Builder): Bytes {
+  join_chunks(64, builder_chunks(builder, Nil))
 }
 
 pub fn uleb(fuel: U32, value: U32): List[U32] {
@@ -176,10 +228,7 @@ fn nat_u32(value: Nat): U32 {
 }
 
 fn concat_items(items: List[Bytes]): Bytes {
-  match items {
-    Nil => b""
-    Cons(item, rest) => item.concat(concat_items(rest))
-  }
+  join_chunks(64, items)
 }
 
 fn bytes_vec(items: List[Bytes]): Bytes {
