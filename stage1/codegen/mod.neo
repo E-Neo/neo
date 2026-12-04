@@ -2314,6 +2314,35 @@ fn gen_bytes_to_str(
   }
 }
 
+fn region_code(name: String): Bytes {
+  let begin = i32_const(20u32).concat(i32_const(0u32)).concat(i32_store(0u32)).concat(i32_const(12u32)).concat(i32_const(0u32)).concat(i32_store(0u32)).concat(i32_const(16u32)).concat(i32_const(0u32)).concat(i32_store(0u32))
+  let persist = i32_const(20u32).concat(i32_const(0u32)).concat(i32_store(0u32))
+  let base = i32_const(8u32).concat(i32_load(0u32)).concat(i32_const(1048576u32)).concat(b"\x6a").concat(i32_const(3u32)).concat(b"\x6a").concat(i32_const(4u32)).concat(b"\x6e").concat(i32_const(4u32)).concat(b"\x6c")
+  let scratch = i32_const(16u32).concat(base).concat(i32_store(0u32)).concat(i32_const(12u32)).concat(i32_const(16u32)).concat(i32_load(0u32)).concat(i32_store(0u32)).concat(i32_const(20u32)).concat(i32_const(1u32)).concat(i32_store(0u32))
+  match name == "region_begin" {
+    True => begin
+    False => match name == "region_persist" {
+      True => persist
+      False => scratch
+    }
+  }
+}
+
+fn gen_region(
+  name: String,
+  ctors: List[CtorEntry],
+  tag_base: U32,
+  next: U32
+): Result[Gen, LowerError] {
+  match ctor_tag(ctors, "Unit") {
+    None => Err(LErCtorMissing)
+    Some(tag) => Ok(Gen::G(
+      chunk(region_code(name).concat(i32_const(tag_cell(tag_base, tag)))),
+      next
+    ))
+  }
+}
+
 fn is_region_name(name: String): Bool {
   match name == "region_begin" {
     True => True
@@ -2587,7 +2616,7 @@ fn gen_const_app(
 ): Result[Gen, LowerError] {
   match is_region_name(name) {
     True => match count_args(args) == 0u32 {
-      True => gen_unit(ctors, tag_base, next)
+      True => gen_region(name, ctors, tag_base, next)
       False => Err(LErCallArity)
     }
     False => match prefix_lambda(name) {
@@ -2878,7 +2907,7 @@ fn gen(
       core::Tm::Const(name) => match prefix_lambda(name) {
         True => gen_lambda_app(fuel, name, Nil, ctors, entries, lits, tag_base, env, next)
         False => match is_region_name(name) {
-          True => gen_unit(ctors, tag_base, next)
+          True => gen_region(name, ctors, tag_base, next)
           False => match literal_bytes(name) {
         Some(_) => match lit_ptr(lits, name) {
           Some(ptr) => Ok(Gen::G(chunk(i32_const(ptr)), next))
@@ -3276,11 +3305,11 @@ fn runtime_funcs(rest: List[wasm::FuncDef]): List[wasm::FuncDef] {
 }
 
 fn alloc_func(): wasm::FuncDef {
-  let start = i32_const(8u32).concat(i32_load(0u32)).concat(local_set(1u32))
+  let choose = i32_const(20u32).concat(i32_load(0u32)).concat(i32_eqz()).concat(b"\x04\x40").concat(i32_const(8u32)).concat(i32_load(0u32)).concat(local_set(1u32)).concat(b"\x05").concat(i32_const(12u32)).concat(i32_load(0u32)).concat(local_set(1u32)).concat(b"\x0b")
   let endp = local_get(1u32).concat(local_get(0u32)).concat(b"\x6a").concat(local_set(2u32))
   let pages = local_get(2u32).concat(i32_const(65535u32)).concat(b"\x6a").concat(i32_const(16u32)).concat(b"\x76").concat(b"\x3f\x00").concat(b"\x6b").concat(b"\x40\x00").concat(b"\x1a")
-  let store = i32_const(8u32).concat(local_get(2u32)).concat(i32_store(0u32))
-  let body = start.concat(endp).concat(pages).concat(store).concat(local_get(1u32))
+  let store = i32_const(20u32).concat(i32_load(0u32)).concat(i32_eqz()).concat(b"\x04\x40").concat(i32_const(8u32)).concat(local_get(2u32)).concat(i32_store(0u32)).concat(b"\x05").concat(i32_const(12u32)).concat(local_get(2u32)).concat(i32_store(0u32)).concat(b"\x0b")
+  let body = choose.concat(endp).concat(pages).concat(store).concat(local_get(1u32))
   wasm::FuncDef::Fn(
     sig_unary(),
     Cons(wasm::i32_type(), Cons(wasm::i32_type(), Nil)),
@@ -3484,7 +3513,7 @@ fn compile_defs(
             False => Cons(wasm::DataDef::Dat(closure_base, closures), Nil)
           }
           let datas: List[wasm::DataDef] = Cons(
-            wasm::DataDef::Dat(8u32, le32_bytes(heap_start)),
+            wasm::DataDef::Dat(8u32, le32_bytes(heap_start).concat(le32_bytes(0u32)).concat(le32_bytes(0u32)).concat(le32_bytes(0u32))),
             blob_datas.append(tag_datas).append(closure_datas)
           )
           match compile_funcs(fuel, defs2, user_base(), user_type_base(), sigs, ctors, entries, lits, tag_base) {
@@ -4055,7 +4084,7 @@ pub fn debug_encode_stage(bytes: Bytes, stage: U32): U32 {
                     False => Cons(wasm::DataDef::Dat(closure_base, closures), Nil)
                   }
                   let datas: List[wasm::DataDef] = Cons(
-                    wasm::DataDef::Dat(8u32, le32_bytes(heap_start)),
+                    wasm::DataDef::Dat(8u32, le32_bytes(heap_start).concat(le32_bytes(0u32)).concat(le32_bytes(0u32)).concat(le32_bytes(0u32))),
                     blob_datas.append(tag_datas).append(closure_datas)
                   )
                   match compile_funcs(100000u32, defs, user_base(), user_type_base(), g_sigs, ctors, entries, lits, tag_base) {
