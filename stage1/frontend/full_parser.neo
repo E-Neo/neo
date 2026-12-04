@@ -2008,9 +2008,22 @@ fn parse_block_items(
             True => parse_binding(k, after_newlines, acc)
             False => match parse_expr(k, after_newlines) {
               Err(e) => Err(e)
-              Ok(P(tail, rest)) => match skip_newlines(k, rest) {
-                Err(e) => Err(e)
-                Ok(after_tail) => match expect(after_tail, TRBrace) {
+              Ok(P(tail, rest)) => match at(rest, TNewline) {
+                True => match skip_newlines(k, rest) {
+                  Err(e) => Err(e)
+                  Ok(after_tail) => match at(after_tail, TRBrace) {
+                    True => Ok(P(Surf::SBlock(surf_of_list(k, list_reverse[Surf](acc, Nil)), tail), advance(after_tail)))
+                    False => parse_block_items(
+                      k,
+                      after_tail,
+                      Cons(
+                        Surf::SBinding("_", Surf::OSome(Surf::SVar("Unit")), tail),
+                        acc
+                      )
+                    )
+                  }
+                }
+                False => match expect(rest, TRBrace) {
                   Err(e) => Err(e)
                   Ok(after_close) => Ok(P(Surf::SBlock(surf_of_list(k, list_reverse[Surf](acc, Nil)), tail), after_close))
                 }

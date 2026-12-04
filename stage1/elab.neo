@@ -1980,13 +1980,17 @@ fn lower_ctors(fuel: U32, ctors: List[CtorSig], tm: core::Tm): core::Tm {
   }
 }
 
+pub enum DefPair {
+  DPair(GlobalDef, GlobalDef)
+}
+
 fn elab_body(
   fuel: U32,
   globals: fn(String) -> Option[core::EnumInfo],
   ctors: List[CtorSig],
   defs_table: List[List[GlobalDef]],
   sig: GlobalSig
-): Result[GlobalDef, ElabError] {
+): Result[DefPair, ElabError] {
   match fuel == 0u32 {
     True => Err(Trace("elab_body"))
     False => match sig {
@@ -1998,15 +2002,29 @@ fn elab_body(
             let lowered = lower_ctors(1000, ctors, body_tm)
             let reduced = delta_reduce(1000, defs_table, lowered)
             match core::check(10000, globals, ctx, reduced, ret_val) {
-              Ok(Unit) => Ok(GDef(name, ty, reduced))
+              Ok(Unit) => Ok(DPair(GDef(name, ty, reduced), GDef(name, ty, lowered)))
               Err(_) => match core::check(10000, globals, ctx, lowered, ret_val) {
-                Ok(Unit) => Ok(GDef(name, ty, lowered))
+                Ok(Unit) => Ok(DPair(GDef(name, ty, lowered), GDef(name, ty, lowered)))
                 Err(e) => Err(Kernel(e))
               }
             }
           }
         }
       }
+    }
+  }
+}
+
+fn check_body_termination(def: GlobalDef): Result[Unit, ElabError] {
+  match def {
+    GDef(name, ty, body) => match core::check_termination(
+      core::FnList::FnCons(
+        core::FnInfo::FnData(name, pi_arity(1000u32, ty), body),
+        core::FnList::FnNil
+      )
+    ) {
+      Err(e) => Err(Termination(e))
+      Ok(Unit) => Ok(Unit)
     }
   }
 }
@@ -2024,17 +2042,22 @@ fn collect_defs(
       let dropped = region_scratch()
       match elab_body(8000, globals, ctors, defs_table, sig) {
         Err(e) => Err(e)
-        Ok(def) => {
-          let kept = region_persist()
-          let stored = copy_def(def)
-          let table = def_table_insert(defs_table, stored)
-          match collect_defs(globals, ctors, defs, table, rest) {
+        Ok(pair) => match pair {
+          DPair(def, lowered_def) => match check_body_termination(lowered_def) {
             Err(e) => Err(e)
-            Ok(more) => {
-              let kept2 = region_persist()
-              let out: List[GlobalDef] = Cons(stored, more)
-              let dropped2 = region_scratch()
-              Ok(out)
+            Ok(Unit) => {
+              let kept = region_persist()
+              let stored = copy_def(def)
+              let table = def_table_insert(defs_table, stored)
+              match collect_defs(globals, ctors, defs, table, rest) {
+                Err(e) => Err(e)
+                Ok(more) => {
+                  let kept2 = region_persist()
+                  let out: List[GlobalDef] = Cons(stored, more)
+                  let dropped2 = region_scratch()
+                  Ok(out)
+                }
+              }
             }
           }
         }
@@ -2237,14 +2260,11 @@ pub fn elab_surf(surf: Surf): Result[ProgramElab, ElabError] {
           Err(e) => Err(e)
           Ok(Unit) => match collect_defs(globals, ctors, Nil, def_bucket_list(64u32, 64u32, Nil), sigs) {
             Err(e) => Err(e)
-            Ok(defs) => match core::check_termination(defs_to_fns(defs)) {
-              Err(e) => Err(Termination(e))
-              Ok(Unit) => match check_enum_positivity(1000, enums, globals) {
-                Err(e) => Err(e)
-                Ok(Unit) => {
-                  let kept = region_persist()
-                  Ok(PElab(sigs, defs))
-                }
+            Ok(defs) => match check_enum_positivity(1000, enums, globals) {
+              Err(e) => Err(e)
+              Ok(Unit) => {
+                let kept = region_persist()
+                Ok(PElab(sigs, defs))
               }
             }
           }
@@ -8783,6 +8803,20 @@ pub fn demo_elab_module_use_group(): U32 {
   }
 }
 
+pub fn demo_elab_duplicate_enum_modules(): U32 {
+  match elab_program(b"mod a {\n  enum E {\n    C\n  }\n  fn f(): E {\n    E::C\n  }\n}\nmod b {\n  enum E {\n    C\n  }\n  fn g(): E {\n    E::C\n  }\n}\n") {
+    Ok(_) => 1u32
+    Err(_) => 0u32
+  }
+}
+
+pub fn demo_elab_symbol_intern(): U32 {
+  match elab_program(b"use symbol_intern\nfn f(): U32 {\n  symbol_intern(\"U32\")\n}\n") {
+    Ok(_) => 1u32
+    Err(_) => 0u32
+  }
+}
+
 pub enum DebugName {
   DName(String)
 }
@@ -8908,30 +8942,6 @@ fn debug_sigs(
         Surf::SRefl => debug_sigs(fuel - 1u32, enums, ctors, rest)
         Surf::SAscribe(_, _) => debug_sigs(fuel - 1u32, enums, ctors, rest)
         Surf::SParen(_) => debug_sigs(fuel - 1u32, enums, ctors, rest)
-      }
-    }
-  }
-}
-
-fn debug_defs(
-  fuel: U32,
-  globals: fn(String) -> Option[core::EnumInfo],
-  ctors: List[CtorSig],
-  defs: List[GlobalDef],
-  sigs: List[GlobalSig]
-): Result[List[GlobalDef], DebugName] {
-  match fuel == 0u32 {
-    True => Err(DName("def:fuel"))
-    False => match sigs {
-      Nil => Ok(Nil)
-      Cons(sig, rest) => match sig {
-        GSig(name, _, _, _, _) => match elab_body(fuel - 1u32, globals, ctors, def_bucket_list(64u32, 64u32, Nil), sig) {
-          Err(_) => Err(DName(name))
-          Ok(def) => match debug_defs(fuel - 1u32, globals, ctors, Cons(def, defs), rest) {
-            Err(e) => Err(e)
-            Ok(more) => Ok(Cons(def, more))
-          }
-        }
       }
     }
   }

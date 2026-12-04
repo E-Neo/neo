@@ -99,7 +99,11 @@ fn strip_test_functions(text: &str) -> String {
                 .strip_prefix("pub fn ")
                 .or_else(|| trimmed.strip_prefix("fn "));
             if let Some(rest) = decl {
-                if rest.starts_with("demo_") || rest.starts_with("debug_") {
+                let name = rest.split(['(', '[']).next().unwrap_or("").trim();
+                if name.starts_with("demo_")
+                    || name.starts_with("debug_")
+                    || name.ends_with("_demo")
+                {
                     skipping = true;
                     depth = 0;
                     seen_open = false;
@@ -218,7 +222,7 @@ fn dump_self_source() {
 }
 
 #[test]
-#[ignore = "self-elaboration currently stops at kernel::core::eval with fuel exhaustion"]
+#[ignore = "slow under the native interpreter; the wasm test below is the gate"]
 fn stage1_elaborates_its_own_source() {
     with_stack(|| {
         let source = self_source();
@@ -230,6 +234,39 @@ fn stage1_elaborates_its_own_source() {
                 source.len()
             );
         }
+    });
+}
+
+#[test]
+fn selfhost_probe_accepts_own_source() {
+    with_stack(|| {
+        let source = self_source();
+        let dir = std::env::temp_dir().join(format!("neo-selfhost-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        std::fs::write(dir.join("self.neo"), source.as_bytes()).expect("write self source");
+
+        let globals = load("stage1/selfhost_probe.neo");
+        let wasm = dir.join("selfhost.wasm");
+        neo::codegen::build_component(&globals, &wasm).expect("build selfhost component");
+
+        let out = std::process::Command::new("wasmtime")
+            .arg("-W")
+            .arg("max-wasm-stack=536870912")
+            .arg("--dir")
+            .arg(&dir)
+            .arg(&wasm)
+            .arg(dir.join("self.neo"))
+            .output()
+            .expect("run selfhost probe");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "selfhost probe rejected its own source; stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "0");
     });
 }
 

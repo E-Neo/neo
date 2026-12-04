@@ -118,6 +118,85 @@ fn codegen_emits_valid_wasm() {
 }
 
 #[test]
+fn codegen_emits_calling_module() {
+    with_stack(|| {
+        let globals = load("stage1/codegen/run.neo");
+        let value = call(&globals, "wasm::demo_functions");
+        let Val::PrimLit(PrimLit::Bytes(bytes)) = &*value else {
+            panic!("wasm::demo_functions is not Bytes: {value:?}");
+        };
+        if Command::new("wasm-tools")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        let path =
+            std::env::temp_dir().join(format!("neo-stage1-call-{}.wasm", std::process::id()));
+        std::fs::write(&path, &**bytes).expect("write module");
+        let out = Command::new("wasm-tools")
+            .arg("validate")
+            .arg(&path)
+            .output()
+            .expect("run wasm-tools");
+        assert!(
+            out.status.success(),
+            "wasm-tools rejected the module: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        if Command::new("wasmtime").arg("--version").output().is_ok() {
+            let run = Command::new("wasmtime")
+                .arg("run")
+                .arg("--invoke")
+                .arg("main")
+                .arg(&path)
+                .output()
+                .expect("run wasmtime");
+            assert!(
+                run.status.success(),
+                "wasmtime failed: {}",
+                String::from_utf8_lossy(&run.stderr)
+            );
+            assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "42");
+        }
+        let _ = std::fs::remove_file(&path);
+    });
+}
+
+#[test]
+fn codegen_emits_memory_module() {
+    with_stack(|| {
+        let globals = load("stage1/codegen/run.neo");
+        let value = call(&globals, "wasm::demo_memory");
+        let Val::PrimLit(PrimLit::Bytes(bytes)) = &*value else {
+            panic!("wasm::demo_memory is not Bytes: {value:?}");
+        };
+        if Command::new("wasm-tools")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        let path =
+            std::env::temp_dir().join(format!("neo-stage1-memory-{}.wasm", std::process::id()));
+        std::fs::write(&path, &**bytes).expect("write module");
+        let out = Command::new("wasm-tools")
+            .arg("validate")
+            .arg(&path)
+            .output()
+            .expect("run wasm-tools");
+        let _ = std::fs::remove_file(&path);
+        assert!(
+            out.status.success(),
+            "wasm-tools rejected the module: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    });
+}
+
+#[test]
 fn driver_runs_as_a_component() {
     with_stack(|| {
         let globals = load("stage1/driver.neo");
@@ -395,6 +474,9 @@ fn full_parser_matches_stage0_acceptance() {
         "use a::\n",
         "enum E {\n  A(\n}\n",
         "fn f(): Nat { let x = Zero }\n",
+        "fn f(p: &mut Array[U32]): Unit {\n  p.push(1u32)\n  p.push(2u32)\n}\n",
+        "fn f(): Nat {\n  1u32\n  2u32\n}\n",
+        "fn f(): Nat { 1u32 2u32 }\n",
     ];
     with_stack(move || {
         let globals = load("stage1/frontend/run.neo");

@@ -173,6 +173,25 @@ fn find_local_ctor(module: String, name: String, keys: List[CtorKey]): Option[St
   }
 }
 
+fn find_ctor_full(fuel: Nat, full: String, keys: List[CtorKey]): Option[String] {
+  match fuel {
+    Zero => None
+    Succ(k) => match keys {
+      Nil => None
+      Cons(key, rest) => match key {
+        CtorEntry(enum_name, ctor, _) => match enum_name.concat("::").concat(ctor) == full {
+          True => Some(full)
+          False => find_ctor_full(k, full, rest)
+        }
+      }
+    }
+  }
+}
+
+fn find_local_ctor_path(module: String, path: String, keys: List[CtorKey]): Option[String] {
+  find_ctor_full(1000, join_path(module, path), keys)
+}
+
 fn decl_names(fuel: Nat, items: List[Surf], acc: List[String]): List[String] {
   match fuel {
     Zero => list_reverse[String](acc, Nil)
@@ -604,9 +623,12 @@ fn resolve_path(
       True => path
       False => match member(join_path(module, path), decls) {
         True => join_path(module, path)
-        False => match find_ctor_path(path, keys) {
+        False => match find_local_ctor_path(module, path, keys) {
           Some(full) => full
-          None => path
+          None => match find_ctor_path(path, keys) {
+            Some(full) => full
+            None => path
+          }
         }
       }
     }
@@ -933,9 +955,12 @@ fn resolve_surf(
           Some(target) => Ok(ResEntry(Surf::SPath(target), Nil))
           None => match find_decl(module, name, decls) {
             Some(full) => Ok(ResEntry(Surf::SPath(full), Nil))
-            None => match find_ctor_path(name, keys) {
+            None => match find_local_ctor(module, name, keys) {
               Some(full) => Ok(ResEntry(Surf::SPath(full), Nil))
-              None => Ok(ResEntry(surf, Nil))
+              None => match find_ctor_path(name, keys) {
+                Some(full) => Ok(ResEntry(Surf::SPath(full), Nil))
+                None => Ok(ResEntry(surf, Nil))
+              }
             }
           }
         }

@@ -104,3 +104,257 @@ pub fn demo_module(): Bytes {
 pub fn demo_len(): U32 {
   demo_module().length()
 }
+
+// Multi-function modules.
+//
+// A module is described by its signatures, functions, exports, data segments,
+// and memory size. Section order follows the wasm binary spec: type, function,
+// memory, export, code, data. Function and type indices are positions in the
+// corresponding lists, so they are stable across encoding.
+
+pub enum FnSig {
+  Sig(List[U32], List[U32])
+}
+
+pub enum FuncDef {
+  Fn(U32, List[U32], Bytes)
+}
+
+pub enum ExportKind {
+  EFunc
+  EMemory
+}
+
+pub enum ExportDef {
+  Exp(String, ExportKind, U32)
+}
+
+pub enum DataDef {
+  Dat(U32, Bytes)
+}
+
+pub enum ModuleDef {
+  Mod(List[FnSig], List[FuncDef], List[ExportDef], List[DataDef], U32)
+}
+
+pub fn i32_type(): U32 { 127u32 }
+pub fn i64_type(): U32 { 126u32 }
+pub fn f32_type(): U32 { 125u32 }
+pub fn f64_type(): U32 { 124u32 }
+
+fn nat_u32(value: Nat): U32 {
+  match value {
+    Zero => 0u32
+    Succ(k) => 1u32 + nat_u32(k)
+  }
+}
+
+fn concat_items(items: List[Bytes]): Bytes {
+  match items {
+    Nil => b""
+    Cons(item, rest) => item.concat(concat_items(rest))
+  }
+}
+
+fn bytes_vec(items: List[Bytes]): Bytes {
+  uleb_bytes(nat_u32(items.len())).concat(concat_items(items))
+}
+
+fn map_valtypes(types: List[U32]): List[Bytes] {
+  match types {
+    Nil => Nil
+    Cons(t, rest) => Cons(t.to_byte(), map_valtypes(rest))
+  }
+}
+
+fn sig_bytes(sig: FnSig): Bytes {
+  match sig {
+    Sig(params, results) => {
+      let head = 96u32.to_byte()
+      let step = head.concat(bytes_vec(map_valtypes(params)))
+      step.concat(bytes_vec(map_valtypes(results)))
+    }
+  }
+}
+
+fn map_sigs(sigs: List[FnSig]): List[Bytes] {
+  match sigs {
+    Nil => Nil
+    Cons(sig, rest) => Cons(sig_bytes(sig), map_sigs(rest))
+  }
+}
+
+fn type_section_list(sigs: List[FnSig]): Bytes {
+  section(1u32, bytes_vec(map_sigs(sigs)))
+}
+
+fn fn_type_index(func: FuncDef): U32 {
+  match func {
+    Fn(index, _, _) => index
+  }
+}
+
+fn fn_locals(func: FuncDef): List[U32] {
+  match func {
+    Fn(_, locals, _) => locals
+  }
+}
+
+fn fn_body(func: FuncDef): Bytes {
+  match func {
+    Fn(_, _, body) => body
+  }
+}
+
+fn map_type_indices(funcs: List[FuncDef]): List[Bytes] {
+  match funcs {
+    Nil => Nil
+    Cons(func, rest) => Cons(uleb_bytes(fn_type_index(func)), map_type_indices(rest))
+  }
+}
+
+fn function_section_list(funcs: List[FuncDef]): Bytes {
+  section(3u32, bytes_vec(map_type_indices(funcs)))
+}
+
+fn local_entry(t: U32): Bytes {
+  b"\x01".concat(t.to_byte())
+}
+
+fn map_locals(locals: List[U32]): List[Bytes] {
+  match locals {
+    Nil => Nil
+    Cons(t, rest) => Cons(local_entry(t), map_locals(rest))
+  }
+}
+
+fn body_with_locals(func: FuncDef): Bytes {
+  let locals = bytes_vec(map_locals(fn_locals(func)))
+  let with_body = locals.concat(fn_body(func))
+  with_body.concat(11u32.to_byte())
+}
+
+fn map_bodies(funcs: List[FuncDef]): List[Bytes] {
+  match funcs {
+    Nil => Nil
+    Cons(func, rest) => {
+      let body = body_with_locals(func)
+      Cons(uleb_bytes(body.length()).concat(body), map_bodies(rest))
+    }
+  }
+}
+
+fn code_section_list(funcs: List[FuncDef]): Bytes {
+  section(10u32, bytes_vec(map_bodies(funcs)))
+}
+
+fn memory_section(pages: U32): Bytes {
+  match pages == 0u32 {
+    True => b""
+    False => section(5u32, b"\x01\x00".concat(uleb_bytes(pages)))
+  }
+}
+
+fn export_kind_byte(kind: ExportKind): Bytes {
+  match kind {
+    EFunc => 0u32.to_byte()
+    EMemory => 2u32.to_byte()
+  }
+}
+
+fn export_entry(export: ExportDef): Bytes {
+  match export {
+    Exp(name, kind, index) => {
+      let name_bytes = name.to_bytes()
+      let head = uleb_bytes(name_bytes.length()).concat(name_bytes)
+      let mid = head.concat(export_kind_byte(kind))
+      mid.concat(uleb_bytes(index))
+    }
+  }
+}
+
+fn map_exports(exports: List[ExportDef]): List[Bytes] {
+  match exports {
+    Nil => Nil
+    Cons(export, rest) => Cons(export_entry(export), map_exports(rest))
+  }
+}
+
+fn export_section_list(exports: List[ExportDef]): Bytes {
+  match exports {
+    Nil => b""
+    Cons(_, _) => section(7u32, bytes_vec(map_exports(exports)))
+  }
+}
+
+fn data_entry(data: DataDef): Bytes {
+  match data {
+    Dat(offset, bytes) => {
+      let head = b"\x00\x41".concat(uleb_bytes(offset)).concat(b"\x0b")
+      let size = uleb_bytes(bytes.length())
+      head.concat(size).concat(bytes)
+    }
+  }
+}
+
+fn map_data(datas: List[DataDef]): List[Bytes] {
+  match datas {
+    Nil => Nil
+    Cons(data, rest) => Cons(data_entry(data), map_data(rest))
+  }
+}
+
+fn data_section(datas: List[DataDef]): Bytes {
+  match datas {
+    Nil => b""
+    Cons(_, _) => section(11u32, bytes_vec(map_data(datas)))
+  }
+}
+
+pub fn encode_module(module: ModuleDef): Bytes {
+  match module {
+    Mod(sigs, funcs, exports, datas, pages) => {
+      let types = header().concat(type_section_list(sigs))
+      let fns = types.concat(function_section_list(funcs))
+      let mem = fns.concat(memory_section(pages))
+      let exps = mem.concat(export_section_list(exports))
+      let code = exps.concat(code_section_list(funcs))
+      code.concat(data_section(datas))
+    }
+  }
+}
+
+pub fn demo_functions(): Bytes {
+  let word = i32_type()
+  let unit_to_word: FnSig = Sig(Nil, Cons(word, Nil))
+  let pair_to_word: FnSig = Sig(Cons(word, Cons(word, Nil)), Cons(word, Nil))
+  let add_body = b"\x20\x00\x20\x01\x6a"
+  let const40 = b"\x41".concat(uleb_bytes(40u32))
+  let const2 = b"\x41".concat(uleb_bytes(2u32))
+  let main_body = const40.concat(const2).concat(b"\x10\x00")
+  let add: FuncDef = Fn(1u32, Nil, add_body)
+  let main: FuncDef = Fn(0u32, Nil, main_body)
+  let funcs: List[FuncDef] = Cons(add, Cons(main, Nil))
+  let exports: List[ExportDef] = Cons(
+    Exp("main", EFunc, 1u32),
+    Cons(Exp("add", EFunc, 0u32), Nil)
+  )
+  let sigs: List[FnSig] = Cons(unit_to_word, Cons(pair_to_word, Nil))
+  let datas: List[DataDef] = Nil
+  encode_module(Mod(sigs, funcs, exports, datas, 0u32))
+}
+
+pub fn demo_memory(): Bytes {
+  let word = i32_type()
+  let sig: FnSig = Sig(Nil, Cons(word, Nil))
+  let body = b"\x41".concat(uleb_bytes(7u32))
+  let func: FuncDef = Fn(0u32, Nil, body)
+  let sigs: List[FnSig] = Cons(sig, Nil)
+  let funcs: List[FuncDef] = Cons(func, Nil)
+  let exports: List[ExportDef] = Cons(
+    Exp("main", EFunc, 0u32),
+    Cons(Exp("memory", EMemory, 0u32), Nil)
+  )
+  let datas: List[DataDef] = Cons(Dat(0u32, b"hi"), Nil)
+  encode_module(Mod(sigs, funcs, exports, datas, 1u32))
+}
