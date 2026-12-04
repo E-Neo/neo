@@ -292,14 +292,21 @@ fn function_section_list(funcs: List[FuncDef]): Bytes {
   section(3u32, bytes_vec(map_type_indices(funcs)))
 }
 
-fn local_entry(t: U32): Bytes {
-  b"\x01".concat(t.to_byte())
+fn count_locals(locals: List[U32]): U32 {
+  match locals {
+    Nil => 0u32
+    Cons(_, rest) => 1u32 + count_locals(rest)
+  }
+}
+
+fn local_entry(count: U32, t: U32): Bytes {
+  uleb_bytes(count).concat(t.to_byte())
 }
 
 fn map_locals(locals: List[U32]): List[Bytes] {
   match locals {
     Nil => Nil
-    Cons(t, rest) => Cons(local_entry(t), map_locals(rest))
+    Cons(t, _) => Cons(local_entry(count_locals(locals), t), Nil)
   }
 }
 

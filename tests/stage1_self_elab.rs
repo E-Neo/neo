@@ -5,6 +5,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::rc::Rc;
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -281,6 +282,56 @@ fn locate_first_failure() {
             other => panic!("expected String, got {other:?}"),
         };
         println!("first failure: {name}");
+    });
+}
+
+#[test]
+fn compiled_stage1_elaborates_a_program() {
+    with_stack(|| {
+        let source = self_source();
+        let program = format!(
+            "{source}\nfn main(): U32 {{\n  elab::verdict_code(b\"fn f(): U32 {{\\n  1u32\\n}}\\n\")\n}}\n"
+        );
+        let dir = std::env::temp_dir().join(format!("neo-compiled-stage1-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let input = dir.join("self.neo");
+        fs::write(&input, program.as_bytes()).expect("write self source");
+        let globals = load("stage1/build_probe.neo");
+        let probe = dir.join("build_probe.wasm");
+        neo::codegen::build_component(&globals, &probe).expect("build probe component");
+        let output = dir.join("stage1.wasm");
+        let run = Command::new("wasmtime")
+            .arg("-W")
+            .arg("max-wasm-stack=536870912")
+            .arg("--dir")
+            .arg(&dir)
+            .arg(&probe)
+            .arg(&input)
+            .arg(&output)
+            .output()
+            .expect("run build probe");
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "build probe failed: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let run = Command::new("wasmtime")
+            .arg("-W")
+            .arg("max-wasm-stack=536870912")
+            .arg("--invoke")
+            .arg("main")
+            .arg(&output)
+            .output()
+            .expect("run generated module");
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout).trim(),
+            "0",
+            "generated module rejected the program: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
     });
 }
 

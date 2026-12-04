@@ -894,9 +894,12 @@ fn ctor_max_index(ctors: List[CtorEntry]): U32 {
   match ctors {
     Nil => 0u32
     Cons(entry, rest) => match entry {
-      CtorEntry::CEntry(_, _, index, _, _) => match index > ctor_max_index(rest) {
-        True => index
-        False => ctor_max_index(rest)
+      CtorEntry::CEntry(_, _, index, _, _) => {
+        let rest_max = ctor_max_index(rest)
+        match index > rest_max {
+          True => index
+          False => rest_max
+        }
       }
     }
   }
@@ -3136,6 +3139,13 @@ fn assign_closures(
   }
 }
 
+fn debug_count_entries(entries: List[FnEntry]): U32 {
+  match entries {
+    Nil => 0u32
+    Cons(_, rest) => 1u32 + debug_count_entries(rest)
+  }
+}
+
 fn count_static(entries: List[FnEntry]): U32 {
   match entries {
     Nil => 0u32
@@ -3429,10 +3439,11 @@ fn reachable_defs(
 
 fn compile_defs(
   fuel: U32,
-  defs: List[elab::GlobalDef],
+  all_defs: List[elab::GlobalDef],
   ctors: List[CtorEntry],
   sigs: List[elab::GlobalSig]
 ): Result[Bytes, LowerError] {
+  let defs = reachable_defs(fuel, all_defs)
   let entries0 = build_entries(defs, user_base(), sigs)
   let static_count = count_static(entries0)
   let next_slot = static_count
@@ -3701,7 +3712,113 @@ pub fn debug_lower_upto(bytes: Bytes, limit: U32): String {
   }
 }
 
-fn func_code_len(func: wasm::FuncDef): U32 {
+fn debug_count_u32_list(items: List[U32]): U32 {
+  match items {
+    Nil => 0u32
+    Cons(_, rest) => 1u32 + debug_count_u32_list(rest)
+  }
+}
+
+fn debug_func_locals_len(func: wasm::FuncDef): U32 {
+  match func {
+    wasm::FuncDef::Fn(_, locals, _) => debug_count_u32_list(locals)
+  }
+}
+
+fn debug_defs_max_locals(
+  fuel: U32,
+  defs: List[elab::GlobalDef],
+  index: U32,
+  type_index: U32,
+  sigs: List[elab::GlobalSig],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  acc: U32
+): U32 {
+  match fuel == 0u32 {
+    True => acc
+    False => match defs {
+      Nil => acc
+      Cons(def, rest) => match compile_def(
+        fuel - 1u32,
+        def,
+        index,
+        type_index,
+        sigs,
+        ctors,
+        entries,
+        lits,
+        tag_base
+      ) {
+        Err(_) => acc
+        Ok(func) => {
+          let n = debug_func_locals_len(func)
+          let next = match n > acc {
+            True => n
+            False => acc
+          }
+          debug_defs_max_locals(
+            fuel - 1u32,
+            rest,
+            index + 1u32,
+            type_index + 1u32,
+            sigs,
+            ctors,
+            entries,
+            lits,
+            tag_base,
+            next
+          )
+        }
+      }
+    }
+  }
+}
+
+pub fn debug_max_locals(bytes: Bytes): U32 {
+  match elab::elab_program(bytes) {
+    Err(_) => 0u32
+    Ok(program) => match region_begin() {
+      Unit => match program {
+        elab::ProgramElab::PElab(g_sigs, _, all_defs, ctor_sigs) => {
+          let defs0 = reachable_defs(100000u32, all_defs)
+          let entries0 = build_entries(defs0, user_base(), g_sigs)
+          let static_count = count_static(entries0)
+          let next_slot = static_count
+          let next_fn = user_base() + count_defs(defs0) + static_count
+          match rewrite_defs(1000000u32, defs0, g_sigs, next_slot, next_fn) {
+            RwDefs::RD(defs, _, _, _) => {
+              let ctors = build_ctors(ctor_sigs)
+              let entries = build_entries(defs, user_base(), g_sigs)
+              let info = collect_lits_defs(1000000u32, defs, Nil)
+              match layout_lits(1000000u32, info, 1024u32, Nil, b"") {
+                Layout::Lay(lits, _, end) => {
+                  let tag_base = align_up(end, 4u32)
+                  debug_defs_max_locals(
+                    1000000u32,
+                    defs,
+                    user_base(),
+                    user_type_base(),
+                    g_sigs,
+                    ctors,
+                    entries,
+                    lits,
+                    tag_base,
+                    0u32
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+fn debug_func_code_len(func: wasm::FuncDef): U32 {
   match func {
     wasm::FuncDef::Fn(_, _, body) => body.length()
   }
@@ -3745,8 +3862,264 @@ fn debug_defs_size(
           entries,
           lits,
           tag_base,
-          acc + func_code_len(func)
+          acc + debug_func_code_len(func)
         )
+      }
+    }
+  }
+}
+
+fn debug_count_sigs(sigs: List[wasm::FnSig]): U32 {
+  match sigs {
+    Nil => 0u32
+    Cons(_, rest) => 1u32 + debug_count_sigs(rest)
+  }
+}
+
+pub fn debug_build_sigs(bytes: Bytes): U32 {
+  match elab::elab_program(bytes) {
+    Err(_) => 0u32
+    Ok(program) => match region_begin() {
+      Unit => match program {
+        elab::ProgramElab::PElab(g_sigs, _, all_defs, _) => {
+          let defs = reachable_defs(100000u32, all_defs)
+          debug_count_sigs(build_sigs(defs, g_sigs))
+        }
+      }
+    }
+  }
+}
+
+fn debug_count_funcdefs(funcs: List[wasm::FuncDef]): U32 {
+  match funcs {
+    Nil => 0u32
+    Cons(_, rest) => 1u32 + debug_count_funcdefs(rest)
+  }
+}
+
+pub fn debug_compile_funcs(bytes: Bytes): U32 {
+  match elab::elab_program(bytes) {
+    Err(_) => 0u32
+    Ok(program) => match region_begin() {
+      Unit => match program {
+        elab::ProgramElab::PElab(g_sigs, _, all_defs, ctor_sigs) => {
+          let defs0 = reachable_defs(100000u32, all_defs)
+          let entries0 = build_entries(defs0, user_base(), g_sigs)
+          let static_count = count_static(entries0)
+          let next_slot = static_count
+          let next_fn = user_base() + count_defs(defs0) + static_count
+          match rewrite_defs(100000u32, defs0, g_sigs, next_slot, next_fn) {
+            RwDefs::RD(defs, lifts, _, _) => {
+              let ctors = build_ctors(ctor_sigs)
+              let entries = build_entries(defs, user_base(), g_sigs)
+              let info = collect_lits_defs(1000000u32, defs, Nil)
+              match layout_lits(1000000u32, info, 1024u32, Nil, b"") {
+                Layout::Lay(lits, _, end) => {
+                  let tag_base = align_up(end, 4u32)
+                  match compile_funcs(
+                    100000u32,
+                    defs,
+                    user_base(),
+                    user_type_base(),
+                    g_sigs,
+                    ctors,
+                    entries,
+                    lits,
+                    tag_base
+                  ) {
+                    Err(_) => 999u32
+                    Ok(funcs) => debug_count_funcdefs(funcs)
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn debug_encode_funcs(bytes: Bytes): U32 {
+  match elab::elab_program(bytes) {
+    Err(_) => 0u32
+    Ok(program) => match region_begin() {
+      Unit => match program {
+        elab::ProgramElab::PElab(g_sigs, _, all_defs, ctor_sigs) => {
+          let defs0 = reachable_defs(100000u32, all_defs)
+          let entries0 = build_entries(defs0, user_base(), g_sigs)
+          let static_count = count_static(entries0)
+          let next_slot = static_count
+          let next_fn = user_base() + count_defs(defs0) + static_count
+          match rewrite_defs(100000u32, defs0, g_sigs, next_slot, next_fn) {
+            RwDefs::RD(defs, lifts, _, _) => {
+              let ctors = build_ctors(ctor_sigs)
+              let entries = build_entries(defs, user_base(), g_sigs)
+              let info = collect_lits_defs(1000000u32, defs, Nil)
+              match layout_lits(1000000u32, info, 1024u32, Nil, b"") {
+                Layout::Lay(lits, _, end) => {
+                  let tag_base = align_up(end, 4u32)
+                  let wasm_sigs: List[wasm::FnSig] = Cons(alloc_sig(), runtime_sigs(build_sigs(defs, g_sigs)))
+                  match compile_funcs(
+                    100000u32,
+                    defs,
+                    user_base(),
+                    user_type_base(),
+                    g_sigs,
+                    ctors,
+                    entries,
+                    lits,
+                    tag_base
+                  ) {
+                    Err(_) => 999u32
+                    Ok(funcs) => wasm::encode_module(
+                      wasm::ModuleDef::Mod(
+                        wasm_sigs,
+                        Cons(alloc_func(), runtime_funcs(funcs)),
+                        Nil,
+                        Nil,
+                        1u32,
+                        Nil
+                      )
+                    ).length()
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn debug_lits_end(bytes: Bytes): U32 {
+  match elab::elab_program(bytes) {
+    Err(_) => 0u32
+    Ok(program) => match region_begin() {
+      Unit => match program {
+        elab::ProgramElab::PElab(_, _, all_defs, _) => {
+          let defs = reachable_defs(100000u32, all_defs)
+          let info = collect_lits_defs(1000000u32, defs, Nil)
+          match layout_lits(1000000u32, info, 1024u32, Nil, b"") {
+            Layout::Lay(_, _, end) => end
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn debug_encode_stage(bytes: Bytes, stage: U32): U32 {
+  match elab::elab_program(bytes) {
+    Err(_) => 0u32
+    Ok(program) => match region_begin() {
+      Unit => match program {
+        elab::ProgramElab::PElab(g_sigs, _, all_defs, ctor_sigs) => {
+          let defs0 = reachable_defs(100000u32, all_defs)
+          let entries0 = build_entries(defs0, user_base(), g_sigs)
+          let static_count = count_static(entries0)
+          let next_slot = static_count
+          let next_fn = user_base() + count_defs(defs0) + static_count
+          match rewrite_defs(100000u32, defs0, g_sigs, next_slot, next_fn) {
+            RwDefs::RD(defs, lifts, _, _) => {
+              let ctors = build_ctors(ctor_sigs)
+              let entries0b = build_entries(defs, user_base(), g_sigs)
+              let wasm_sigs: List[wasm::FnSig] = Cons(alloc_sig(), runtime_sigs(build_sigs(defs, g_sigs)))
+              let exports = build_exports(defs, user_base())
+              let info = collect_lits_defs(1000000u32, defs, Nil)
+              match layout_lits(1000000u32, info, 1024u32, Nil, b"") {
+                Layout::Lay(lits, blob, end) => {
+                  let tag_base = align_up(end, 4u32)
+                  let tags = tag_blob(ctor_max_index(ctors) + 1u32, 0u32, b"")
+                  let after_tags = tag_base + tags.length()
+                  let closure_base = align_up(after_tags, 8u32)
+                  let entries = assign_closures(entries0b, closure_base, 0u32)
+                  let wrappers = build_wrappers(entries)
+                  let wrapper_base = user_base() + count_defs(defs)
+                  let table = table_indices(entries, wrapper_base).append(lift_table(lifts))
+                  let closures = closure_blob(entries, b"")
+                  let after_closures = closure_base + closures.length()
+                  let heap_base = match after_closures < 65536u32 {
+                    True => 65536u32
+                    False => after_closures
+                  }
+                  let heap_start = align_up(heap_base, 16u32)
+                  let blob_datas: List[wasm::DataDef] = match blob.length() == 0u32 {
+                    True => Nil
+                    False => Cons(wasm::DataDef::Dat(1024u32, blob), Nil)
+                  }
+                  let tag_datas: List[wasm::DataDef] = Cons(wasm::DataDef::Dat(tag_base, tags), Nil)
+                  let closure_datas: List[wasm::DataDef] = match closures.length() == 0u32 {
+                    True => Nil
+                    False => Cons(wasm::DataDef::Dat(closure_base, closures), Nil)
+                  }
+                  let datas: List[wasm::DataDef] = Cons(
+                    wasm::DataDef::Dat(8u32, le32_bytes(heap_start)),
+                    blob_datas.append(tag_datas).append(closure_datas)
+                  )
+                  match compile_funcs(100000u32, defs, user_base(), user_type_base(), g_sigs, ctors, entries, lits, tag_base) {
+                    Err(_) => 999u32
+                    Ok(funcs) => match compile_lifts(100000u32, lifts, ctors, entries, lits, tag_base) {
+                      Err(_) => 998u32
+                      Ok(dynamic) => {
+                        let all_funcs: List[wasm::FuncDef] = Cons(alloc_func(), runtime_funcs(funcs.append(wrappers).append(dynamic)))
+                        let base_funcs: List[wasm::FuncDef] = Cons(alloc_func(), runtime_funcs(funcs))
+                        let with_wrappers: List[wasm::FuncDef] = Cons(alloc_func(), runtime_funcs(funcs.append(wrappers)))
+                        let module = match stage == 0u32 {
+                          True => wasm::ModuleDef::Mod(wasm_sigs, base_funcs, Nil, Nil, 1u32, Nil)
+                          False => match stage == 1u32 {
+                            True => wasm::ModuleDef::Mod(wasm_sigs, with_wrappers, Nil, Nil, 1u32, Nil)
+                            False => match stage == 2u32 {
+                              True => wasm::ModuleDef::Mod(wasm_sigs, all_funcs, Nil, Nil, 1u32, table)
+                              False => match stage == 3u32 {
+                                True => wasm::ModuleDef::Mod(wasm_sigs, all_funcs, exports, Nil, 1u32, table)
+                                False => wasm::ModuleDef::Mod(wasm_sigs, all_funcs, exports, datas, pages_for(heap_start), table)
+                              }
+                            }
+                          }
+                        }
+                        wasm::encode_module(module).length()
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn debug_wrappers_count(bytes: Bytes): U32 {
+  match elab::elab_program(bytes) {
+    Err(_) => 0u32
+    Ok(program) => match region_begin() {
+      Unit => match program {
+        elab::ProgramElab::PElab(g_sigs, _, all_defs, ctor_sigs) => {
+          let defs0 = reachable_defs(100000u32, all_defs)
+          let entries0 = build_entries(defs0, user_base(), g_sigs)
+          let static_count = count_static(entries0)
+          let next_slot = static_count
+          let next_fn = user_base() + count_defs(defs0) + static_count
+          match rewrite_defs(100000u32, defs0, g_sigs, next_slot, next_fn) {
+            RwDefs::RD(defs, _, _, _) => {
+              let ctors = build_ctors(ctor_sigs)
+              let entries0b = build_entries(defs, user_base(), g_sigs)
+              let info = collect_lits_defs(1000000u32, defs, Nil)
+              match layout_lits(1000000u32, info, 1024u32, Nil, b"") {
+                Layout::Lay(lits, _, end) => {
+                  let tag_base = align_up(end, 4u32)
+                  let tags = tag_blob(ctor_max_index(ctors) + 1u32, 0u32, b"")
+                  let closure_base = align_up(tag_base + tags.length(), 8u32)
+                  debug_count_entries(entries0b)
+                }
+              }
+            }
+          }
+        }
       }
     }
   }
