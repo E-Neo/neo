@@ -8838,7 +8838,7 @@ fn debug_enums(fuel: U32, items: List[Surf]): Result[List[EnumSig], DebugName] {
       Nil => Ok(Nil)
       Cons(item, rest) => match item {
         Surf::SEnum(name, _, _, _, _) => match elab_enum(fuel - 1u32, item) {
-          Err(_) => Err(DName(name))
+          Err(e) => Err(DName(name.concat(":").concat(core::show_u32(20u32, error_code(e)))))
           Ok(sig) => match debug_enums(fuel - 1u32, rest) {
             Err(e) => Err(e)
             Ok(more) => Ok(Cons(sig, more))
@@ -9053,18 +9053,18 @@ pub fn debug_fail_name(bytes: Bytes): String {
     Err(_) => "parse"
     Ok(surf) => {
       let items = resolve::resolve_program(surface::program_items(surf))
-      match debug_enums(1000, items) {
+      match debug_enums(100000, items) {
         Err(DName(name)) => "enum:".concat(name)
         Ok(enums0) => {
           let ctors = prelude_ctor_sigs().append(collect_ctor_sigs(enums0))
           let enums = lower_enum_sigs(enums0, ctors, Nil)
-          match debug_sigs(1000, enums, ctors, items) {
+          match debug_sigs(100000, enums, ctors, items) {
             Err(DName(name)) => "sig:".concat(name)
             Ok(sigs) => {
               let globals = program_globals2(sigs, enums, ctors)
-              match debug_checks(1000, globals, sigs) {
+              match debug_checks(100000, globals, sigs) {
                 Err(DName(name)) => "checksig:".concat(name)
-                Ok(Unit) => match debug_defs_phase(10000, globals, ctors, Nil, sigs) {
+                Ok(Unit) => match debug_defs_phase(100000, globals, ctors, Nil, sigs) {
                 Err(DName(name)) => "def:".concat(name)
                 Ok(defs) => match core::check_termination(defs_to_fns(defs)) {
                   Err(_) => "termination"

@@ -548,6 +548,41 @@ fn stage1_lowers_u32_programs() {
                 "42",
             ),
             (
+                "str_eq",
+                "fn main(): U32 {\n  match \"ab\" == \"ab\" {\n    True => 42u32\n    False => 0u32\n  }\n}",
+                "42",
+            ),
+            (
+                "str_eq_false",
+                "fn main(): U32 {\n  match \"ab\" == \"ac\" {\n    True => 0u32\n    False => 42u32\n  }\n}",
+                "42",
+            ),
+            (
+                "str_concat_len",
+                "fn main(): U32 { str_length(str_concat(\"ab\", \"cde\")) }",
+                "5",
+            ),
+            (
+                "str_slice_len",
+                "fn main(): U32 { str_length(str_slice(\"hello\", 1u32, 3u32)) }",
+                "2",
+            ),
+            (
+                "bytes_get",
+                "fn main(): U32 { bytes_get(b\"\\x41\\x42\", 1u32) }",
+                "66",
+            ),
+            (
+                "bytes_from_u32_len",
+                "fn main(): U32 { bytes_length(bytes_from_u32(65u32)) }",
+                "1",
+            ),
+            (
+                "indirect_call",
+                "fn apply(f: fn(U32) -> U32, x: U32): U32 {\n  f(x)\n}\nfn inc(x: U32): U32 {\n  x + 1u32\n}\nfn main(): U32 {\n  apply(inc, 41u32)\n}",
+                "42",
+            ),
+            (
                 "comparison_match",
                 "fn main(): U32 {\n  match 1u32 < 2u32 {\n    True => 42u32\n    False => 0u32\n  }\n}",
                 "42",

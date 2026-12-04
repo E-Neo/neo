@@ -18,28 +18,49 @@ pub fn render(builder: Builder): Bytes {
   }
 }
 
-pub fn uleb(fuel: Nat, value: U32): List[U32] {
-  match fuel {
-    Zero => Nil
-    Succ(k) => match value < 128u32 {
+pub fn uleb(fuel: U32, value: U32): List[U32] {
+  match fuel == 0u32 {
+    True => Nil
+    False => match value < 128u32 {
       True => Cons(value, Nil)
-      False => Cons((value % 128u32) + 128u32, uleb(k, value / 128u32))
+      False => Cons((value % 128u32) + 128u32, uleb(fuel - 1u32, value / 128u32))
     }
   }
 }
 
-pub fn list_bytes(fuel: Nat, values: List[U32]): Bytes {
-  match fuel {
-    Zero => b""
-    Succ(k) => match values {
+pub fn list_bytes(fuel: U32, values: List[U32]): Bytes {
+  match fuel == 0u32 {
+    True => b""
+    False => match values {
       Nil => b""
-      Cons(value, rest) => value.to_byte().concat(list_bytes(k, rest))
+      Cons(value, rest) => value.to_byte().concat(list_bytes(fuel - 1u32, rest))
+    }
+  }
+}
+
+fn uleb_acc(fuel: U32, value: U32, acc: Bytes): Bytes {
+  match value >= 1048576u32 {
+    True => b""
+    False => uleb_acc_go(fuel, value, acc)
+  }
+}
+
+fn uleb_acc_go(fuel: U32, value: U32, acc: Bytes): Bytes {
+  match fuel == 0u32 {
+    True => acc
+    False => match value < 128u32 {
+      True => acc.concat(value.to_byte())
+      False => uleb_acc_go(
+        fuel - 1u32,
+        value / 128u32,
+        acc.concat(((value % 128u32) + 128u32).to_byte())
+      )
     }
   }
 }
 
 pub fn uleb_bytes(value: U32): Bytes {
-  list_bytes(16, uleb(16, value))
+  uleb_acc(8u32, value, b"")
 }
 
 pub fn section(id: U32, payload: Bytes): Bytes {
@@ -134,7 +155,14 @@ pub enum DataDef {
 }
 
 pub enum ModuleDef {
-  Mod(List[FnSig], List[FuncDef], List[ExportDef], List[DataDef], U32)
+  Mod(
+    List[FnSig],
+    List[FuncDef],
+    List[ExportDef],
+    List[DataDef],
+    U32,
+    List[U32]
+  )
 }
 
 pub fn i32_type(): U32 { 127u32 }
@@ -311,14 +339,53 @@ fn data_section(datas: List[DataDef]): Bytes {
   }
 }
 
+fn table_count(table: List[U32]): U32 {
+  match table {
+    Nil => 0u32
+    Cons(_, rest) => 1u32 + table_count(rest)
+  }
+}
+
+fn table_limits(table: List[U32]): Bytes {
+  let count = table_count(table)
+  let size = match count == 0u32 {
+    True => 1u32
+    False => count
+  }
+  b"\x70\x01".concat(uleb_bytes(size)).concat(uleb_bytes(size))
+}
+
+fn table_section(table: List[U32]): Bytes {
+  section(4u32, bytes_vec(Cons(table_limits(table), Nil)))
+}
+
+fn map_func_indices(table: List[U32]): List[Bytes] {
+  match table {
+    Nil => Nil
+    Cons(index, rest) => Cons(uleb_bytes(index), map_func_indices(rest))
+  }
+}
+
+fn elem_section(table: List[U32]): Bytes {
+  match table {
+    Nil => section(9u32, 0u32.to_byte())
+    Cons(_, _) => section(
+      9u32,
+      1u32.to_byte().concat(b"\x00\x41\x00\x0b").concat(bytes_vec(map_func_indices(table)))
+    )
+  }
+}
+
 pub fn encode_module(module: ModuleDef): Bytes {
   match module {
-    Mod(sigs, funcs, exports, datas, pages) => {
+    Mod(sigs, funcs, exports, datas, pages, table) => {
       let types = header().concat(type_section_list(sigs))
       let fns = types.concat(function_section_list(funcs))
-      let mem = fns.concat(memory_section(pages))
+      let tab = fns.concat(table_section(table))
+      let mem = tab.concat(memory_section(pages))
       let exps = mem.concat(export_section_list(exports))
-      let code = exps.concat(code_section_list(funcs))
+      let elems = exps.concat(elem_section(table))
+      let code = elems.concat(code_section_list(funcs))
       code.concat(data_section(datas))
     }
   }
@@ -341,7 +408,7 @@ pub fn demo_functions(): Bytes {
   )
   let sigs: List[FnSig] = Cons(unit_to_word, Cons(pair_to_word, Nil))
   let datas: List[DataDef] = Nil
-  encode_module(Mod(sigs, funcs, exports, datas, 0u32))
+  encode_module(Mod(sigs, funcs, exports, datas, 0u32, Nil))
 }
 
 pub fn demo_memory(): Bytes {
@@ -356,5 +423,5 @@ pub fn demo_memory(): Bytes {
     Cons(Exp("memory", EMemory, 0u32), Nil)
   )
   let datas: List[DataDef] = Cons(Dat(0u32, b"hi"), Nil)
-  encode_module(Mod(sigs, funcs, exports, datas, 1u32))
+  encode_module(Mod(sigs, funcs, exports, datas, 1u32, Nil))
 }
