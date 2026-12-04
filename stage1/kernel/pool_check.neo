@@ -7,6 +7,7 @@
 use super::arena
 use super::pool
 use super::pool_eval
+use super::pool_unify
 use symbol_intern
 use symbol_show
 
@@ -18,6 +19,8 @@ fn err_not_type(): U32 { 4u32 }
 fn err_type_mismatch(): U32 { 5u32 }
 fn err_unknown_enum(): U32 { 6u32 }
 fn err_unknown_ctor(): U32 { 7u32 }
+fn err_not_exhaustive(): U32 { 8u32 }
+fn err_bad_branch(): U32 { 9u32 }
 
 fn sym(name: U32, text: String): Bool {
   name == symbol_intern(text)
@@ -110,6 +113,10 @@ fn ctor_name(gp: &Array[U32], ctor: U32): U32 {
 
 fn ctor_ty(gp: &Array[U32], ctor: U32): U32 {
   pool::pool_field(gp, ctor, 5u32)
+}
+
+fn ctor_num_fields(gp: &Array[U32], ctor: U32): U32 {
+  pool::pool_field(gp, ctor, 4u32)
 }
 
 fn ctx_len(fuel: U32, vp: &Array[U32], ctx: U32): U32 {
@@ -785,7 +792,10 @@ pub fn infer(
                           True => infer_ind(fuel - 1u32, gp, tp, vp, ep, ctx, tm)
                           False => match tag == arena::tm_ctor_tag() {
                             True => infer_ctor(fuel - 1u32, gp, tp, vp, ep, ctx, tm)
-                            False => Err(err_unsupported())
+                            False => match tag == arena::tm_match_tag() {
+                              True => infer_match(fuel - 1u32, gp, tp, vp, ep, ctx, tm)
+                              False => Err(err_unsupported())
+                            }
                           }
                         }
                       }
@@ -1083,6 +1093,499 @@ fn infer_ctor(
   }
 }
 
+pub enum BranchLookup {
+  BSome(U32, U32)
+  BNone
+}
+
+pub enum Refinement {
+  RImpossible
+  RPossible(U32, U32)
+}
+
+pub enum InferState {
+  InferNone
+  InferSome(U32)
+}
+
+fn branch_at(fuel: U32, tp: &Array[U32], branches: U32, index: U32): BranchLookup {
+  match fuel == 0u32 {
+    True => BNone
+    False => match pool::pool_tag(tp, branches) == arena::tm_br_cons_tag() {
+      True => match pool::pool_field(tp, branches, 0u32) == index {
+        True => BSome(
+          pool::pool_field(tp, branches, 1u32),
+          pool::pool_field(tp, branches, 2u32)
+        )
+        False => branch_at(
+          fuel - 1u32,
+          tp,
+          pool::pool_field(tp, branches, 3u32),
+          index
+        )
+      }
+      False => BNone
+    }
+  }
+}
+
+fn solution_expected(
+  fuel: U32,
+  vp: &Array[U32],
+  ctx: U32,
+  fields: U32,
+  level: U32
+): Result[U32, U32] {
+  let base = ctx_len(fuel, vp, ctx)
+  let count = pool_unify::val_list_len(fuel, vp, fields)
+  match level < base {
+    True => ctx_get(fuel, vp, ctx, base - 1u32 - level)
+    False => match level < base + count {
+      True => match pool_unify::val_list_get(fuel, vp, fields, level - base) {
+        Some(ty) => Ok(ty)
+        None => Err(err_unbound())
+      }
+      False => Err(err_unbound())
+    }
+  }
+}
+
+fn check_one_solution(
+  fuel: U32,
+  gp: &Array[U32],
+  tp: &mut Array[U32],
+  vp: &mut Array[U32],
+  ep: &mut Array[U32],
+  ctx: U32,
+  fields: U32,
+  solutions: U32,
+  level: U32,
+  value: U32
+): Result[Unit, U32] {
+  let base = ctx_len(fuel, vp, ctx)
+  let count = pool_unify::val_list_len(fuel, vp, fields)
+  let temp_level = base + count
+  let reversed = pool_unify::val_list_reverse(fuel, vp, fields, arena::val_nil(vp))
+  let full_ctx = pool_unify::val_list_append(fuel, vp, reversed, ctx)
+  match solution_expected(fuel, vp, ctx, fields, level) {
+    Err(e) => Err(e)
+    Ok(ty) => {
+      let normalized = pool_unify::apply_solution(fuel, vp, solutions, ty)
+      match pool_eval::quote(fuel, temp_level, tp, vp, ep, value) {
+        Err(e) => Err(e)
+        Ok(tm) => match infer(fuel, gp, tp, vp, ep, full_ctx, tm) {
+          Err(e) => Err(e)
+          Ok(inferred) => match pool_eval::conv(
+            fuel,
+            temp_level,
+            tp,
+            vp,
+            ep,
+            inferred,
+            normalized
+          ) {
+            Err(e) => Err(e)
+            Ok(True) => Ok(Unit)
+            Ok(False) => Err(err_type_mismatch())
+          }
+        }
+      }
+    }
+  }
+}
+
+fn check_solutions(
+  fuel: U32,
+  gp: &Array[U32],
+  tp: &mut Array[U32],
+  vp: &mut Array[U32],
+  ep: &mut Array[U32],
+  ctx: U32,
+  fields: U32,
+  solutions: U32
+): Result[Unit, U32] {
+  match fuel == 0u32 {
+    True => Err(err_fuel())
+    False => match pool::pool_tag(vp, solutions) == arena::sol_cons_tag() {
+      True => {
+        let level = pool::pool_field(vp, solutions, 0u32)
+        let value = pool::pool_field(vp, solutions, 1u32)
+        let rest = pool::pool_field(vp, solutions, 2u32)
+        match check_one_solution(
+          fuel - 1u32,
+          gp,
+          tp,
+          vp,
+          ep,
+          ctx,
+          fields,
+          solutions,
+          level,
+          value
+        ) {
+          Err(e) => Err(e)
+          Ok(Unit) => check_solutions(
+            fuel - 1u32,
+            gp,
+            tp,
+            vp,
+            ep,
+            ctx,
+            fields,
+            rest
+          )
+        }
+      }
+      False => Ok(Unit)
+    }
+  }
+}
+
+pub fn refine_constructor(
+  fuel: U32,
+  gp: &Array[U32],
+  tp: &mut Array[U32],
+  vp: &mut Array[U32],
+  ep: &mut Array[U32],
+  enum_name: U32,
+  index: U32,
+  params: U32,
+  ctx: U32
+): Result[Refinement, U32] {
+  match globals_get(gp, enum_name) {
+    None => Err(err_unknown_enum())
+    Some(enum_id) => match ctor_at(fuel, gp, enum_ctors(gp, enum_id), index) {
+      None => Err(err_unknown_ctor())
+      Some(ctor) => {
+        let ctor_type = ctor_ty(gp, ctor)
+        match pool_eval::eval(fuel, tp, vp, ep, ctor_type, arena::val_nil(vp)) {
+          Err(e) => Err(e)
+          Ok(vty) => match apply_type(fuel, tp, vp, ep, vty, params) {
+            Err(e) => Err(e)
+            Ok(field_ty) => {
+              let level = ctx_len(fuel, vp, ctx)
+              match pool_unify::ctor_telescope(
+                fuel,
+                tp,
+                vp,
+                ep,
+                field_ty,
+                level,
+                arena::val_nil(vp)
+              ) {
+                Err(e) => Err(e)
+                Ok(pool_unify::Telescope::Telesc(fields, result)) => {
+                  let target = arena::val_ind(vp, enum_name, params)
+                  match pool_unify::unify(fuel, vp, arena::sol_nil(vp), result, target) {
+                    pool_unify::UnifyOutcome::UImpossible => Ok(RImpossible)
+                    pool_unify::UnifyOutcome::UStuck => Err(err_unsupported())
+                    pool_unify::UnifyOutcome::UOk(solutions) => match check_solutions(
+                      fuel,
+                      gp,
+                      tp,
+                      vp,
+                      ep,
+                      ctx,
+                      fields,
+                      solutions
+                    ) {
+                      Err(e) => Err(e)
+                      Ok(Unit) => {
+                        let solved_result =
+                          pool_unify::apply_solution(fuel, vp, solutions, result)
+                        let solved_target =
+                          pool_unify::apply_solution(fuel, vp, solutions, target)
+                        let conv_level =
+                          ctx_len(fuel, vp, ctx) +
+                          pool_unify::val_list_len(fuel, vp, fields)
+                        match pool_eval::conv(
+                          fuel,
+                          conv_level,
+                          tp,
+                          vp,
+                          ep,
+                          solved_result,
+                          solved_target
+                        ) {
+                          Err(e) => Err(e)
+                          Ok(False) => Err(err_type_mismatch())
+                          Ok(True) => Ok(RPossible(
+                            pool_unify::map_solutions(fuel, vp, solutions, ctx),
+                            pool_unify::map_solutions(fuel, vp, solutions, fields)
+                          ))
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+fn infer_match(
+  fuel: U32,
+  gp: &Array[U32],
+  tp: &mut Array[U32],
+  vp: &mut Array[U32],
+  ep: &mut Array[U32],
+  ctx: U32,
+  tm: U32
+): Result[U32, U32] {
+  let scrut = pool::pool_field(tp, tm, 0u32)
+  let branches = pool::pool_field(tp, tm, 1u32)
+  match infer(fuel, gp, tp, vp, ep, ctx, scrut) {
+    Err(e) => Err(e)
+    Ok(vscrut) => match pool::pool_tag(vp, vscrut) == arena::val_ind_tag() {
+      True => {
+        let enum_name = pool::pool_field(vp, vscrut, 0u32)
+        let params = pool::pool_field(vp, vscrut, 1u32)
+        match globals_get(gp, enum_name) {
+          None => Err(err_unknown_enum())
+          Some(enum_id) => infer_ctors(
+            fuel,
+            gp,
+            tp,
+            vp,
+            ep,
+            ctx,
+            enum_name,
+            params,
+            enum_ctors(gp, enum_id),
+            branches,
+            InferNone
+          )
+        }
+      }
+      False => Err(err_unsupported())
+    }
+  }
+}
+
+fn infer_ctors(
+  fuel: U32,
+  gp: &Array[U32],
+  tp: &mut Array[U32],
+  vp: &mut Array[U32],
+  ep: &mut Array[U32],
+  ctx: U32,
+  enum_name: U32,
+  params: U32,
+  ctors: U32,
+  branches: U32,
+  state: InferState
+): Result[U32, U32] {
+  match fuel == 0u32 {
+    True => Err(err_fuel())
+    False => match pool::pool_tag(gp, ctors) == arena::ctor_cons_tag() {
+      True => {
+        let ctor = pool::pool_field(gp, ctors, 0u32)
+        let rest = pool::pool_field(gp, ctors, 1u32)
+        let index = ctor_index(gp, ctor)
+        let count = ctor_num_fields(gp, ctor)
+        match refine_constructor(fuel - 1u32, gp, tp, vp, ep, enum_name, index, params, ctx) {
+          Err(e) => Err(e)
+          Ok(RImpossible) => infer_ctors(
+            fuel - 1u32,
+            gp,
+            tp,
+            vp,
+            ep,
+            ctx,
+            enum_name,
+            params,
+            rest,
+            branches,
+            state
+          )
+          Ok(RPossible(refined_ctx, fields)) => match branch_at(
+            fuel - 1u32,
+            tp,
+            branches,
+            index
+          ) {
+            BNone => Err(err_not_exhaustive())
+            BSome(binders, body) => match binders == count {
+              False => Err(err_bad_branch())
+              True => {
+                let reversed =
+                  pool_unify::val_list_reverse(fuel, vp, fields, arena::val_nil(vp))
+                let full = pool_unify::val_list_append(fuel, vp, reversed, refined_ctx)
+                match state {
+                  InferNone => match infer(fuel - 1u32, gp, tp, vp, ep, full, body) {
+                    Err(e) => Err(e)
+                    Ok(ty) => infer_ctors(
+                      fuel - 1u32,
+                      gp,
+                      tp,
+                      vp,
+                      ep,
+                      ctx,
+                      enum_name,
+                      params,
+                      rest,
+                      branches,
+                      InferSome(ty)
+                    )
+                  }
+                  InferSome(ty) => match check(
+                    fuel - 1u32,
+                    gp,
+                    tp,
+                    vp,
+                    ep,
+                    full,
+                    body,
+                    ty
+                  ) {
+                    Err(e) => Err(e)
+                    Ok(Unit) => infer_ctors(
+                      fuel - 1u32,
+                      gp,
+                      tp,
+                      vp,
+                      ep,
+                      ctx,
+                      enum_name,
+                      params,
+                      rest,
+                      branches,
+                      state
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      False => match state {
+        InferNone => Err(err_unsupported())
+        InferSome(ty) => Ok(ty)
+      }
+    }
+  }
+}
+
+fn check_match(
+  fuel: U32,
+  gp: &Array[U32],
+  tp: &mut Array[U32],
+  vp: &mut Array[U32],
+  ep: &mut Array[U32],
+  ctx: U32,
+  tm: U32,
+  expected: U32
+): Result[Unit, U32] {
+  let scrut = pool::pool_field(tp, tm, 0u32)
+  let branches = pool::pool_field(tp, tm, 1u32)
+  match infer(fuel, gp, tp, vp, ep, ctx, scrut) {
+    Err(e) => Err(e)
+    Ok(vscrut) => match pool::pool_tag(vp, vscrut) == arena::val_ind_tag() {
+      True => {
+        let enum_name = pool::pool_field(vp, vscrut, 0u32)
+        let params = pool::pool_field(vp, vscrut, 1u32)
+        match globals_get(gp, enum_name) {
+          None => Err(err_unknown_enum())
+          Some(enum_id) => check_ctors(
+            fuel,
+            gp,
+            tp,
+            vp,
+            ep,
+            ctx,
+            expected,
+            enum_name,
+            params,
+            enum_ctors(gp, enum_id),
+            branches
+          )
+        }
+      }
+      False => Err(err_unsupported())
+    }
+  }
+}
+
+fn check_ctors(
+  fuel: U32,
+  gp: &Array[U32],
+  tp: &mut Array[U32],
+  vp: &mut Array[U32],
+  ep: &mut Array[U32],
+  ctx: U32,
+  expected: U32,
+  enum_name: U32,
+  params: U32,
+  ctors: U32,
+  branches: U32
+): Result[Unit, U32] {
+  match fuel == 0u32 {
+    True => Err(err_fuel())
+    False => match pool::pool_tag(gp, ctors) == arena::ctor_cons_tag() {
+      True => {
+        let ctor = pool::pool_field(gp, ctors, 0u32)
+        let rest = pool::pool_field(gp, ctors, 1u32)
+        let index = ctor_index(gp, ctor)
+        let count = ctor_num_fields(gp, ctor)
+        match refine_constructor(fuel - 1u32, gp, tp, vp, ep, enum_name, index, params, ctx) {
+          Err(e) => Err(e)
+          Ok(RImpossible) => check_ctors(
+            fuel - 1u32,
+            gp,
+            tp,
+            vp,
+            ep,
+            ctx,
+            expected,
+            enum_name,
+            params,
+            rest,
+            branches
+          )
+          Ok(RPossible(refined_ctx, fields)) => match branch_at(
+            fuel - 1u32,
+            tp,
+            branches,
+            index
+          ) {
+            BNone => Err(err_not_exhaustive())
+            BSome(binders, body) => match binders == count {
+              False => Err(err_bad_branch())
+              True => {
+                let reversed =
+                  pool_unify::val_list_reverse(fuel, vp, fields, arena::val_nil(vp))
+                let full = pool_unify::val_list_append(fuel, vp, reversed, refined_ctx)
+                match check(fuel - 1u32, gp, tp, vp, ep, full, body, expected) {
+                  Err(e) => Err(e)
+                  Ok(Unit) => check_ctors(
+                    fuel - 1u32,
+                    gp,
+                    tp,
+                    vp,
+                    ep,
+                    ctx,
+                    expected,
+                    enum_name,
+                    params,
+                    rest,
+                    branches
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+      False => Ok(Unit)
+    }
+  }
+}
+
 pub fn check(
   fuel: U32,
   gp: &Array[U32],
@@ -1103,7 +1606,10 @@ pub fn check(
           True => check_refl(fuel - 1u32, tp, vp, ep, ctx, tm, expected)
           False => match tag == arena::tm_j_tag() {
             True => check_j(fuel - 1u32, gp, tp, vp, ep, ctx, tm, expected)
-            False => check_infer(fuel - 1u32, gp, tp, vp, ep, ctx, tm, expected)
+            False => match tag == arena::tm_match_tag() {
+              True => check_match(fuel - 1u32, gp, tp, vp, ep, ctx, tm, expected)
+              False => check_infer(fuel - 1u32, gp, tp, vp, ep, ctx, tm, expected)
+            }
           }
         }
       }
@@ -1360,7 +1866,7 @@ fn prim_demo(gp: &Array[U32], tp: &mut Array[U32], vp: &mut Array[U32], ep: &mut
   }
 }
 
-fn build_bool_enum(gp: &mut Array[U32], tp: &mut Array[U32]): U32 {
+fn build_bool_enum(gp: &mut Array[U32], tp: &mut Array[U32], rest: U32): U32 {
   let bool_name = symbol_intern("Bool")
   let bool_ty = arena::tm_ind(tp, bool_name, arena::tm_nil(tp))
   let false_ctor = arena::ctor_info(
@@ -1387,7 +1893,33 @@ fn build_bool_enum(gp: &mut Array[U32], tp: &mut Array[U32]): U32 {
     arena::ctor_cons(gp, true_ctor, arena::ctor_nil(gp))
   )
   let enum_id = arena::enum_info(gp, bool_name, 0u32, 1u32, 0u32, 1u32, ctors)
-  arena::globals_cons(gp, bool_name, enum_id, arena::globals_nil(gp))
+  arena::globals_cons(gp, bool_name, enum_id, rest)
+}
+
+fn build_box_enum(gp: &mut Array[U32], tp: &mut Array[U32], rest: U32): U32 {
+  let box_name = symbol_intern("Box")
+  let type_param = arena::tm_ty(tp, 0u32)
+  let field_domain = arena::tm_var(tp, 0u32)
+  let result_arg = arena::tm_var(tp, 1u32)
+  let result = arena::tm_ind(
+    tp,
+    box_name,
+    arena::tm_cons(tp, result_arg, arena::tm_nil(tp))
+  )
+  let field_pi = arena::tm_pi(tp, symbol_intern("x"), field_domain, result)
+  let ctor_type = arena::tm_pi(tp, symbol_intern("T"), type_param, field_pi)
+  let ctor = arena::ctor_info(
+    gp,
+    symbol_intern("MkBox"),
+    box_name,
+    0u32,
+    1u32,
+    1u32,
+    ctor_type
+  )
+  let ctors = arena::ctor_cons(gp, ctor, arena::ctor_nil(gp))
+  let enum_id = arena::enum_info(gp, box_name, 1u32, 1u32, 0u32, 1u32, ctors)
+  arena::globals_cons(gp, box_name, enum_id, rest)
 }
 
 fn enum_demo(gp: &Array[U32], tp: &mut Array[U32], vp: &mut Array[U32], ep: &mut Array[U32]): Bool {
@@ -1420,16 +1952,131 @@ fn debug_enum(gp: &Array[U32], tp: &mut Array[U32], vp: &mut Array[U32], ep: &mu
   }
 }
 
+fn match_demo(gp: &Array[U32], tp: &mut Array[U32], vp: &mut Array[U32], ep: &mut Array[U32]): Bool {
+  let ctx = arena::val_nil(vp)
+  let bool_name = symbol_intern("Bool")
+  let u32_name = symbol_intern("U32")
+  let scrut = arena::tm_ctor(tp, bool_name, 1u32, arena::tm_nil(tp))
+  let body_false = arena::tm_ctor(tp, u32_name, 0u32, arena::tm_nil(tp))
+  let body_true = arena::tm_ctor(tp, u32_name, 1u32, arena::tm_nil(tp))
+  let false_branch = arena::tm_br_cons(
+    tp,
+    0u32,
+    0u32,
+    body_false,
+    arena::tm_br_nil(tp)
+  )
+  let branches = arena::tm_br_cons(
+    tp,
+    1u32,
+    0u32,
+    body_true,
+    false_branch
+  )
+  let matched = arena::tm_match(tp, scrut, branches)
+  match infer(1000u32, gp, tp, vp, ep, ctx, matched) {
+    Err(_) => False
+    Ok(ty) => match pool::pool_tag(vp, ty) == arena::val_ind_tag() {
+      True => match pool::pool_field(vp, ty, 0u32) == u32_name {
+        True => match check(1000u32, gp, tp, vp, ep, ctx, matched, ty) {
+          Err(_) => False
+          Ok(Unit) => True
+        }
+        False => False
+      }
+      False => False
+    }
+  }
+}
+
+fn box_demo(gp: &Array[U32], tp: &mut Array[U32], vp: &mut Array[U32], ep: &mut Array[U32]): Bool {
+  let ctx = arena::val_nil(vp)
+  let box_name = symbol_intern("Box")
+  let u32_name = symbol_intern("U32")
+  let type_arg = arena::tm_ind(tp, u32_name, arena::tm_nil(tp))
+  let value_arg = arena::tm_ctor(tp, u32_name, 7u32, arena::tm_nil(tp))
+  let args = arena::tm_cons(
+    tp,
+    type_arg,
+    arena::tm_cons(tp, value_arg, arena::tm_nil(tp))
+  )
+  let scrut = arena::tm_ctor(tp, box_name, 0u32, args)
+  let branch = arena::tm_br_cons(
+    tp,
+    0u32,
+    1u32,
+    arena::tm_var(tp, 0u32),
+    arena::tm_br_nil(tp)
+  )
+  let matched = arena::tm_match(tp, scrut, branch)
+  match infer(1000u32, gp, tp, vp, ep, ctx, matched) {
+    Err(_) => False
+    Ok(ty) => match pool::pool_tag(vp, ty) == arena::val_ind_tag() {
+      True => match pool::pool_field(vp, ty, 0u32) == u32_name {
+        True => match check(1000u32, gp, tp, vp, ep, ctx, matched, ty) {
+          Err(_) => False
+          Ok(Unit) => True
+        }
+        False => False
+      }
+      False => False
+    }
+  }
+}
+
+fn unify_demo(vp: &mut Array[U32]): Bool {
+  let none = arena::sol_nil(vp)
+  let variable = arena::val_var(vp, 0u32)
+  let u32_ty = arena::val_ind(vp, symbol_intern("U32"), arena::val_nil(vp))
+  match pool_unify::unify(1000u32, vp, none, variable, u32_ty) {
+    pool_unify::UnifyOutcome::UOk(solutions) => {
+      match pool_unify::solution_lookup(1000u32, vp, solutions, 0u32) {
+        Some(value) => match pool::pool_tag(vp, value) == arena::val_ind_tag() {
+          True => match pool::pool_field(vp, value, 0u32) == symbol_intern("U32") {
+            True => {
+              let applied = pool_unify::apply_solution(1000u32, vp, solutions, variable)
+              match pool::pool_tag(vp, applied) == arena::val_ind_tag() {
+                True => occurs_check_demo(vp)
+                False => False
+              }
+            }
+            False => False
+          }
+          False => False
+        }
+        None => False
+      }
+    }
+    pool_unify::UnifyOutcome::UImpossible => False
+    pool_unify::UnifyOutcome::UStuck => False
+  }
+}
+
+fn occurs_check_demo(vp: &mut Array[U32]): Bool {
+  let none = arena::sol_nil(vp)
+  let variable = arena::val_var(vp, 0u32)
+  let cyclic = arena::val_cons(vp, variable, arena::val_nil(vp))
+  match pool_unify::unify(1000u32, vp, none, variable, cyclic) {
+    pool_unify::UnifyOutcome::UStuck => True
+    pool_unify::UnifyOutcome::UOk(_) => False
+    pool_unify::UnifyOutcome::UImpossible => False
+  }
+}
+
 pub fn demo_check(): U32 {
   let mut tp = pool::pool_empty()
   let mut vp = pool::pool_empty()
   let mut ep = pool::pool_empty()
   let mut gp = pool::pool_empty()
   gp.push(0u32)
-  let root = build_bool_enum(gp, tp)
+  let bool_root = build_bool_enum(gp, tp, arena::globals_nil(gp))
+  let root = build_box_enum(gp, tp, bool_root)
   gp.set(0u32, root)
   let ids = id_demo(gp, tp, vp, ep)
   let prims = prim_demo(gp, tp, vp, ep)
   let enums = enum_demo(gp, tp, vp, ep)
-  verdict(and(ids, and(prims, enums)))
+  let matches = match_demo(gp, tp, vp, ep)
+  let boxes = box_demo(gp, tp, vp, ep)
+  let unifies = unify_demo(vp)
+  verdict(and(ids, and(prims, and(enums, and(matches, and(boxes, unifies))))))
 }

@@ -1,0 +1,622 @@
+// Unification and constructor telescopes over flat word pools.
+//
+// Solutions are a pool list of `[level, value, next]` records. All decisions
+// are returned as host enums; the heavy data stays in pools.
+
+use super::arena
+use super::pool
+use super::pool_eval
+
+fn err_unsupported(): U32 { 2u32 }
+
+pub enum UnifyOutcome {
+  UOk(U32)
+  UImpossible
+  UStuck
+}
+
+pub enum Telescope {
+  Telesc(U32, U32)
+}
+
+pub fn val_list_len(fuel: U32, vp: &Array[U32], values: U32): U32 {
+  match fuel == 0u32 {
+    True => 0u32
+    False => match pool::pool_tag(vp, values) == arena::val_cons_tag() {
+      True => 1u32 + val_list_len(fuel - 1u32, vp, pool::pool_field(vp, values, 1u32))
+      False => 0u32
+    }
+  }
+}
+
+pub fn val_list_get(
+  fuel: U32,
+  vp: &Array[U32],
+  values: U32,
+  index: U32
+): Option[U32] {
+  match fuel == 0u32 {
+    True => None
+    False => match pool::pool_tag(vp, values) == arena::val_cons_tag() {
+      True => match index == 0u32 {
+        True => Some(pool::pool_field(vp, values, 0u32))
+        False => val_list_get(
+          fuel - 1u32,
+          vp,
+          pool::pool_field(vp, values, 1u32),
+          index - 1u32
+        )
+      }
+      False => None
+    }
+  }
+}
+
+pub fn val_list_reverse(fuel: U32, vp: &mut Array[U32], values: U32, acc: U32): U32 {
+  match fuel == 0u32 {
+    True => acc
+    False => match pool::pool_tag(vp, values) == arena::val_cons_tag() {
+      True => val_list_reverse(
+        fuel - 1u32,
+        vp,
+        pool::pool_field(vp, values, 1u32),
+        arena::val_cons(vp, pool::pool_field(vp, values, 0u32), acc)
+      )
+      False => acc
+    }
+  }
+}
+
+pub fn val_list_append(fuel: U32, vp: &mut Array[U32], first: U32, second: U32): U32 {
+  match fuel == 0u32 {
+    True => second
+    False => match pool::pool_tag(vp, first) == arena::val_cons_tag() {
+      True => arena::val_cons(
+        vp,
+        pool::pool_field(vp, first, 0u32),
+        val_list_append(fuel - 1u32, vp, pool::pool_field(vp, first, 1u32), second)
+      )
+      False => second
+    }
+  }
+}
+
+pub fn solution_lookup(
+  fuel: U32,
+  vp: &Array[U32],
+  solutions: U32,
+  level: U32
+): Option[U32] {
+  match fuel == 0u32 {
+    True => None
+    False => match pool::pool_tag(vp, solutions) == arena::sol_cons_tag() {
+      True => match pool::pool_field(vp, solutions, 0u32) == level {
+        True => Some(pool::pool_field(vp, solutions, 1u32))
+        False => solution_lookup(
+          fuel - 1u32,
+          vp,
+          pool::pool_field(vp, solutions, 2u32),
+          level
+        )
+      }
+      False => None
+    }
+  }
+}
+
+pub fn occurs_var(fuel: U32, vp: &Array[U32], level: U32, value: U32): Bool {
+  match fuel == 0u32 {
+    True => False
+    False => {
+      let tag = pool::pool_tag(vp, value)
+      match tag == arena::val_var_tag() {
+        True => pool::pool_field(vp, value, 0u32) == level
+        False => match tag == arena::val_cons_tag() {
+          True => match occurs_var(fuel - 1u32, vp, level, pool::pool_field(vp, value, 0u32)) {
+            True => True
+            False => occurs_var(fuel - 1u32, vp, level, pool::pool_field(vp, value, 1u32))
+          }
+          False => match tag == arena::val_ind_tag() {
+            True => occurs_var(fuel - 1u32, vp, level, pool::pool_field(vp, value, 1u32))
+            False => match tag == arena::val_ctor_tag() {
+              True => occurs_var(fuel - 1u32, vp, level, pool::pool_field(vp, value, 2u32))
+              False => match tag == arena::val_app_tag() {
+                True => match occurs_var(
+                  fuel - 1u32,
+                  vp,
+                  level,
+                  pool::pool_field(vp, value, 0u32)
+                ) {
+                  True => True
+                  False => occurs_var(
+                    fuel - 1u32,
+                    vp,
+                    level,
+                    pool::pool_field(vp, value, 1u32)
+                  )
+                }
+                False => False
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn apply_solution(fuel: U32, vp: &mut Array[U32], solutions: U32, value: U32): U32 {
+  match fuel == 0u32 {
+    True => value
+    False => {
+      let tag = pool::pool_tag(vp, value)
+      match tag == arena::val_var_tag() {
+        True => match solution_lookup(
+          fuel - 1u32,
+          vp,
+          solutions,
+          pool::pool_field(vp, value, 0u32)
+        ) {
+          Some(solution) => apply_solution(fuel - 1u32, vp, solutions, solution)
+          None => value
+        }
+        False => match tag == arena::val_cons_tag() {
+          True => arena::val_cons(
+            vp,
+            apply_solution(fuel - 1u32, vp, solutions, pool::pool_field(vp, value, 0u32)),
+            apply_solution(fuel - 1u32, vp, solutions, pool::pool_field(vp, value, 1u32))
+          )
+          False => match tag == arena::val_ind_tag() {
+            True => arena::val_ind(
+              vp,
+              pool::pool_field(vp, value, 0u32),
+              apply_solution(fuel - 1u32, vp, solutions, pool::pool_field(vp, value, 1u32))
+            )
+            False => match tag == arena::val_ctor_tag() {
+              True => arena::val_ctor(
+                vp,
+                pool::pool_field(vp, value, 0u32),
+                pool::pool_field(vp, value, 1u32),
+                apply_solution(fuel - 1u32, vp, solutions, pool::pool_field(vp, value, 2u32))
+              )
+              False => match tag == arena::val_app_tag() {
+                True => arena::val_app(
+                  vp,
+                  apply_solution(fuel - 1u32, vp, solutions, pool::pool_field(vp, value, 0u32)),
+                  apply_solution(fuel - 1u32, vp, solutions, pool::pool_field(vp, value, 1u32))
+                )
+                False => match tag == arena::val_pi_tag() {
+                  True => arena::val_pi(
+                    vp,
+                    pool::pool_field(vp, value, 0u32),
+                    apply_solution(
+                      fuel - 1u32,
+                      vp,
+                      solutions,
+                      pool::pool_field(vp, value, 1u32)
+                    ),
+                    pool::pool_field(vp, value, 2u32),
+                    pool::pool_field(vp, value, 3u32)
+                  )
+                  False => match tag == arena::val_lam_tag() {
+                    True => arena::val_lam(
+                      vp,
+                      pool::pool_field(vp, value, 0u32),
+                      apply_solution(
+                        fuel - 1u32,
+                        vp,
+                        solutions,
+                        pool::pool_field(vp, value, 1u32)
+                      ),
+                      pool::pool_field(vp, value, 2u32),
+                      pool::pool_field(vp, value, 3u32)
+                    )
+                    False => value
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn map_solutions(fuel: U32, vp: &mut Array[U32], solutions: U32, values: U32): U32 {
+  match fuel == 0u32 {
+    True => values
+    False => match pool::pool_tag(vp, values) == arena::val_cons_tag() {
+      True => arena::val_cons(
+        vp,
+        apply_solution(fuel - 1u32, vp, solutions, pool::pool_field(vp, values, 0u32)),
+        map_solutions(fuel - 1u32, vp, solutions, pool::pool_field(vp, values, 1u32))
+      )
+      False => values
+    }
+  }
+}
+
+fn substitute_solutions(
+  fuel: U32,
+  vp: &mut Array[U32],
+  level: U32,
+  value: U32,
+  solutions: U32
+): U32 {
+  match fuel == 0u32 {
+    True => solutions
+    False => match pool::pool_tag(vp, solutions) == arena::sol_cons_tag() {
+      True => {
+        let other = pool::pool_field(vp, solutions, 0u32)
+        let old = pool::pool_field(vp, solutions, 1u32)
+        let rest = pool::pool_field(vp, solutions, 2u32)
+        match other == level {
+          True => substitute_solutions(fuel - 1u32, vp, level, value, rest)
+          False => {
+            let single = arena::sol_cons(vp, level, value, arena::sol_nil(vp))
+            let rewritten = apply_solution(fuel - 1u32, vp, single, old)
+            arena::sol_cons(
+              vp,
+              other,
+              rewritten,
+              substitute_solutions(fuel - 1u32, vp, level, value, rest)
+            )
+          }
+        }
+      }
+      False => solutions
+    }
+  }
+}
+
+pub fn solve_var(
+  fuel: U32,
+  vp: &mut Array[U32],
+  solutions: U32,
+  level: U32,
+  value: U32
+): UnifyOutcome {
+  let normalized = apply_solution(fuel, vp, solutions, value)
+  match occurs_var(fuel, vp, level, normalized) {
+    True => UStuck
+    False => UOk(arena::sol_cons(
+      vp,
+      level,
+      normalized,
+      substitute_solutions(fuel, vp, level, normalized, solutions)
+    ))
+  }
+}
+
+fn is_var(vp: &Array[U32], value: U32): Bool {
+  pool::pool_tag(vp, value) == arena::val_var_tag()
+}
+
+fn var_level(vp: &Array[U32], value: U32): U32 {
+  pool::pool_field(vp, value, 0u32)
+}
+
+fn unify_var(
+  fuel: U32,
+  vp: &mut Array[U32],
+  solutions: U32,
+  level: U32,
+  nb: U32
+): UnifyOutcome {
+  match solution_lookup(fuel, vp, solutions, level) {
+    Some(value) => unify(fuel, vp, solutions, value, nb)
+    None => match is_var(vp, nb) {
+      True => match var_level(vp, nb) == level {
+        True => UOk(solutions)
+        False => solve_var(fuel, vp, solutions, level, nb)
+      }
+      False => solve_var(fuel, vp, solutions, level, nb)
+    }
+  }
+}
+
+fn unify_nil(
+  fuel: U32,
+  vp: &mut Array[U32],
+  solutions: U32,
+  na: U32,
+  nb: U32
+): UnifyOutcome {
+  match is_var(vp, nb) {
+    True => solve_var(fuel, vp, solutions, var_level(vp, nb), na)
+    False => match pool::pool_tag(vp, nb) == arena::val_nil_tag() {
+      True => UOk(solutions)
+      False => UStuck
+    }
+  }
+}
+
+fn unify_cons(
+  fuel: U32,
+  vp: &mut Array[U32],
+  solutions: U32,
+  na: U32,
+  nb: U32
+): UnifyOutcome {
+  match is_var(vp, nb) {
+    True => solve_var(fuel, vp, solutions, var_level(vp, nb), na)
+    False => match pool::pool_tag(vp, nb) == arena::val_cons_tag() {
+      True => match unify(
+        fuel,
+        vp,
+        solutions,
+        pool::pool_field(vp, na, 0u32),
+        pool::pool_field(vp, nb, 0u32)
+      ) {
+        UOk(next) => unify(
+          fuel,
+          vp,
+          next,
+          pool::pool_field(vp, na, 1u32),
+          pool::pool_field(vp, nb, 1u32)
+        )
+        UImpossible => UImpossible
+        UStuck => UStuck
+      }
+      False => UStuck
+    }
+  }
+}
+
+fn unify_type(
+  fuel: U32,
+  vp: &mut Array[U32],
+  solutions: U32,
+  na: U32,
+  nb: U32
+): UnifyOutcome {
+  match is_var(vp, nb) {
+    True => solve_var(fuel, vp, solutions, var_level(vp, nb), na)
+    False => match pool::pool_tag(vp, nb) == arena::val_type_tag() {
+      True => match pool::pool_field(vp, na, 0u32) == pool::pool_field(vp, nb, 0u32) {
+        True => UOk(solutions)
+        False => UStuck
+      }
+      False => UStuck
+    }
+  }
+}
+
+fn unify_prop(
+  fuel: U32,
+  vp: &mut Array[U32],
+  solutions: U32,
+  na: U32,
+  nb: U32
+): UnifyOutcome {
+  match is_var(vp, nb) {
+    True => solve_var(fuel, vp, solutions, var_level(vp, nb), na)
+    False => match pool::pool_tag(vp, nb) == arena::val_prop_tag() {
+      True => UOk(solutions)
+      False => UStuck
+    }
+  }
+}
+
+fn unify_ind(
+  fuel: U32,
+  vp: &mut Array[U32],
+  solutions: U32,
+  na: U32,
+  nb: U32
+): UnifyOutcome {
+  match is_var(vp, nb) {
+    True => solve_var(fuel, vp, solutions, var_level(vp, nb), na)
+    False => match pool::pool_tag(vp, nb) == arena::val_ind_tag() {
+      True => match pool::pool_field(vp, na, 0u32) == pool::pool_field(vp, nb, 0u32) {
+        True => unify(
+          fuel,
+          vp,
+          solutions,
+          pool::pool_field(vp, na, 1u32),
+          pool::pool_field(vp, nb, 1u32)
+        )
+        False => UImpossible
+      }
+      False => UStuck
+    }
+  }
+}
+
+fn unify_ctor(
+  fuel: U32,
+  vp: &mut Array[U32],
+  solutions: U32,
+  na: U32,
+  nb: U32
+): UnifyOutcome {
+  match is_var(vp, nb) {
+    True => solve_var(fuel, vp, solutions, var_level(vp, nb), na)
+    False => match pool::pool_tag(vp, nb) == arena::val_ctor_tag() {
+      True => match pool::pool_field(vp, na, 0u32) == pool::pool_field(vp, nb, 0u32) {
+        True => match pool::pool_field(vp, na, 1u32) == pool::pool_field(vp, nb, 1u32) {
+          True => unify(
+            fuel,
+            vp,
+            solutions,
+            pool::pool_field(vp, na, 2u32),
+            pool::pool_field(vp, nb, 2u32)
+          )
+          False => UImpossible
+        }
+        False => UImpossible
+      }
+      False => UStuck
+    }
+  }
+}
+
+fn unify_app(
+  fuel: U32,
+  vp: &mut Array[U32],
+  solutions: U32,
+  na: U32,
+  nb: U32
+): UnifyOutcome {
+  match is_var(vp, nb) {
+    True => solve_var(fuel, vp, solutions, var_level(vp, nb), na)
+    False => match pool::pool_tag(vp, nb) == arena::val_app_tag() {
+      True => match unify(
+        fuel,
+        vp,
+        solutions,
+        pool::pool_field(vp, na, 0u32),
+        pool::pool_field(vp, nb, 0u32)
+      ) {
+        UOk(next) => unify(
+          fuel,
+          vp,
+          next,
+          pool::pool_field(vp, na, 1u32),
+          pool::pool_field(vp, nb, 1u32)
+        )
+        UImpossible => UImpossible
+        UStuck => UStuck
+      }
+      False => UStuck
+    }
+  }
+}
+
+fn unify_const(
+  fuel: U32,
+  vp: &mut Array[U32],
+  solutions: U32,
+  na: U32,
+  nb: U32
+): UnifyOutcome {
+  match is_var(vp, nb) {
+    True => solve_var(fuel, vp, solutions, var_level(vp, nb), na)
+    False => match pool::pool_tag(vp, nb) == arena::val_const_tag() {
+      True => match pool::pool_field(vp, na, 0u32) == pool::pool_field(vp, nb, 0u32) {
+        True => UOk(solutions)
+        False => UStuck
+      }
+      False => UStuck
+    }
+  }
+}
+
+fn unify_flexible(
+  fuel: U32,
+  vp: &mut Array[U32],
+  solutions: U32,
+  na: U32,
+  nb: U32
+): UnifyOutcome {
+  match is_var(vp, nb) {
+    True => solve_var(fuel, vp, solutions, var_level(vp, nb), na)
+    False => UStuck
+  }
+}
+
+pub fn unify(
+  fuel: U32,
+  vp: &mut Array[U32],
+  solutions: U32,
+  a: U32,
+  b: U32
+): UnifyOutcome {
+  match fuel == 0u32 {
+    True => UStuck
+    False => {
+      let na = apply_solution(fuel - 1u32, vp, solutions, a)
+      let nb = apply_solution(fuel - 1u32, vp, solutions, b)
+      let tag = pool::pool_tag(vp, na)
+      match tag == arena::val_var_tag() {
+        True => unify_var(
+          fuel - 1u32,
+          vp,
+          solutions,
+          pool::pool_field(vp, na, 0u32),
+          nb
+        )
+        False => match tag == arena::val_nil_tag() {
+          True => unify_nil(fuel - 1u32, vp, solutions, na, nb)
+          False => match tag == arena::val_cons_tag() {
+            True => unify_cons(fuel - 1u32, vp, solutions, na, nb)
+            False => match tag == arena::val_type_tag() {
+              True => unify_type(fuel - 1u32, vp, solutions, na, nb)
+              False => match tag == arena::val_prop_tag() {
+                True => unify_prop(fuel - 1u32, vp, solutions, na, nb)
+                False => match tag == arena::val_ind_tag() {
+                  True => unify_ind(fuel - 1u32, vp, solutions, na, nb)
+                  False => match tag == arena::val_ctor_tag() {
+                    True => unify_ctor(fuel - 1u32, vp, solutions, na, nb)
+                    False => match tag == arena::val_app_tag() {
+                      True => unify_app(fuel - 1u32, vp, solutions, na, nb)
+                      False => match tag == arena::val_const_tag() {
+                        True => unify_const(fuel - 1u32, vp, solutions, na, nb)
+                        False => match tag == arena::val_error_tag() {
+                          True => UStuck
+                          False => unify_flexible(
+                            fuel - 1u32,
+                            vp,
+                            solutions,
+                            na,
+                            nb
+                          )
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn ctor_telescope(
+  fuel: U32,
+  tp: &mut Array[U32],
+  vp: &mut Array[U32],
+  ep: &mut Array[U32],
+  ty: U32,
+  level: U32,
+  fields: U32
+): Result[Telescope, U32] {
+  match fuel == 0u32 {
+    True => Err(0u32)
+    False => match pool::pool_tag(vp, ty) == arena::val_pi_tag() {
+      True => {
+        let dom = pool::pool_field(vp, ty, 1u32)
+        let cod = pool::pool_field(vp, ty, 2u32)
+        let env = pool::pool_field(vp, ty, 3u32)
+        let variable = arena::val_var(vp, level)
+        let extended = arena::env_cons(ep, variable, env)
+        match pool_eval::eval(fuel - 1u32, tp, vp, ep, cod, extended) {
+          Err(e) => Err(e)
+          Ok(next) => ctor_telescope(
+            fuel - 1u32,
+            tp,
+            vp,
+            ep,
+            next,
+            level + 1u32,
+            arena::val_cons(vp, dom, fields)
+          )
+        }
+      }
+      False => match pool::pool_tag(vp, ty) == arena::val_ind_tag() {
+        True => Ok(Telesc(
+          val_list_reverse(fuel, vp, fields, arena::val_nil(vp)),
+          ty
+        ))
+        False => match pool::pool_tag(vp, ty) == arena::val_error_tag() {
+          True => Err(pool::pool_field(vp, ty, 0u32))
+          False => Err(err_unsupported())
+        }
+      }
+    }
+  }
+}
