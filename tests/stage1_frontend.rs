@@ -725,7 +725,7 @@ fn stage1_runs_io_programs() {
             (
                 "io_result_err",
                 "fn main(): IO[Result[U32, IoError]] { IO::pure(Err(InvalidInput)) }",
-                "0",
+                "1",
             ),
         ];
         let dir = std::env::temp_dir().join(format!("neo-stage1-io-{}", std::process::id()));

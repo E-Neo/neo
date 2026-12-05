@@ -135,6 +135,16 @@ fn ctor_index(globals: &Globals, enum_name: &str, ctor_name: &str) -> Result<usi
         })
 }
 
+/// How the `run` export turns `main`'s value into an exit status.
+enum RunStatus {
+    /// No status: always exit 0 after printing.
+    None,
+    /// `IO[U32]`: exit with the low byte of the value.
+    U32,
+    /// `IO[Result[U32, E]]`: exit with the payload for `Ok`, 1 for `Err`.
+    ResultU32(usize),
+}
+
 struct Codegen<'g> {
     globals: &'g Globals,
     types: Vec<(Vec<ValType>, Vec<ValType>)>,
@@ -1631,7 +1641,7 @@ impl<'g> Codegen<'g> {
         Ok(id)
     }
 
-    fn gen_run(&mut self, main_id: usize, printer_id: usize, status: bool) -> Result<()> {
+    fn gen_run(&mut self, main_id: usize, printer_id: usize, status: RunStatus) -> Result<()> {
         let (nl_ptr, nl_len) = self.intern("\n");
         let print_bytes = self.print_bytes_fn();
         let fin = {
@@ -1648,12 +1658,29 @@ impl<'g> Codegen<'g> {
             fc.emit(I::I32Const(nl_ptr));
             fc.emit(I::I32Const(nl_len));
             fc.emit(I::Call(print_bytes));
-            if status {
-                fc.emit(I::LocalGet(value));
-                fc.emit(I::I32Const(0xff));
-                fc.emit(I::I32And);
-            } else {
-                fc.emit(I::I32Const(0));
+            match status {
+                RunStatus::U32 => {
+                    fc.emit(I::LocalGet(value));
+                    fc.emit(I::I32Const(0xff));
+                    fc.emit(I::I32And);
+                }
+                RunStatus::ResultU32(ok_tag) => {
+                    fc.emit(I::LocalGet(value));
+                    fc.emit(I::I32Load(mem(0)));
+                    fc.emit(I::I32Const(ok_tag as i32));
+                    fc.emit(I::I32Eq);
+                    fc.emit(I::If(BlockType::Result(ValType::I32)));
+                    fc.emit(I::LocalGet(value));
+                    fc.emit(I::I32Load(mem(4)));
+                    fc.emit(I::I32Const(0xff));
+                    fc.emit(I::I32And);
+                    fc.emit(I::Else);
+                    fc.emit(I::I32Const(1));
+                    fc.emit(I::End);
+                }
+                RunStatus::None => {
+                    fc.emit(I::I32Const(0));
+                }
             }
             fc.emit(I::Call(IMPORT_EXIT_WITH_CODE));
             fc.emit(I::I32Const(0));
@@ -1678,12 +1705,28 @@ impl<'g> Codegen<'g> {
             _ => return Err(Error::new("`main` must have type `IO[T]`")),
         };
         let printer_id = self.printer_for(&main_result)?;
-        let u32_status = matches!(&*main_result, Val::PrimTy(PrimTy::U32));
+        let status = match &*main_result {
+            Val::PrimTy(PrimTy::U32) => RunStatus::U32,
+            Val::Ind(name, args) if name == "Result" => {
+                let is_u32 = match args.first() {
+                    Some(arg) => {
+                        matches!(&*force(self.globals, arg.clone()), Val::PrimTy(PrimTy::U32))
+                    }
+                    None => false,
+                };
+                if is_u32 {
+                    RunStatus::ResultU32(ctor_index(self.globals, "Result", "Ok")?)
+                } else {
+                    RunStatus::None
+                }
+            }
+            _ => RunStatus::None,
+        };
         let main_id = match self.ensure_fn("main")? {
             FnRef::Zero(id) => id,
             FnRef::Closure(_) => return Err(Error::new("`main` must not take parameters")),
         };
-        self.gen_run(main_id, printer_id, u32_status)?;
+        self.gen_run(main_id, printer_id, status)?;
 
         self.encode_core()
     }
