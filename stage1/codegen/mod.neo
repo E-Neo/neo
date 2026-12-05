@@ -3868,6 +3868,8 @@ fn alloc_func(): wasm::FuncDef {
   let endp = local_get(1u32).concat(local_get(0u32)).concat(b"\x6a").concat(local_set(2u32))
   // Trap if `ptr + size` wrapped past the 32-bit address space.
   let wrap = local_get(2u32).concat(local_get(1u32)).concat(b"\x49").concat(b"\x04\x40").concat(b"\x00").concat(b"\x0b")
+  // Trap if a persistent allocation would reach the live scratch region.
+  let guard = i32_const(20u32).concat(i32_load(0u32)).concat(i32_eqz()).concat(b"\x04\x40").concat(i32_const(16u32)).concat(i32_load(0u32)).concat(i32_eqz()).concat(b"\x04\x40").concat(b"\x05").concat(local_get(2u32)).concat(i32_const(16u32)).concat(i32_load(0u32)).concat(b"\x4b").concat(b"\x04\x40").concat(b"\x00").concat(b"\x0b").concat(b"\x0b").concat(b"\x0b")
   // Grow when `end` is above the current memory. Compute the page count from
   // the difference so `end + 65535` cannot wrap near the top of memory.
   let need = local_get(2u32).concat(b"\x3f\x00").concat(i32_const(65536u32)).concat(b"\x6c").concat(b"\x4b").concat(b"\x04\x40")
@@ -3878,7 +3880,7 @@ fn alloc_func(): wasm::FuncDef {
   let grow = local_get(4u32).concat(b"\x40\x00").concat(i32_const(4294967295u32)).concat(b"\x46").concat(b"\x04\x40").concat(b"\x00").concat(b"\x0b")
   let need_block = need.concat(diff).concat(pages0).concat(round).concat(grow).concat(b"\x0b")
   let store = i32_const(20u32).concat(i32_load(0u32)).concat(i32_eqz()).concat(b"\x04\x40").concat(i32_const(8u32)).concat(local_get(2u32)).concat(i32_store(0u32)).concat(b"\x05").concat(i32_const(12u32)).concat(local_get(2u32)).concat(i32_store(0u32)).concat(b"\x0b")
-  let body = choose.concat(endp).concat(wrap).concat(need_block).concat(store).concat(local_get(1u32))
+  let body = choose.concat(endp).concat(wrap).concat(guard).concat(need_block).concat(store).concat(local_get(1u32))
   wasm::FuncDef::Fn(
     sig_unary(),
     Cons(wasm::i32_type(), Cons(wasm::i32_type(), Cons(wasm::i32_type(), Cons(wasm::i32_type(), Nil)))),
