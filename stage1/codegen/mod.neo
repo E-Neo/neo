@@ -1575,6 +1575,25 @@ fn is_comparison(op: U32): Bool {
   }
 }
 
+fn is_div_rem(op: U32): Bool {
+  match op == 110u32 {
+    True => True
+    False => op == 112u32
+  }
+}
+
+/// Division by zero is total in Neo: it yields zero instead of trapping.
+/// The two arguments are already on the stack; capture them in fresh locals so
+/// the divisor can be tested before the machine division.
+fn div_guard(opcode: U32, next: U32): Bytes {
+  let capture = local_set(next + 1u32).concat(local_set(next))
+  let test = local_get(next + 1u32).concat(i32_eqz())
+  let divide = local_get(next).concat(local_get(next + 1u32)).concat(opcode.to_byte())
+  let zero = i32_const(0u32)
+  let branch = runtime::if_i32().concat(zero).concat(runtime::else_()).concat(divide).concat(runtime::end_())
+  capture.concat(test).concat(branch)
+}
+
 fn gen_ctor_fields(
   fuel: U32,
   fields: List[core::Tm],
@@ -3175,14 +3194,19 @@ fn gen_const_app(
             ) {
               Err(e) => Err(e)
               Ok(compiled) => match compiled {
-                Gen::G(code, next_one) => match is_comparison(opcode) {
-                  True => match bool_from_flag(ctors, tag_base) {
-                    None => Err(LErUnsupported)
-                    Some(coerce) => Ok(
-                      Gen::G(code_append(code_append(code, chunk(opcode.to_byte())), chunk(coerce)), next_one)
-                    )
+                Gen::G(code, next_one) => match is_div_rem(opcode) {
+                  True => Ok(
+                    Gen::G(code_append(code, chunk(div_guard(opcode, next_one))), next_one + 2u32)
+                  )
+                  False => match is_comparison(opcode) {
+                    True => match bool_from_flag(ctors, tag_base) {
+                      None => Err(LErUnsupported)
+                      Some(coerce) => Ok(
+                        Gen::G(code_append(code_append(code, chunk(opcode.to_byte())), chunk(coerce)), next_one)
+                      )
+                    }
+                    False => Ok(Gen::G(code_append(code, chunk(opcode.to_byte())), next_one))
                   }
-                  False => Ok(Gen::G(code_append(code, chunk(opcode.to_byte())), next_one))
                 }
               }
             }

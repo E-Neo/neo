@@ -59,10 +59,6 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
         "String methods outside the self-hosted subset",
     ),
     (
-        "examples/u32.neo",
-        "codegen traps while compiling this program",
-    ),
-    (
         "tests/corpus/ambiguous_numeral.neo",
         "numeral defaulting check is missing",
     ),

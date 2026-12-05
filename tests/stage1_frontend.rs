@@ -655,6 +655,8 @@ fn stage1_lowers_u32_programs() {
                 "fn main(): U32 {\n  match 4294967295u32 > 0u32 {\n    True => 42u32\n    False => 0u32\n  }\n}",
                 "42",
             ),
+            ("div_zero", "fn main(): U32 {\n  7u32 / 0u32\n}", "0"),
+            ("rem_zero", "fn main(): U32 {\n  7u32 % 0u32\n}", "0"),
         ];
         let dir = std::env::temp_dir().join(format!("neo-stage1-lower-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
