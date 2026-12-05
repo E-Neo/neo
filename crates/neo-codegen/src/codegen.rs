@@ -364,6 +364,7 @@ impl<'g> Codegen<'g> {
         fc.emit(I::LocalGet(0));
         fc.emit(I::I32Add);
         fc.emit(I::LocalSet(end));
+        emit_wrap_guard(&mut fc, ptr, end);
         emit_persist_guard(&mut fc, end);
         fc.emit(I::LocalGet(end));
         fc.emit(I::GlobalSet(PERSIST_TOP_GLOBAL));
@@ -378,6 +379,7 @@ impl<'g> Codegen<'g> {
         fc.emit(I::LocalGet(0));
         fc.emit(I::I32Add);
         fc.emit(I::LocalSet(end));
+        emit_wrap_guard(&mut fc, ptr, end);
         fc.emit(I::LocalGet(end));
         fc.emit(I::GlobalSet(SCRATCH_TOP_GLOBAL));
         emit_grow(&mut fc, end);
@@ -399,6 +401,7 @@ impl<'g> Codegen<'g> {
         fc.emit(I::LocalGet(0));
         fc.emit(I::I32Add);
         fc.emit(I::LocalSet(end));
+        emit_wrap_guard(&mut fc, ptr, end);
         emit_persist_guard(&mut fc, end);
         fc.emit(I::LocalGet(end));
         fc.emit(I::GlobalSet(PERSIST_TOP_GLOBAL));
@@ -683,28 +686,11 @@ impl<'g> Codegen<'g> {
         fc.emit(I::LocalGet(3));
         fc.emit(I::I32Add);
         fc.emit(I::LocalSet(end));
+        emit_wrap_guard(&mut fc, ptr, end);
         emit_persist_guard(&mut fc, end);
         fc.emit(I::LocalGet(end));
         fc.emit(I::GlobalSet(PERSIST_TOP_GLOBAL));
-
-        fc.emit(I::GlobalGet(PERSIST_TOP_GLOBAL));
-        fc.emit(I::MemorySize(0));
-        fc.emit(I::I32Const(65_536));
-        fc.emit(I::I32Mul);
-        fc.emit(I::I32GtU);
-        fc.emit(I::If(BlockType::Empty));
-        fc.emit(I::GlobalGet(PERSIST_TOP_GLOBAL));
-        fc.emit(I::MemorySize(0));
-        fc.emit(I::I32Const(65_536));
-        fc.emit(I::I32Mul);
-        fc.emit(I::I32Sub);
-        fc.emit(I::I32Const(65_535));
-        fc.emit(I::I32Add);
-        fc.emit(I::I32Const(16));
-        fc.emit(I::I32ShrU);
-        fc.emit(I::MemoryGrow(0));
-        fc.emit(I::Drop);
-        fc.emit(I::End);
+        emit_grow(&mut fc, end);
 
         // A bump allocator cannot free, so only the live prefix is copied.
         fc.emit(I::LocalGet(0));
@@ -1995,8 +1981,23 @@ fn emit_hex_nibble(fc: &mut FnCompiler<'_, '_>, nib: u32, addr: i32) {
     fc.emit(I::I32Store8(mem8(0)));
 }
 
-/// Grow the linear memory so it covers `end`.
+/// Trap if `end = ptr + size` wrapped past the 32-bit address space.
+fn emit_wrap_guard(fc: &mut FnCompiler<'_, '_>, ptr: u32, end: u32) {
+    fc.emit(I::LocalGet(end));
+    fc.emit(I::LocalGet(ptr));
+    fc.emit(I::I32LtU);
+    fc.emit(I::If(BlockType::Empty));
+    fc.emit(I::Unreachable);
+    fc.emit(I::End);
+}
+
+/// Grow the linear memory so it covers `end`, trapping if growth fails.
+///
+/// The page count is computed without `end + 65535` so the arithmetic cannot
+/// wrap once the persistent region passes the 2 GiB mark.
 fn emit_grow(fc: &mut FnCompiler<'_, '_>, end: u32) {
+    let diff = fc.local();
+    let pages = fc.local();
     fc.emit(I::LocalGet(end));
     fc.emit(I::MemorySize(0));
     fc.emit(I::I32Const(65_536));
@@ -2008,12 +2009,26 @@ fn emit_grow(fc: &mut FnCompiler<'_, '_>, end: u32) {
     fc.emit(I::I32Const(65_536));
     fc.emit(I::I32Mul);
     fc.emit(I::I32Sub);
-    fc.emit(I::I32Const(65_535));
-    fc.emit(I::I32Add);
+    fc.emit(I::LocalSet(diff));
+    fc.emit(I::LocalGet(diff));
     fc.emit(I::I32Const(16));
     fc.emit(I::I32ShrU);
+    fc.emit(I::LocalSet(pages));
+    fc.emit(I::LocalGet(diff));
+    fc.emit(I::I32Const(65_535));
+    fc.emit(I::I32And);
+    fc.emit(I::I32Eqz);
+    fc.emit(I::I32Eqz);
+    fc.emit(I::LocalGet(pages));
+    fc.emit(I::I32Add);
+    fc.emit(I::LocalSet(pages));
+    fc.emit(I::LocalGet(pages));
     fc.emit(I::MemoryGrow(0));
-    fc.emit(I::Drop);
+    fc.emit(I::I32Const(-1));
+    fc.emit(I::I32Eq);
+    fc.emit(I::If(BlockType::Empty));
+    fc.emit(I::Unreachable);
+    fc.emit(I::End);
     fc.emit(I::End);
 }
 
