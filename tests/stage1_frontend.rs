@@ -237,7 +237,9 @@ fn driver_runs_as_a_component() {
             .arg("--dir")
             .arg(".")
             .arg(&wasm)
+            .arg("build")
             .arg("input.neo")
+            .arg("-o")
             .arg("output.wasm")
             .output()
             .expect("run driver");

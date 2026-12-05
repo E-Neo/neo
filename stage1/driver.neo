@@ -3,9 +3,9 @@ mod frontend;
 mod elab;
 mod codegen;
 
-fn after_write(value: U32, r: Result[Unit, IoError]): IO[Result[U32, IoError]] {
+fn after_write(r: Result[Unit, IoError]): IO[Result[U32, IoError]] {
   match r {
-    Ok(_) => IO::pure(Ok(value))
+    Ok(_) => IO::pure(Ok(0u32))
     Err(e) => IO::pure(Err(e))
   }
 }
@@ -15,25 +15,59 @@ fn after_read(output: String, r: Result[Bytes, IoError]): IO[Result[U32, IoError
     Ok(bytes) => match codegen::compile_source(100000u32, bytes) {
       Ok(wasm) => IO::bind(
         file::write(output, wasm),
-        fn(done: Result[Unit, IoError]) => after_write(0u32, done)
+        fn(done: Result[Unit, IoError]) => after_write(done)
       )
-      Err(_) => IO::pure(Err(InvalidInput))
+      Err(_) => IO::pure(Ok(1u32))
     }
     Err(e) => IO::pure(Err(e))
   }
 }
 
+fn compile_file(source: String, output: String): IO[Result[U32, IoError]] {
+  IO::bind(
+    file::read(source),
+    fn(r: Result[Bytes, IoError]) => after_read(output, r)
+  )
+}
+
+fn default_output(source: String): String {
+  let len = source.length()
+  match len >= 4u32 {
+    True => match source.slice(len - 4u32, len) == ".neo" {
+      True => source.slice(0u32, len - 4u32).concat(".wasm")
+      False => source.concat(".wasm")
+    }
+    False => source.concat(".wasm")
+  }
+}
+
+fn build_args(source: String, rest: List[String]): IO[Result[U32, IoError]] {
+  match rest {
+    Nil => compile_file(source, default_output(source))
+    Cons(flag, tail) => match flag == "-o" {
+      True => match tail {
+        Cons(output, Nil) => compile_file(source, output)
+        Cons(_, _) => IO::pure(Ok(1u32))
+        Nil => IO::pure(Ok(1u32))
+      }
+      False => IO::pure(Ok(1u32))
+    }
+  }
+}
+
 fn after_args(args: List[String]): IO[Result[U32, IoError]] {
   match args {
-    Cons(source, rest) => match rest {
-      Cons(output, _) => IO::bind(
-        file::read(source),
-        fn(r: Result[Bytes, IoError]) => after_read(output, r)
-      )
-      Nil => IO::pure(Err(InvalidInput))
-      Cons(_, _) => IO::pure(Err(InvalidInput))
+    Nil => IO::pure(Ok(1u32))
+    Cons(first, rest) => match first == "build" {
+      True => match rest {
+        Nil => IO::pure(Ok(1u32))
+        Cons(source, tail) => build_args(source, tail)
+      }
+      False => match rest {
+        Nil => compile_file(first, default_output(first))
+        Cons(_, _) => IO::pure(Ok(1u32))
+      }
     }
-    Nil => IO::pure(Err(InvalidInput))
   }
 }
 
