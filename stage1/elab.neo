@@ -2865,13 +2865,20 @@ fn ends_with(value: String, suffix: String): Bool {
   }
 }
 
+fn string_byte(value: String, index: U32): U32 {
+  value.to_bytes().get(index)
+}
+
 fn last_path_sep(fuel: U32, value: String, index: U32, last: U32): U32 {
   match fuel == 0u32 {
     True => last
     False => match index + 1u32 >= value.length() {
       True => last
-      False => match value.slice(index, index + 2u32) == "::" {
-        True => last_path_sep(fuel - 1u32, value, index + 1u32, index)
+      False => match string_byte(value, index) == 58u32 {
+        True => match string_byte(value, index + 1u32) == 58u32 {
+          True => last_path_sep(fuel - 1u32, value, index + 1u32, index)
+          False => last_path_sep(fuel - 1u32, value, index + 1u32, last)
+        }
         False => last_path_sep(fuel - 1u32, value, index + 1u32, last)
       }
     }
@@ -2896,9 +2903,22 @@ fn path_short(value: String): String {
   short_path_name(value)
 }
 
+fn prefix_loop(fuel: U32, value: Bytes, prefix: Bytes, index: U32, len: U32): Bool {
+  match fuel == 0u32 {
+    True => True
+    False => match index >= len {
+      True => True
+      False => match value.get(index) == prefix.get(index) {
+        True => prefix_loop(fuel - 1u32, value, prefix, index + 1u32, len)
+        False => False
+      }
+    }
+  }
+}
+
 fn prefix_of(value: String, prefix: String): Bool {
   match value.length() >= prefix.length() {
-    True => value.slice(0u32, prefix.length()) == prefix
+    True => prefix_loop(prefix.length(), value.to_bytes(), prefix.to_bytes(), 0u32, prefix.length())
     False => False
   }
 }

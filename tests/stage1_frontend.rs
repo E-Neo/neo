@@ -69,6 +69,32 @@ fn first_core_module(component: &[u8]) -> &[u8] {
     panic!("component has no core module");
 }
 
+fn component_shell() -> Vec<u8> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("crates/neo-codegen/src/component_shell.wasm");
+    std::fs::read(&path).expect("read component shell")
+}
+
+/// Splice a Stage 1 core module into the frozen component shell and run it.
+fn run_core_module(name: &str, core: &[u8]) -> std::process::ExitStatus {
+    let component =
+        neo::codegen::splice_core_module(&component_shell(), core).expect("splice component");
+    let path =
+        std::env::temp_dir().join(format!("neo-stage1-run-{}-{name}.wasm", std::process::id()));
+    std::fs::write(&path, &component).expect("write component");
+    let out = Command::new("wasmtime")
+        .arg(&path)
+        .output()
+        .expect("run component");
+    let _ = std::fs::remove_file(&path);
+    assert!(
+        out.status.code().is_some(),
+        "{name}: component did not exit: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out.status
+}
+
 fn u32_of(globals: &Globals, name: &str) -> u32 {
     match &*call(globals, name) {
         Val::PrimLit(PrimLit::U32(n)) => *n,
@@ -231,13 +257,8 @@ fn driver_runs_as_a_component() {
                 "{}",
                 String::from_utf8_lossy(&valid.stderr)
             );
-            let run = Command::new("wasmtime")
-                .arg("--invoke")
-                .arg("main")
-                .arg(&module)
-                .output()
-                .expect("run emitted module");
-            assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "42");
+            let status = run_core_module("driver", &bytes);
+            assert_eq!(status.code(), Some(42));
         }
         let _ = std::fs::remove_dir_all(&dir);
     });
@@ -652,15 +673,10 @@ fn stage1_lowers_u32_programs() {
                     String::from_utf8_lossy(&valid.stderr)
                 );
             }
-            let run = Command::new("wasmtime")
-                .arg("--invoke")
-                .arg("main")
-                .arg(&module)
-                .output()
-                .expect("run module");
+            let status = run_core_module(name, &bytes);
             assert_eq!(
-                String::from_utf8_lossy(&run.stdout).trim(),
-                expected,
+                status.code(),
+                Some(expected.parse::<i32>().expect("exit code")),
                 "{name}"
             );
         }
@@ -729,17 +745,11 @@ fn stage1_runs_io_programs() {
                     String::from_utf8_lossy(&valid.stderr)
                 );
             }
-            let run = Command::new("wasmtime")
-                .arg("--invoke")
-                .arg("run")
-                .arg(&module)
-                .output()
-                .expect("run module");
+            let status = run_core_module(name, &bytes);
             assert_eq!(
-                String::from_utf8_lossy(&run.stdout).trim(),
-                expected,
-                "{name}: {}",
-                String::from_utf8_lossy(&run.stderr)
+                status.code(),
+                Some(expected.parse::<i32>().expect("exit code")),
+                "{name}"
             );
         }
         let _ = std::fs::remove_dir_all(&dir);

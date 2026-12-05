@@ -4041,7 +4041,7 @@ pub fn build_component_bytes(globals: &Globals) -> Result<Vec<u8>> {
     splice_core_module(COMPONENT_SHELL, &core)
 }
 
-fn splice_core_module(shell: &[u8], core: &[u8]) -> Result<Vec<u8>> {
+pub fn splice_core_module(shell: &[u8], core: &[u8]) -> Result<Vec<u8>> {
     if shell.len() < 8 || &shell[..4] != b"\0asm" || core.len() < 8 || &core[..4] != b"\0asm" {
         return Err(Error::new(
             "internal: invalid component shell or core module",

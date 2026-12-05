@@ -113,6 +113,29 @@ pub fn uleb_bytes(value: U32): Bytes {
   }
 }
 
+/// Signed LEB128 for `i32.const` immediates. Small values and each fixed
+/// width leave the final group's sign bit clear.
+pub fn sleb_bytes(value: U32): Bytes {
+  let g0 = value % 128u32
+  let g1 = (value / 128u32) % 128u32
+  let g2 = (value / 16384u32) % 128u32
+  let g3 = (value / 2097152u32) % 128u32
+  let g4 = (value / 268435456u32) % 16u32
+  match value < 64u32 {
+    True => g0.to_byte()
+    False => match value < 8192u32 {
+      True => (g0 + 128u32).to_byte().concat(g1.to_byte())
+      False => match value < 1048576u32 {
+        True => (g0 + 128u32).to_byte().concat((g1 + 128u32).to_byte()).concat(g2.to_byte())
+        False => match value < 134217728u32 {
+          True => (g0 + 128u32).to_byte().concat((g1 + 128u32).to_byte()).concat((g2 + 128u32).to_byte()).concat(g3.to_byte())
+          False => (g0 + 128u32).to_byte().concat((g1 + 128u32).to_byte()).concat((g2 + 128u32).to_byte()).concat((g3 + 128u32).to_byte()).concat(g4.to_byte())
+        }
+      }
+    }
+  }
+}
+
 pub fn section(id: U32, payload: Bytes): Bytes {
   id.to_byte().concat(uleb_bytes(payload.length())).concat(payload)
 }
@@ -134,7 +157,7 @@ fn export_section(): Bytes {
 }
 
 fn code_section(value: U32): Bytes {
-  let insn = b"\x00\x41".concat(uleb_bytes(value)).concat(b"\x0b")
+  let insn = b"\x00\x41".concat(sleb_bytes(value)).concat(b"\x0b")
   let body = uleb_bytes(insn.length()).concat(insn)
   section(10u32, b"\x01".concat(body))
 }
@@ -204,8 +227,21 @@ pub enum DataDef {
   Dat(U32, Bytes)
 }
 
+pub enum ImportDef {
+  Imp(String, String, U32)
+}
+
 pub enum ModuleDef {
   Mod(
+    List[FnSig],
+    List[FuncDef],
+    List[ExportDef],
+    List[DataDef],
+    U32,
+    List[U32]
+  )
+  ModI(
+    List[ImportDef],
     List[FnSig],
     List[FuncDef],
     List[ExportDef],
@@ -337,6 +373,32 @@ fn memory_section(pages: U32): Bytes {
   }
 }
 
+fn import_entry(import: ImportDef): Bytes {
+  match import {
+    Imp(module, field, type_index) => {
+      let module_bytes = module.to_bytes()
+      let field_bytes = field.to_bytes()
+      let head = uleb_bytes(module_bytes.length()).concat(module_bytes)
+      let mid = head.concat(uleb_bytes(field_bytes.length())).concat(field_bytes)
+      mid.concat(0u32.to_byte()).concat(uleb_bytes(type_index))
+    }
+  }
+}
+
+fn map_imports(imports: List[ImportDef]): List[Bytes] {
+  match imports {
+    Nil => Nil
+    Cons(import, rest) => Cons(import_entry(import), map_imports(rest))
+  }
+}
+
+fn import_section(imports: List[ImportDef]): Bytes {
+  match imports {
+    Nil => b""
+    Cons(_, _) => section(2u32, bytes_vec(map_imports(imports)))
+  }
+}
+
 fn export_kind_byte(kind: ExportKind): Bytes {
   match kind {
     EFunc => 0u32.to_byte()
@@ -372,7 +434,7 @@ fn export_section_list(exports: List[ExportDef]): Bytes {
 fn data_entry(data: DataDef): Bytes {
   match data {
     Dat(offset, bytes) => {
-      let head = b"\x00\x41".concat(uleb_bytes(offset)).concat(b"\x0b")
+      let head = b"\x00\x41".concat(sleb_bytes(offset)).concat(b"\x0b")
       let size = uleb_bytes(bytes.length())
       head.concat(size).concat(bytes)
     }
@@ -435,6 +497,17 @@ pub fn encode_module(module: ModuleDef): Bytes {
     Mod(sigs, funcs, exports, datas, pages, table) => {
       let types = header().concat(type_section_list(sigs))
       let fns = types.concat(function_section_list(funcs))
+      let tab = fns.concat(table_section(table))
+      let mem = tab.concat(memory_section(pages))
+      let exps = mem.concat(export_section_list(exports))
+      let elems = exps.concat(elem_section(table))
+      let code = elems.concat(code_section_list(funcs))
+      code.concat(data_section(datas))
+    }
+    ModI(imports, sigs, funcs, exports, datas, pages, table) => {
+      let types = header().concat(type_section_list(sigs))
+      let imps = types.concat(import_section(imports))
+      let fns = imps.concat(function_section_list(funcs))
       let tab = fns.concat(table_section(table))
       let mem = tab.concat(memory_section(pages))
       let exps = mem.concat(export_section_list(exports))

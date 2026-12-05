@@ -317,18 +317,24 @@ fn compiled_stage1_elaborates_a_program() {
             "build probe failed: {}",
             String::from_utf8_lossy(&run.stderr)
         );
+        let shell_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("crates/neo-codegen/src/component_shell.wasm");
+        let shell = fs::read(&shell_path).expect("read component shell");
+        let core = fs::read(&output).expect("read generated module");
+        let component =
+            neo::codegen::splice_core_module(&shell, &core).expect("splice generated module");
+        let component_path = dir.join("stage1.component.wasm");
+        fs::write(&component_path, &component).expect("write component");
         let run = Command::new("wasmtime")
             .arg("-W")
             .arg("max-wasm-stack=536870912")
-            .arg("--invoke")
-            .arg("main")
-            .arg(&output)
+            .arg(&component_path)
             .output()
-            .expect("run generated module");
+            .expect("run generated component");
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(
-            String::from_utf8_lossy(&run.stdout).trim(),
-            "0",
+            run.status.code(),
+            Some(0),
             "generated module rejected the program: {}",
             String::from_utf8_lossy(&run.stderr)
         );
