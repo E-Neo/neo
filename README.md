@@ -5,13 +5,17 @@ proof kernel. It uses an ASCII, math-like syntax and compiles to WebAssembly
 components that run on WASI 0.2.
 
 This repository contains **Stage 0**: a Rust interpreter and WASI 0.2 backend.
-Later stages will self-host the compiler in Neo. The bootstrap scope, decisions,
-and milestones are in [`docs/bootstrap.md`](docs/bootstrap.md).
+The Neo compiler in `stage1/` now self-hosts: Stage 1 compiles itself to
+Stage 2, and Stage 2 reproduces itself byte-for-byte as Stage 3. Stage 0
+remains the reference oracle and builds Stage 1. The bootstrap scope,
+decisions, and milestones are in [`docs/bootstrap.md`](docs/bootstrap.md).
 
 ## Status
 
 Implemented:
 
+- a self-hosted compiler in `stage1/` that closes the S1 → S2 → S3 hash
+  fixpoint; `scripts/bootstrap.sh` verifies it and installs Stage 2;
 - `enum`, `fn`, `impl`, `mod`, and `use` items, `match`, equality, and `Refl`;
 - immutable `let` bindings with optional annotations;
 - expected-type-directed numerals and `(e : T)` ascription;

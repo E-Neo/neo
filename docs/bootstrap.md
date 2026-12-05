@@ -1,8 +1,9 @@
 # Self-hosting Neo
 
-Neo is currently **Stage 0**: a Rust interpreter and WASI 0.2 backend. The goal
-is a compiler written in Neo that compiles itself, with a byte-identical
-fixpoint at Stage 3.
+Neo has reached the self-hosting fixpoint. **Stage 0** is a Rust interpreter and
+WASI 0.2 backend; the compiler in `stage1/` (Stage 1, built by Stage 0) compiles
+itself, and `sha256(Stage 2) == sha256(Stage 3)`. Stage 0 remains the reference
+oracle. Full corpus semantic parity and the 1 GiB memory budget are still open.
 
 This document records the scope, the decisions that shape it, and the order of
 work. Milestones **M0–M4a** are implemented: the decision record, the

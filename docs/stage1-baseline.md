@@ -30,5 +30,7 @@ cargo run --quiet -- stage1/frontend/run.neo # 6
   for every current Stage 1 source, but it is a ceiling; a stepwise parser is
   needed before the sources grow much larger.
 - Nat literals above roughly 2000 still overflow the native elaborator stack.
-- Stage 1 self-compilation and the Stage 2/Stage 3 fixpoint harness are not
-  available yet.
+- Stage 1 self-compiles and the Stage 2/Stage 3 hash fixpoint is gated by
+  `tests/stage1_fixpoint.rs` (`scripts/bootstrap.sh` runs it and installs the
+  verified Stage 2 component). The corpus differential is a ratchet with a
+  recorded `KNOWN_GAPS` list.
