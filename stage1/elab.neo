@@ -2082,18 +2082,36 @@ fn copy_def(def: GlobalDef): GlobalDef {
   }
 }
 
+/// Copy a name into the persistent region when it was built during scratch
+/// elaboration. Surface names come from the persistent parse phase, but
+/// literal names (`String:`/`Bytes:`) and generated binder names (`_x`) are
+/// allocated while a body is elaborated in scratch, so they would dangle once
+/// the scratch region is reused.
+fn copy_name(name: String): String {
+  match prefix_of(name, "String:") {
+    True => name.concat("")
+    False => match prefix_of(name, "Bytes:") {
+      True => name.concat("")
+      False => match prefix_of(name, "_x") {
+        True => name.concat("")
+        False => name
+      }
+    }
+  }
+}
+
 fn copy_tm(tm: core::Tm): core::Tm {
   match tm {
     core::Tm::TNil => core::Tm::TNil
     core::Tm::TCons(head, tail) => core::Tm::TCons(copy_tm(head), copy_tm(tail))
     core::Tm::Var(index) => core::Tm::Var(index)
-    core::Tm::Const(name) => core::Tm::Const(name)
+    core::Tm::Const(name) => core::Tm::Const(copy_name(name))
     core::Tm::Ty(level) => core::Tm::Ty(level)
     core::Tm::PropTy => core::Tm::PropTy
-    core::Tm::Ind(name, args) => core::Tm::Ind(name, copy_tm(args))
-    core::Tm::Ctor(name, index, args) => core::Tm::Ctor(name, index, copy_tm(args))
-    core::Tm::Pi(name, dom, cod) => core::Tm::Pi(name, copy_tm(dom), copy_tm(cod))
-    core::Tm::Lam(name, dom, body) => core::Tm::Lam(name, copy_tm(dom), copy_tm(body))
+    core::Tm::Ind(name, args) => core::Tm::Ind(copy_name(name), copy_tm(args))
+    core::Tm::Ctor(name, index, args) => core::Tm::Ctor(copy_name(name), index, copy_tm(args))
+    core::Tm::Pi(name, dom, cod) => core::Tm::Pi(copy_name(name), copy_tm(dom), copy_tm(cod))
+    core::Tm::Lam(name, dom, body) => core::Tm::Lam(copy_name(name), copy_tm(dom), copy_tm(body))
     core::Tm::App(fun, arg) => core::Tm::App(copy_tm(fun), copy_tm(arg))
     core::Tm::Match(scrut, branches) => core::Tm::Match(copy_tm(scrut), copy_tm(branches))
     core::Tm::TBrNil => core::Tm::TBrNil
