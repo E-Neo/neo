@@ -638,6 +638,21 @@ fn stage1_lowers_u32_programs() {
                 "fn main(): U32 {\n  match 1u32 < 2u32 {\n    True => 42u32\n    False => 0u32\n  }\n}",
                 "42",
             ),
+            (
+                "unsigned_ge",
+                "fn main(): U32 {\n  match 268435456u32 >= 2147483648u32 {\n    True => 0u32\n    False => 42u32\n  }\n}",
+                "42",
+            ),
+            (
+                "unsigned_ge_true",
+                "fn main(): U32 {\n  match 2147483648u32 >= 1u32 {\n    True => 42u32\n    False => 0u32\n  }\n}",
+                "42",
+            ),
+            (
+                "unsigned_gt",
+                "fn main(): U32 {\n  match 4294967295u32 > 0u32 {\n    True => 42u32\n    False => 0u32\n  }\n}",
+                "42",
+            ),
         ];
         let dir = std::env::temp_dir().join(format!("neo-stage1-lower-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
