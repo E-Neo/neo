@@ -3307,7 +3307,10 @@ fn prelude_globals(name: String): Option[core::EnumInfo] {
                 False,
                 prelude_result_ctors()
               ))
-              False => None
+              False => match io_error_globals(name) {
+                Some(info) => Some(info)
+                None => extern_globals(name)
+              }
             }
           }
         }
@@ -3316,6 +3319,134 @@ fn prelude_globals(name: String): Option[core::EnumInfo] {
   }
       }
       }
+}
+
+fn tm_unit(): core::Tm { core::Tm::Ind("Unit", core::Tm::TNil) }
+fn tm_bytes(): core::Tm { core::Tm::Ind("Bytes", core::Tm::TNil) }
+fn tm_string(): core::Tm { core::Tm::Ind("String", core::Tm::TNil) }
+fn tm_u32(): core::Tm { core::Tm::Ind("U32", core::Tm::TNil) }
+fn tm_io_error(): core::Tm { core::Tm::Ind("IoError", core::Tm::TNil) }
+fn tm_io(inner: core::Tm): core::Tm {
+  core::Tm::Ind("IO", core::Tm::TCons(inner, core::Tm::TNil))
+}
+fn tm_result(ok: core::Tm, err: core::Tm): core::Tm {
+  core::Tm::Ind("Result", core::Tm::TCons(ok, core::Tm::TCons(err, core::Tm::TNil)))
+}
+fn tm_list_type(inner: core::Tm): core::Tm {
+  core::Tm::Ind("List", core::Tm::TCons(inner, core::Tm::TNil))
+}
+
+fn prelude_io_error_ctors(): core::CtorList {
+  let ty = tm_io_error()
+  core::CtorList::CCons(
+    core::CtorInfo::CtorData("Closed", "IoError", 0u32, 0u32, 0u32, ty),
+    core::CtorList::CCons(
+      core::CtorInfo::CtorData("Failed", "IoError", 1u32, 0u32, 0u32, ty),
+      core::CtorList::CCons(
+        core::CtorInfo::CtorData("NotFound", "IoError", 2u32, 0u32, 0u32, ty),
+        core::CtorList::CCons(
+          core::CtorInfo::CtorData("PermissionDenied", "IoError", 3u32, 0u32, 0u32, ty),
+          core::CtorList::CCons(
+            core::CtorInfo::CtorData("InvalidInput", "IoError", 4u32, 0u32, 0u32, ty),
+            core::CtorList::CNil
+          )
+        )
+      )
+    )
+  )
+}
+
+fn prelude_io_error_sigs(): List[CtorSig] {
+  let ty = tm_io_error()
+  Cons(
+    CSig("Closed", "IoError", 0u32, 0u32, 0u32, ty),
+    Cons(
+      CSig("Failed", "IoError", 1u32, 0u32, 0u32, ty),
+      Cons(
+        CSig("NotFound", "IoError", 2u32, 0u32, 0u32, ty),
+        Cons(
+          CSig("PermissionDenied", "IoError", 3u32, 0u32, 0u32, ty),
+          Cons(CSig("InvalidInput", "IoError", 4u32, 0u32, 0u32, ty), Nil)
+        )
+      )
+    )
+  )
+}
+
+fn io_error_globals(name: String): Option[core::EnumInfo] {
+  match name == "IoError" {
+    True => Some(core::EnumInfo::EnumData(
+      "IoError",
+      0u32,
+      core::Sort::SType(0u32),
+      False,
+      prelude_io_error_ctors()
+    ))
+    False => None
+  }
+}
+
+fn io_error_ctor_globals(name: String): Option[core::EnumInfo] {
+  match name == "Closed" {
+    True => Some(io_error_ctor(name, 0u32))
+    False => match name == "Failed" {
+      True => Some(io_error_ctor(name, 1u32))
+      False => match name == "NotFound" {
+        True => Some(io_error_ctor(name, 2u32))
+        False => match name == "PermissionDenied" {
+          True => Some(io_error_ctor(name, 3u32))
+          False => match name == "InvalidInput" {
+            True => Some(io_error_ctor(name, 4u32))
+            False => None
+          }
+        }
+      }
+    }
+  }
+}
+
+fn io_error_ctor(name: String, index: U32): core::EnumInfo {
+  core::EnumInfo::EnumData(
+    name,
+    0u32,
+    core::Sort::SType(0u32),
+    False,
+    core::CtorList::CCons(
+      core::CtorInfo::CtorData(name, name, index, 0u32, 0u32, tm_io_error()),
+      core::CtorList::CNil
+    )
+  )
+}
+
+fn extern_globals(name: String): Option[core::EnumInfo] {
+  let read_ty = core::Tm::Pi(
+    "path",
+    tm_string(),
+    tm_io(tm_result(tm_bytes(), tm_io_error()))
+  )
+  let write_ty = core::Tm::Pi(
+    "path",
+    tm_string(),
+    core::Tm::Pi(
+      "data",
+      tm_bytes(),
+      tm_io(tm_result(tm_unit(), tm_io_error()))
+    )
+  )
+  let exit_ty = core::Tm::Pi("code", tm_u32(), tm_io(tm_unit()))
+  match name == "file::read" {
+    True => Some(synthetic_global("file::read", read_ty))
+    False => match name == "file::write" {
+      True => Some(synthetic_global("file::write", write_ty))
+      False => match name == "env::args" {
+        True => Some(synthetic_global("env::args", tm_io(tm_list_type(tm_string()))))
+        False => match name == "exit" {
+          True => Some(synthetic_global("exit", exit_ty))
+          False => None
+        }
+      }
+    }
+  }
 }
 
 fn prelude_ctor_globals(name: String): Option[core::EnumInfo] {
@@ -3385,7 +3516,7 @@ fn prelude_ctor_globals(name: String): Option[core::EnumInfo] {
                 core::CtorList::CNil
               )
             ))
-            False => None
+            False => io_error_ctor_globals(name)
           }
         }
       }
@@ -3393,7 +3524,18 @@ fn prelude_ctor_globals(name: String): Option[core::EnumInfo] {
   }
 }
 
+fn ctor_sigs_append(left: List[CtorSig], right: List[CtorSig]): List[CtorSig] {
+  match left {
+    Nil => right
+    Cons(sig, rest) => Cons(sig, ctor_sigs_append(rest, right))
+  }
+}
+
 fn prelude_ctor_sigs(): List[CtorSig] {
+  ctor_sigs_append(prelude_ctor_sigs_base(), prelude_io_error_sigs())
+}
+
+fn prelude_ctor_sigs_base(): List[CtorSig] {
   Cons(
     CSig("Zero", "Nat", 0u32, 0u32, 0u32, core::Tm::Ind("Nat", core::Tm::TNil)),
     Cons(
@@ -6216,19 +6358,44 @@ fn elab_check(
       }
       Surf::SApp(head, implicit, args) => match head_name(head) {
         Some(name) => match name == "IO::pure" {
-          True => match elab_io_call(
-            fuel - 1u32,
-            globals,
-            ctx,
-            names,
-            name,
-            surface::to_list(1000, args)
-          ) {
-            Err(e) => Err(e)
-            Ok(io_tm) => match core::check(10000, globals, ctx, io_tm, expected) {
-              Err(e) => Err(Kernel(e))
-              Ok(Unit) => Ok(io_tm)
+          True => match surface::to_list(1000, args) {
+            Cons(arg, Nil) => match io_ty_arg(expected) {
+              Ok(inner) => match core::quote(10000, core::ctx_len(ctx), inner) {
+                Err(e) => Err(Kernel(e))
+                Ok(inner_tm) => match elab_check(
+                  fuel - 1u32,
+                  globals,
+                  ctors,
+                  ctx,
+                  names,
+                  arg,
+                  inner
+                ) {
+                  Err(e) => Err(e)
+                  Ok(arg_tm) => Ok(core::Tm::Ctor(
+                    "IO",
+                    0u32,
+                    core::Tm::TCons(inner_tm, core::Tm::TCons(arg_tm, core::Tm::TNil))
+                  ))
+                }
+              }
+              Err(_) => match elab_io_call(
+                fuel - 1u32,
+                globals,
+                ctx,
+                names,
+                name,
+                surface::to_list(1000, args)
+              ) {
+                Err(e) => Err(e)
+                Ok(io_tm) => match core::check(10000, globals, ctx, io_tm, expected) {
+                  Err(e) => Err(Kernel(e))
+                  Ok(Unit) => Ok(io_tm)
+                }
+              }
             }
+            Nil => Err(Unsupported)
+            Cons(_, _) => Err(Unsupported)
           }
           False => match name == "IO::bind" {
             True => match elab_io_call(

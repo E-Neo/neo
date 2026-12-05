@@ -120,7 +120,7 @@ fn render_code(code: Code): Bytes {
 }
 
 pub enum Lift {
-  LSlot(U32, U32, U32, core::Tm)
+  LSlot(U32, U32, U32, core::Tm, Bool)
 }
 
 pub enum Rw {
@@ -358,6 +358,91 @@ fn rewrite_head(
   }
 }
 
+fn lift_thunk(
+  fuel: U32,
+  body: core::Tm,
+  ctx: U32,
+  slot: U32,
+  fdx: U32
+): Rw {
+  let my_slot = slot
+  let my_fdx = fdx
+  match rewrite_tm(fuel - 1u32, body, ctx, slot + 1u32, fdx + 1u32) {
+    Rw::RwTm(body2, lifts, s2, f2) => {
+      let name = "thunk:".concat(core::show_u32(20u32, my_slot)).concat(":").concat(
+        core::show_u32(20u32, ctx)
+      )
+      Rw::RwTm(
+        mk_app(core::Tm::Const(name), cap_args(1000u32, ctx, Nil)),
+        Cons(Lift::LSlot(my_slot, my_fdx, ctx, body2, True), lifts),
+        s2,
+        f2
+      )
+    }
+  }
+}
+
+fn bind_body(m: core::Tm, k: core::Tm): core::Tm {
+  let unit = core::Tm::Ctor("Unit", 0u32, core::Tm::TNil)
+  core::Tm::App(core::Tm::App(k, core::Tm::App(m, unit)), unit)
+}
+
+fn is_io_extern(name: String): Bool {
+  match name == "file::read" {
+    True => True
+    False => match name == "file::write" {
+      True => True
+      False => match name == "env::args" {
+        True => True
+        False => name == "exit"
+      }
+    }
+  }
+}
+
+fn io_do_name(name: String): String {
+  "do:".concat(name)
+}
+
+fn rewrite_ctor_args(
+  fuel: U32,
+  name: String,
+  index: U32,
+  args: core::Tm,
+  ctx: U32,
+  slot: U32,
+  fdx: U32
+): Rw {
+  match rewrite_tm(fuel - 1u32, args, ctx, slot, fdx) {
+    Rw::RwTm(args2, lifts, s2, f2) => Rw::RwTm(core::Tm::Ctor(name, index, args2), lifts, s2, f2)
+  }
+}
+
+fn io_extern_head(head: core::Tm): Option[String] {
+  match head {
+    core::Tm::Const(name) => match is_io_extern(name) {
+      True => Some(name)
+      False => None
+    }
+    core::Tm::Var(_) => None
+    core::Tm::Ty(_) => None
+    core::Tm::PropTy => None
+    core::Tm::TNil => None
+    core::Tm::TCons(_, _) => None
+    core::Tm::Ind(_, _) => None
+    core::Tm::Ctor(_, _, _) => None
+    core::Tm::Pi(_, _, _) => None
+    core::Tm::Lam(_, _, _) => None
+    core::Tm::App(_, _) => None
+    core::Tm::Match(_, _) => None
+    core::Tm::TBrNil => None
+    core::Tm::TBrCons(_, _, _, _) => None
+    core::Tm::Eq(_, _) => None
+    core::Tm::ReflTm(_) => None
+    core::Tm::J(_, _, _, _, _, _) => None
+  }
+}
+
 fn rewrite_tm(
   fuel: U32,
   tm: core::Tm,
@@ -378,7 +463,7 @@ fn rewrite_tm(
             )
             Rw::RwTm(
               mk_app(core::Tm::Const(name), cap_args(1000u32, ctx, Nil)),
-              Cons(Lift::LSlot(my_slot, my_fdx, ctx, body2), lifts),
+              Cons(Lift::LSlot(my_slot, my_fdx, ctx, body2, False), lifts),
               s2,
               f2
             )
@@ -386,26 +471,37 @@ fn rewrite_tm(
         }
       }
       core::Tm::App(_, _) => match app_spine(1000u32, tm, Nil) {
-        AppSpine::ASp(head, args) => match rewrite_head(
-          fuel - 1u32,
-          head,
-          ctx,
-          slot,
-          fdx
-        ) {
-          Rw::RwTm(head2, lifts1, s1, f1) => match rewrite_list(
-            fuel - 1u32,
-            args,
-            ctx,
-            s1,
-            f1
-          ) {
-            RwList::RL(args2, lifts2, s2, f2) => Rw::RwTm(
-              mk_app(head2, args2),
-              lifts_append(lifts1, lifts2),
+        AppSpine::ASp(head, args) => match io_extern_head(head) {
+          Some(name) => match rewrite_list(fuel - 1u32, args, ctx, slot, fdx) {
+            RwList::RL(args2, lifts, s2, f2) => lift_thunk(
+              fuel - 1u32,
+              mk_app(core::Tm::Const(io_do_name(name)), args2),
+              ctx,
               s2,
               f2
             )
+          }
+          None => match rewrite_head(
+            fuel - 1u32,
+            head,
+            ctx,
+            slot,
+            fdx
+          ) {
+            Rw::RwTm(head2, lifts1, s1, f1) => match rewrite_list(
+              fuel - 1u32,
+              args,
+              ctx,
+              s1,
+              f1
+            ) {
+              RwList::RL(args2, lifts2, s2, f2) => Rw::RwTm(
+                mk_app(head2, args2),
+                lifts_append(lifts1, lifts2),
+                s2,
+                f2
+              )
+            }
           }
         }
       }
@@ -456,8 +552,65 @@ fn rewrite_tm(
       core::Tm::Ind(name, args) => match rewrite_tm(fuel - 1u32, args, ctx, slot, fdx) {
         Rw::RwTm(args2, lifts, s2, f2) => Rw::RwTm(core::Tm::Ind(name, args2), lifts, s2, f2)
       }
-      core::Tm::Ctor(name, index, args) => match rewrite_tm(fuel - 1u32, args, ctx, slot, fdx) {
-        Rw::RwTm(args2, lifts, s2, f2) => Rw::RwTm(core::Tm::Ctor(name, index, args2), lifts, s2, f2)
+      core::Tm::Ctor(name, index, args) => match name == "IO" {
+        True => match index == 0u32 {
+          True => match args {
+            core::Tm::TCons(_, core::Tm::TCons(value, core::Tm::TNil)) => lift_thunk(
+              fuel - 1u32,
+              value,
+              ctx,
+              slot,
+              fdx
+            )
+            core::Tm::TNil => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+            core::Tm::TCons(_, _) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+            core::Tm::Var(_) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+            core::Tm::Const(_) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+            core::Tm::Ty(_) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+            core::Tm::PropTy => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+            core::Tm::Ind(_, _) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+            core::Tm::Ctor(_, _, _) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+            core::Tm::Pi(_, _, _) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+            core::Tm::Lam(_, _, _) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+            core::Tm::App(_, _) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+            core::Tm::Match(_, _) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+            core::Tm::TBrNil => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+            core::Tm::TBrCons(_, _, _, _) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+            core::Tm::Eq(_, _) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+            core::Tm::ReflTm(_) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+            core::Tm::J(_, _, _, _, _, _) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+          }
+          False => match index == 1u32 {
+            True => match args {
+              core::Tm::TCons(_, core::Tm::TCons(_, core::Tm::TCons(m, core::Tm::TCons(k, core::Tm::TNil)))) => lift_thunk(
+                fuel - 1u32,
+                bind_body(m, k),
+                ctx,
+                slot,
+                fdx
+              )
+              core::Tm::TNil => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+              core::Tm::TCons(_, _) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+              core::Tm::Var(_) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+              core::Tm::Const(_) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+              core::Tm::Ty(_) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+              core::Tm::PropTy => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+              core::Tm::Ind(_, _) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+              core::Tm::Ctor(_, _, _) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+              core::Tm::Pi(_, _, _) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+              core::Tm::Lam(_, _, _) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+              core::Tm::App(_, _) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+              core::Tm::Match(_, _) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+              core::Tm::TBrNil => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+              core::Tm::TBrCons(_, _, _, _) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+              core::Tm::Eq(_, _) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+              core::Tm::ReflTm(_) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+              core::Tm::J(_, _, _, _, _, _) => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+            }
+            False => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+          }
+        }
+        False => rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
       }
       core::Tm::TCons(head, tail) => match rewrite_tm(fuel - 1u32, head, ctx, slot, fdx) {
         Rw::RwTm(head2, lifts1, s1, f1) => match rewrite_tm(fuel - 1u32, tail, ctx, s1, f1) {
@@ -497,7 +650,16 @@ fn rewrite_tm(
         }
       }
       core::Tm::Var(_) => Rw::RwTm(tm, Nil, slot, fdx)
-      core::Tm::Const(_) => Rw::RwTm(tm, Nil, slot, fdx)
+      core::Tm::Const(name) => match is_io_extern(name) {
+        True => lift_thunk(
+          fuel - 1u32,
+          core::Tm::Const(io_do_name(name)),
+          ctx,
+          slot,
+          fdx
+        )
+        False => Rw::RwTm(tm, Nil, slot, fdx)
+      }
       core::Tm::Ty(_) => Rw::RwTm(tm, Nil, slot, fdx)
       core::Tm::PropTy => Rw::RwTm(tm, Nil, slot, fdx)
       core::Tm::TNil => Rw::RwTm(tm, Nil, slot, fdx)
@@ -2353,6 +2515,50 @@ fn is_region_name(name: String): Bool {
   }
 }
 
+fn gen_lambda_app(
+  fuel: U32,
+  name: String,
+  args: List[core::Tm],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  gen_closure_app(fuel, lambda_slot(name), lambda_caps(name), args, ctors, entries, lits, tag_base, env, next)
+}
+
+fn prefix_thunk(name: String): Bool {
+  match name.length() >= 6u32 {
+    True => name.slice(0u32, 6u32) == "thunk:"
+    False => False
+  }
+}
+
+fn thunk_slot(name: String): U32 {
+  parse_digits(20u32, name.slice(6u32, name.length()), 0u32, 0u32)
+}
+
+fn thunk_caps(name: String): U32 {
+  let start = find_colon(20u32, name, 6u32)
+  parse_digits(20u32, name.slice(start, name.length()), 0u32, 0u32)
+}
+
+fn gen_thunk_app(
+  fuel: U32,
+  name: String,
+  args: List[core::Tm],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  gen_closure_app(fuel, thunk_slot(name), thunk_caps(name), args, ctors, entries, lits, tag_base, env, next)
+}
+
 fn gen_unit(ctors: List[CtorEntry], tag_base: U32, next: U32): Result[Gen, LowerError] {
   match ctor_tag(ctors, "Unit") {
     None => Err(LErCtorMissing)
@@ -2494,9 +2700,36 @@ fn prefix_lambda(name: String): Bool {
   }
 }
 
-fn gen_lambda_app(
+fn take_args(fuel: U32, count: U32, args: List[core::Tm]): List[core::Tm] {
+  match fuel == 0u32 {
+    True => Nil
+    False => match count == 0u32 {
+      True => Nil
+      False => match args {
+        Nil => Nil
+        Cons(arg, rest) => Cons(arg, take_args(fuel - 1u32, count - 1u32, rest))
+      }
+    }
+  }
+}
+
+fn drop_args(fuel: U32, count: U32, args: List[core::Tm]): List[core::Tm] {
+  match fuel == 0u32 {
+    True => args
+    False => match count == 0u32 {
+      True => args
+      False => match args {
+        Nil => Nil
+        Cons(_, rest) => drop_args(fuel - 1u32, count - 1u32, rest)
+      }
+    }
+  }
+}
+
+fn gen_closure_app(
   fuel: U32,
-  name: String,
+  slot: U32,
+  caps: U32,
   args: List[core::Tm],
   ctors: List[CtorEntry],
   entries: List[FnEntry],
@@ -2505,10 +2738,10 @@ fn gen_lambda_app(
   env: List[U32],
   next: U32
 ): Result[Gen, LowerError] {
-  let caps = lambda_caps(name)
-  let slot = lambda_slot(name)
-  match count_args(args) == caps {
+  match count_args(args) >= caps {
     True => {
+      let fields = take_args(1000u32, caps, args)
+      let rest = drop_args(1000u32, caps, args)
       let size = 8u32 + 4u32 * caps
       let ptr = next
       let alloc = i32_const(size).concat(call(alloc_index())).concat(local_set(ptr))
@@ -2517,7 +2750,7 @@ fn gen_lambda_app(
       let front = chunk(alloc.concat(tag).concat(slot_store))
       match gen_ctor_fields(
         fuel - 1u32,
-        args,
+        fields,
         ptr,
         8u32,
         ctors,
@@ -2530,7 +2763,25 @@ fn gen_lambda_app(
       ) {
         Err(e) => Err(e)
         Ok(compiled) => match compiled {
-          Gen::G(code, next_one) => Ok(Gen::G(code_append(code, chunk(local_get(ptr))), next_one))
+          Gen::G(code, next_one) => match rest {
+            Nil => Ok(Gen::G(code_append(code, chunk(local_get(ptr))), next_one))
+            Cons(_, _) => {
+              let closure = next_one
+              let base = code_append(code_append(code, chunk(local_get(ptr))), chunk(local_set(closure)))
+              gen_apply_args(
+                fuel - 1u32,
+                closure,
+                rest,
+                ctors,
+                entries,
+                lits,
+                tag_base,
+                env,
+                next_one + 1u32,
+                base
+              )
+            }
+          }
         }
       }
     }
@@ -2568,8 +2819,11 @@ fn compile_lifts(
     False => match lifts {
       Nil => Ok(Nil)
       Cons(lift, rest) => match lift {
-        Lift::LSlot(_, _, caps, body) => {
-          let env: List[U32] = Cons(1u32, range_locals(caps, 2u32, Nil))
+        Lift::LSlot(_, _, caps, body, is_thunk) => {
+          let env: List[U32] = match is_thunk {
+            True => range_locals(caps, 2u32, Nil)
+            False => Cons(1u32, range_locals(caps, 2u32, Nil))
+          }
           let next0 = 2u32 + caps
           match gen(fuel - 1u32, body, ctors, entries, lits, tag_base, env, next0) {
             Err(e) => Err(e)
@@ -2598,7 +2852,7 @@ fn lift_table(lifts: List[Lift]): List[U32] {
   match lifts {
     Nil => Nil
     Cons(lift, rest) => match lift {
-      Lift::LSlot(_, fdx, _, _) => Cons(fdx, lift_table(rest))
+      Lift::LSlot(_, fdx, _, _, _) => Cons(fdx, lift_table(rest))
     }
   }
 }
@@ -2621,6 +2875,8 @@ fn gen_const_app(
     }
     False => match prefix_lambda(name) {
     True => gen_lambda_app(fuel, name, args, ctors, entries, lits, tag_base, env, next)
+    False => match prefix_thunk(name) {
+    True => gen_thunk_app(fuel, name, args, ctors, entries, lits, tag_base, env, next)
     False => match synth_of(name) {
     SynthOp::SNone => match rprim_of(name) {
     RPrim::REq => gen_rprim(fuel, RPrim::REq, args, ctors, entries, lits, tag_base, env, next)
@@ -2683,25 +2939,65 @@ fn gen_const_app(
           None => match find_fn(entries, name) {
             None => Err(LErMissingName(name))
             Some(entry) => match entry {
-              FnEntry::FEntry(_, index, arity, num_params, _, _) => match arity + num_params == count_args(args) {
-                True => match gen_args(
-                  fuel,
-                  drop_doms(num_params, args),
-                  ctors,
-                  entries,
-                  lits,
-                  tag_base,
-                  env,
-                  next
-                ) {
-                  Err(e) => Err(e)
-                  Ok(compiled) => match compiled {
-                    Gen::G(code, next_one) => Ok(
-                      Gen::G(code_append(code, chunk(call(index))), next_one)
-                    )
+              FnEntry::FEntry(_, index, arity, num_params, _, _) => {
+                let total = arity + num_params
+                let supplied = count_args(args)
+                match supplied == total {
+                  True => match gen_args(
+                    fuel,
+                    drop_doms(num_params, args),
+                    ctors,
+                    entries,
+                    lits,
+                    tag_base,
+                    env,
+                    next
+                  ) {
+                    Err(e) => Err(e)
+                    Ok(compiled) => match compiled {
+                      Gen::G(code, next_one) => Ok(
+                        Gen::G(code_append(code, chunk(call(index))), next_one)
+                      )
+                    }
+                  }
+                  False => match supplied > total {
+                    True => {
+                      let first = take_args(1000u32, total, args)
+                      let rest = drop_args(1000u32, total, args)
+                      match gen_args(
+                        fuel,
+                        drop_doms(num_params, first),
+                        ctors,
+                        entries,
+                        lits,
+                        tag_base,
+                        env,
+                        next
+                      ) {
+                        Err(e) => Err(e)
+                        Ok(compiled) => match compiled {
+                          Gen::G(code, next_one) => {
+                            let closure = next_one
+                            let base = chunk(call(index).concat(local_set(closure)))
+                            gen_apply_args(
+                              fuel - 1u32,
+                              closure,
+                              rest,
+                              ctors,
+                              entries,
+                              lits,
+                              tag_base,
+                              env,
+                              next_one + 1u32,
+                              code_append(code, base)
+                            )
+                          }
+                        }
+                      }
+                    }
+                    False => Err(LErCallArity)
                   }
                 }
-                False => Err(LErCallArity)
               }
             }
           }
@@ -2730,6 +3026,8 @@ fn gen_const_app(
     SynthOp::SUnitEq => gen_const_bool(True, ctors, tag_base, next)
     SynthOp::SUnitNe => gen_const_bool(False, ctors, tag_base, next)
     SynthOp::SBytesToStr => gen_bytes_to_str(fuel, args, ctors, entries, lits, tag_base, env, next)
+  }
+
   }
 
   }
@@ -2873,8 +3171,8 @@ fn gen_spine(
       core::Tm::Ind(_, _) => Err(LErUnsupported)
       core::Tm::Ctor(_, _, _) => Err(LErUnsupported)
       core::Tm::Pi(_, _, _) => Err(LErUnsupported)
-      core::Tm::App(_, _) => Err(LErUnsupported)
-      core::Tm::Match(_, _) => Err(LErUnsupported)
+      core::Tm::App(_, _) => gen_apply_value(fuel - 1u32, head, args, ctors, entries, lits, tag_base, env, next)
+      core::Tm::Match(_, _) => gen_apply_value(fuel - 1u32, head, args, ctors, entries, lits, tag_base, env, next)
       core::Tm::TBrNil => Err(LErUnsupported)
       core::Tm::TBrCons(_, _, _, _) => Err(LErUnsupported)
       core::Tm::Eq(_, _) => Err(LErUnsupported)
@@ -2906,7 +3204,9 @@ fn gen(
       }
       core::Tm::Const(name) => match prefix_lambda(name) {
         True => gen_lambda_app(fuel, name, Nil, ctors, entries, lits, tag_base, env, next)
-        False => match is_region_name(name) {
+        False => match prefix_thunk(name) {
+          True => gen_thunk_app(fuel, name, Nil, ctors, entries, lits, tag_base, env, next)
+          False => match is_region_name(name) {
           True => gen_region(name, ctors, tag_base, next)
           False => match literal_bytes(name) {
         Some(_) => match lit_ptr(lits, name) {
@@ -2940,6 +3240,7 @@ fn gen(
             }
           }
         }
+      }
       }
       }
       }
@@ -3466,6 +3767,148 @@ fn reachable_defs(
   }
 }
 
+fn unit_sig(): wasm::FnSig {
+  wasm::FnSig::Sig(Nil, Cons(wasm::i32_type(), Nil))
+}
+
+fn count_lifts(lifts: List[Lift]): U32 {
+  match lifts {
+    Nil => 0u32
+    Cons(_, rest) => 1u32 + count_lifts(rest)
+  }
+}
+
+fn tm_codomain(fuel: U32, ty: core::Tm): core::Tm {
+  match fuel == 0u32 {
+    True => ty
+    False => match ty {
+      core::Tm::Pi(_, _, cod) => tm_codomain(fuel - 1u32, cod)
+      core::Tm::TNil => ty
+      core::Tm::TCons(_, _) => ty
+      core::Tm::Var(_) => ty
+      core::Tm::Const(_) => ty
+      core::Tm::Ty(_) => ty
+      core::Tm::PropTy => ty
+      core::Tm::Ind(_, _) => ty
+      core::Tm::Ctor(_, _, _) => ty
+      core::Tm::Lam(_, _, _) => ty
+      core::Tm::App(_, _) => ty
+      core::Tm::Match(_, _) => ty
+      core::Tm::TBrNil => ty
+      core::Tm::TBrCons(_, _, _, _) => ty
+      core::Tm::Eq(_, _) => ty
+      core::Tm::ReflTm(_) => ty
+      core::Tm::J(_, _, _, _, _, _) => ty
+    }
+  }
+}
+
+fn find_def_ty(defs: List[elab::GlobalDef], name: String): Option[core::Tm] {
+  match defs {
+    Nil => None
+    Cons(def, rest) => match def {
+      elab::GlobalDef::GDef(other, ty, _) => match other == name {
+        True => Some(ty)
+        False => find_def_ty(rest, name)
+      }
+    }
+  }
+}
+
+fn main_returns_u32(defs: List[elab::GlobalDef]): Bool {
+  match find_def_ty(defs, "main") {
+    None => False
+    Some(ty) => match tm_codomain(1000u32, ty) {
+      core::Tm::Ind(io_name, io_args) => match io_name == "IO" {
+        True => match io_args {
+          core::Tm::TCons(inner, _) => match inner {
+            core::Tm::Ind(inner_name, _) => inner_name == "U32"
+            core::Tm::TNil => False
+            core::Tm::TCons(_, _) => False
+            core::Tm::Var(_) => False
+            core::Tm::Const(_) => False
+            core::Tm::Ty(_) => False
+            core::Tm::PropTy => False
+            core::Tm::Ctor(_, _, _) => False
+            core::Tm::Pi(_, _, _) => False
+            core::Tm::Lam(_, _, _) => False
+            core::Tm::App(_, _) => False
+            core::Tm::Match(_, _) => False
+            core::Tm::TBrNil => False
+            core::Tm::TBrCons(_, _, _, _) => False
+            core::Tm::Eq(_, _) => False
+            core::Tm::ReflTm(_) => False
+            core::Tm::J(_, _, _, _, _, _) => False
+          }
+          core::Tm::TNil => False
+          core::Tm::Ind(_, _) => False
+          core::Tm::Var(_) => False
+          core::Tm::Const(_) => False
+          core::Tm::Ty(_) => False
+          core::Tm::PropTy => False
+          core::Tm::Ctor(_, _, _) => False
+          core::Tm::Pi(_, _, _) => False
+          core::Tm::Lam(_, _, _) => False
+          core::Tm::App(_, _) => False
+          core::Tm::Match(_, _) => False
+          core::Tm::TBrNil => False
+          core::Tm::TBrCons(_, _, _, _) => False
+          core::Tm::Eq(_, _) => False
+          core::Tm::ReflTm(_) => False
+          core::Tm::J(_, _, _, _, _, _) => False
+        }
+        False => False
+      }
+      core::Tm::TNil => False
+      core::Tm::TCons(_, _) => False
+      core::Tm::Var(_) => False
+      core::Tm::Const(_) => False
+      core::Tm::Ty(_) => False
+      core::Tm::PropTy => False
+      core::Tm::Ctor(_, _, _) => False
+      core::Tm::Pi(_, _, _) => False
+      core::Tm::Lam(_, _, _) => False
+      core::Tm::App(_, _) => False
+      core::Tm::Match(_, _) => False
+      core::Tm::TBrNil => False
+      core::Tm::TBrCons(_, _, _, _) => False
+      core::Tm::Eq(_, _) => False
+      core::Tm::ReflTm(_) => False
+      core::Tm::J(_, _, _, _, _, _) => False
+    }
+  }
+}
+
+fn run_func(
+  index: U32,
+  type_index: U32,
+  main_index: U32,
+  u32_result: Bool,
+  ctors: List[CtorEntry],
+  tag_base: U32
+): Result[wasm::FuncDef, LowerError] {
+  let run = local_get(0u32).concat(i32_const(0u32)).concat(local_get(0u32)).concat(i32_load(4u32)).concat(call_indirect(sig_binary()))
+  let body = call(main_index).concat(local_set(0u32)).concat(run).concat(local_set(1u32))
+  match u32_result {
+    True => Ok(wasm::FuncDef::Fn(
+      type_index,
+      Cons(wasm::i32_type(), Cons(wasm::i32_type(), Nil)),
+      body.concat(local_get(1u32))
+    ))
+    False => match ctor_tag(ctors, "Ok") {
+      None => Err(LErCtorMissing)
+      Some(ok_tag) => {
+        let extract = local_get(1u32).concat(i32_load(0u32)).concat(i32_const(ok_tag)).concat(i32_eq()).concat(runtime::if_i32()).concat(local_get(1u32)).concat(i32_load(4u32)).concat(runtime::else_()).concat(i32_const(0u32)).concat(runtime::end_())
+        Ok(wasm::FuncDef::Fn(
+          type_index,
+          Cons(wasm::i32_type(), Cons(wasm::i32_type(), Nil)),
+          body.concat(extract)
+        ))
+      }
+    }
+  }
+}
+
 fn compile_defs(
   fuel: U32,
   all_defs: List[elab::GlobalDef],
@@ -3480,7 +3923,12 @@ fn compile_defs(
   match rewrite_defs(fuel, defs, sigs, next_slot, next_fn) {
     RwDefs::RD(defs2, lifts, _, _) => {
       let entries0b = build_entries(defs2, user_base(), sigs)
-      let wasm_sigs: List[wasm::FnSig] = Cons(alloc_sig(), runtime_sigs(build_sigs(defs2, sigs)))
+      let unit_sigs: List[wasm::FnSig] = Cons(unit_sig(), Nil)
+      let user_sigs: List[wasm::FnSig] = Cons(alloc_sig(), runtime_sigs(build_sigs(defs2, sigs)))
+      let wasm_sigs: List[wasm::FnSig] = user_sigs.append(unit_sigs)
+      let unit_type_index = user_type_base() + count_defs(defs2)
+      let run_index = user_base() + count_defs(defs2) + static_count + count_lifts(lifts)
+      let main_entry = find_fn(build_entries(defs2, user_base(), sigs), "main")
       let exports = build_exports(defs2, user_base())
       let info = collect_lits_defs(fuel, defs2, Nil)
       match layout_lits(fuel, info, 1024u32, Nil, b"") {
@@ -3527,21 +3975,43 @@ fn compile_defs(
               tag_base
             ) {
               Err(e) => Err(e)
-              Ok(dynamic) => Ok(
-                wasm::encode_module(
-                  wasm::ModuleDef::Mod(
-                    wasm_sigs,
-                    Cons(
-                      alloc_func(),
-                      runtime_funcs(funcs.append(wrappers).append(dynamic))
-                    ),
-                    exports,
-                    datas,
-                    pages_for(heap_start),
-                    table
-                  )
-                )
-              )
+              Ok(dynamic) => match main_entry {
+                None => Err(LErNoEntry)
+                Some(entry) => match entry {
+                  FnEntry::FEntry(_, main_index, _, _, _, _) => match run_func(
+                    run_index,
+                    unit_type_index,
+                    main_index,
+                    main_returns_u32(defs2),
+                    ctors,
+                    tag_base
+                  ) {
+                    Err(e) => Err(e)
+                    Ok(runner) => {
+                      let runner_funcs: List[wasm::FuncDef] = Cons(runner, Nil)
+                      let run_exports: List[wasm::ExportDef] = Cons(
+                        wasm::ExportDef::Exp("run", wasm::ExportKind::EFunc, run_index),
+                        Nil
+                      )
+                      Ok(
+                      wasm::encode_module(
+                        wasm::ModuleDef::Mod(
+                          wasm_sigs,
+                          Cons(
+                            alloc_func(),
+                            runtime_funcs(funcs.append(wrappers).append(dynamic)).append(runner_funcs)
+                          ),
+                          exports.append(run_exports),
+                          datas,
+                          pages_for(heap_start),
+                          table
+                        )
+                      )
+                    )
+                    }
+                  }
+                }
+              }
             }
           }
         }

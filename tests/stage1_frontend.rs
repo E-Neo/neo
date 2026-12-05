@@ -203,7 +203,7 @@ fn driver_runs_as_a_component() {
         let dir = std::env::temp_dir().join(format!("neo-stage1-driver-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
-        std::fs::write(dir.join("input.neo"), "2 * (1 + 2)").expect("input");
+        std::fs::write(dir.join("input.neo"), "fn main(): U32 { 42u32 }\n").expect("input");
         let wasm = dir.join("driver.wasm");
         neo::codegen::build_component(&globals, &wasm).expect("build driver");
         let out = Command::new("wasmtime")
@@ -237,7 +237,7 @@ fn driver_runs_as_a_component() {
                 .arg(&module)
                 .output()
                 .expect("run emitted module");
-            assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "6");
+            assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "42");
         }
         let _ = std::fs::remove_dir_all(&dir);
     });
@@ -662,6 +662,84 @@ fn stage1_lowers_u32_programs() {
                 String::from_utf8_lossy(&run.stdout).trim(),
                 expected,
                 "{name}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}
+
+#[test]
+fn stage1_runs_io_programs() {
+    with_stack(|| {
+        let globals = load("stage1/driver.neo");
+        let cases = [
+            ("io_pure", "fn main(): IO[U32] { IO::pure(42u32) }", "42"),
+            (
+                "io_bind",
+                "fn main(): IO[U32] {\n  IO::bind(IO::pure(40u32), fn(x: U32) => IO::pure(x + 2u32))\n}",
+                "42",
+            ),
+            (
+                "io_bind_named",
+                "fn step(x: U32): IO[U32] { IO::pure(x + 2u32) }\nfn main(): IO[U32] { IO::bind(IO::pure(40u32), step) }",
+                "42",
+            ),
+            (
+                "io_result_ok",
+                "fn main(): IO[Result[U32, IoError]] { IO::pure(Ok(42u32)) }",
+                "42",
+            ),
+            (
+                "io_result_err",
+                "fn main(): IO[Result[U32, IoError]] { IO::pure(Err(InvalidInput)) }",
+                "0",
+            ),
+        ];
+        let dir = std::env::temp_dir().join(format!("neo-stage1-io-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let tools = Command::new("wasm-tools").arg("--version").output().is_ok();
+        for (name, source, expected) in cases {
+            let value = call_u32_bytes(
+                &globals,
+                "codegen::compile_source",
+                50_000,
+                source.as_bytes(),
+            );
+            let Val::Ctor(kind, index, args) = &*value else {
+                panic!("{name}: expected a Result, got {value:?}");
+            };
+            assert_eq!(kind, "Result");
+            assert_eq!(*index, 0usize, "{name}: lowering failed: {value:?}");
+            let bytes = match &*args[args.len() - 1] {
+                Val::PrimLit(PrimLit::Bytes(bytes)) => bytes.clone(),
+                other => panic!("{name}: expected Bytes, got {other:?}"),
+            };
+            let module = dir.join(format!("{name}.wasm"));
+            std::fs::write(&module, &*bytes).expect("write module");
+            if tools {
+                let valid = Command::new("wasm-tools")
+                    .arg("validate")
+                    .arg(&module)
+                    .output()
+                    .expect("validate");
+                assert!(
+                    valid.status.success(),
+                    "{name}: {}",
+                    String::from_utf8_lossy(&valid.stderr)
+                );
+            }
+            let run = Command::new("wasmtime")
+                .arg("--invoke")
+                .arg("run")
+                .arg(&module)
+                .output()
+                .expect("run module");
+            assert_eq!(
+                String::from_utf8_lossy(&run.stdout).trim(),
+                expected,
+                "{name}: {}",
+                String::from_utf8_lossy(&run.stderr)
             );
         }
         let _ = std::fs::remove_dir_all(&dir);
