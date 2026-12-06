@@ -2196,17 +2196,54 @@ fn elab_body(
   globals: fn(String) -> Option[core::EnumInfo],
   ctors: List[CtorSig],
   defs_table: List[List[GlobalDef]],
-  sig: GlobalSig
+  sig: GlobalSig,
+  keep_reduced: Bool,
+  rctx: resolve::RContext
 ): Result[DefPair, ElabError] {
   match fuel == 0u32 {
     True => Err(Trace("elab_body"))
     False => match sig {
-      GSig(name, ty, PParams(ctx, names, infos), ret_tm, body) => match elab_eval(ctx, ret_tm) {
+      GSig(name, ty, PParams(ctx, names, infos), ret_tm, body) => match resolve_body_checked(rctx, name, names, body) {
         Err(e) => Err(e)
-        Ok(ret_val) => match elab_check(fuel - 1u32, globals, ctors, ctx, names, body, ret_val) {
-          Err(e) => Err(e)
-          Ok(body_tm) => {
-            let lowered = lower_ctors(1000, ctors, body_tm)
+        Ok(body2) => elab_body_checked(fuel, globals, ctors, defs_table, name, ty, ctx, names, ret_tm, body2, keep_reduced)
+      }
+    }
+  }
+}
+
+fn resolve_body_checked(
+  rctx: resolve::RContext,
+  name: String,
+  names: List[String],
+  body: Surf
+): Result[Surf, ElabError] {
+  match resolve::resolve_body(rctx, resolve::parent_path(name), names, body) {
+    Err(_) => Err(Unsupported)
+    Ok(resolved) => Ok(resolved)
+  }
+}
+
+fn elab_body_checked(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctors: List[CtorSig],
+  defs_table: List[List[GlobalDef]],
+  name: String,
+  ty: core::Tm,
+  ctx: List[core::Val],
+  names: List[String],
+  ret_tm: core::Tm,
+  body: Surf,
+  keep_reduced: Bool
+): Result[DefPair, ElabError] {
+  match elab_eval(ctx, ret_tm) {
+    Err(e) => Err(e)
+    Ok(ret_val) => match elab_check(fuel - 1u32, globals, ctors, ctx, names, body, ret_val) {
+      Err(e) => Err(e)
+      Ok(body_tm) => {
+        let lowered = lower_ctors(1000, ctors, body_tm)
+        match keep_reduced {
+          True => {
             let reduced = delta_reduce(1000, defs_table, lowered)
             match core::check(10000, globals, ctx, reduced, ret_val) {
               Ok(Unit) => Ok(DPair(GDef(name, ty, reduced), GDef(name, ty, lowered)))
@@ -2215,6 +2252,10 @@ fn elab_body(
                 Err(e) => Err(Kernel(e))
               }
             }
+          }
+          False => match core::check(10000, globals, ctx, lowered, ret_val) {
+            Ok(Unit) => Ok(DPair(GDef(name, ty, lowered), GDef(name, ty, lowered)))
+            Err(e) => Err(Kernel(e))
           }
         }
       }
@@ -2245,28 +2286,42 @@ fn collect_defs(
   ctors: List[CtorSig],
   defs: List[GlobalDef],
   defs_table: List[List[GlobalDef]],
-  sigs: List[GlobalSig]
+  sigs: List[GlobalSig],
+  keep_reduced: Bool,
+  rctx: resolve::RContext
 ): Result[DefLists, ElabError] {
   match sigs {
     Nil => Ok(DefLists::DLists(Nil, Nil))
     Cons(sig, rest) => {
       let dropped = region_scratch()
-      match elab_body(50000, globals, ctors, defs_table, sig) {
+      match elab_body(50000, globals, ctors, defs_table, sig, keep_reduced, rctx) {
         Err(e) => Err(e)
         Ok(pair) => match pair {
           DPair(def, lowered_def) => match check_body_termination(lowered_def) {
             Err(e) => Err(e)
             Ok(Unit) => {
               let kept = region_persist()
-              let stored = copy_def(def)
               let stored_low = copy_def(lowered_def)
-              let table = def_table_insert(defs_table, stored)
-              match collect_defs(globals, ctors, defs, table, rest) {
+              // Compilation only needs the lowered body. Keeping the
+              // delta-reduced copy as well doubles persistent body memory and
+              // is the main self-compile peak; the demos still ask for it.
+              let table_def = match keep_reduced {
+                True => copy_def(def)
+                False => stored_low
+              }
+              let table = match keep_reduced {
+                True => def_table_insert(defs_table, table_def)
+                False => defs_table
+              }
+              match collect_defs(globals, ctors, defs, table, rest, keep_reduced, rctx) {
                 Err(e) => Err(e)
                 Ok(more) => match more {
                   DefLists::DLists(more_reduced, more_lowered) => {
                     let kept2 = region_persist()
-                    let out_reduced: List[GlobalDef] = Cons(stored, more_reduced)
+                    let out_reduced: List[GlobalDef] = match keep_reduced {
+                      True => Cons(table_def, more_reduced)
+                      False => more_reduced
+                    }
                     let out_lowered: List[GlobalDef] = Cons(stored_low, more_lowered)
                     let dropped2 = region_scratch()
                     Ok(DefLists::DLists(out_reduced, out_lowered))
@@ -2289,22 +2344,13 @@ fn copy_def(def: GlobalDef): GlobalDef {
   }
 }
 
-/// Copy a name into the persistent region when it was built during scratch
-/// elaboration. Surface names come from the persistent parse phase, but
-/// literal names (`String:`/`Bytes:`) and generated binder names (`_x`) are
-/// allocated while a body is elaborated in scratch, so they would dangle once
-/// the scratch region is reused.
+/// Copy a name into the persistent region. Bodies are resolved and elaborated
+/// in scratch, so any name embedded in a term may have been built there: the
+/// resolver concatenates paths and the elaborator builds literal and binder
+/// names. Copying unconditionally keeps those strings alive once the scratch
+/// region is reused.
 fn copy_name(name: String): String {
-  match prefix_of(name, "String:") {
-    True => name.concat("")
-    False => match prefix_of(name, "Bytes:") {
-      True => name.concat("")
-      False => match prefix_of(name, "_x") {
-        True => name.concat("")
-        False => name
-      }
-    }
-  }
+  name.concat("")
 }
 
 fn copy_tm(tm: core::Tm): core::Tm {
@@ -2479,32 +2525,57 @@ fn check_sigs(
 }
 
 pub fn elab_surf(surf: Surf): Result[ProgramElab, ElabError] {
-  let items = resolve::resolve_program(surface::program_items(surf))
+  elab_surf_impl(surf, True)
+}
+
+pub fn elab_surf_lowered(surf: Surf): Result[ProgramElab, ElabError] {
+  elab_surf_impl(surf, False)
+}
+
+fn elab_surf_impl(surf: Surf, keep_reduced: Bool): Result[ProgramElab, ElabError] {
+  match resolve::resolve_program_headers(surface::program_items(surf)) {
+    resolve::ResolvedProgram::RProg(items, rctx) => elab_resolved(items, rctx, keep_reduced)
+  }
+}
+
+fn elab_resolved(
+  items: List[Surf],
+  rctx: resolve::RContext,
+  keep_reduced: Bool
+): Result[ProgramElab, ElabError] {
   match collect_enums(items) {
     Err(e) => Err(e)
     Ok(enums0) => {
       let ctors = prelude_ctor_sigs().append(collect_ctor_sigs(enums0))
       let enums = lower_enum_sigs(enums0, ctors, Nil)
       match collect_sigs(enums, ctors, items) {
+        Err(e) => Err(e)
+        Ok(sigs) => elab_defs(enums, ctors, rctx, keep_reduced, sigs)
+      }
+    }
+  }
+}
+
+fn elab_defs(
+  enums: List[EnumSig],
+  ctors: List[CtorSig],
+  rctx: resolve::RContext,
+  keep_reduced: Bool,
+  sigs: List[GlobalSig]
+): Result[ProgramElab, ElabError] {
+  let globals = program_globals2(sigs, enums, ctors)
+  match check_sigs(100000, globals, sigs) {
+    Err(e) => Err(e)
+    Ok(Unit) => match collect_defs(globals, ctors, Nil, def_bucket_list(64u32, 64u32, Nil), sigs, keep_reduced, rctx) {
       Err(e) => Err(e)
-      Ok(sigs) => {
-        let globals = program_globals2(sigs, enums, ctors)
-        match check_sigs(100000, globals, sigs) {
+      Ok(defs) => match defs {
+        DefLists::DLists(reduced, lowered) => match check_enum_positivity(1000, enums, globals) {
           Err(e) => Err(e)
-          Ok(Unit) => match collect_defs(globals, ctors, Nil, def_bucket_list(64u32, 64u32, Nil), sigs) {
-            Err(e) => Err(e)
-            Ok(defs) => match defs {
-              DefLists::DLists(reduced, lowered) => match check_enum_positivity(1000, enums, globals) {
-                Err(e) => Err(e)
-                Ok(Unit) => {
-                  let kept = region_persist()
-                  Ok(PElab(sigs, reduced, lowered, ctors))
-                }
-              }
-            }
+          Ok(Unit) => {
+            let kept = region_persist()
+            Ok(PElab(sigs, reduced, lowered, ctors))
           }
         }
-      }
       }
     }
   }
@@ -2515,6 +2586,14 @@ pub fn elab_program(bytes: Bytes): Result[ProgramElab, ElabError] {
   match entry::parse_source(bytes) {
     Err(_) => Err(Unsupported)
     Ok(surf) => elab_surf(surf)
+  }
+}
+
+pub fn elab_program_lowered(bytes: Bytes): Result[ProgramElab, ElabError] {
+  let begun = region_begin()
+  match entry::parse_source(bytes) {
+    Err(_) => Err(Unsupported)
+    Ok(surf) => elab_surf_lowered(surf)
   }
 }
 

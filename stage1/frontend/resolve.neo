@@ -59,7 +59,7 @@ fn last_sep(value: String): Option[U32] {
   last_sep_from(1000, value, 0u32)
 }
 
-fn parent_path(value: String): String {
+pub fn parent_path(value: String): String {
   match last_sep_from(1000, value, 0u32) {
     None => ""
     Some(index) => value.slice(0u32, index)
@@ -105,8 +105,9 @@ fn member(name: String, names: List[String]): Bool {
 }
 
 fn find_decl(module: String, name: String, decls: List[String]): Option[String] {
-  match member(join_path(module, name), decls) {
-    True => Some(join_path(module, name))
+  let full = join_path(module, name)
+  match member(full, decls) {
+    True => Some(full)
     False => None
   }
 }
@@ -124,33 +125,64 @@ fn find_alias(name: String, aliases: List[Alias]): Option[String] {
 }
 
 fn key_ends_with(key: String, path: String): Bool {
-  match key == path {
-    True => True
-    False => match key.length() > path.length() {
-      True => match key.slice(key.length() - path.length(), key.length()) == path {
-        True => key.slice(key.length() - path.length() - 2u32, key.length() - path.length()) == "::"
-        False => False
-      }
+  match key.length() >= path.length() + 2u32 {
+    True => match key.slice(key.length() - path.length(), key.length()) == path {
+      True => key.slice(key.length() - path.length() - 2u32, key.length() - path.length()) == "::"
       False => False
+    }
+    False => False
+  }
+}
+
+/// Unqualified paths match the bare constructor name. This is equivalent to
+/// checking the `enum::ctor` suffix, but avoids allocating the concatenated
+/// path once per key for every lookup.
+fn find_ctor_bare(path: String, keys: List[CtorKey]): Option[String] {
+  match keys {
+    Nil => None
+    Cons(key, rest) => match key {
+      CtorEntry(full, ctor, _) => match ctor == path {
+        True => match find_ctor_bare(path, rest) {
+          None => Some(full)
+          Some(_) => None
+        }
+        False => find_ctor_bare(path, rest)
+      }
+    }
+  }
+}
+
+fn find_ctor_suffix(path: String, keys: List[CtorKey]): Option[String] {
+  match keys {
+    Nil => None
+    Cons(key, rest) => match key {
+      CtorEntry(full, ctor, _) => match full == path {
+        True => match find_ctor_suffix(path, rest) {
+          None => Some(full)
+          Some(_) => None
+        }
+        False => match ctor == path {
+          True => match find_ctor_suffix(path, rest) {
+            None => Some(full)
+            Some(_) => None
+          }
+          False => match key_ends_with(full, path) {
+            True => match find_ctor_suffix(path, rest) {
+              None => Some(full)
+              Some(_) => None
+            }
+            False => find_ctor_suffix(path, rest)
+          }
+        }
+      }
     }
   }
 }
 
 fn find_ctor_path(path: String, keys: List[CtorKey]): Option[String] {
-  match keys {
-    Nil => None
-    Cons(key, rest) => match key {
-      CtorEntry(enum_name, ctor, _) => {
-        let full = enum_name.concat("::").concat(ctor)
-        match key_ends_with(full, path) {
-          True => match find_ctor_path(path, rest) {
-            None => Some(full)
-            Some(_) => None
-          }
-          False => find_ctor_path(path, rest)
-        }
-      }
-    }
+  match find_sep_from(1000, path, 0u32) {
+    None => find_ctor_bare(path, keys)
+    Some(_) => find_ctor_suffix(path, keys)
   }
 }
 
@@ -158,10 +190,10 @@ fn find_local_ctor(module: String, name: String, keys: List[CtorKey]): Option[St
   match keys {
     Nil => None
     Cons(key, rest) => match key {
-      CtorEntry(enum_name, ctor, owner) => match owner == module {
+      CtorEntry(full, ctor, owner) => match owner == module {
         True => match ctor == name {
           True => match find_local_ctor(module, name, rest) {
-            None => Some(enum_name.concat("::").concat(ctor))
+            None => Some(full)
             Some(_) => None
           }
           False => find_local_ctor(module, name, rest)
@@ -178,17 +210,13 @@ fn find_ctor_full(fuel: Nat, full: String, keys: List[CtorKey]): Option[String] 
     Succ(k) => match keys {
       Nil => None
       Cons(key, rest) => match key {
-        CtorEntry(enum_name, ctor, _) => match enum_name.concat("::").concat(ctor) == full {
+        CtorEntry(key_full, _, _) => match key_full == full {
           True => Some(full)
           False => find_ctor_full(k, full, rest)
         }
       }
     }
   }
-}
-
-fn find_local_ctor_path(module: String, path: String, keys: List[CtorKey]): Option[String] {
-  find_ctor_full(1000, join_path(module, path), keys)
 }
 
 fn decl_names(items: List[Surf], acc: List[String]): List[String] {
@@ -298,7 +326,7 @@ fn ctor_keys_of(enum_name: String, ctors: List[Surf], acc: List[CtorKey]): List[
       Surf::SCtor(name, _, _) => ctor_keys_of(
         enum_name,
         rest,
-        Cons(CtorEntry(enum_name, name, parent_path(enum_name)), acc)
+        Cons(CtorEntry(enum_name.concat("::").concat(name), name, parent_path(enum_name)), acc)
       )
       Surf::SNil => ctor_keys_of(enum_name, rest, acc)
       Surf::SCons(_, _) => ctor_keys_of(enum_name, rest, acc)
@@ -594,13 +622,16 @@ fn resolve_path(
     }
     None => match member(path, decls) {
       True => path
-      False => match member(join_path(module, path), decls) {
-        True => join_path(module, path)
-        False => match find_local_ctor_path(module, path, keys) {
-          Some(full) => full
-          None => match find_ctor_path(path, keys) {
+      False => {
+        let joined = join_path(module, path)
+        match member(joined, decls) {
+          True => joined
+          False => match find_ctor_full(1000, joined, keys) {
             Some(full) => full
-            None => path
+            None => match find_ctor_path(path, keys) {
+              Some(full) => full
+              None => path
+            }
           }
         }
       }
@@ -1271,7 +1302,8 @@ fn resolve_item(
   decls: List[String],
   keys: List[CtorKey],
   aliases: List[Alias],
-  item: Surf
+  item: Surf,
+  headers_only: Bool
 ): Result[Surf, Unit] {
   match fuel {
     Zero => Err(Unit)
@@ -1288,11 +1320,14 @@ fn resolve_item(
         Nil
       ) {
         Err(e) => Err(e)
-        Ok(ResEntry(params2, names)) => match resolve_surf(k, module, append_list(names, Nil), decls, keys, aliases, ret) {
+        Ok(ResEntry(params2, names)) => match resolve_surf(k, module, names, decls, keys, aliases, ret) {
           Err(e) => Err(e)
-          Ok(ResEntry(ret2, _)) => match resolve_surf(k, module, append_list(names, Nil), decls, keys, aliases, body) {
-            Err(e) => Err(e)
-            Ok(ResEntry(body2, _)) => Ok(Surf::SFn(ns, owner, name, is_pub, params2, ret2, body2))
+          Ok(ResEntry(ret2, _)) => match headers_only {
+            True => Ok(Surf::SFn(ns, owner, name, is_pub, params2, ret2, body))
+            False => match resolve_surf(k, module, names, decls, keys, aliases, body) {
+              Err(e) => Err(e)
+              Ok(ResEntry(body2, _)) => Ok(Surf::SFn(ns, owner, name, is_pub, params2, ret2, body2))
+            }
           }
         }
       }
@@ -1462,13 +1497,45 @@ fn resolve_ctors(
   }
 }
 
+pub enum RContext {
+  RCtx(List[String], List[CtorKey], List[Alias])
+}
+
+pub enum ResolvedProgram {
+  RProg(List[Surf], RContext)
+}
+
 pub fn resolve_program(items: List[Surf]): List[Surf] {
   let decls = decl_names(items, Nil)
   let keys = ctor_keys(items, Nil)
   let aliases = use_aliases(items, Nil)
-  match resolve_items(decls, keys, aliases, items, Nil) {
+  match resolve_items(decls, keys, aliases, items, Nil, False) {
     Err(_) => items
     Ok(resolved) => resolved
+  }
+}
+
+pub fn resolve_program_headers(items: List[Surf]): ResolvedProgram {
+  let decls = decl_names(items, Nil)
+  let keys = ctor_keys(items, Nil)
+  let aliases = use_aliases(items, Nil)
+  match resolve_items(decls, keys, aliases, items, Nil, True) {
+    Err(_) => RProg(items, RCtx(decls, keys, aliases))
+    Ok(resolved) => RProg(resolved, RCtx(decls, keys, aliases))
+  }
+}
+
+pub fn resolve_body(
+  context: RContext,
+  module: String,
+  bound: List[String],
+  body: Surf
+): Result[Surf, Unit] {
+  match context {
+    RCtx(decls, keys, aliases) => match resolve_surf(1000, module, bound, decls, keys, aliases, body) {
+      Err(e) => Err(e)
+      Ok(ResEntry(resolved, _)) => Ok(resolved)
+    }
   }
 }
 
@@ -1477,13 +1544,14 @@ fn resolve_items(
   keys: List[CtorKey],
   aliases: List[Alias],
   items: List[Surf],
-  acc: List[Surf]
+  acc: List[Surf],
+  headers_only: Bool
 ): Result[List[Surf], Unit] {
   match items {
     Nil => Ok(list_reverse[Surf](acc, Nil))
-    Cons(item, rest) => match resolve_item(1000, name_module(item), decls, keys, aliases, item) {
+    Cons(item, rest) => match resolve_item(1000, name_module(item), decls, keys, aliases, item, headers_only) {
       Err(e) => Err(e)
-      Ok(item2) => resolve_items(decls, keys, aliases, rest, Cons(item2, acc))
+      Ok(item2) => resolve_items(decls, keys, aliases, rest, Cons(item2, acc), headers_only)
     }
   }
 }
