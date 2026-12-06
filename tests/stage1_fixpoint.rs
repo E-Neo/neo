@@ -63,10 +63,6 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
         "numeral defaulting check is missing",
     ),
     (
-        "tests/corpus/internal_u32_name.neo",
-        "internal primitive-name check is missing",
-    ),
-    (
         "tests/corpus/method_not_a_type.neo",
         "method receiver type check is missing",
     ),

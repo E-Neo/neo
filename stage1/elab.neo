@@ -378,6 +378,26 @@ fn prim_name(code: U32): Option[String] {
   }
 }
 
+fn op_name_matches(fuel: Nat, name: String, code: U32): Bool {
+  match fuel {
+    Zero => False
+    Succ(k) => match prim_name(code) {
+      Some(candidate) => match candidate == name {
+        True => True
+        False => op_name_matches(k, name, code + 1u32)
+      }
+      None => False
+    }
+  }
+}
+
+/// `u32_*` are the kernel's operator implementations; user code must spell the
+/// operator instead. Infix syntax lowers to `SBin`, so this only rejects direct
+/// name use.
+fn is_internal_op(name: String): Bool {
+  op_name_matches(16, name, 0u32)
+}
+
 fn nat_name(code: U32): Option[String] {
   match code == 0u32 {
     True => Some("nat_add")
@@ -933,9 +953,15 @@ fn elab_expr(
     False => match surf {
       Surf::SVar(name) => match lookup(name, names) {
         Some(index) => Ok(core::Tm::Var(index))
-        None => Ok(core::Tm::Const(name))
+        None => match is_internal_op(name) {
+          True => Err(Unsupported)
+          False => Ok(core::Tm::Const(name))
+        }
       }
-      Surf::SPath(name) => Ok(core::Tm::Const(name))
+      Surf::SPath(name) => match is_internal_op(name) {
+        True => Err(Unsupported)
+        False => Ok(core::Tm::Const(name))
+      }
       Surf::SNumU32(n) => Ok(core::Tm::Ctor("U32", n, core::Tm::TNil))
       Surf::SNum(n) => match n <= 2000u32 {
         True => Ok(nat_lit(2000, n))
