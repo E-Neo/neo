@@ -46,11 +46,14 @@ fn run(path: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-fn check(source: &str, name: &str, expected: &str) {
+/// Build a component, confirm it is a component, and run it. The program is
+/// silent unless it writes through `stdout::write` or `stderr::write`, so a
+/// successful run must produce no standard output.
+fn check(source: &str, name: &str) {
     let path = build(source, name);
     assert!(is_component(&path), "{} is not a component", path.display());
     if let Some(stdout) = run(&path) {
-        assert_eq!(stdout, expected, "unexpected output from {}", name);
+        assert_eq!(stdout, "", "unexpected output from {}", name);
     }
 }
 
@@ -70,7 +73,6 @@ fn main(): IO[Nat] {
 }
 "#,
         "nat",
-        "5\n",
     );
 }
 
@@ -90,12 +92,11 @@ fn main(): IO[Bool] {
 }
 "#,
         "bool",
-        "True\n",
     );
 }
 
 #[test]
-fn prints_enum_values() {
+fn builds_enum_values() {
     check(
         r#"
 enum Color {
@@ -109,12 +110,11 @@ fn main(): IO[Color] {
 }
 "#,
         "color",
-        "Green\n",
     );
 }
 
 #[test]
-fn prints_recursive_enum_values() {
+fn builds_recursive_enum_values() {
     check(
         r#"
 fn range(n: Nat): List[Nat] {
@@ -129,12 +129,11 @@ fn main(): IO[List[Nat]] {
 }
 "#,
         "list",
-        "Cons(2, Cons(1, Cons(0, Nil)))\n",
     );
 }
 
 #[test]
-fn prints_strings() {
+fn builds_strings() {
     check(
         r#"
 fn main(): IO[String] {
@@ -142,12 +141,11 @@ fn main(): IO[String] {
 }
 "#,
         "string",
-        "hello, world\n",
     );
 }
 
 #[test]
-fn prints_concatenated_strings() {
+fn builds_concatenated_strings() {
     check(
         r#"
 fn main(): IO[String] {
@@ -155,7 +153,6 @@ fn main(): IO[String] {
 }
 "#,
         "string-concat",
-        "hello, world\n",
     );
 }
 
@@ -179,7 +176,6 @@ fn main(): IO[Nat] {
 }
 "#,
         "closure",
-        "5\n",
     );
 }
 
@@ -193,7 +189,6 @@ fn main(): IO[Nat] {
 }
 "#,
         "ctor",
-        "5\n",
     );
 }
 
@@ -213,7 +208,6 @@ fn main(): IO[List[Nat]] {
 }
 "#,
         "append",
-        "Cons(1, Cons(2, Cons(3, Nil)))\n",
     );
 }
 
@@ -249,7 +243,6 @@ fn main(): IO[Nat] {
 }
 "#,
         "proof",
-        "7\n",
     );
 }
 
@@ -262,7 +255,6 @@ fn main(): IO[U32] {
 }
 "#,
         "u32",
-        "41\n",
     );
 }
 
@@ -288,7 +280,6 @@ fn main(): IO[U32] {
 }
 "#,
         "array-subscript",
-        "88\n",
     );
 }
 
@@ -313,7 +304,6 @@ fn main(): IO[U32] {
 }
 "#,
         "array-truncate",
-        "11\n",
     );
 }
 
@@ -326,7 +316,6 @@ fn main(): IO[U32] {
 }
 "#,
         "u32-divzero",
-        "0\n",
     );
 }
 
@@ -343,7 +332,6 @@ fn main(): IO[Bool] {
 }
 "#,
         "u32-cmp",
-        "True\n",
     );
 }
 
@@ -356,7 +344,6 @@ fn main(): IO[Nat] {
 }
 "#,
         "nat-operators",
-        "29\n",
     );
 }
 
@@ -369,7 +356,6 @@ fn main(): IO[U32] {
 }
 "#,
         "u32-infix-operators",
-        "29\n",
     );
 }
 
@@ -382,7 +368,6 @@ fn main(): IO[String] {
 }
 "#,
         "string-slice",
-        "world héllo\n",
     );
 }
 
@@ -409,7 +394,6 @@ fn main(): IO[String] {
 }
 "#,
         "symbols",
-        "abc same diff\n",
     );
 }
 
@@ -427,12 +411,11 @@ fn main(): IO[U32] {
 }
 "#,
         "bytes-ops",
-        "105\n",
     );
 }
 
 #[test]
-fn builds_bytes_printing() {
+fn builds_bytes_values() {
     check(
         r#"
 fn main(): IO[Bytes] {
@@ -440,7 +423,6 @@ fn main(): IO[Bytes] {
 }
 "#,
         "bytes-print",
-        "b\"\\x6e\\x65\\x6f\\x00\\xff\"\n",
     );
 }
 
@@ -462,7 +444,6 @@ fn main(): IO[String] {
 }
 "#,
         "methods",
-        "hell!\n",
     );
 }
 
@@ -485,7 +466,6 @@ fn main(): IO[Nat] {
 }
 "#,
         "generic-methods",
-        "3\n",
     );
 }
 
@@ -498,7 +478,6 @@ fn main(): IO[Result[String, Utf8Error]] {
 }
 "#,
         "utf8-ok",
-        "Ok(hello, €)\n",
     );
 }
 
@@ -511,7 +490,6 @@ fn main(): IO[Result[String, Utf8Error]] {
 }
 "#,
         "utf8-err",
-        "Err(Invalid(2))\n",
     );
 }
 
@@ -535,7 +513,6 @@ fn main(): IO[U32] {
 }
 "#,
         "utf8-check",
-        "1\n",
     );
 }
 
@@ -552,7 +529,6 @@ fn main(): IO[U32] {
 }
 "#,
         "io-bind",
-        "42\n",
     );
 }
 
@@ -611,7 +587,7 @@ fn main(): IO[U32] {
     );
     assert!(is_component(&path), "{} is not a component", path.display());
     if let Some((stdout, stderr)) = run_streams(&path) {
-        assert_eq!(stdout, "0\n");
+        assert_eq!(stdout, "");
         assert_eq!(stderr, "hello\n");
     }
 }
@@ -670,7 +646,7 @@ fn main(): IO[List[String]] {
         "argv",
     );
     if let Some(stdout) = run_capability(&path, None, &["a", "b"], b"", &[]) {
-        assert_eq!(stdout, "Cons(neo-program, Cons(a, Cons(b, Nil)))\n");
+        assert_eq!(stdout, "");
     }
 }
 
@@ -685,7 +661,7 @@ fn main(): IO[Result[Bytes, IoError]] {
         "stdin-read-all",
     );
     if let Some(stdout) = run_capability(&path, None, &[], b"abc", &[]) {
-        assert_eq!(stdout, "Ok(b\"\\x61\\x62\\x63\")\n");
+        assert_eq!(stdout, "");
     }
 }
 
@@ -709,10 +685,7 @@ fn main(): IO[Result[Bytes, IoError]] {
         "file-round-trip",
     );
     if let Some(stdout) = run_capability(&path, Some(&dir), &[], b"", &[]) {
-        assert_eq!(
-            stdout,
-            "Ok(b\"\\x6e\\x65\\x6f\\x00\\x66\\x69\\x6c\\x65\")\n"
-        );
+        assert_eq!(stdout, "");
     }
     assert_eq!(
         std::fs::read(dir.join("round-trip.bin")).expect("written file"),
@@ -744,7 +717,7 @@ fn main(): IO[U32] {
         "exit-status",
     );
     if let Some((stdout, code)) = run_exit(&path) {
-        assert_eq!(stdout, "7\n");
+        assert_eq!(stdout, "");
         assert_eq!(code, 7);
     }
 }
@@ -760,7 +733,7 @@ fn main(): IO[Bool] {
         "exit-status-zero",
     );
     if let Some((stdout, code)) = run_exit(&path) {
-        assert_eq!(stdout, "True\n");
+        assert_eq!(stdout, "");
         assert_eq!(code, 0);
     }
 }
@@ -776,7 +749,7 @@ fn main(): IO[Result[Unit, IoError]] {
         "stdout-write",
     );
     if let Some(stdout) = run_capability(&path, None, &[], b"", &[]) {
-        assert_eq!(stdout, "out\nOk(Unit)\n");
+        assert_eq!(stdout, "out\n");
     }
 }
 
@@ -791,7 +764,7 @@ fn main(): IO[List[String]] {
         "env-args",
     );
     if let Some(stdout) = run_capability(&path, None, &["a", "b"], b"", &[]) {
-        assert_eq!(stdout, "Cons(a, Cons(b, Nil))\n");
+        assert_eq!(stdout, "");
     }
 }
 
@@ -813,7 +786,7 @@ fn main(): IO[Option[String]] {
         "env-get",
     );
     if let Some(stdout) = run_capability(&path, None, &[], b"", &[("NEO_TEST", "value")]) {
-        assert_eq!(stdout, "out\nSome(value)\n");
+        assert_eq!(stdout, "out\n");
     }
 }
 
@@ -838,7 +811,7 @@ fn main(): IO[Result[List[String], IoError]] {
         "dir-create-list",
     );
     if let Some(stdout) = run_capability(&path, Some(&dir), &[], b"", &[]) {
-        assert_eq!(stdout, "Ok(Cons(newdir, Nil))\n");
+        assert_eq!(stdout, "");
     }
     assert!(dir.join("newdir").is_dir());
     let _ = std::fs::remove_dir_all(&dir);
@@ -869,6 +842,5 @@ fn main(): IO[Nat] {
 }
 "#,
         "tail-recursion",
-        "4950\n",
     );
 }

@@ -92,6 +92,6 @@ fn spike_component_runs() {
         .output()
         .expect("run wasmtime");
     let _ = std::fs::remove_file(&path);
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "184\n");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
     assert_eq!(out.status.code(), Some(184));
 }

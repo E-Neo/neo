@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use neo::core::{PrimLit, PrimTy};
+use neo::display::{print_value, whnf};
 use neo::elab::{elab_infer, elaborate_program};
 use neo::env::Globals;
 use neo::error::{Error, Result};
@@ -129,13 +130,8 @@ fn run_main(globals: &Globals) -> Result<u8> {
         globals,
         neo::host::run_action(globals, &mut neo::host::StdioHost, &action)?,
     );
-    let text = print_value(globals, &value).ok_or_else(|| {
-        Error::new(format!(
-            "`main` has a type that cannot be printed: `{}`",
-            show_val(globals, 0, &ty)
-        ))
-    })?;
-    println!("{}", text);
+    // The produced value is discarded; programs print through `stdout::write`
+    // or `stderr::write`. `U32` still supplies the process exit status.
     let status = match (&*force(globals, ty), &*value) {
         (Val::PrimTy(PrimTy::U32), Val::PrimLit(PrimLit::U32(n))) => *n as u8,
         _ => 0,
@@ -160,115 +156,7 @@ fn ensure_main(globals: &Globals) -> Result<V> {
             )));
         }
     };
-    if !is_printable(globals, &result, &mut Vec::new()) {
-        return Err(Error::new(format!(
-            "the result type of `main` is not printable: `{}`",
-            show_val(globals, 0, &result)
-        )));
-    }
     Ok(result)
-}
-
-fn is_printable(globals: &Globals, ty: &V, visiting: &mut Vec<String>) -> bool {
-    match &*force(globals, ty.clone()) {
-        Val::PrimTy(_) => true,
-        Val::Ind(name, args) => {
-            if matches!(name.as_str(), "Nat" | "Bool" | "Unit") {
-                return true;
-            }
-            if visiting.iter().any(|n| n == name) {
-                return true;
-            }
-            if !args.iter().all(|a| is_printable(globals, a, visiting)) {
-                return false;
-            }
-            let info = match globals.get_enum(name) {
-                Some(i) => i,
-                None => return false,
-            };
-            visiting.push(name.clone());
-            let ok = info.ctors.iter().all(|c| {
-                let mut field_ty = eval(globals, &Vec::new(), &c.ty);
-                for arg in args {
-                    field_ty = match neo::eval::apply_pi(globals, field_ty, arg.clone()) {
-                        Some(v) => v,
-                        None => return false,
-                    };
-                }
-                for _ in 0..c.num_fields {
-                    let f = force(globals, field_ty);
-                    match &*f {
-                        Val::Pi(dom, closure, _) => {
-                            if !is_printable(globals, dom, visiting) {
-                                return false;
-                            }
-                            field_ty =
-                                neo::eval::eval_closure(globals, closure, neo::value::vvar(0));
-                        }
-                        _ => return false,
-                    }
-                }
-                true
-            });
-            visiting.pop();
-            ok
-        }
-        _ => false,
-    }
-}
-
-/// Reduce a value to weak head normal form, unfolding chains of zero-argument
-/// calls such as `main` calling a helper.
-fn whnf(globals: &Globals, v: V) -> V {
-    let mut current = force(globals, v);
-    loop {
-        let name = match &*current {
-            Val::Glob(name) => name.clone(),
-            _ => return current,
-        };
-        let next = force(globals, current);
-        if matches!(&*next, Val::Glob(n) if *n == name) {
-            return next;
-        }
-        current = next;
-    }
-}
-
-/// Render a fully evaluated value using the surface constructor names.
-fn print_value(globals: &Globals, v: &V) -> Option<String> {
-    let v = whnf(globals, v.clone());
-    match &*v {
-        Val::Ind(name, _) if name == "Nat" => Some(show_val(globals, 0, &v)),
-        Val::Ctor(enum_name, index, args) => {
-            if enum_name == "Nat" {
-                return Some(show_val(globals, 0, &v));
-            }
-            let info = globals.get_enum(enum_name)?;
-            let ctor = info.ctors.get(*index)?;
-            let fields = &args[ctor.num_params.min(args.len())..];
-            let mut out = ctor.name.clone();
-            if !fields.is_empty() {
-                let mut parts = Vec::new();
-                for f in fields {
-                    parts.push(print_value(globals, f)?);
-                }
-                out.push('(');
-                out.push_str(&parts.join(", "));
-                out.push(')');
-            }
-            Some(out)
-        }
-        Val::Type(u) => Some(format!("Type {}", u)),
-        Val::Prop => Some("Prop".to_string()),
-        Val::PrimTy(t) => Some(t.name().to_string()),
-        Val::PrimLit(PrimLit::U32(n)) => Some(n.to_string()),
-        Val::PrimLit(PrimLit::Str(bytes)) => Some(String::from_utf8_lossy(bytes).into_owned()),
-        Val::PrimLit(PrimLit::Bytes(_)) => Some(show_val(globals, 0, &v)),
-        Val::Io(_) => Some(show_val(globals, 0, &v)),
-        // Actions are not run by the REPL, so they have no printable value.
-        Val::Action(_) => Some("<io>".to_string()),
-        _ => None,
-    }
 }
 
 fn with_file(program: &neo::surface::Program, mut e: Error) -> Error {

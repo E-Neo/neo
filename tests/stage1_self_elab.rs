@@ -131,7 +131,7 @@ fn selfhost_probe_accepts_own_source() {
             "selfhost probe rejected its own source; stderr: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "0");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "");
     });
 }
 

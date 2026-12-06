@@ -303,7 +303,7 @@ fn pool_component_runs() {
             .output()
             .expect("run wasmtime");
         let _ = std::fs::remove_file(&wasm);
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "1\n");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "");
         assert_eq!(out.status.code(), Some(1));
     });
 }
@@ -324,7 +324,7 @@ fn pool_eval_component_runs() {
             .output()
             .expect("run wasmtime");
         let _ = std::fs::remove_file(&wasm);
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "1\n");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "");
         assert_eq!(out.status.code(), Some(1));
     });
 }
@@ -354,7 +354,7 @@ fn kernel_component_runs() {
             .output()
             .expect("run wasmtime");
         let _ = std::fs::remove_file(&path);
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "60\n");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "");
         assert_eq!(out.status.code(), Some(60));
     });
 }

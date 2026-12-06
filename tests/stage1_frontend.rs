@@ -243,7 +243,7 @@ fn driver_runs_as_a_component() {
             .arg("output.wasm")
             .output()
             .expect("run driver");
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "Ok(0)\n");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "");
         assert_eq!(out.status.code(), Some(0));
         let module = dir.join("output.wasm");
         let bytes = std::fs::read(&module).expect("emitted module");

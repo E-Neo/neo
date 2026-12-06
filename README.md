@@ -50,8 +50,7 @@ Implemented:
   `stderr::write`, `env::argv`, `env::args`, `env::get`, `stdin::read_all`,
   `file::read`, `file::write`, `dir::create`, `dir::list`);
 - `neo` REPL, `neo FILE` interpretation, and `neo build FILE` to a WASI 0.2
-  component; a `U32` result from `main` is both printed and used as the
-  process exit status.
+  component; a `U32` result from `main` becomes the process exit status.
 
 Not implemented yet: references/ownership (`&T`, `&mut T`, `own T`), arrays
 and growable vectors (`Array[T, n]`, `Vec[T]`), package management, module
@@ -99,16 +98,24 @@ fn main(): IO[Nat] {
 
 `main` produces an `IO` action. `IO::pure(v)` produces `v`; `IO::bind(m, k)`
 runs `m` and passes its result to `k`. Host I/O arrives through `extern`
-capabilities inside modules; the prelude provides `stderr::write`. The runtime
-runs `main`'s action once and prints its result, including strings.
+capabilities inside modules; the prelude provides `stdout::write` and
+`stderr::write`. The runtime runs `main`'s action once; its result is discarded,
+so output appears only where the program writes explicitly:
 
-More examples live in [`examples/`](examples):
+```neo
+fn main(): IO[Result[Unit, IoError]] {
+  stdout::write("hello, world\n")
+}
+```
 
-| File | Demonstrates | Output |
+More examples live in [`examples/`](examples). Unless a program writes
+explicitly, its result is discarded; the table lists the value the REPL shows.
+
+| File | Demonstrates | Result |
 | --- | --- | --- |
 | `hello.neo` | minimal program | `5` |
-| `io.neo` | `IO` actions and `IO::bind` | `42` |
-| `stderr.neo` | `extern` host capability | `0` |
+| `io.neo` | `IO` actions and `IO::bind` | exit status `42` |
+| `stderr.neo` | `extern` host capability | writes to stderr |
 | `nat.neo` | structural recursion | `42` |
 | `bool.neo` | booleans, `match` | `True` |
 | `list.neo` | generics, lists | `Cons(2, Cons(1, Cons(0, Cons(1, Cons(0, Nil)))))` |
@@ -120,7 +127,7 @@ More examples live in [`examples/`](examples):
 | `indexed_append.neo` | context index refinement in `append` | `3` |
 | `pattern_matching.neo` | nested patterns, tree recursion | `4` |
 | `argument_elision.neo` | inferred implicit arguments | `3` |
-| `strings.neo` | string literals and printing | `hello, world!` |
+| `strings.neo` | string literals and methods | `hello, world!` |
 
 ## Documentation
 
@@ -175,7 +182,8 @@ The implementation is split into:
 Types and equality proofs are erased during code generation; proposition-enum
 values remain ordinary values. Values are represented as heap blocks; closures
 use a uniform unary calling convention. The generated component imports only
-the WASI output stream needed to print the result of `main`.
+the WASI output streams needed for explicit `stdout::write` and
+`stderr::write` calls.
 
 ## License
 

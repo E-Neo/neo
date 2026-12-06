@@ -239,7 +239,7 @@ fn rejects_wrong_argument_types() {
 }
 
 #[test]
-fn option_and_result_are_printable_prelude_types() {
+fn option_and_result_are_prelude_types() {
     let globals = elaborate(
         r#"
 fn main(): Option[Nat] {

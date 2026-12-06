@@ -18,7 +18,7 @@ struct SilentHost;
 impl neo::host::Host for SilentHost {
     fn run(&mut self, capability: &neo::host::Capability, _args: &[V]) -> neo::error::Result<V> {
         match capability.lowering {
-            neo::host::Lowering::StderrWrite => {
+            neo::host::Lowering::StdoutWrite | neo::host::Lowering::StderrWrite => {
                 Ok(neo::host::stderr_result(neo::host::StderrOutcome::Ok))
             }
             _ => Err(neo::error::Error::new("unexpected capability")),

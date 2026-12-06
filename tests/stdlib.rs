@@ -256,7 +256,7 @@ fn main(): Option[Nat] {
 }
 
 #[test]
-fn map_is_printable_when_its_fields_are() {
+fn map_holds_nested_fields() {
     let globals = define(
         r#"
 use map_empty

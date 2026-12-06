@@ -48,17 +48,24 @@ fn main(): IO[Nat] {
 Save it as `hello.neo`, then:
 
 ```sh
-neo hello.neo                      # interpret: prints 5
+neo hello.neo                      # interpret
 neo build hello.neo -o hello.wasm  # compile to a WASI 0.2 component
-wasmtime hello.wasm                # runs the component: prints 5
+wasmtime hello.wasm                # runs the component
 ```
 
 `neo build` writes `hello.wasm` next to the input by default.
 
 `main` produces an `IO` action. `IO::pure(v)` is an action that produces `v`;
 `IO::bind(m, k)` runs `m` and passes its result to the function `k`. Host
-operations are declared with `extern`, such as `stderr::write`. Neo runs
-`main`'s action once and prints its result, including `String` results.
+operations are declared with `extern`, such as `stdout::write` and
+`stderr::write`. Neo runs `main`'s action once; the result value is discarded
+and only the program's explicit writes produce output. For example:
+
+```neo
+fn main(): IO[Result[Unit, IoError]] {
+  stdout::write("hello, world\n")
+}
+```
 
 ---
 
@@ -75,7 +82,7 @@ neo -V | --version                   show the version
 | Command | Behaviour |
 | --- | --- |
 | `neo` | Starts an interactive session. Declarations persist until you quit. |
-| `neo FILE` | Parses, checks, evaluates `main`, prints its result, and exits with its `U32` status (or `0`). |
+| `neo FILE` | Parses, checks, evaluates `main`, and exits with its `U32` status (or `0`). |
 | `neo build FILE` | Compiles `main` and everything reachable from it into a component. |
 | `neo build FILE -o PATH` | Same, with an explicit output path. `--output PATH` is also accepted. |
 | `neo run` / `neo check` | Reserved and rejected with an error. |
@@ -84,8 +91,7 @@ Details:
 
 - `neo FILE` requires `fn main(): IO[T]`; interpreting a library-only file is an
   error.
-- `neo build` also requires `main`, and `T` must be a printable data type
-  (see [section 13](#13-printing-and-building-for-wasi)).
+- `neo build` also requires `main`.
 - `neo build` accepts exactly one input file. Unknown `-` options are errors.
 - `neo FILE` exits with the low eight bits of a `U32` result from `main`;
   other result types exit `0`.
@@ -241,9 +247,8 @@ A string literal inhabits the primitive `String` type and a bytes literal
 inhabits the primitive `Bytes` type. Both are immutable byte sequences with
 O(1) length and slicing. `String` is expected to hold valid UTF-8; slicing is
 byte-based, so slices must start and end on UTF-8 character boundaries to
-remain meaningful. `Bytes` is uninterpreted. `String` results print as text and
-`Bytes` results print as `b"\xNN\xNN..."` by both the interpreter and
-`neo build`.
+remain meaningful. `Bytes` is uninterpreted. Neither `String` nor `Bytes`
+values are printed implicitly; a program writes them with `stdout::write`.
 
 ### Operators and punctuation
 
@@ -720,8 +725,6 @@ Indexed families are still limited:
 - Refinement is first-order. An index that is stuck, such as `pred(n)` where
   `pred` is an ordinary recursive function, cannot be related to a constructor
   and the match is rejected. A cyclic equation is rejected too.
-- A value whose type has a field like `Vec[T, m]` that remains dependent on an
-  earlier field cannot be the result of `main`, because it is not printable.
 
 See [`docs/core-spec.md`](core-spec.md) for the exact refinement rule,
 `examples/indexed_match.neo` for branch-field refinement, and
@@ -1777,67 +1780,29 @@ fn main(): IO[U32] {
 }
 ```
 
-`T` must be printable.
-
-A type is printable when it is:
-
-- `Nat`, `Bool`, `Unit`, `String`, `Bytes`, or `U32`;
-- an enum whose type arguments are printable and whose constructor field types
-  are all printable.
-
-This includes ordinary parameterised enums such as `List[Nat]` and a
-user-defined `Maybe[Nat]`, and proposition enums with printable fields such as
-`True`. The following are **not** printable:
-
-- function types;
-- `Type` and `Prop`;
-- equality types such as `x = y`;
-- enums with a field whose type is a type family applied to an earlier field,
-  such as `Vec[T, m]` in the indexed `Vec` example.
-
-A program whose `main` result is not printable is rejected by both the
-interpreter and `neo build`:
-
-```
-the result type of `main` is not printable: `Vec[Nat, 2]`
-```
+`T` may be any type. The produced value is discarded; a program produces
+output only through explicit host writes such as `stdout::write` or
+`stderr::write`.
 
 A `main` whose type is not `IO[T]` is rejected with
 `` `main` must have type `IO[T]` ``.
 
-### Printed form
+### Exit status
 
-Values print with surface constructor names and without type parameters:
-
-```neo
-Cons(2, Cons(1, Cons(0, Nil)))     // List[Nat]
-Cons(5, Nil)                       // List[Nat]
-pair(4, True)
-Unit
-True
-42                                 // Nat numerals are printed in decimal
-42                                 // U32 values print the same, without the suffix
-Trivial                            // True
-"hello"                            // String prints as raw text
-b"\x00\xff"                        // Bytes print as escaped bytes
-```
-
-Index fields declared as normal fields are printed too. The `Vec` example
-prints `Vcons(1, 4, Vcons(0, 3, Vnil))`, where `1` is the recorded tail
-length.
-
-The runtime prints one newline after the value.
+When `main`'s action produces `U32`, its low eight bits become the process
+exit status. When it produces `Result[U32, E]`, `Ok(n)` exits with the low
+eight bits of `n` and `Err(_)` exits with `1`. Any other result type exits
+`0`. The interpreter and compiled component agree on the status.
 
 ### Generated component
 
 `neo build` produces a **WASI 0.2 component**, not a core module:
 
 - export: `wasi:cli/run@0.2.9#run`;
-- imports: `wasi:cli/stdout@0.2.9` and `wasi:cli/stderr@0.2.9` for printing
-  and host writes, plus `wasi:io/streams@0.2.9` and `wasi:io/error@0.2.9`;
+- imports: `wasi:cli/stdout@0.2.9` and `wasi:cli/stderr@0.2.9` for host
+  writes, plus `wasi:io/streams@0.2.9` and `wasi:io/error@0.2.9`;
 - memory is exported;
-- the runtime runs `main`'s action once, prints the produced value, and returns
-  exit code 0.
+- the runtime runs `main`'s action once and returns its exit status.
 
 Run it with any WASI 0.2 runtime:
 
@@ -1848,9 +1813,8 @@ wasmtime program.wasm
 Only functions reachable from `main` are compiled. Unused proofs and type-level
 functions do not affect code generation. Types and type-level terms are erased;
 equality proofs and `J` reduce to their `Refl` case. Proposition-enum values
-remain ordinary values and can be printed. The runtime allocates with a bump
-allocator; memory grows on demand. There is no garbage collector and no
-reference counting.
+remain ordinary values. The runtime allocates with a bump allocator; memory
+grows on demand. There is no garbage collector and no reference counting.
 
 The I/O API is `IO::pure`, `IO::bind`, and the `extern` capabilities in the
 closed registry. The prelude provides `stdout::write`, `stderr::write`,
@@ -1858,10 +1822,6 @@ closed registry. The prelude provides `stdout::write`, `stderr::write`,
 `file::write`, `dir::create`, and `dir::list`. File and directory paths are
 relative to a preopened directory; pass `--dir .` to `wasmtime` to grant the
 current one. `env::args` excludes the program name; `env::argv` includes it.
-
-When `main`'s action produces `U32`, that value is printed and its low eight
-bits become the process exit status. Other result types print normally and
-exit `0`. The interpreter and compiled component agree on the status.
 
 ---
 
@@ -2091,7 +2051,6 @@ Common messages:
 | `... is not strictly positive ...` | Positivity check failed. |
 | `this program needs fn main(): IO[T]` | The file has no `main`. |
 | `main must have type IO[T]` | `main` was declared with parameters or another result type. |
-| `the result type of main is not printable: ...` | Pick a printable result type for the action. |
 
 ---
 
@@ -2126,9 +2085,6 @@ design:
 - `def`, `<-`, mutable variables, `proc`, `theorem`, `forall`, `lambda`,
   `case`, and `induction`. Use `fn`, `let` bindings, `fn(...) => ...`, and
   `match` instead.
-
-`main` result types with a field like `Vec[T, m]` that stays dependent on an
-earlier field are also not buildable, because they are not printable.
 
 ---
 
@@ -2330,11 +2286,11 @@ fn main(): IO[Nat] {
 ```
 
 The REPL can display `two()` as `Vcons(1, 4, Vcons(0, 3, Vnil))`. The program
-builds because `main`'s action produces `Nat`; a `main` producing `Vec` itself
-is not printable. `length` matches on its implicit index `n`; refinement learns `n` is
+builds because `main`'s action is well typed; the result value is discarded at
+run time. `length` matches on its implicit index `n`; refinement learns `n` is
 `Zero` or `Succ(m)` in the two branches, which is what makes the recursive call
 `length(xs)` well typed. `append` learns `n := Succ(k)` in its `Vcons` branch.
-Output: `3`.
+The REPL shows `3`.
 
 `examples/indexed_match.neo` shows branch-field refinement:
 
@@ -2405,7 +2361,7 @@ fn main(): IO[Nat] {
 The recursive calls `length(xs)` and `append(tail, ys)` omit their implicit
 arguments. The outer calls need no annotations either: the types of `v1()` and
 `v2()` determine the arguments to `append`, and the expected `Nat` plus the
-remaining arguments determine the arguments to `length`. Output: `3`.
+remaining arguments determine the arguments to `length`. The REPL shows `3`.
 
 `examples/strings.neo` slices and concatenates strings:
 
@@ -2415,12 +2371,8 @@ fn main(): IO[String] {
 }
 ```
 
-Both the interpreter and the generated WASI component print the result as
-text, followed by a newline. Output:
-
-```
-world!
-```
+The result is `"world!"`. The program is silent when run; write it explicitly
+with `stdout::write` if output is wanted.
 
 `examples/bytes.neo` builds a byte sequence:
 
@@ -2430,11 +2382,8 @@ fn main(): IO[Bytes] {
 }
 ```
 
-Byte results print as escaped bytes. Output:
-
-```
-b"\x6e\x65\x6f\x00\xff"
-```
+The result is `b"neo\x00\xff"`. Like every non-`U32` result it is discarded at
+run time.
 
 `examples/methods.neo` declares methods on `Bool` and a user enum:
 

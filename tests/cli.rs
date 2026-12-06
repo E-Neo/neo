@@ -25,7 +25,7 @@ fn main(): IO[U32] {
         .arg(&path)
         .output()
         .expect("run neo");
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "7\n");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
     assert_eq!(out.status.code(), Some(7));
 }
 
@@ -43,7 +43,25 @@ fn main(): IO[Bool] {
         .arg(&path)
         .output()
         .expect("run neo");
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "True\n");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+    assert_eq!(out.status.code(), Some(0));
+}
+
+#[test]
+fn interpreter_prints_only_explicit_output() {
+    let path = temp_source(
+        "explicit-output",
+        r#"
+fn main(): IO[Result[Unit, IoError]] {
+  stdout::write("hello\n")
+}
+"#,
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_neo"))
+        .arg(&path)
+        .output()
+        .expect("run neo");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "hello\n");
     assert_eq!(out.status.code(), Some(0));
 }
 
@@ -77,6 +95,6 @@ fn main(): IO[Nat] {
         .arg(&path)
         .output()
         .expect("run neo");
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "2000\n");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
     assert_eq!(out.status.code(), Some(0));
 }

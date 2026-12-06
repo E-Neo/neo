@@ -13,8 +13,8 @@ const COMPONENT_SHELL: &[u8] = include_bytes!("component_shell.wasm");
 
 use crate::core::{PrimLit, PrimOp, PrimTy, RcTm, Tm};
 use crate::env::Globals;
-use crate::eval::{apply_pi, eval, eval_closure, force};
-use crate::value::{V, Val, vvar};
+use crate::eval::{eval, force};
+use crate::value::Val;
 use neo_common::error::{Error, Result};
 
 /// The tag stored in the first word of a closure block. Constructor indices are
@@ -33,7 +33,6 @@ const ENV_RET: i32 = 336;
 const CREATE_RET: i32 = 352;
 const DIRLIST_RET: i32 = 368;
 const ENTRY_RET: i32 = 384;
-const DIGIT_END: i32 = 96;
 
 /// Static strings are placed here, above the scratch area.
 const DATA_BASE: u32 = 1024;
@@ -160,11 +159,7 @@ struct Codegen<'g> {
     /// (enum name, constructor index, arguments already consumed) -> table slot.
     ctor_steps: HashMap<(String, usize, usize), u32>,
 
-    /// A rendered type -> printer function id.
-    printers: HashMap<String, usize>,
-
     data: Vec<u8>,
-    strings: HashMap<String, (i32, i32)>,
     literals: HashMap<Vec<u8>, i32>,
     /// Nullary constructor tag -> static cell address in the data segment.
     /// Nullary values are immutable and identity-free, so they are shared.
@@ -180,26 +175,13 @@ struct Codegen<'g> {
     intern_id: usize,
     get_id: usize,
     utf8_id: usize,
-    print_bytes_id: usize,
-    print_u32_id: usize,
-    print_nat_id: usize,
-    print_bool_id: usize,
-    print_unit_id: usize,
-    print_str_id: usize,
-    print_literal_bytes_id: usize,
     write_stream_id: usize,
     realloc_id: usize,
     run_id: usize,
-
-    succ_index: i32,
 }
 
 impl<'g> Codegen<'g> {
     fn new(globals: &'g Globals) -> Self {
-        let succ_index = globals
-            .get_enum("Nat")
-            .and_then(|e| e.ctors.iter().position(|c| c.name == "Succ"))
-            .unwrap_or(1) as i32;
         Self {
             globals,
             types: Vec::new(),
@@ -210,9 +192,7 @@ impl<'g> Codegen<'g> {
             fn_zero: HashMap::new(),
             fn_direct: HashMap::new(),
             ctor_steps: HashMap::new(),
-            printers: HashMap::new(),
             data: Vec::new(),
-            strings: HashMap::new(),
             literals: HashMap::new(),
             nullary: HashMap::new(),
             alloc_id: 0,
@@ -225,17 +205,9 @@ impl<'g> Codegen<'g> {
             intern_id: 0,
             get_id: 0,
             utf8_id: 0,
-            print_bytes_id: 0,
-            print_u32_id: 0,
-            print_nat_id: 0,
-            print_bool_id: 0,
-            print_unit_id: 0,
-            print_str_id: 0,
-            print_literal_bytes_id: 0,
             write_stream_id: 0,
             realloc_id: 0,
             run_id: 0,
-            succ_index,
         }
     }
 
@@ -270,17 +242,6 @@ impl<'g> Codegen<'g> {
         let slot = self.table_funcs.len() as u32;
         self.table_funcs.push(defined(id));
         (id, slot)
-    }
-
-    fn intern(&mut self, s: &str) -> (i32, i32) {
-        if let Some(&p) = self.strings.get(s) {
-            return p;
-        }
-        let ptr = DATA_BASE + self.data.len() as u32;
-        self.data.extend_from_slice(s.as_bytes());
-        let p = (ptr as i32, s.len() as i32);
-        self.strings.insert(s.to_string(), p);
-        p
     }
 
     fn alloc_fn(&self) -> u32 {
@@ -320,24 +281,9 @@ impl<'g> Codegen<'g> {
         desc_ptr as i32
     }
 
-    fn print_bytes_fn(&self) -> u32 {
-        defined(self.print_bytes_id)
-    }
-
-    fn print_u32_fn(&self) -> u32 {
-        defined(self.print_u32_id)
-    }
-
     fn init_builtins(&mut self) -> Result<()> {
         self.alloc_id = self.new_func(&[ValType::I32], &[ValType::I32]);
         self.persist_alloc_id = self.new_func(&[ValType::I32], &[ValType::I32]);
-        self.print_bytes_id = self.new_func(&[ValType::I32, ValType::I32], &[]);
-        self.print_u32_id = self.new_func(&[ValType::I32], &[]);
-        self.print_nat_id = self.new_func(&[ValType::I32], &[]);
-        self.print_bool_id = self.new_func(&[ValType::I32], &[]);
-        self.print_unit_id = self.new_func(&[ValType::I32], &[]);
-        self.print_str_id = self.new_func(&[ValType::I32], &[]);
-        self.print_literal_bytes_id = self.new_func(&[ValType::I32], &[]);
         self.write_stream_id =
             self.new_func(&[ValType::I32, ValType::I32, ValType::I32], &[ValType::I32]);
         self.realloc_id = self.new_func(&[ValType::I32; 4], &[ValType::I32]);
@@ -348,13 +294,6 @@ impl<'g> Codegen<'g> {
         self.gen_runtime();
         self.gen_realloc();
         self.gen_write_stream();
-        self.gen_print_bytes();
-        self.gen_print_u32();
-        self.gen_print_nat();
-        self.gen_print_bool();
-        self.gen_print_unit();
-        self.gen_print_str();
-        self.gen_print_literal_bytes();
         Ok(())
     }
 
@@ -503,146 +442,6 @@ impl<'g> Codegen<'g> {
 
         let body = fc.finish();
         let id = self.write_stream_id;
-        self.set_body(id, body);
-    }
-
-    fn gen_print_bytes(&mut self) {
-        let write_stream = self.write_stream_fn();
-        let mut fc = FnCompiler::new(self, 2);
-        let out = fc.local();
-        fc.emit(I::Call(IMPORT_GET_STDOUT));
-        fc.emit(I::LocalSet(out));
-        fc.emit(I::LocalGet(out));
-        fc.emit(I::LocalGet(0));
-        fc.emit(I::LocalGet(1));
-        fc.emit(I::Call(write_stream));
-        fc.emit(I::Drop);
-        fc.emit(I::LocalGet(out));
-        fc.emit(I::Call(IMPORT_DROP_OUTPUT_STREAM));
-        let body = fc.finish();
-        let id = self.print_bytes_id;
-        self.set_body(id, body);
-    }
-
-    fn gen_print_u32(&mut self) {
-        let print_bytes = self.print_bytes_fn();
-        let mut fc = FnCompiler::new(self, 1);
-        let i = fc.local();
-
-        fc.emit(I::LocalGet(0));
-        fc.emit(I::I32Eqz);
-        fc.emit(I::If(BlockType::Empty));
-        fc.emit(I::I32Const(DIGIT_END));
-        fc.emit(I::I32Const(b'0' as i32));
-        fc.emit(I::I32Store8(mem8(0)));
-        fc.emit(I::I32Const(DIGIT_END));
-        fc.emit(I::I32Const(1));
-        fc.emit(I::Call(print_bytes));
-        fc.emit(I::Return);
-        fc.emit(I::End);
-
-        fc.emit(I::I32Const(DIGIT_END));
-        fc.emit(I::LocalSet(i));
-        fc.emit(I::Block(BlockType::Empty));
-        fc.emit(I::Loop(BlockType::Empty));
-        fc.emit(I::LocalGet(0));
-        fc.emit(I::I32Eqz);
-        fc.emit(I::BrIf(1));
-        fc.emit(I::LocalGet(i));
-        fc.emit(I::I32Const(1));
-        fc.emit(I::I32Sub);
-        fc.emit(I::LocalSet(i));
-        fc.emit(I::LocalGet(i));
-        fc.emit(I::LocalGet(0));
-        fc.emit(I::I32Const(10));
-        fc.emit(I::I32RemU);
-        fc.emit(I::I32Const(b'0' as i32));
-        fc.emit(I::I32Add);
-        fc.emit(I::I32Store8(mem8(0)));
-        fc.emit(I::LocalGet(0));
-        fc.emit(I::I32Const(10));
-        fc.emit(I::I32DivU);
-        fc.emit(I::LocalSet(0));
-        fc.emit(I::Br(0));
-        fc.emit(I::End);
-        fc.emit(I::End);
-
-        fc.emit(I::LocalGet(i));
-        fc.emit(I::I32Const(DIGIT_END));
-        fc.emit(I::LocalGet(i));
-        fc.emit(I::I32Sub);
-        fc.emit(I::Call(print_bytes));
-
-        let body = fc.finish();
-        let id = self.print_u32_id;
-        self.set_body(id, body);
-    }
-
-    fn gen_print_nat(&mut self) {
-        let succ = self.succ_index;
-        let print_u32 = self.print_u32_fn();
-        let mut fc = FnCompiler::new(self, 1);
-        let count = fc.local();
-        let cursor = fc.local();
-
-        fc.emit(I::LocalGet(0));
-        fc.emit(I::LocalSet(cursor));
-        fc.emit(I::Block(BlockType::Empty));
-        fc.emit(I::Loop(BlockType::Empty));
-        fc.emit(I::LocalGet(cursor));
-        fc.emit(I::I32Load(mem(0)));
-        fc.emit(I::I32Const(succ));
-        fc.emit(I::I32Ne);
-        fc.emit(I::BrIf(1));
-        fc.emit(I::LocalGet(count));
-        fc.emit(I::I32Const(1));
-        fc.emit(I::I32Add);
-        fc.emit(I::LocalSet(count));
-        fc.emit(I::LocalGet(cursor));
-        fc.emit(I::I32Load(mem(4)));
-        fc.emit(I::LocalSet(cursor));
-        fc.emit(I::Br(0));
-        fc.emit(I::End);
-        fc.emit(I::End);
-
-        fc.emit(I::LocalGet(count));
-        fc.emit(I::Call(print_u32));
-
-        let body = fc.finish();
-        let id = self.print_nat_id;
-        self.set_body(id, body);
-    }
-
-    fn gen_print_bool(&mut self) {
-        let (t_ptr, t_len) = self.intern("True");
-        let (f_ptr, f_len) = self.intern("False");
-        let pb = self.print_bytes_fn();
-        let mut fc = FnCompiler::new(self, 1);
-        fc.emit(I::LocalGet(0));
-        fc.emit(I::I32Load(mem(0)));
-        fc.emit(I::If(BlockType::Empty));
-        fc.emit(I::I32Const(t_ptr));
-        fc.emit(I::I32Const(t_len));
-        fc.emit(I::Call(pb));
-        fc.emit(I::Else);
-        fc.emit(I::I32Const(f_ptr));
-        fc.emit(I::I32Const(f_len));
-        fc.emit(I::Call(pb));
-        fc.emit(I::End);
-        let body = fc.finish();
-        let id = self.print_bool_id;
-        self.set_body(id, body);
-    }
-
-    fn gen_print_unit(&mut self) {
-        let (ptr, len) = self.intern("Unit");
-        let pb = self.print_bytes_fn();
-        let mut fc = FnCompiler::new(self, 1);
-        fc.emit(I::I32Const(ptr));
-        fc.emit(I::I32Const(len));
-        fc.emit(I::Call(pb));
-        let body = fc.finish();
-        let id = self.print_unit_id;
         self.set_body(id, body);
     }
 
@@ -1330,87 +1129,6 @@ impl<'g> Codegen<'g> {
         self.set_body(id, body);
     }
 
-    fn gen_print_str(&mut self) {
-        let print_bytes = self.print_bytes_fn();
-        let mut fc = FnCompiler::new(self, 1);
-        fc.emit(I::LocalGet(0));
-        fc.emit(I::I32Load(mem(0)));
-        fc.emit(I::LocalGet(0));
-        fc.emit(I::I32Load(mem(4)));
-        fc.emit(I::I32Add);
-        fc.emit(I::LocalGet(0));
-        fc.emit(I::I32Load(mem(8)));
-        fc.emit(I::Call(print_bytes));
-        let body = fc.finish();
-        let id = self.print_str_id;
-        self.set_body(id, body);
-    }
-
-    fn gen_print_literal_bytes(&mut self) {
-        let print_bytes = self.print_bytes_fn();
-        let (open_ptr, open_len) = self.intern("b\"");
-        let (quote_ptr, quote_len) = self.intern("\"");
-        let (escape_ptr, escape_len) = self.intern("\\x");
-        let mut fc = FnCompiler::new(self, 1);
-        let len = fc.local();
-        let data = fc.local();
-        let i = fc.local();
-        let byte = fc.local();
-        let nib = fc.local();
-        fc.emit(I::LocalGet(0));
-        fc.emit(I::I32Load(mem(8)));
-        fc.emit(I::LocalSet(len));
-        fc.emit(I::LocalGet(0));
-        fc.emit(I::I32Load(mem(0)));
-        fc.emit(I::LocalGet(0));
-        fc.emit(I::I32Load(mem(4)));
-        fc.emit(I::I32Add);
-        fc.emit(I::LocalSet(data));
-        fc.emit(I::I32Const(open_ptr));
-        fc.emit(I::I32Const(open_len));
-        fc.emit(I::Call(print_bytes));
-        fc.emit(I::Block(BlockType::Empty));
-        fc.emit(I::Loop(BlockType::Empty));
-        fc.emit(I::LocalGet(i));
-        fc.emit(I::LocalGet(len));
-        fc.emit(I::I32GeU);
-        fc.emit(I::BrIf(1));
-        fc.emit(I::LocalGet(data));
-        fc.emit(I::LocalGet(i));
-        fc.emit(I::I32Add);
-        fc.emit(I::I32Load8U(mem8(0)));
-        fc.emit(I::LocalSet(byte));
-        fc.emit(I::LocalGet(byte));
-        fc.emit(I::I32Const(4));
-        fc.emit(I::I32ShrU);
-        fc.emit(I::LocalSet(nib));
-        fc.emit(I::I32Const(escape_ptr));
-        fc.emit(I::I32Const(escape_len));
-        fc.emit(I::Call(print_bytes));
-        emit_hex_nibble(&mut fc, nib, DIGIT_END);
-        fc.emit(I::LocalGet(byte));
-        fc.emit(I::I32Const(15));
-        fc.emit(I::I32And);
-        fc.emit(I::LocalSet(nib));
-        emit_hex_nibble(&mut fc, nib, DIGIT_END + 1);
-        fc.emit(I::I32Const(DIGIT_END));
-        fc.emit(I::I32Const(2));
-        fc.emit(I::Call(print_bytes));
-        fc.emit(I::LocalGet(i));
-        fc.emit(I::I32Const(1));
-        fc.emit(I::I32Add);
-        fc.emit(I::LocalSet(i));
-        fc.emit(I::Br(0));
-        fc.emit(I::End);
-        fc.emit(I::End);
-        fc.emit(I::I32Const(quote_ptr));
-        fc.emit(I::I32Const(quote_len));
-        fc.emit(I::Call(print_bytes));
-        let body = fc.finish();
-        let id = self.print_literal_bytes_id;
-        self.set_body(id, body);
-    }
-
     fn ensure_direct(&mut self, name: &str) -> Result<Option<usize>> {
         if let Some(&id) = self.fn_direct.get(name) {
             return Ok(Some(id));
@@ -1562,102 +1280,17 @@ impl<'g> Codegen<'g> {
         Ok(slot)
     }
 
-    fn printer_for(&mut self, ty: &V) -> Result<usize> {
-        let ty = force(self.globals, ty.clone());
-        match &*ty {
-            Val::PrimTy(PrimTy::U32) => Ok(self.print_u32_id),
-            Val::PrimTy(PrimTy::String) => Ok(self.print_str_id),
-            Val::PrimTy(PrimTy::Bytes) => Ok(self.print_literal_bytes_id),
-            Val::Ind(name, args) => match name.as_str() {
-                "Nat" => Ok(self.print_nat_id),
-                "Bool" => Ok(self.print_bool_id),
-                "Unit" => Ok(self.print_unit_id),
-                _ => self.enum_printer(name, args),
-            },
-            _ => Err(Error::new(
-                "the result of `main` is not printable by the WASM backend",
-            )),
-        }
-    }
-
-    fn enum_printer(&mut self, name: &str, args: &[V]) -> Result<usize> {
-        let key = type_key(name, args);
-        if let Some(&id) = self.printers.get(&key) {
-            return Ok(id);
-        }
-        let info = self
-            .globals
-            .get_enum(name)
-            .cloned()
-            .ok_or_else(|| Error::new(format!("unknown enum `{}`", name)))?;
-
-        // Register the function before generating its body so recursive types
-        // such as `List[T]` can call themselves.
-        let id = self.new_func(&[ValType::I32], &[]);
-        self.printers.insert(key, id);
-
-        // Collect (constructor index, name, field printer ids).
-        let mut entries: Vec<(usize, String, Vec<usize>)> = Vec::new();
-        for (idx, ctor) in info.ctors.iter().enumerate() {
-            let mut field_ty = eval(self.globals, &Vec::new(), &ctor.ty);
-            for p in args {
-                field_ty = apply_pi(self.globals, field_ty, p.clone()).ok_or_else(|| {
-                    Error::new(format!(
-                        "cannot instantiate the field types of `{}` for printing",
-                        ctor.name
-                    ))
-                })?;
-            }
-            let mut printers = Vec::new();
-            for j in 0..ctor.num_fields {
-                let f = force(self.globals, field_ty);
-                let (dom, closure) = match &*f {
-                    Val::Pi(dom, closure, _) => (dom.clone(), closure.clone()),
-                    _ => {
-                        return Err(Error::new(format!(
-                            "cannot print field {} of constructor `{}`",
-                            j, ctor.name
-                        )));
-                    }
-                };
-                if contains_neutral(&dom) {
-                    return Err(Error::new(format!(
-                        "cannot print `{}`: field {} of `{}` depends on an earlier field",
-                        name, j, ctor.name
-                    )));
-                }
-                printers.push(self.printer_for(&dom)?);
-                field_ty = eval_closure(self.globals, &closure, vvar(0));
-            }
-            entries.push((idx, ctor.name.clone(), printers));
-        }
-
-        let fin = {
-            let mut fc = FnCompiler::new(self, 1);
-            fc.print_enum_branches(&entries, 0)?;
-            fc.finish()
-        };
-        self.set_body(id, fin);
-        Ok(id)
-    }
-
-    fn gen_run(&mut self, main_id: usize, printer_id: usize, status: RunStatus) -> Result<()> {
-        let (nl_ptr, nl_len) = self.intern("\n");
-        let print_bytes = self.print_bytes_fn();
+    fn gen_run(&mut self, main_id: usize, status: RunStatus) -> Result<()> {
         let fin = {
             let mut fc = FnCompiler::new(self, 0);
-            // `main` evaluates to an action; run it before printing its result.
+            // `main` evaluates to an action; run it for its side effects and
+            // its exit status. The produced value is never printed.
             fc.emit(I::Call(defined(main_id)));
             let action = fc.local();
             fc.emit(I::LocalSet(action));
             emit_call_closure(&mut fc, action, None);
             let value = fc.local();
             fc.emit(I::LocalSet(value));
-            fc.emit(I::LocalGet(value));
-            fc.emit(I::Call(defined(printer_id)));
-            fc.emit(I::I32Const(nl_ptr));
-            fc.emit(I::I32Const(nl_len));
-            fc.emit(I::Call(print_bytes));
             match status {
                 RunStatus::U32 => {
                     fc.emit(I::LocalGet(value));
@@ -1704,7 +1337,6 @@ impl<'g> Codegen<'g> {
             Val::Io(inner) => inner.clone(),
             _ => return Err(Error::new("`main` must have type `IO[T]`")),
         };
-        let printer_id = self.printer_for(&main_result)?;
         let status = match &*main_result {
             Val::PrimTy(PrimTy::U32) => RunStatus::U32,
             Val::Ind(name, args) if name == "Result" => {
@@ -1726,7 +1358,7 @@ impl<'g> Codegen<'g> {
             FnRef::Zero(id) => id,
             FnRef::Closure(_) => return Err(Error::new("`main` must not take parameters")),
         };
-        self.gen_run(main_id, printer_id, status)?;
+        self.gen_run(main_id, status)?;
 
         self.encode_core()
     }
@@ -2007,23 +1639,6 @@ fn emit_min_u(fc: &mut FnCompiler<'_, '_>, target: u32, limit: u32) {
     fc.emit(I::End);
 }
 
-fn emit_hex_nibble(fc: &mut FnCompiler<'_, '_>, nib: u32, addr: i32) {
-    fc.emit(I::I32Const(addr));
-    fc.emit(I::LocalGet(nib));
-    fc.emit(I::I32Const(10));
-    fc.emit(I::I32LtU);
-    fc.emit(I::If(BlockType::Result(ValType::I32)));
-    fc.emit(I::LocalGet(nib));
-    fc.emit(I::I32Const(b'0' as i32));
-    fc.emit(I::I32Add);
-    fc.emit(I::Else);
-    fc.emit(I::LocalGet(nib));
-    fc.emit(I::I32Const(b'a' as i32 - 10));
-    fc.emit(I::I32Add);
-    fc.emit(I::End);
-    fc.emit(I::I32Store8(mem8(0)));
-}
-
 /// Trap if `end = ptr + size` wrapped past the 32-bit address space.
 fn emit_wrap_guard(fc: &mut FnCompiler<'_, '_>, ptr: u32, end: u32) {
     fc.emit(I::LocalGet(end));
@@ -2182,14 +1797,6 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
             self.emit(I::I32Store(mem(8 + 4 * j as u32)));
         }
         self.emit(I::LocalGet(ptr));
-    }
-
-    fn print_str(&mut self, s: &str) {
-        let (ptr, len) = self.cg.intern(s);
-        let pb = self.cg.print_bytes_fn();
-        self.emit(I::I32Const(ptr));
-        self.emit(I::I32Const(len));
-        self.emit(I::Call(pb));
     }
 
     fn compile(&mut self, tm: &RcTm) -> Result<()> {
@@ -3956,127 +3563,6 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
         self.match_chain(scrut, entries, pos + 1, tail)?;
         self.emit(I::End);
         Ok(())
-    }
-
-    fn print_enum_branches(
-        &mut self,
-        entries: &[(usize, String, Vec<usize>)],
-        pos: usize,
-    ) -> Result<()> {
-        if pos >= entries.len() {
-            self.emit(I::Unreachable);
-            return Ok(());
-        }
-        let (index, name, printers) = &entries[pos];
-        self.emit(I::LocalGet(0));
-        self.emit(I::I32Load(mem(0)));
-        self.emit(I::I32Const(*index as i32));
-        self.emit(I::I32Eq);
-        self.emit(I::If(BlockType::Empty));
-
-        self.print_str(name);
-        if !printers.is_empty() {
-            self.print_str("(");
-            for (j, pid) in printers.iter().enumerate() {
-                if j > 0 {
-                    self.print_str(", ");
-                }
-                self.emit(I::LocalGet(0));
-                self.emit(I::I32Load(mem(4 + 4 * j as u32)));
-                self.emit(I::Call(defined(*pid)));
-            }
-            self.print_str(")");
-        }
-
-        self.emit(I::Else);
-        self.print_enum_branches(entries, pos + 1)?;
-        self.emit(I::End);
-        Ok(())
-    }
-}
-
-fn type_key(name: &str, args: &[V]) -> String {
-    if args.is_empty() {
-        return name.to_string();
-    }
-    let mut out = String::new();
-    out.push_str(name);
-    out.push('<');
-    for (i, a) in args.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        out.push_str(&value_key(a));
-    }
-    out.push('>');
-    out
-}
-
-fn value_key(v: &V) -> String {
-    match &**v {
-        Val::Type(u) => format!("Type{}", u),
-        Val::Prop => "Prop".to_string(),
-        Val::PrimTy(t) => t.name().to_string(),
-        Val::PrimLit(lit) => lit.show(),
-        Val::Ind(name, args) => type_key(name, args),
-        Val::Ctor(name, index, args) => {
-            let mut out = format!("{}#{}", name, index);
-            if !args.is_empty() {
-                out.push('(');
-                for (i, a) in args.iter().enumerate() {
-                    if i > 0 {
-                        out.push(',');
-                    }
-                    out.push_str(&value_key(a));
-                }
-                out.push(')');
-            }
-            out
-        }
-        Val::Eq(a, b, c) => {
-            format!("Eq({},{},{})", value_key(a), value_key(b), value_key(c))
-        }
-        Val::Refl(a) => format!("Refl({})", value_key(a)),
-        Val::Io(a) => format!("IO<{}>", value_key(a)),
-        Val::Action(_) => "Action".to_string(),
-        Val::Neutral(n) => match &**n {
-            crate::value::Neutral::Var(i) => format!("Var{}", i),
-            crate::value::Neutral::Global(g) => format!("Global{}", g),
-            crate::value::Neutral::PrimOp(op, args) => {
-                let args: Vec<String> = args.iter().map(value_key).collect();
-                format!("{}({})", op.name(), args.join(","))
-            }
-            _ => "Neutral".to_string(),
-        },
-        Val::Array(items) => format!("Array({})", items.borrow().len()),
-        Val::Pi(..) | Val::Lam(..) | Val::Glob(_) => "Opaque".to_string(),
-    }
-}
-
-fn contains_neutral(v: &V) -> bool {
-    match &**v {
-        Val::Neutral(n) => neutral_has_var(n),
-        Val::Ind(_, args) => args.iter().any(contains_neutral),
-        Val::Ctor(_, _, args) => args.iter().any(contains_neutral),
-        Val::Eq(a, b, c) => contains_neutral(a) || contains_neutral(b) || contains_neutral(c),
-        Val::Refl(a) => contains_neutral(a),
-        Val::Array(items) => items.borrow().iter().any(contains_neutral),
-        Val::Pi(dom, _, _) => contains_neutral(dom),
-        Val::Lam(_) => false,
-        Val::Io(a) => contains_neutral(a),
-        Val::Action(_) => true,
-        Val::Type(_) | Val::Prop | Val::PrimTy(_) | Val::PrimLit(_) | Val::Glob(_) => false,
-    }
-}
-
-fn neutral_has_var(n: &crate::value::Neutral) -> bool {
-    match n {
-        crate::value::Neutral::Var(_) => true,
-        crate::value::Neutral::App(f, a) => neutral_has_var(f) || contains_neutral(a),
-        crate::value::Neutral::Match { scrut, .. } => contains_neutral(scrut),
-        crate::value::Neutral::J { proof, .. } => contains_neutral(proof),
-        crate::value::Neutral::PrimOp(_, args) => args.iter().any(contains_neutral),
-        crate::value::Neutral::Global(_) => false,
     }
 }
 
