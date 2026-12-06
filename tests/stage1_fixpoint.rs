@@ -62,14 +62,6 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
         "tests/corpus/ambiguous_numeral.neo",
         "numeral defaulting check is missing",
     ),
-    (
-        "tests/corpus/method_not_a_type.neo",
-        "method receiver type check is missing",
-    ),
-    (
-        "tests/corpus/method_receiver_mismatch.neo",
-        "method receiver type check is missing",
-    ),
 ];
 
 fn with_stack(f: impl FnOnce() + Send + 'static) {
