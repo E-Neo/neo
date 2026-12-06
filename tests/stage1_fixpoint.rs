@@ -21,7 +21,7 @@ use neo::elab::elaborate_program;
 use neo::env::Globals;
 use neo::prelude::new_globals;
 
-const MEMORY_MIB: u64 = 2048;
+const MEMORY_MIB: u64 = 1024;
 const STACK: &str = "536870912";
 
 /// Corpus programs the self-hosted compiler does not handle yet. The
@@ -50,10 +50,6 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
         "overloaded Nat operators are not lowered",
     ),
     ("examples/proofs.neo", "dependent proof surface"),
-    (
-        "examples/stderr.neo",
-        "stderr extern is not in the Stage 1 registry",
-    ),
     (
         "examples/strings.neo",
         "String methods outside the self-hosted subset",

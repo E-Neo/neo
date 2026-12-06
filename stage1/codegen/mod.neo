@@ -396,7 +396,13 @@ fn is_io_extern(name: String): Bool {
       True => True
       False => match name == "env::args" {
         True => True
-        False => name == "exit"
+        False => match name == "stdout::write" {
+          True => True
+          False => match name == "stderr::write" {
+            True => True
+            False => name == "exit"
+          }
+        }
       }
     }
   }
@@ -413,7 +419,13 @@ fn io_extern_arity(name: String): U32 {
       True => 2u32
       False => match name == "env::args" {
         True => 0u32
-        False => 1u32
+        False => match name == "stdout::write" {
+          True => 1u32
+          False => match name == "stderr::write" {
+            True => 1u32
+            False => 1u32
+          }
+        }
       }
     }
   }
@@ -3058,6 +3070,56 @@ fn gen_do_write(
   }
 }
 
+fn gen_do_stream(
+  fuel: U32,
+  args: List[core::Tm],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match args {
+    Cons(data, Nil) => match gen(fuel - 1u32, data, ctors, entries, lits, tag_base, env, next) {
+      Err(e) => Err(e)
+      Ok(compiled) => match compiled {
+        Gen::G(data_code, next_one) => match ctor_index_named(ctors, "Ok") {
+          Err(e) => Err(e)
+          Ok(ok_idx) => match ctor_index_named(ctors, "Err") {
+            Err(e) => Err(e)
+            Ok(err_idx) => match ctor_tag(ctors, "Unit") {
+              None => Err(LErCtorMissing)
+              Some(unit_tag) => match ctor_tag(ctors, "Closed") {
+                None => Err(LErCtorMissing)
+                Some(closed_tag) => match ctor_tag(ctors, "Failed") {
+                  None => Err(LErCtorMissing)
+                  Some(failed_tag) => Ok(Gen::G(
+                    code_append(
+                      data_code,
+                      chunk(
+                        i32_const(ok_idx)
+                          .concat(i32_const(err_idx))
+                          .concat(i32_const(tag_cell(tag_base, unit_tag)))
+                          .concat(i32_const(tag_cell(tag_base, closed_tag)))
+                          .concat(i32_const(tag_cell(tag_base, failed_tag)))
+                          .concat(call(io::stream_write_index()))
+                      )
+                    ),
+                    next_one
+                  ))
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    Nil => Err(LErCallArity)
+    Cons(_, _) => Err(LErCallArity)
+  }
+}
+
 fn gen_do(
   fuel: U32,
   name: String,
@@ -3108,7 +3170,13 @@ fn gen_do(
         True => gen_do_read(fuel, args, ctors, entries, lits, tag_base, env, next)
         False => match name == "do:file::write" {
           True => gen_do_write(fuel, args, ctors, entries, lits, tag_base, env, next)
-          False => Err(LErMissingName(name))
+          False => match name == "do:stdout::write" {
+            True => gen_do_stream(fuel, args, ctors, entries, lits, tag_base, env, next)
+            False => match name == "do:stderr::write" {
+              True => gen_do_stream(fuel, args, ctors, entries, lits, tag_base, env, next)
+              False => Err(LErMissingName(name))
+            }
+          }
         }
       }
     }
@@ -3122,7 +3190,13 @@ fn is_do_name(name: String): Bool {
       True => True
       False => match name == "do:env::args" {
         True => True
-        False => name == "do:exit"
+        False => match name == "do:stdout::write" {
+          True => True
+          False => match name == "do:stderr::write" {
+            True => True
+            False => name == "do:exit"
+          }
+        }
       }
     }
   }
@@ -4111,7 +4185,13 @@ fn io_sigs(): List[wasm::FnSig] {
     io::read_sig(),
     Cons(
       io::write_sig(),
-      Cons(io::args_sig(), Cons(io::realloc_sig(), Nil))
+      Cons(
+        io::args_sig(),
+        Cons(
+          io::realloc_sig(),
+          Cons(io::stream_write_sig(), Nil)
+        )
+      )
     )
   )
 }
@@ -4263,6 +4343,46 @@ fn find_def_ty(defs: List[elab::GlobalDef], name: String): Option[core::Tm] {
   }
 }
 
+fn result_is_u32(args: core::Tm): Bool {
+  match args {
+    core::Tm::TCons(first, _) => match first {
+      core::Tm::Ind(name, _) => name == "U32"
+      core::Tm::TNil => False
+      core::Tm::TCons(_, _) => False
+      core::Tm::Var(_) => False
+      core::Tm::Const(_) => False
+      core::Tm::Ty(_) => False
+      core::Tm::PropTy => False
+      core::Tm::Ctor(_, _, _) => False
+      core::Tm::Pi(_, _, _) => False
+      core::Tm::Lam(_, _, _) => False
+      core::Tm::App(_, _) => False
+      core::Tm::Match(_, _) => False
+      core::Tm::TBrNil => False
+      core::Tm::TBrCons(_, _, _, _) => False
+      core::Tm::Eq(_, _) => False
+      core::Tm::ReflTm(_) => False
+      core::Tm::J(_, _, _, _, _, _) => False
+    }
+    core::Tm::TNil => False
+    core::Tm::Ind(_, _) => False
+    core::Tm::Var(_) => False
+    core::Tm::Const(_) => False
+    core::Tm::Ty(_) => False
+    core::Tm::PropTy => False
+    core::Tm::Ctor(_, _, _) => False
+    core::Tm::Pi(_, _, _) => False
+    core::Tm::Lam(_, _, _) => False
+    core::Tm::App(_, _) => False
+    core::Tm::Match(_, _) => False
+    core::Tm::TBrNil => False
+    core::Tm::TBrCons(_, _, _, _) => False
+    core::Tm::Eq(_, _) => False
+    core::Tm::ReflTm(_) => False
+    core::Tm::J(_, _, _, _, _, _) => False
+  }
+}
+
 fn main_shape(defs: List[elab::GlobalDef]): U32 {
   match find_def_ty(defs, "main") {
     None => 0u32
@@ -4270,29 +4390,32 @@ fn main_shape(defs: List[elab::GlobalDef]): U32 {
       core::Tm::Ind(io_name, io_args) => match io_name == "IO" {
         True => match io_args {
           core::Tm::TCons(inner, _) => match inner {
-            core::Tm::Ind(inner_name, _) => match inner_name == "U32" {
+            core::Tm::Ind(inner_name, inner_args) => match inner_name == "U32" {
               True => 1u32
               False => match inner_name == "Result" {
-                True => 2u32
-                False => 1u32
+                True => match result_is_u32(inner_args) {
+                  True => 2u32
+                  False => 3u32
+                }
+                False => 3u32
               }
             }
-            core::Tm::TNil => 1u32
-            core::Tm::TCons(_, _) => 1u32
-            core::Tm::Var(_) => 1u32
-            core::Tm::Const(_) => 1u32
-            core::Tm::Ty(_) => 1u32
-            core::Tm::PropTy => 1u32
-            core::Tm::Ctor(_, _, _) => 1u32
-            core::Tm::Pi(_, _, _) => 1u32
-            core::Tm::Lam(_, _, _) => 1u32
-            core::Tm::App(_, _) => 1u32
-            core::Tm::Match(_, _) => 1u32
-            core::Tm::TBrNil => 1u32
-            core::Tm::TBrCons(_, _, _, _) => 1u32
-            core::Tm::Eq(_, _) => 1u32
-            core::Tm::ReflTm(_) => 1u32
-            core::Tm::J(_, _, _, _, _, _) => 1u32
+            core::Tm::TNil => 3u32
+            core::Tm::TCons(_, _) => 3u32
+            core::Tm::Var(_) => 3u32
+            core::Tm::Const(_) => 3u32
+            core::Tm::Ty(_) => 3u32
+            core::Tm::PropTy => 3u32
+            core::Tm::Ctor(_, _, _) => 3u32
+            core::Tm::Pi(_, _, _) => 3u32
+            core::Tm::Lam(_, _, _) => 3u32
+            core::Tm::App(_, _) => 3u32
+            core::Tm::Match(_, _) => 3u32
+            core::Tm::TBrNil => 3u32
+            core::Tm::TBrCons(_, _, _, _) => 3u32
+            core::Tm::Eq(_, _) => 3u32
+            core::Tm::ReflTm(_) => 3u32
+            core::Tm::J(_, _, _, _, _, _) => 3u32
           }
           core::Tm::TNil => 1u32
           core::Tm::Ind(_, _) => 1u32
@@ -4359,11 +4482,18 @@ fn run_func(
         ))
       }
     }
-    False => Ok(wasm::FuncDef::Fn(
-      type_index,
-      Cons(wasm::i32_type(), Cons(wasm::i32_type(), Nil)),
-      body.concat(finish)
-    ))
+    False => match shape == 3u32 {
+      True => Ok(wasm::FuncDef::Fn(
+        type_index,
+        Cons(wasm::i32_type(), Cons(wasm::i32_type(), Nil)),
+        body.concat(i32_const(0u32)).concat(local_set(1u32)).concat(finish)
+      ))
+      False => Ok(wasm::FuncDef::Fn(
+        type_index,
+        Cons(wasm::i32_type(), Cons(wasm::i32_type(), Nil)),
+        body.concat(finish)
+      ))
+    }
   }
 }
 
@@ -4386,13 +4516,14 @@ fn compile_defs(
       let write_ty = io_type_base + 1u32
       let args_ty = io_type_base + 2u32
       let realloc_ty = io_type_base + 3u32
-      let imp_base = io_type_base + 4u32
+      let stream_write_ty = io_type_base + 4u32
+      let imp_base = io_type_base + 5u32
       let run_ty = imp_base + 3u32
       let user_sigs: List[wasm::FnSig] = Cons(alloc_sig(), runtime_sigs(build_sigs(defs2, sigs)))
       let io_sig_list: List[wasm::FnSig] = io_sigs()
       let wasm_sigs: List[wasm::FnSig] = user_sigs.append(io_sig_list).append(import_sigs())
       let imports = wasi_imports(imp_base)
-      let io_funcs = io::funcs(read_ty, write_ty, args_ty, realloc_ty)
+      let io_funcs = io::funcs(read_ty, write_ty, args_ty, realloc_ty, stream_write_ty)
       let run_index = user_base() + count_defs(defs2) + static_count + count_lifts(lifts)
       let main_entry = find_fn(build_entries(defs2, user_base(), sigs), "main")
       let exports = build_exports(defs2, user_base())

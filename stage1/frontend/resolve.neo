@@ -423,6 +423,81 @@ fn use_aliases(items: List[Surf], acc: List[Alias]): List[Alias] {
   }
 }
 
+/// Map a host capability import to the internal name the compiler recognizes.
+/// Programs may declare an extern under any module, so the ABI string, not the
+/// declared name, decides which lowering applies.
+fn canonical_extern(import: String): Option[String] {
+  match import == "wasi:cli/stdout@0.2.9#write" {
+    True => Some("stdout::write")
+    False => match import == "wasi:cli/stderr@0.2.9#write" {
+      True => Some("stderr::write")
+      False => match import == "neo:file@0.1.0#read" {
+        True => Some("file::read")
+        False => match import == "neo:file@0.1.0#write" {
+          True => Some("file::write")
+          False => match import == "neo:env@0.1.0#args" {
+            True => Some("env::args")
+            False => None
+          }
+        }
+      }
+    }
+  }
+}
+
+fn extern_aliases(items: List[Surf], acc: List[Alias]): List[Alias] {
+  match items {
+    Nil => list_reverse[Alias](acc, Nil)
+    Cons(item, rest) => match item {
+      Surf::SExtern(_, name, _, _, _, import) => match canonical_extern(import) {
+        Some(canonical) => extern_aliases(rest, Cons(AliasEntry(name, canonical), acc))
+        None => extern_aliases(rest, acc)
+      }
+      Surf::SNil => extern_aliases(rest, acc)
+      Surf::SCons(_, _) => extern_aliases(rest, acc)
+      Surf::ONone => extern_aliases(rest, acc)
+      Surf::OSome(_) => extern_aliases(rest, acc)
+      Surf::SProgram(_) => extern_aliases(rest, acc)
+      Surf::SMod(_, _, _) => extern_aliases(rest, acc)
+      Surf::SUse(_, _) => extern_aliases(rest, acc)
+      Surf::SUseName(_, _) => extern_aliases(rest, acc)
+      Surf::SUseGlob(_) => extern_aliases(rest, acc)
+      Surf::SUseGroup(_, _) => extern_aliases(rest, acc)
+      Surf::SEnum(_, _, _, _, _) => extern_aliases(rest, acc)
+      Surf::SCtor(_, _, _) => extern_aliases(rest, acc)
+      Surf::SField(_, _) => extern_aliases(rest, acc)
+      Surf::SFn(_, _, _, _, _, _, _) => extern_aliases(rest, acc)
+      Surf::SImpl(_, _, _) => extern_aliases(rest, acc)
+      Surf::SParam(_, _, _) => extern_aliases(rest, acc)
+      Surf::SBlock(_, _) => extern_aliases(rest, acc)
+      Surf::SBinding(_, _, _) => extern_aliases(rest, acc)
+      Surf::SBinder(_, _, _) => extern_aliases(rest, acc)
+      Surf::SArm(_, _) => extern_aliases(rest, acc)
+      Surf::SPatWild => extern_aliases(rest, acc)
+      Surf::SPatVar(_) => extern_aliases(rest, acc)
+      Surf::SPatCtor(_, _) => extern_aliases(rest, acc)
+      Surf::SVar(_) => extern_aliases(rest, acc)
+      Surf::SPath(_) => extern_aliases(rest, acc)
+      Surf::SNum(_) => extern_aliases(rest, acc)
+      Surf::SNumU32(_) => extern_aliases(rest, acc)
+      Surf::SStr(_) => extern_aliases(rest, acc)
+      Surf::SBytes(_) => extern_aliases(rest, acc)
+      Surf::SType(_) => extern_aliases(rest, acc)
+      Surf::SProp => extern_aliases(rest, acc)
+      Surf::SFnType(_, _) => extern_aliases(rest, acc)
+      Surf::SFnLam(_, _) => extern_aliases(rest, acc)
+      Surf::SApp(_, _, _) => extern_aliases(rest, acc)
+      Surf::SMethod(_, _, _, _, _) => extern_aliases(rest, acc)
+      Surf::SBin(_, _, _) => extern_aliases(rest, acc)
+      Surf::SMatch(_, _) => extern_aliases(rest, acc)
+      Surf::SEq(_, _) => extern_aliases(rest, acc)
+      Surf::SRefl => extern_aliases(rest, acc)
+      Surf::SAscribe(_, _) => extern_aliases(rest, acc)
+      Surf::SParen(_) => extern_aliases(rest, acc)
+    }
+  }
+}
+
 fn use_tree_aliases(tree: Surf, acc: List[Alias]): List[Alias] {
   match tree {
     Surf::SUseName(path, alias) => {
@@ -613,24 +688,29 @@ fn resolve_path(
   keys: List[CtorKey],
   aliases: List[Alias]
 ): String {
-  let first = first_segment(path)
-  let rest = rest_path(path)
-  match find_alias(first, aliases) {
-    Some(target) => match rest == "" {
-      True => target
-      False => target.concat("::").concat(rest)
-    }
-    None => match member(path, decls) {
-      True => path
-      False => {
-        let joined = join_path(module, path)
-        match member(joined, decls) {
-          True => joined
-          False => match find_ctor_full(1000, joined, keys) {
-            Some(full) => full
-            None => match find_ctor_path(path, keys) {
-              Some(full) => full
-              None => path
+  match find_alias(path, aliases) {
+    Some(target) => target
+    None => {
+      let first = first_segment(path)
+      let rest = rest_path(path)
+      match find_alias(first, aliases) {
+        Some(target) => match rest == "" {
+          True => target
+          False => target.concat("::").concat(rest)
+        }
+        None => match member(path, decls) {
+          True => path
+          False => {
+            let joined = join_path(module, path)
+            match member(joined, decls) {
+              True => joined
+              False => match find_ctor_full(1000, joined, keys) {
+                Some(full) => full
+                None => match find_ctor_path(path, keys) {
+                  Some(full) => full
+                  None => path
+                }
+              }
             }
           }
         }
@@ -1508,7 +1588,7 @@ pub enum ResolvedProgram {
 pub fn resolve_program(items: List[Surf]): List[Surf] {
   let decls = decl_names(items, Nil)
   let keys = ctor_keys(items, Nil)
-  let aliases = use_aliases(items, Nil)
+  let aliases = extern_aliases(items, use_aliases(items, Nil))
   match resolve_items(decls, keys, aliases, items, Nil, False) {
     Err(_) => items
     Ok(resolved) => resolved
@@ -1518,7 +1598,7 @@ pub fn resolve_program(items: List[Surf]): List[Surf] {
 pub fn resolve_program_headers(items: List[Surf]): ResolvedProgram {
   let decls = decl_names(items, Nil)
   let keys = ctor_keys(items, Nil)
-  let aliases = use_aliases(items, Nil)
+  let aliases = extern_aliases(items, use_aliases(items, Nil))
   match resolve_items(decls, keys, aliases, items, Nil, True) {
     Err(_) => RProg(items, RCtx(decls, keys, aliases))
     Ok(resolved) => RProg(resolved, RCtx(decls, keys, aliases))
