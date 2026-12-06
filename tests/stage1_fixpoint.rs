@@ -74,10 +74,6 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
         "tests/corpus/method_receiver_mismatch.neo",
         "method receiver type check is missing",
     ),
-    (
-        "tests/corpus/u32_literal_too_large.neo",
-        "u32 literal range check is missing",
-    ),
 ];
 
 fn with_stack(f: impl FnOnce() + Send + 'static) {

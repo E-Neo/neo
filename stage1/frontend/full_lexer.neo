@@ -222,6 +222,20 @@ fn keyword(text: String): Token {
   }
 }
 
+fn number_step(value: U32, byte: U32): Result[U32, LexError] {
+  let digit = byte - 48u32
+  match value > 429496729u32 {
+    True => Err(BadNumber)
+    False => match value == 429496729u32 {
+      True => match digit > 5u32 {
+        True => Err(BadNumber)
+        False => Ok(value * 10u32 + digit)
+      }
+      False => Ok(value * 10u32 + digit)
+    }
+  }
+}
+
 fn finish_number(
   bytes: Bytes,
   pos: U32,
@@ -434,16 +448,16 @@ fn lex_full(
           Go(p, pa, br, a, s) => lex_full(k, bytes, p, pa, br, a, s)
         }
         False => match is_digit(bytes.get(pos)) {
-          True => match value > 429496729u32 {
-            True => Err(BadNumber)
-            False => lex_full(
+          True => match number_step(value, bytes.get(pos)) {
+            Err(e) => Err(e)
+            Ok(next) => lex_full(
               k,
               bytes,
               pos + 1u32,
               paren,
               bracket,
               acc,
-              Number(value * 10u32 + (bytes.get(pos) - 48u32))
+              Number(next)
             )
           }
           False => match finish_number(bytes, pos, paren, bracket, acc, value) {

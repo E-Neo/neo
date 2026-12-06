@@ -462,6 +462,16 @@ fn full_lexer_rejects_like_stage0() {
     });
 }
 
+#[test]
+fn stage1_rejects_overflowing_u32_literals() {
+    with_stack(|| {
+        let globals = load("stage1/frontend/run.neo");
+        assert!(stage1_tokens(&globals, "4294967295u32").is_ok());
+        assert!(stage1_tokens(&globals, "4294967296u32").is_err());
+        assert!(stage1_tokens(&globals, "9999999999u32").is_err());
+    });
+}
+
 fn stage1_parse_ok(globals: &Globals, src: &str) -> bool {
     let value = apply_bytes(globals, "full_parser::parse_source_default", src.as_bytes());
     match &*value {
