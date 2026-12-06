@@ -54,10 +54,6 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
         "examples/strings.neo",
         "String methods outside the self-hosted subset",
     ),
-    (
-        "tests/corpus/ambiguous_numeral.neo",
-        "numeral defaulting check is missing",
-    ),
 ];
 
 fn with_stack(f: impl FnOnce() + Send + 'static) {

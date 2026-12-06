@@ -963,10 +963,7 @@ fn elab_expr(
         False => Ok(core::Tm::Const(name))
       }
       Surf::SNumU32(n) => Ok(core::Tm::Ctor("U32", n, core::Tm::TNil))
-      Surf::SNum(n) => match n <= 2000u32 {
-        True => Ok(nat_lit(2000, n))
-        False => Err(Unsupported)
-      }
+      Surf::SNum(n) => Err(Unsupported)
       Surf::SStr(bytes) => Ok(core::Tm::Const("String:".concat(string_literal(bytes))))
       Surf::SBytes(bytes) => Ok(core::Tm::Const("Bytes:".concat(bytes_hex(1000, bytes, 0u32, ""))))
       Surf::SParen(inner) => elab_expr(fuel - 1u32, globals, ctx, names, inner)
@@ -6646,6 +6643,23 @@ fn expected_is_u32(value: core::Val): Bool {
   }
 }
 
+fn expected_is_nat(value: core::Val): Bool {
+  match value {
+    core::Val::VInd(name, _) => name == "Nat"
+    core::Val::VNil => False
+    core::Val::VCons(_, _) => False
+    core::Val::VVar(_) => False
+    core::Val::VConst(_) => False
+    core::Val::VType(_) => False
+    core::Val::VProp => False
+    core::Val::VCtor(_, _, _) => False
+    core::Val::VPi(_, _, _, _) => False
+    core::Val::VLam(_, _, _, _) => False
+    core::Val::VApp(_, _) => False
+    core::Val::VError(_) => False
+  }
+}
+
 fn elab_check(
   fuel: U32,
   globals: fn(String) -> Option[core::EnumInfo],
@@ -6877,7 +6891,13 @@ fn elab_check(
       Surf::SPatCtor(_, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
       Surf::SNum(n) => match expected_is_u32(expected) {
         True => Ok(core::Tm::Ctor("U32", n, core::Tm::TNil))
-        False => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
+        False => match expected_is_nat(expected) {
+          True => match n <= 2000u32 {
+            True => Ok(nat_lit(2000, n))
+            False => Err(Unsupported)
+          }
+          False => Err(Unsupported)
+        }
       }
       Surf::SNumU32(n) => match expected_is_u32(expected) {
         True => Ok(core::Tm::Ctor("U32", n, core::Tm::TNil))
