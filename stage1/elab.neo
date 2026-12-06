@@ -842,7 +842,10 @@ fn ctors_for_domain(
   dom: core::Val
 ): List[CtorSig] {
   match dom {
-    core::Val::VInd(enum_name, _) => enum_ctor_sigs(globals, enum_name)
+    core::Val::VInd(enum_name, _) => match globals(enum_name) {
+      Some(_) => enum_ctor_sigs(globals, enum_name)
+      None => prelude_ctor_sigs()
+    }
     core::Val::VNil => prelude_ctor_sigs()
     core::Val::VCons(_, _) => prelude_ctor_sigs()
     core::Val::VVar(_) => prelude_ctor_sigs()
@@ -7185,14 +7188,27 @@ fn elab_method_expr(
         ) {
           Err(e) => Err(e)
           Ok(None) => Err(Unsupported)
-          Ok(Some(fun_tm)) => elab_app_args(
-            fuel - 1u32,
-            globals,
-            ctx,
-            names,
-            core::Tm::App(fun_tm, rec_tm),
-            args
-          )
+          Ok(Some(fun_tm)) => match core::infer(10000, globals, ctx, fun_tm) {
+            Err(e) => Err(Kernel(e))
+            Ok(fun_ty) => match apply_checked(
+              globals,
+              ctx,
+              fun_tm,
+              fun_ty,
+              rec_tm
+            ) {
+              Err(e) => Err(e)
+              Ok(Applied(app_tm, next_ty)) => elab_app_check_args_globals(
+                fuel - 1u32,
+                globals,
+                ctx,
+                names,
+                app_tm,
+                next_ty,
+                args
+              )
+            }
+          }
         }
         Ok(core::Val::VNil) => Err(Unsupported)
         Ok(core::Val::VCons(_, _)) => Err(Unsupported)

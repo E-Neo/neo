@@ -50,10 +50,6 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
         "overloaded Nat operators are not lowered",
     ),
     ("examples/proofs.neo", "dependent proof surface"),
-    (
-        "examples/strings.neo",
-        "String methods outside the self-hosted subset",
-    ),
 ];
 
 fn with_stack(f: impl FnOnce() + Send + 'static) {
