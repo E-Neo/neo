@@ -15,7 +15,6 @@ const ALLOW: &[&str] = &[
     "stage1/elab.neo",
     "stage1/kernel/core.neo",
     "stage1/codegen/mod.neo",
-    "stage1/frontend/resolve.neo",
 ];
 
 fn collect(path: &Path, out: &mut Vec<PathBuf>) {

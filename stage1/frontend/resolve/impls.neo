@@ -1,0 +1,129 @@
+use super::super::surface
+use super::super::surface::Surf
+use list_reverse
+use super::Alias
+use super::CtorKey
+use super::items::resolve_item
+use super::paths::find_sep_from
+use super::paths::last_sep_from
+use super::paths::target_name
+
+pub fn flatten_impl_methods(
+  fuel: Nat,
+  target: Surf,
+  methods: List[Surf],
+  decls: List[String],
+  keys: List[CtorKey],
+  aliases: List[Alias],
+  headers_only: Bool,
+  acc: List[Surf]
+): Result[List[Surf], Unit] {
+  match fuel {
+    Zero => Err(Unit)
+    Succ(k) => match methods {
+      Nil => Ok(list_reverse[Surf](acc, Nil))
+      Cons(method, rest) => match method {
+        Surf::SFn(ns, module, name, is_pub, params, ret, body) => {
+          let qualified = join_path(
+            module,
+            short_name(target_name(target)).concat("_").concat(name)
+          )
+          let flat = Surf::SFn(ns, module, qualified, is_pub, params, ret, body)
+          match resolve_item(k, module, decls, keys, aliases, flat, headers_only) {
+            Err(e) => Err(e)
+            Ok(resolved) => flatten_impl_methods(
+              k,
+              target,
+              rest,
+              decls,
+              keys,
+              aliases,
+              headers_only,
+              Cons(resolved, acc)
+            )
+          }
+        }
+        Surf::SNil => Err(Unit)
+        Surf::SCons(_, _) => Err(Unit)
+        Surf::ONone => Err(Unit)
+        Surf::OSome(_) => Err(Unit)
+        Surf::SProgram(_) => Err(Unit)
+        Surf::SMod(_, _, _) => Err(Unit)
+        Surf::SUse(_, _) => Err(Unit)
+        Surf::SUseName(_, _) => Err(Unit)
+        Surf::SUseGlob(_) => Err(Unit)
+        Surf::SUseGroup(_, _) => Err(Unit)
+        Surf::SEnum(_, _, _, _, _) => Err(Unit)
+        Surf::SCtor(_, _, _) => Err(Unit)
+        Surf::SField(_, _) => Err(Unit)
+        Surf::SFn(_, _, _, _, _, _, _) => Err(Unit)
+        Surf::SImpl(_, _, _) => Err(Unit)
+        Surf::SExtern(_, _, _, _, _, _) => Err(Unit)
+        Surf::SParam(_, _, _) => Err(Unit)
+        Surf::SBlock(_, _) => Err(Unit)
+        Surf::SBinding(_, _, _) => Err(Unit)
+        Surf::SBinder(_, _, _) => Err(Unit)
+        Surf::SArm(_, _) => Err(Unit)
+        Surf::SPatWild => Err(Unit)
+        Surf::SPatVar(_) => Err(Unit)
+        Surf::SPatCtor(_, _) => Err(Unit)
+        Surf::SVar(_) => Err(Unit)
+        Surf::SPath(_) => Err(Unit)
+        Surf::SNum(_) => Err(Unit)
+        Surf::SNumU32(_) => Err(Unit)
+        Surf::SStr(_) => Err(Unit)
+        Surf::SBytes(_) => Err(Unit)
+        Surf::SType(_) => Err(Unit)
+        Surf::SProp => Err(Unit)
+        Surf::SFnType(_, _) => Err(Unit)
+        Surf::SFnLam(_, _) => Err(Unit)
+        Surf::SApp(_, _, _) => Err(Unit)
+        Surf::SMethod(_, _, _, _, _) => Err(Unit)
+        Surf::SBin(_, _, _) => Err(Unit)
+        Surf::SMatch(_, _) => Err(Unit)
+        Surf::SEq(_, _) => Err(Unit)
+        Surf::SRefl => Err(Unit)
+        Surf::SAscribe(_, _) => Err(Unit)
+        Surf::SParen(_) => Err(Unit)
+      }
+    }
+  }
+}
+
+pub fn short_name(value: String): String {
+  match last_sep_from(1000, value, 0u32) {
+    None => value
+    Some(index) => value.slice(index + 2u32, value.length())
+  }
+}
+
+pub fn first_segment(value: String): String {
+  match find_sep_from(1000, value, 0u32) {
+    None => value
+    Some(index) => value.slice(0u32, index)
+  }
+}
+
+pub fn rest_path(value: String): String {
+  match find_sep_from(1000, value, 0u32) {
+    None => ""
+    Some(index) => value.slice(index + 2u32, value.length())
+  }
+}
+
+pub fn join_path(prefix: String, name: String): String {
+  match prefix == "" {
+    True => name
+    False => prefix.concat("::").concat(name)
+  }
+}
+
+pub fn resolve_member(name: String, names: List[String]): Bool {
+  match names {
+    Nil => False
+    Cons(other, rest) => match other == name {
+      True => True
+      False => resolve_member(name, rest)
+    }
+  }
+}
