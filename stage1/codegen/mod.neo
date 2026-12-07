@@ -666,32 +666,23 @@ fn rewrite_tm(
           )
         }
       }
-      core::Tm::Eq(a, b) => match rewrite_tm(fuel - 1u32, a, ctx, slot, fdx) {
-        Rw::RwTm(a2, lifts1, s1, f1) => match rewrite_tm(fuel - 1u32, b, ctx, s1, f1) {
-          Rw::RwTm(b2, lifts2, s2, f2) => Rw::RwTm(
-            core::Tm::Eq(a2, b2),
-            lifts_append(lifts1, lifts2),
-            s2,
-            f2
-          )
-        }
-      }
-      core::Tm::ReflTm(a) => match rewrite_tm(fuel - 1u32, a, ctx, slot, fdx) {
-        Rw::RwTm(a2, lifts, s2, f2) => Rw::RwTm(core::Tm::ReflTm(a2), lifts, s2, f2)
-      }
-      core::Tm::J(a, b, c, d, e, f) => {
-        match rewrite_list(fuel - 1u32, Cons(a, Cons(b, Cons(c, Cons(d, Cons(e, Cons(f, Nil)))))), ctx, slot, fdx) {
-          RwList::RL(items, lifts, s2, fnext) => match items {
-            Cons(a2, Cons(b2, Cons(c2, Cons(d2, Cons(e2, Cons(f2, Nil)))))) => Rw::RwTm(
-              core::Tm::J(a2, b2, c2, d2, e2, f2),
-              lifts,
-              s2,
-              fnext
-            )
-            Nil => Rw::RwTm(tm, lifts, s2, fnext)
-            Cons(_, _) => Rw::RwTm(tm, lifts, s2, fnext)
-          }
-        }
+      // Equality is erased: its type, endpoints, proof and motive never reach
+      // the runtime, so only the refl case (the J computation) is rewritten.
+      core::Tm::Eq(_, _) => Rw::RwTm(tm, Nil, slot, fdx)
+      core::Tm::ReflTm(_) => Rw::RwTm(tm, Nil, slot, fdx)
+      core::Tm::J(a, b, c, d, e, f) => match rewrite_tm(
+        fuel - 1u32,
+        f,
+        ctx,
+        slot,
+        fdx
+      ) {
+        Rw::RwTm(f2, lifts, s2, fnext) => Rw::RwTm(
+          core::Tm::J(a, b, c, d, e, f2),
+          lifts,
+          s2,
+          fnext
+        )
       }
       core::Tm::Var(_) => Rw::RwTm(tm, Nil, slot, fdx)
       core::Tm::Const(name) => match is_io_extern(name) {
@@ -3639,9 +3630,18 @@ fn gen(
       )
       core::Tm::TBrNil => Err(LErUnsupported)
       core::Tm::TBrCons(_, _, _, _) => Err(LErUnsupported)
-      core::Tm::Eq(_, _) => Err(LErUnsupported)
-      core::Tm::ReflTm(_) => Err(LErUnsupported)
-      core::Tm::J(_, _, _, _, _, _) => Err(LErUnsupported)
+      core::Tm::Eq(_, _) => Ok(Gen::G(chunk(i32_const(0u32)), next))
+      core::Tm::ReflTm(_) => Ok(Gen::G(chunk(i32_const(0u32)), next))
+      core::Tm::J(_, _, _, _, _, refl_case) => gen(
+        fuel - 1u32,
+        refl_case,
+        ctors,
+        entries,
+        lits,
+        tag_base,
+        env,
+        next
+      )
     }
   }
 }

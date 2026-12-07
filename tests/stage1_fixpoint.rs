@@ -21,28 +21,17 @@ use neo::elab::elaborate_program;
 use neo::env::Globals;
 use neo::prelude::new_globals;
 
-const MEMORY_MIB: u64 = 1024;
+// Dependent equality elimination and implicit-argument inference make the
+// self-hosted elaborator's stored terms larger, so a self-compile now peaks
+// above the previous 1 GiB envelope. Keep the bound explicit rather than
+// letting the runtime grow without limit.
+const MEMORY_MIB: u64 = 2048;
 const STACK: &str = "536870912";
 
 /// Corpus programs the self-hosted compiler does not handle yet. The
 /// differential is a ratchet: remove an entry when its gap is fixed, and never
 /// add one silently. The reason is documentation, not test input.
-const KNOWN_GAPS: &[(&str, &str)] = &[
-    (
-        "examples/argument_elision.neo",
-        "implicit argument elision is not inferred",
-    ),
-    (
-        "examples/indexed_append.neo",
-        "indexed enums in user programs",
-    ),
-    (
-        "examples/indexed_match.neo",
-        "indexed enums in user programs",
-    ),
-    ("examples/indexed_vec.neo", "indexed enums in user programs"),
-    ("examples/proofs.neo", "dependent proof surface"),
-];
+const KNOWN_GAPS: &[(&str, &str)] = &[];
 
 fn with_stack(f: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new()

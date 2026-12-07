@@ -907,10 +907,172 @@ fn both(a: Bool, b: Bool): Bool {
   }
 }
 
-pub fn conv(fuel: U32, level: U32, a: Val, b: Val): Result[Bool, KernelError] {
+pub enum ValSpine {
+  VSp(Val, List[Val])
+}
+
+fn val_take(fuel: U32, values: List[Val], count: U32, acc: List[Val]): List[Val] {
+  match fuel == 0u32 {
+    True => acc
+    False => match values {
+      Nil => acc
+      Cons(value, rest) => match count == 0u32 {
+        True => acc
+        False => val_take(fuel - 1u32, rest, count - 1u32, Cons(value, acc))
+      }
+    }
+  }
+}
+
+fn val_reverse(fuel: U32, values: List[Val], acc: List[Val]): List[Val] {
+  match fuel == 0u32 {
+    True => acc
+    False => match values {
+      Nil => acc
+      Cons(value, rest) => val_reverse(fuel - 1u32, rest, Cons(value, acc))
+    }
+  }
+}
+
+fn val_drop(fuel: U32, values: List[Val], count: U32): List[Val] {
+  match fuel == 0u32 {
+    True => values
+    False => match values {
+      Nil => Nil
+      Cons(_, rest) => match count == 0u32 {
+        True => values
+        False => val_drop(fuel - 1u32, rest, count - 1u32)
+      }
+    }
+  }
+}
+
+fn val_spine(fuel: U32, value: Val, acc: List[Val]): ValSpine {
+  match fuel == 0u32 {
+    True => VSp(value, acc)
+    False => match value {
+      VApp(f, a) => val_spine(fuel - 1u32, f, Cons(a, acc))
+      VNil => VSp(value, acc)
+      VCons(_, _) => VSp(value, acc)
+      VVar(_) => VSp(value, acc)
+      VConst(_) => VSp(value, acc)
+      VType(_) => VSp(value, acc)
+      VProp => VSp(value, acc)
+      VInd(_, _) => VSp(value, acc)
+      VCtor(_, _, _) => VSp(value, acc)
+      VPi(_, _, _, _) => VSp(value, acc)
+      VLam(_, _, _, _) => VSp(value, acc)
+      VError(_) => VSp(value, acc)
+    }
+  }
+}
+
+fn tm_pi_arity(fuel: U32, ty: Tm): U32 {
+  match fuel == 0u32 {
+    True => 0u32
+    False => match ty {
+      Pi(_, _, cod) => 1u32 + tm_pi_arity(fuel - 1u32, cod)
+      TNil => 0u32
+      TCons(_, _) => 0u32
+      Var(_) => 0u32
+      Const(_) => 0u32
+      Ty(_) => 0u32
+      PropTy => 0u32
+      Ind(_, _) => 0u32
+      Ctor(_, _, _) => 0u32
+      Lam(_, _, _) => 0u32
+      App(_, _) => 0u32
+      Match(_, _) => 0u32
+      TBrNil => 0u32
+      TBrCons(_, _, _, _) => 0u32
+      Eq(_, _) => 0u32
+      ReflTm(_) => 0u32
+      J(_, _, _, _, _, _) => 0u32
+    }
+  }
+}
+
+fn apply_rest(fuel: U32, globals: fn(String) -> Option[EnumInfo], value: Val, rest: List[Val]): Val {
+  match fuel == 0u32 {
+    True => value
+    False => match rest {
+      Nil => value
+      Cons(arg, more) => match apply_val(10000, value, arg) {
+        Ok(next) => apply_rest(fuel - 1u32, globals, next, more)
+        Err(_) => value
+      }
+    }
+  }
+}
+
+/// Reduces a value whose head is a known top-level function by unfolding its
+/// checked body. Applications that cannot step (neutral arguments, missing
+/// arguments) stay opaque, so this is definitional unfolding without losing
+/// the neutral form.
+pub fn whnf(fuel: U32, globals: fn(String) -> Option[EnumInfo], value: Val): Val {
+  match fuel == 0u32 {
+    True => value
+    False => match value {
+      VApp(_, _) => match val_spine(fuel - 1u32, value, Nil) {
+        VSp(VConst(name), args) => match globals(name) {
+          Some(EnumInfo::FnData(ty, body)) => {
+            let arity = tm_pi_arity(1000u32, ty)
+            match val_list_len(args) >= arity {
+              False => value
+              True => {
+                let used_rev = val_take(1000u32, args, arity, Nil)
+                let used = val_reverse(1000u32, used_rev, Nil)
+                let rest = val_drop(1000u32, args, arity)
+                match eval(10000, env_extend_list(10000, VNil, val_list_chain(10000, used)), body) {
+                  Ok(next) => whnf(fuel - 1u32, globals, apply_rest(fuel - 1u32, globals, next, rest))
+                  Err(_) => value
+                }
+              }
+            }
+          }
+          Some(EnumInfo::EnumData(_, _, _, _, _)) => value
+          None => value
+        }
+        VSp(_, _) => value
+      }
+      VConst(name) => match globals(name) {
+        Some(EnumInfo::FnData(ty, body)) => match tm_pi_arity(1000u32, ty) == 0u32 {
+          True => match eval(10000, VNil, body) {
+            Ok(next) => whnf(fuel - 1u32, globals, next)
+            Err(_) => value
+          }
+          False => value
+        }
+        Some(EnumInfo::EnumData(_, _, _, _, _)) => value
+        None => value
+      }
+      VNil => value
+      VCons(_, _) => value
+      VVar(_) => value
+      VType(_) => value
+      VProp => value
+      VInd(_, _) => value
+      VCtor(_, _, _) => value
+      VPi(_, _, _, _) => value
+      VLam(_, _, _, _) => value
+      VError(_) => value
+    }
+  }
+}
+
+pub fn conv(
+  fuel: U32,
+  globals: fn(String) -> Option[EnumInfo],
+  level: U32,
+  a0: Val,
+  b0: Val
+): Result[Bool, KernelError] {
   match fuel == 0u32 {
     True => Err(OutOfFuel)
-    False => match a {
+    False => {
+      let a = whnf(fuel - 1u32, globals, a0)
+      let b = whnf(fuel - 1u32, globals, b0)
+      match a {
       VNil => match b {
         VNil => Ok(True)
         VCons(_, _) => Ok(False)
@@ -927,8 +1089,8 @@ pub fn conv(fuel: U32, level: U32, a: Val, b: Val): Result[Bool, KernelError] {
       }
       VCons(ah, at) => match b {
         VNil => Ok(False)
-        VCons(bh, bt) => match conv(fuel - 1u32, level, ah, bh) {
-          Ok(True) => conv(fuel - 1u32, level, at, bt)
+        VCons(bh, bt) => match conv(fuel - 1u32, globals, level, ah, bh) {
+          Ok(True) => conv(fuel - 1u32, globals, level, at, bt)
           Ok(False) => Ok(False)
           Err(e) => Err(e)
         }
@@ -1010,7 +1172,7 @@ pub fn conv(fuel: U32, level: U32, a: Val, b: Val): Result[Bool, KernelError] {
       }
       VInd(xn, xa) => match b {
         VInd(yn, ya) => match xn == yn {
-          True => conv(fuel - 1u32, level, xa, ya)
+          True => conv(fuel - 1u32, globals, level, xa, ya)
           False => Ok(False)
         }
         VNil => Ok(False)
@@ -1028,7 +1190,7 @@ pub fn conv(fuel: U32, level: U32, a: Val, b: Val): Result[Bool, KernelError] {
       VCtor(xn, xi, xa) => match b {
         VCtor(yn, yi, ya) => match xn == yn {
           True => match xi == yi {
-            True => conv(fuel - 1u32, level, xa, ya)
+            True => conv(fuel - 1u32, globals, level, xa, ya)
             False => Ok(False)
           }
           False => Ok(False)
@@ -1046,10 +1208,10 @@ pub fn conv(fuel: U32, level: U32, a: Val, b: Val): Result[Bool, KernelError] {
         VError(e) => Err(e)
       }
       VPi(xn, xd, xc, xe) => match b {
-        VPi(yn, yd, yc, ye) => match conv(fuel - 1u32, level, xd, yd) {
+        VPi(yn, yd, yc, ye) => match conv(fuel - 1u32, globals, level, xd, yd) {
           Ok(True) => match eval(fuel - 1u32, env_ext(xe, VVar(level)), xc) {
             Ok(xv) => match eval(fuel - 1u32, env_ext(ye, VVar(level)), yc) {
-              Ok(yv) => conv(fuel - 1u32, level + 1u32, xv, yv)
+              Ok(yv) => conv(fuel - 1u32, globals, level + 1u32, xv, yv)
               Err(e) => Err(e)
             }
             Err(e) => Err(e)
@@ -1070,10 +1232,10 @@ pub fn conv(fuel: U32, level: U32, a: Val, b: Val): Result[Bool, KernelError] {
         VError(e) => Err(e)
       }
       VLam(xn, xd, xb, xe) => match b {
-        VLam(yn, yd, yb, ye) => match conv(fuel - 1u32, level, xd, yd) {
+        VLam(yn, yd, yb, ye) => match conv(fuel - 1u32, globals, level, xd, yd) {
           Ok(True) => match eval(fuel - 1u32, env_ext(xe, VVar(level)), xb) {
             Ok(xv) => match eval(fuel - 1u32, env_ext(ye, VVar(level)), yb) {
-              Ok(yv) => conv(fuel - 1u32, level + 1u32, xv, yv)
+              Ok(yv) => conv(fuel - 1u32, globals, level + 1u32, xv, yv)
               Err(e) => Err(e)
             }
             Err(e) => Err(e)
@@ -1094,8 +1256,8 @@ pub fn conv(fuel: U32, level: U32, a: Val, b: Val): Result[Bool, KernelError] {
         VError(e) => Err(e)
       }
       VApp(xf, xa) => match b {
-        VApp(yf, ya) => match conv(fuel - 1u32, level, xf, yf) {
-          Ok(True) => conv(fuel - 1u32, level, xa, ya)
+        VApp(yf, ya) => match conv(fuel - 1u32, globals, level, xf, yf) {
+          Ok(True) => conv(fuel - 1u32, globals, level, xa, ya)
           Ok(False) => Ok(False)
           Err(e) => Err(e)
         }
@@ -1113,6 +1275,7 @@ pub fn conv(fuel: U32, level: U32, a: Val, b: Val): Result[Bool, KernelError] {
       }
       VError(e) => Err(e)
     }
+    }
   }
 }
 
@@ -1121,7 +1284,7 @@ pub fn demo_conv_alpha(): U32 {
   let right = Lam("y", Ty(0u32), Var(0u32))
   match eval(100, VNil, left) {
     Ok(vleft) => match eval(100, VNil, right) {
-      Ok(vright) => match conv(100, 0u32, vleft, vright) {
+      Ok(vright) => match conv(100, empty_globals, 0u32, vleft, vright) {
         Ok(True) => 1u32
         Ok(False) => 0u32
         Err(_) => 0u32
@@ -1135,7 +1298,7 @@ pub fn demo_conv_alpha(): U32 {
 pub fn demo_conv_diff(): U32 {
   match eval(100, VNil, Ty(0u32)) {
     Ok(v0) => match eval(100, VNil, Ty(1u32)) {
-      Ok(v1) => match conv(100, 0u32, v0, v1) {
+      Ok(v1) => match conv(100, empty_globals, 0u32, v0, v1) {
         Ok(True) => 0u32
         Ok(False) => 1u32
         Err(_) => 0u32
@@ -1162,6 +1325,10 @@ pub enum CtorInfo {
 
 pub enum EnumInfo {
   EnumData(String, U32, Sort, Bool, CtorList)
+  /// A top-level function: its declared type and its checked body. The body
+  /// is only available once its definition has been elaborated, which is what
+  /// lets conversion unfold earlier definitions in later ones.
+  FnData(Tm, Tm)
 }
 
 pub fn empty_globals(name: String): Option[EnumInfo] {
@@ -1272,6 +1439,18 @@ pub fn ctx_get(ctx: List[Val], index: U32): Result[Val, KernelError] {
     Cons(ty, rest) => match index == 0u32 {
       True => Ok(ty)
       False => ctx_get(rest, index - 1u32)
+    }
+  }
+}
+
+/// Looks up the type of a de Bruijn level in the context. Values use levels,
+/// while the context is a list indexed from the innermost binder.
+fn ctx_type_of(fuel: U32, ctx: List[Val], level: U32): Result[Val, KernelError] {
+  match fuel == 0u32 {
+    True => Err(OutOfFuel)
+    False => match ctx_len(ctx) > level {
+      True => ctx_get(ctx, ctx_len(ctx) - 1u32 - level)
+      False => Err(Unbound)
     }
   }
 }
@@ -1395,6 +1574,7 @@ pub fn constructor_fields(
       }
       None => Err(UnknownCtor)
     }
+    Some(EnumInfo::FnData(_, _)) => Err(UnknownEnum)
     None => Err(UnknownEnum)
   }
 }
@@ -1402,6 +1582,7 @@ pub fn constructor_fields(
 fn infer_sort(
   fuel: U32,
   globals: fn(String) -> Option[EnumInfo],
+  ctx: List[Val],
   value: Val
 ): Result[Sort, KernelError] {
   match fuel == 0u32 {
@@ -1412,7 +1593,10 @@ fn infer_sort(
       VError(e) => Err(e)
       VNil => Err(NotType)
       VCons(_, _) => Err(NotType)
-      VVar(_) => Err(NotType)
+      VVar(level) => match ctx_type_of(fuel - 1u32, ctx, level) {
+        Err(e) => Err(e)
+        Ok(ty) => infer_sort(fuel - 1u32, globals, ctx, ty)
+      }
       VConst(_) => Err(NotType)
       VInd(name, _) => match name == "Array" {
         True => Ok(SType(0u32))
@@ -1422,20 +1606,24 @@ fn infer_sort(
             True => Ok(SType(0u32))
             False => match name == "Bytes" {
               True => Ok(SType(0u32))
-              False => match globals(name) {
-                Some(EnumData(_, _, sort, _, _)) => Ok(sort)
-                None => Err(NotType)
+              False => match name == "Eq" {
+                True => Ok(SProp)
+                False => match globals(name) {
+                  Some(EnumData(_, _, sort, _, _)) => Ok(sort)
+                  Some(EnumInfo::FnData(_, _)) => Err(NotType)
+                  None => Err(NotType)
+                }
               }
             }
           }
         }
       }
       VCtor(_, _, _) => Err(NotType)
-      VPi(_, dom, cod, env) => match infer_sort(fuel - 1u32, globals, dom) {
+      VPi(_, dom, cod, env) => match infer_sort(fuel - 1u32, globals, ctx, dom) {
         Err(e) => Err(e)
-        Ok(sdom) => match eval(fuel - 1u32, env_ext(env, VVar(0u32)), cod) {
+        Ok(sdom) => match eval(fuel - 1u32, env_ext(env, VVar(ctx_len(ctx))), cod) {
           Err(e) => Err(e)
-          Ok(vcod) => match infer_sort(fuel - 1u32, globals, vcod) {
+          Ok(vcod) => match infer_sort(fuel - 1u32, globals, Cons(dom, ctx), vcod) {
             Err(e) => Err(e)
             Ok(scod) => Ok(sort_max(sdom, scod))
           }
@@ -1565,6 +1753,474 @@ fn tm_has_var(index: U32, tm: Tm): Bool {
   }
 }
 
+/// Shift every free variable in `tm` at or above `cutoff` by `by` levels.
+fn tm_shift(fuel: U32, by: U32, cutoff: U32, tm: Tm): Tm {
+  match fuel == 0u32 {
+    True => tm
+    False => match tm {
+      TNil => TNil
+      TCons(head, tail) => TCons(
+        tm_shift(fuel - 1u32, by, cutoff, head),
+        tm_shift(fuel - 1u32, by, cutoff, tail)
+      )
+      Var(index) => match index >= cutoff {
+        True => Var(index + by)
+        False => Var(index)
+      }
+      Const(name) => Const(name)
+      Ty(level) => Ty(level)
+      PropTy => PropTy
+      Ind(name, args) => Ind(name, tm_shift(fuel - 1u32, by, cutoff, args))
+      Ctor(name, index, args) => Ctor(
+        name,
+        index,
+        tm_shift(fuel - 1u32, by, cutoff, args)
+      )
+      Pi(name, dom, cod) => Pi(
+        name,
+        tm_shift(fuel - 1u32, by, cutoff, dom),
+        tm_shift(fuel - 1u32, by, cutoff + 1u32, cod)
+      )
+      Lam(name, dom, body) => Lam(
+        name,
+        tm_shift(fuel - 1u32, by, cutoff, dom),
+        tm_shift(fuel - 1u32, by, cutoff + 1u32, body)
+      )
+      App(f, a) => App(
+        tm_shift(fuel - 1u32, by, cutoff, f),
+        tm_shift(fuel - 1u32, by, cutoff, a)
+      )
+      Match(scrut, branches) => Match(
+        tm_shift(fuel - 1u32, by, cutoff, scrut),
+        tm_shift(fuel - 1u32, by, cutoff, branches)
+      )
+      TBrNil => TBrNil
+      TBrCons(index, binders, body, rest) => TBrCons(
+        index,
+        binders,
+        tm_shift(fuel - 1u32, by, cutoff + binders, body),
+        tm_shift(fuel - 1u32, by, cutoff, rest)
+      )
+      Eq(lhs, rhs) => Eq(
+        tm_shift(fuel - 1u32, by, cutoff, lhs),
+        tm_shift(fuel - 1u32, by, cutoff, rhs)
+      )
+      ReflTm(value) => ReflTm(tm_shift(fuel - 1u32, by, cutoff, value))
+      J(a, b, c, d, e, f) => J(
+        tm_shift(fuel - 1u32, by, cutoff, a),
+        tm_shift(fuel - 1u32, by, cutoff, b),
+        tm_shift(fuel - 1u32, by, cutoff, c),
+        tm_shift(fuel - 1u32, by, cutoff, d),
+        tm_shift(fuel - 1u32, by, cutoff, e),
+        tm_shift(fuel - 1u32, by, cutoff, f)
+      )
+    }
+  }
+}
+
+/// Structural equality of terms up to binder names.
+pub fn same_tm(fuel: U32, a: Tm, b: Tm): Bool {
+  match fuel == 0u32 {
+    True => False
+    False => match a {
+      TNil => match b {
+        TNil => True
+        TCons(b0, b1) => False
+        Var(b0) => False
+        Const(b0) => False
+        Ty(b0) => False
+        PropTy => False
+        Ind(b0, b1) => False
+        Ctor(b0, b1, b2) => False
+        Pi(b0, b1, b2) => False
+        Lam(b0, b1, b2) => False
+        App(b0, b1) => False
+        Match(b0, b1) => False
+        TBrNil => False
+        TBrCons(b0, b1, b2, b3) => False
+        Eq(b0, b1) => False
+        ReflTm(b0) => False
+        J(b0, b1, b2, b3, b4, b5) => False
+      }
+      TCons(a0, a1) => match b {
+        TNil => False
+        TCons(b0, b1) => both(same_tm(fuel - 1u32, a0, b0), same_tm(fuel - 1u32, a1, b1))
+        Var(b0) => False
+        Const(b0) => False
+        Ty(b0) => False
+        PropTy => False
+        Ind(b0, b1) => False
+        Ctor(b0, b1, b2) => False
+        Pi(b0, b1, b2) => False
+        Lam(b0, b1, b2) => False
+        App(b0, b1) => False
+        Match(b0, b1) => False
+        TBrNil => False
+        TBrCons(b0, b1, b2, b3) => False
+        Eq(b0, b1) => False
+        ReflTm(b0) => False
+        J(b0, b1, b2, b3, b4, b5) => False
+      }
+      Var(a0) => match b {
+        TNil => False
+        TCons(b0, b1) => False
+        Var(b0) => a0 == b0
+        Const(b0) => False
+        Ty(b0) => False
+        PropTy => False
+        Ind(b0, b1) => False
+        Ctor(b0, b1, b2) => False
+        Pi(b0, b1, b2) => False
+        Lam(b0, b1, b2) => False
+        App(b0, b1) => False
+        Match(b0, b1) => False
+        TBrNil => False
+        TBrCons(b0, b1, b2, b3) => False
+        Eq(b0, b1) => False
+        ReflTm(b0) => False
+        J(b0, b1, b2, b3, b4, b5) => False
+      }
+      Const(a0) => match b {
+        TNil => False
+        TCons(b0, b1) => False
+        Var(b0) => False
+        Const(b0) => a0 == b0
+        Ty(b0) => False
+        PropTy => False
+        Ind(b0, b1) => False
+        Ctor(b0, b1, b2) => False
+        Pi(b0, b1, b2) => False
+        Lam(b0, b1, b2) => False
+        App(b0, b1) => False
+        Match(b0, b1) => False
+        TBrNil => False
+        TBrCons(b0, b1, b2, b3) => False
+        Eq(b0, b1) => False
+        ReflTm(b0) => False
+        J(b0, b1, b2, b3, b4, b5) => False
+      }
+      Ty(a0) => match b {
+        TNil => False
+        TCons(b0, b1) => False
+        Var(b0) => False
+        Const(b0) => False
+        Ty(b0) => a0 == b0
+        PropTy => False
+        Ind(b0, b1) => False
+        Ctor(b0, b1, b2) => False
+        Pi(b0, b1, b2) => False
+        Lam(b0, b1, b2) => False
+        App(b0, b1) => False
+        Match(b0, b1) => False
+        TBrNil => False
+        TBrCons(b0, b1, b2, b3) => False
+        Eq(b0, b1) => False
+        ReflTm(b0) => False
+        J(b0, b1, b2, b3, b4, b5) => False
+      }
+      PropTy => match b {
+        TNil => False
+        TCons(b0, b1) => False
+        Var(b0) => False
+        Const(b0) => False
+        Ty(b0) => False
+        PropTy => True
+        Ind(b0, b1) => False
+        Ctor(b0, b1, b2) => False
+        Pi(b0, b1, b2) => False
+        Lam(b0, b1, b2) => False
+        App(b0, b1) => False
+        Match(b0, b1) => False
+        TBrNil => False
+        TBrCons(b0, b1, b2, b3) => False
+        Eq(b0, b1) => False
+        ReflTm(b0) => False
+        J(b0, b1, b2, b3, b4, b5) => False
+      }
+      Ind(a0, a1) => match b {
+        TNil => False
+        TCons(b0, b1) => False
+        Var(b0) => False
+        Const(b0) => False
+        Ty(b0) => False
+        PropTy => False
+        Ind(b0, b1) => both(a0 == b0, same_tm(fuel - 1u32, a1, b1))
+        Ctor(b0, b1, b2) => False
+        Pi(b0, b1, b2) => False
+        Lam(b0, b1, b2) => False
+        App(b0, b1) => False
+        Match(b0, b1) => False
+        TBrNil => False
+        TBrCons(b0, b1, b2, b3) => False
+        Eq(b0, b1) => False
+        ReflTm(b0) => False
+        J(b0, b1, b2, b3, b4, b5) => False
+      }
+      Ctor(a0, a1, a2) => match b {
+        TNil => False
+        TCons(b0, b1) => False
+        Var(b0) => False
+        Const(b0) => False
+        Ty(b0) => False
+        PropTy => False
+        Ind(b0, b1) => False
+        Ctor(b0, b1, b2) => both(both(a0 == b0, a1 == b1), same_tm(fuel - 1u32, a2, b2))
+        Pi(b0, b1, b2) => False
+        Lam(b0, b1, b2) => False
+        App(b0, b1) => False
+        Match(b0, b1) => False
+        TBrNil => False
+        TBrCons(b0, b1, b2, b3) => False
+        Eq(b0, b1) => False
+        ReflTm(b0) => False
+        J(b0, b1, b2, b3, b4, b5) => False
+      }
+      Pi(a0, a1, a2) => match b {
+        TNil => False
+        TCons(b0, b1) => False
+        Var(b0) => False
+        Const(b0) => False
+        Ty(b0) => False
+        PropTy => False
+        Ind(b0, b1) => False
+        Ctor(b0, b1, b2) => False
+        Pi(b0, b1, b2) => both(same_tm(fuel - 1u32, a1, b1), same_tm(fuel - 1u32, a2, b2))
+        Lam(b0, b1, b2) => False
+        App(b0, b1) => False
+        Match(b0, b1) => False
+        TBrNil => False
+        TBrCons(b0, b1, b2, b3) => False
+        Eq(b0, b1) => False
+        ReflTm(b0) => False
+        J(b0, b1, b2, b3, b4, b5) => False
+      }
+      Lam(a0, a1, a2) => match b {
+        TNil => False
+        TCons(b0, b1) => False
+        Var(b0) => False
+        Const(b0) => False
+        Ty(b0) => False
+        PropTy => False
+        Ind(b0, b1) => False
+        Ctor(b0, b1, b2) => False
+        Pi(b0, b1, b2) => False
+        Lam(b0, b1, b2) => both(same_tm(fuel - 1u32, a1, b1), same_tm(fuel - 1u32, a2, b2))
+        App(b0, b1) => False
+        Match(b0, b1) => False
+        TBrNil => False
+        TBrCons(b0, b1, b2, b3) => False
+        Eq(b0, b1) => False
+        ReflTm(b0) => False
+        J(b0, b1, b2, b3, b4, b5) => False
+      }
+      App(a0, a1) => match b {
+        TNil => False
+        TCons(b0, b1) => False
+        Var(b0) => False
+        Const(b0) => False
+        Ty(b0) => False
+        PropTy => False
+        Ind(b0, b1) => False
+        Ctor(b0, b1, b2) => False
+        Pi(b0, b1, b2) => False
+        Lam(b0, b1, b2) => False
+        App(b0, b1) => both(same_tm(fuel - 1u32, a0, b0), same_tm(fuel - 1u32, a1, b1))
+        Match(b0, b1) => False
+        TBrNil => False
+        TBrCons(b0, b1, b2, b3) => False
+        Eq(b0, b1) => False
+        ReflTm(b0) => False
+        J(b0, b1, b2, b3, b4, b5) => False
+      }
+      Match(a0, a1) => match b {
+        TNil => False
+        TCons(b0, b1) => False
+        Var(b0) => False
+        Const(b0) => False
+        Ty(b0) => False
+        PropTy => False
+        Ind(b0, b1) => False
+        Ctor(b0, b1, b2) => False
+        Pi(b0, b1, b2) => False
+        Lam(b0, b1, b2) => False
+        App(b0, b1) => False
+        Match(b0, b1) => both(same_tm(fuel - 1u32, a0, b0), same_tm(fuel - 1u32, a1, b1))
+        TBrNil => False
+        TBrCons(b0, b1, b2, b3) => False
+        Eq(b0, b1) => False
+        ReflTm(b0) => False
+        J(b0, b1, b2, b3, b4, b5) => False
+      }
+      TBrNil => match b {
+        TNil => False
+        TCons(b0, b1) => False
+        Var(b0) => False
+        Const(b0) => False
+        Ty(b0) => False
+        PropTy => False
+        Ind(b0, b1) => False
+        Ctor(b0, b1, b2) => False
+        Pi(b0, b1, b2) => False
+        Lam(b0, b1, b2) => False
+        App(b0, b1) => False
+        Match(b0, b1) => False
+        TBrNil => True
+        TBrCons(b0, b1, b2, b3) => False
+        Eq(b0, b1) => False
+        ReflTm(b0) => False
+        J(b0, b1, b2, b3, b4, b5) => False
+      }
+      TBrCons(a0, a1, a2, a3) => match b {
+        TNil => False
+        TCons(b0, b1) => False
+        Var(b0) => False
+        Const(b0) => False
+        Ty(b0) => False
+        PropTy => False
+        Ind(b0, b1) => False
+        Ctor(b0, b1, b2) => False
+        Pi(b0, b1, b2) => False
+        Lam(b0, b1, b2) => False
+        App(b0, b1) => False
+        Match(b0, b1) => False
+        TBrNil => False
+        TBrCons(b0, b1, b2, b3) => both(both(a0 == b0, a1 == b1), both(same_tm(fuel - 1u32, a2, b2), same_tm(fuel - 1u32, a3, b3)))
+        Eq(b0, b1) => False
+        ReflTm(b0) => False
+        J(b0, b1, b2, b3, b4, b5) => False
+      }
+      Eq(a0, a1) => match b {
+        TNil => False
+        TCons(b0, b1) => False
+        Var(b0) => False
+        Const(b0) => False
+        Ty(b0) => False
+        PropTy => False
+        Ind(b0, b1) => False
+        Ctor(b0, b1, b2) => False
+        Pi(b0, b1, b2) => False
+        Lam(b0, b1, b2) => False
+        App(b0, b1) => False
+        Match(b0, b1) => False
+        TBrNil => False
+        TBrCons(b0, b1, b2, b3) => False
+        Eq(b0, b1) => both(same_tm(fuel - 1u32, a0, b0), same_tm(fuel - 1u32, a1, b1))
+        ReflTm(b0) => False
+        J(b0, b1, b2, b3, b4, b5) => False
+      }
+      ReflTm(a0) => match b {
+        TNil => False
+        TCons(b0, b1) => False
+        Var(b0) => False
+        Const(b0) => False
+        Ty(b0) => False
+        PropTy => False
+        Ind(b0, b1) => False
+        Ctor(b0, b1, b2) => False
+        Pi(b0, b1, b2) => False
+        Lam(b0, b1, b2) => False
+        App(b0, b1) => False
+        Match(b0, b1) => False
+        TBrNil => False
+        TBrCons(b0, b1, b2, b3) => False
+        Eq(b0, b1) => False
+        ReflTm(b0) => same_tm(fuel - 1u32, a0, b0)
+        J(b0, b1, b2, b3, b4, b5) => False
+      }
+      J(a0, a1, a2, a3, a4, a5) => match b {
+        TNil => False
+        TCons(b0, b1) => False
+        Var(b0) => False
+        Const(b0) => False
+        Ty(b0) => False
+        PropTy => False
+        Ind(b0, b1) => False
+        Ctor(b0, b1, b2) => False
+        Pi(b0, b1, b2) => False
+        Lam(b0, b1, b2) => False
+        App(b0, b1) => False
+        Match(b0, b1) => False
+        TBrNil => False
+        TBrCons(b0, b1, b2, b3) => False
+        Eq(b0, b1) => False
+        ReflTm(b0) => False
+        J(b0, b1, b2, b3, b4, b5) => both(both(both(same_tm(fuel - 1u32, a0, b0), same_tm(fuel - 1u32, a1, b1)), both(same_tm(fuel - 1u32, a2, b2), same_tm(fuel - 1u32, a3, b3))), both(same_tm(fuel - 1u32, a4, b4), same_tm(fuel - 1u32, a5, b5)))
+      }
+    }
+  }
+}
+
+fn abstract_at(
+  fuel: U32,
+  target: Tm,
+  replacement: Tm,
+  tm: Tm,
+  depth: U32
+): Tm {
+  match fuel == 0u32 {
+    True => tm
+    False => match same_tm(fuel - 1u32, tm, tm_shift(fuel - 1u32, depth, 0u32, target)) {
+      True => tm_shift(fuel - 1u32, depth, 0u32, replacement)
+      False => match tm {
+        TNil => TNil
+        TCons(a0, a1) => TCons(
+          abstract_at(fuel - 1u32, target, replacement, a0, depth),
+          abstract_at(fuel - 1u32, target, replacement, a1, depth)
+        )
+        Var(a0) => Var(a0)
+        Const(a0) => Const(a0)
+        Ty(a0) => Ty(a0)
+        PropTy => PropTy
+        Ind(a0, a1) => Ind(a0, abstract_at(fuel - 1u32, target, replacement, a1, depth))
+        Ctor(a0, a1, a2) => Ctor(a0, a1, abstract_at(fuel - 1u32, target, replacement, a2, depth))
+        Pi(a0, a1, a2) => Pi(
+          a0,
+          abstract_at(fuel - 1u32, target, replacement, a1, depth),
+          abstract_at(fuel - 1u32, target, replacement, a2, depth + 1u32)
+        )
+        Lam(a0, a1, a2) => Lam(
+          a0,
+          abstract_at(fuel - 1u32, target, replacement, a1, depth),
+          abstract_at(fuel - 1u32, target, replacement, a2, depth + 1u32)
+        )
+        App(a0, a1) => App(
+          abstract_at(fuel - 1u32, target, replacement, a0, depth),
+          abstract_at(fuel - 1u32, target, replacement, a1, depth)
+        )
+        Match(a0, a1) => Match(
+          abstract_at(fuel - 1u32, target, replacement, a0, depth),
+          abstract_at(fuel - 1u32, target, replacement, a1, depth)
+        )
+        TBrNil => TBrNil
+        TBrCons(a0, a1, a2, a3) => TBrCons(
+          a0,
+          a1,
+          abstract_at(fuel - 1u32, target, replacement, a2, depth + a1),
+          abstract_at(fuel - 1u32, target, replacement, a3, depth)
+        )
+        Eq(a0, a1) => Eq(
+          abstract_at(fuel - 1u32, target, replacement, a0, depth),
+          abstract_at(fuel - 1u32, target, replacement, a1, depth)
+        )
+        ReflTm(a0) => ReflTm(abstract_at(fuel - 1u32, target, replacement, a0, depth))
+        J(a0, a1, a2, a3, a4, a5) => J(
+          abstract_at(fuel - 1u32, target, replacement, a0, depth),
+          abstract_at(fuel - 1u32, target, replacement, a1, depth),
+          abstract_at(fuel - 1u32, target, replacement, a2, depth),
+          abstract_at(fuel - 1u32, target, replacement, a3, depth),
+          abstract_at(fuel - 1u32, target, replacement, a4, depth),
+          abstract_at(fuel - 1u32, target, replacement, a5, depth)
+        )
+      }
+    }
+  }
+}
+
+/// Replace every occurrence of `target` in `tm` with `replacement`,
+/// shifting under binders so no free variable is captured.
+pub fn abstract_term(fuel: U32, target: Tm, replacement: Tm, tm: Tm): Tm {
+  abstract_at(fuel, target, replacement, tm, 0u32)
+}
 fn infer_array_type(
   fuel: U32,
   globals: fn(String) -> Option[EnumInfo],
@@ -1609,9 +2265,9 @@ pub fn infer(
       Ty(level) => Ok(VType(level + 1u32))
       PropTy => Ok(VType(0u32))
       Pi(name, dom, cod) => match eval(fuel - 1u32, ctx_env(ctx), dom) {
-        Ok(vdom) => match infer_sort(fuel - 1u32, globals, vdom) {
+        Ok(vdom) => match infer_sort(fuel - 1u32, globals, ctx, vdom) {
           Ok(sdom) => match eval(fuel - 1u32, env_ext(ctx_env(ctx), VVar(ctx_len(ctx))), cod) {
-            Ok(vcod) => match infer_sort(fuel - 1u32, globals, vcod) {
+            Ok(vcod) => match infer_sort(fuel - 1u32, globals, Cons(vdom, ctx), vcod) {
               Ok(scod) => Ok(sort_value(sort_max(sdom, scod)))
               Err(e) => Err(e)
             }
@@ -1622,7 +2278,7 @@ pub fn infer(
         Err(e) => Err(e)
       }
       Lam(name, dom, body) => match eval(fuel - 1u32, ctx_env(ctx), dom) {
-        Ok(vdom) => match infer_sort(fuel - 1u32, globals, vdom) {
+        Ok(vdom) => match infer_sort(fuel - 1u32, globals, ctx, vdom) {
           Ok(_) => match infer(fuel - 1u32, globals, Cons(vdom, ctx), body) {
             Ok(body_ty) => match quote(fuel - 1u32, ctx_len(ctx) + 1u32, body_ty) {
               Ok(cod) => Ok(VPi(name, vdom, cod, ctx_env(ctx)))
@@ -1685,6 +2341,7 @@ pub fn infer(
               Some(CtorData(_, _, _, _, _, ty)) => eval(fuel - 1u32, VNil, ty)
               None => Err(UnknownCtor)
             }
+            Some(EnumInfo::FnData(ty, _)) => eval(fuel - 1u32, VNil, ty)
             None => match prim_ty(name) {
               Some(ty) => Ok(ty)
               None => Err(Unsupported)
@@ -1718,6 +2375,7 @@ pub fn infer(
                   }
                   None => Err(UnknownCtor)
                 }
+                Some(EnumInfo::FnData(_, _)) => Err(UnknownEnum)
                 None => Err(UnknownEnum)
               }
             }
@@ -1739,6 +2397,7 @@ pub fn infer(
             }
             None => Err(UnknownCtor)
           }
+          Some(EnumInfo::FnData(_, _)) => Err(UnknownEnum)
           None => Err(UnknownEnum)
             }
           }
@@ -1763,7 +2422,7 @@ pub fn check(
     False => match tm {
       Lam(name, dom, body) => match expected {
         VPi(_, pdom, cod, env) => match eval(fuel - 1u32, ctx_env(ctx), dom) {
-          Ok(vdom) => match conv(fuel - 1u32, ctx_len(ctx), vdom, pdom) {
+          Ok(vdom) => match conv(fuel - 1u32, globals, ctx_len(ctx), vdom, pdom) {
             Ok(True) => match eval(fuel - 1u32, env_ext(env, VVar(ctx_len(ctx))), cod) {
               Ok(codv) => check(fuel - 1u32, globals, Cons(pdom, ctx), body, codv)
               Err(e) => Err(e)
@@ -1788,8 +2447,8 @@ pub fn check(
       ReflTm(value) => match expected {
         VInd(name, VCons(lhs, VCons(rhs, VNil))) => match name == "Eq" {
           True => match eval(fuel - 1u32, ctx_env(ctx), value) {
-            Ok(v) => match conv(fuel - 1u32, ctx_len(ctx), v, lhs) {
-              Ok(True) => match conv(fuel - 1u32, ctx_len(ctx), lhs, rhs) {
+            Ok(v) => match conv(fuel - 1u32, globals, ctx_len(ctx), v, lhs) {
+              Ok(True) => match conv(fuel - 1u32, globals, ctx_len(ctx), lhs, rhs) {
                 Ok(True) => Ok(Unit)
                 Ok(False) => Err(TypeMismatch)
                 Err(e) => Err(e)
@@ -1826,7 +2485,7 @@ pub fn check(
             Ok(Unit) => match eval(fuel - 1u32, ctx_env(ctx), motive) {
               Ok(vmotive) => match apply_val(fuel - 1u32, vmotive, vlhs) {
                 Ok(lhs_ty) => match apply_val(fuel - 1u32, vmotive, vrhs) {
-                  Ok(rhs_ty) => match conv(fuel - 1u32, ctx_len(ctx), rhs_ty, expected) {
+                  Ok(rhs_ty) => match conv(fuel - 1u32, globals, ctx_len(ctx), rhs_ty, expected) {
                     Ok(True) => check(fuel - 1u32, globals, ctx, refl_case, lhs_ty)
                     Ok(False) => Err(TypeMismatch)
                     Err(e) => Err(e)
@@ -1877,7 +2536,7 @@ pub enum Telescope {
 
 pub enum Refinement {
   RImpossible
-  RPossible(List[Val], List[Val])
+  RPossible(List[Val], List[Val], List[Solution])
 }
 
 pub fn solution_lookup(solutions: List[Solution], level: U32): Option[Val] {
@@ -2218,6 +2877,16 @@ pub fn ctor_telescope(
   }
 }
 
+pub fn val_list_chain(fuel: U32, values: List[Val]): Val {
+  match fuel == 0u32 {
+    True => VNil
+    False => match values {
+      Nil => VNil
+      Cons(value, rest) => VCons(value, val_list_chain(fuel - 1u32, rest))
+    }
+  }
+}
+
 pub fn val_list_len(values: List[Val]): U32 {
   match values {
     Nil => 0u32
@@ -2269,6 +2938,7 @@ fn check_one_solution(
       Ok(tm) => match infer(100, globals, full_ctx, tm) {
         Ok(inferred) => match conv(
           100,
+          globals,
           temp_level,
           inferred,
           apply_solution(100, solutions, ty)
@@ -2341,13 +3011,15 @@ pub fn refine_constructor(
               ) {
                 Ok(Unit) => match conv(
                   fuel,
+                  globals,
                   ctx_len(ctx) + val_list_len(fields),
                   apply_solution(fuel, solutions, result),
                   apply_solution(fuel, solutions, VInd(enum_name, params))
                 ) {
                   Ok(True) => Ok(RPossible(
                     map_solutions(fuel, solutions, ctx),
-                    map_solutions(fuel, solutions, fields)
+                    map_solutions(fuel, solutions, fields),
+                    solutions
                   ))
                   Ok(False) => Err(TypeMismatch)
                   Err(e) => Err(e)
@@ -2363,6 +3035,7 @@ pub fn refine_constructor(
       }
       None => Err(UnknownCtor)
     }
+    Some(EnumInfo::FnData(_, _)) => Err(UnknownEnum)
     None => Err(UnknownEnum)
   }
 }
@@ -2391,6 +3064,7 @@ fn infer_match(
         branches,
         InferNone
       )
+      Some(EnumInfo::FnData(_, _)) => Err(UnknownEnum)
       None => Err(UnknownEnum)
     }
     Ok(VError(e)) => Err(e)
@@ -2443,7 +3117,7 @@ fn infer_ctors(
           branches,
           state
         )
-        Ok(RPossible(refined_ctx, fields)) => match branch_at(branches, index) {
+        Ok(RPossible(refined_ctx, fields, _)) => match branch_at(branches, index) {
           BSome(binders, body) => match binders == num_fields {
             True => match state {
               InferNone => match infer(
@@ -2512,8 +3186,10 @@ fn check_match(
         enum_name,
         params,
         ctors,
-        branches
+        branches,
+        scrutinee_level(ctx, scrut)
       )
+      Some(EnumInfo::FnData(_, _)) => Err(UnknownEnum)
       None => Err(UnknownEnum)
     }
     Ok(VError(e)) => Err(e)
@@ -2531,6 +3207,100 @@ fn check_match(
   }
 }
 
+fn scrutinee_level(ctx: List[Val], tm: Tm): Option[U32] {
+  match tm {
+    Var(index) => match index < ctx_len(ctx) {
+      True => Some(ctx_len(ctx) - 1u32 - index)
+      False => None
+    }
+    TNil => None
+    TCons(_, _) => None
+    Const(_) => None
+    Ty(_) => None
+    PropTy => None
+    Ind(_, _) => None
+    Ctor(_, _, _) => None
+    Pi(_, _, _) => None
+    Lam(_, _, _) => None
+    App(_, _) => None
+    Match(_, _) => None
+    TBrNil => None
+    TBrCons(_, _, _, _) => None
+    Eq(_, _) => None
+    ReflTm(_) => None
+    J(_, _, _, _, _, _) => None
+  }
+}
+
+fn val_chain_append(fuel: U32, front: Val, back: Val): Val {
+  match fuel == 0u32 {
+    True => front
+    False => match front {
+      VNil => back
+      VCons(head, rest) => VCons(
+        head,
+        val_chain_append(fuel - 1u32, rest, back)
+      )
+      VVar(_) => front
+      VConst(_) => front
+      VType(_) => front
+      VProp => front
+      VInd(_, _) => front
+      VCtor(_, _, _) => front
+      VPi(_, _, _, _) => front
+      VLam(_, _, _, _) => front
+      VApp(_, _) => front
+      VError(_) => front
+    }
+  }
+}
+
+fn fresh_val_chain(fuel: U32, level: U32, remaining: U32): Val {
+  match fuel == 0u32 {
+    True => VNil
+    False => match remaining == 0u32 {
+      True => VNil
+      False => VCons(
+        VVar(level),
+        fresh_val_chain(fuel - 1u32, level + 1u32, remaining - 1u32)
+      )
+    }
+  }
+}
+
+/// Branch typing follows the reference elaborator's motive: the expected type
+/// mentions the scrutinee, and the branch sees it replaced by the constructor
+/// value built from the branch fields. `solutions` covers the enum's indices;
+/// this adds the scrutinee occurrence itself.
+fn check_branch_solutions(
+  scrut: Option[U32],
+  enum_name: String,
+  index: U32,
+  params: Val,
+  level: U32,
+  num_fields: U32,
+  solutions: List[Solution]
+): List[Solution] {
+  match scrut {
+    None => solutions
+    Some(scrut_level) => Cons(
+      Solution::Sol(
+        scrut_level,
+        VCtor(
+          enum_name,
+          index,
+          val_chain_append(
+            1000u32,
+            params,
+            fresh_val_chain(1000u32, level, num_fields)
+          )
+        )
+      ),
+      solutions
+    )
+  }
+}
+
 fn check_ctors(
   fuel: U32,
   globals: fn(String) -> Option[EnumInfo],
@@ -2539,7 +3309,8 @@ fn check_ctors(
   enum_name: String,
   params: Val,
   ctors: CtorList,
-  branches: Tm
+  branches: Tm,
+  scrut: Option[U32]
 ): Result[Unit, KernelError] {
   match fuel == 0u32 {
     True => Err(OutOfFuel)
@@ -2561,16 +3332,29 @@ fn check_ctors(
           enum_name,
           params,
           rest,
-          branches
+          branches,
+          scrut
         )
-        Ok(RPossible(refined_ctx, fields)) => match branch_at(branches, index) {
+        Ok(RPossible(refined_ctx, fields, solutions)) => match branch_at(branches, index) {
           BSome(binders, body) => match binders == num_fields {
             True => match check(
               fuel - 1u32,
               globals,
               fields.reverse().append(refined_ctx),
               body,
-              expected
+              apply_solution(
+                fuel - 1u32,
+                check_branch_solutions(
+                  scrut,
+                  enum_name,
+                  index,
+                  params,
+                  ctx_len(ctx),
+                  num_fields,
+                  solutions
+                ),
+                expected
+              )
             ) {
               Ok(Unit) => check_ctors(
                 fuel - 1u32,
@@ -2580,7 +3364,8 @@ fn check_ctors(
                 enum_name,
                 params,
                 rest,
-                branches
+                branches,
+                scrut
               )
               Err(e) => Err(e)
             }
@@ -2602,7 +3387,7 @@ fn check_infer(
   expected: Val
 ): Result[Unit, KernelError] {
   match infer(fuel, globals, ctx, tm) {
-    Ok(found) => match conv(fuel, ctx_len(ctx), found, expected) {
+    Ok(found) => match conv(fuel, globals, ctx_len(ctx), found, expected) {
       Ok(True) => Ok(Unit)
       Ok(False) => Err(TypeMismatch)
       Err(e) => Err(e)
@@ -2918,7 +3703,7 @@ pub fn demo_j_stuck_conv(): U32 {
     Err(_) => 0u32
     Ok(left) => match eval(100, VNil, stuck_j(Ty(0u32))) {
       Err(_) => 0u32
-      Ok(right) => match conv(100, 0u32, left, right) {
+      Ok(right) => match conv(100, empty_globals, 0u32, left, right) {
         Ok(True) => 1u32
         Ok(False) => 0u32
         Err(_) => 0u32
@@ -2932,7 +3717,7 @@ pub fn demo_j_stuck_conv_diff(): U32 {
     Err(_) => 0u32
     Ok(left) => match eval(100, VNil, stuck_j(Ty(1u32))) {
       Err(_) => 0u32
-      Ok(right) => match conv(100, 0u32, left, right) {
+      Ok(right) => match conv(100, empty_globals, 0u32, left, right) {
         Ok(True) => 0u32
         Ok(False) => 1u32
         Err(_) => 0u32
@@ -3110,6 +3895,7 @@ pub fn check_positivity(
 ): Result[Unit, PositivityError] {
   match globals(name) {
     Some(EnumData(_, _, _, _, ctors)) => check_ctors_positivity(name, ctors)
+    Some(EnumInfo::FnData(_, _)) => Err(Unknown)
     None => Err(Unknown)
   }
 }
@@ -3774,7 +4560,7 @@ fn check_tm(
 
 fn check_fn(info: FnInfo): Result[Unit, TerminationError] {
   match info {
-    FnData(name, num_params, body) => check_tm(1000000u32, name, num_params, Nil, body)
+    FnInfo::FnData(name, num_params, body) => check_tm(1000000u32, name, num_params, Nil, body)
   }
 }
 
@@ -3793,19 +4579,19 @@ fn good_add_fns(): FnList {
   let call = App(App(Const("add"), Var(0u32)), Var(1u32))
   let succ_branch = TBrCons(1u32, 1u32, call, zero_branch)
   let body = Match(Var(0u32), succ_branch)
-  FnCons(FnData("add", 2u32, body), FnNil)
+  FnCons(FnInfo::FnData("add", 2u32, body), FnNil)
 }
 
 fn bad_loop_fns(): FnList {
   FnCons(
-    FnData("loop", 1u32, App(Const("loop"), Var(0u32))),
+    FnInfo::FnData("loop", 1u32, App(Const("loop"), Var(0u32))),
     FnNil
   )
 }
 
 fn bad_succ_fns(): FnList {
   FnCons(
-    FnData(
+    FnInfo::FnData(
       "loop",
       1u32,
       App(Const("loop"), Ctor("Succ", 1u32, TCons(Var(0u32), TNil)))
@@ -3816,7 +4602,7 @@ fn bad_succ_fns(): FnList {
 
 fn budget_fns(): FnList {
   FnCons(
-    FnData(
+    FnInfo::FnData(
       "f",
       1u32,
       App(
@@ -4820,7 +5606,7 @@ pub fn demo_refine_maybe(): U32 {
     VNil,
     Cons(VInd("Maybe", VNil), Nil)
   ) {
-    Ok(RPossible(_, fields)) => match fields {
+    Ok(RPossible(_, fields, _)) => match fields {
       Cons(VInd(name, _), Nil) => match name == "U32" {
         True => 1u32
         False => 0u32
@@ -4853,3 +5639,65 @@ pub fn demo_check_maybe_match(): U32 {
   }
 }
 
+
+fn add_demo_body(): Tm {
+  Match(
+    Var(1u32),
+    TBrCons(
+      0u32,
+      0u32,
+      Var(0u32),
+      TBrCons(
+        1u32,
+        1u32,
+        Ctor(
+          "Succ",
+          1u32,
+          TCons(App(App(Const("add"), Var(0u32)), Var(1u32)), TNil)
+        ),
+        TBrNil
+      )
+    )
+  )
+}
+
+fn add_demo_globals(name: String): Option[EnumInfo] {
+  match name == "add" {
+    True => Some(
+      EnumInfo::FnData(
+        Pi("a", Ind("Nat", TNil), Pi("b", Ind("Nat", TNil), Ind("Nat", TNil))),
+        add_demo_body()
+      )
+    )
+    False => None
+  }
+}
+
+pub fn demo_unfold_add(): U32 {
+  let lhs = VApp(
+    VApp(VConst("add"), VCtor("Zero", 0u32, VNil)),
+    VVar(7u32)
+  )
+  match conv(1000u32, add_demo_globals, 8u32, lhs, VVar(7u32)) {
+    Ok(True) => 1u32
+    Ok(False) => 2u32
+    Err(_) => 3u32
+  }
+}
+
+pub fn val_ind_arg(value: Val, index: U32): Val {
+  match value {
+    VInd(_, args) => env_lookup(1000u32, args, index)
+    VNil => VNil
+    VCons(_, _) => VNil
+    VVar(_) => VNil
+    VConst(_) => VNil
+    VType(_) => VNil
+    VProp => VNil
+    VCtor(_, _, _) => VNil
+    VPi(_, _, _, _) => VNil
+    VLam(_, _, _, _) => VNil
+    VApp(_, _) => VNil
+    VError(_) => VNil
+  }
+}
