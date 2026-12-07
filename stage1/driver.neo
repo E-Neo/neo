@@ -10,18 +10,42 @@ fn after_write(r: Result[Unit, IoError]): IO[Result[U32, IoError]] {
   }
 }
 
-fn after_read(output: String, r: Result[Bytes, IoError]): IO[Result[U32, IoError]] {
-  match r {
-    Ok(bytes) => match codegen::compile_source(100000u32, bytes) {
-      Ok(core) => match codegen::component::splice(codegen::shell::shell(), core) {
-        Ok(component) => IO::bind(
-          file::write(output, component),
-          fn(done: Result[Unit, IoError]) => after_write(done)
-        )
-        Err(_) => IO::pure(Ok(1u32))
-      }
+fn after_compiled(
+  output: String,
+  compiled: Result[Bytes, codegen::LowerError]
+): IO[Result[U32, IoError]] {
+  match compiled {
+    Err(_) => IO::pure(Ok(1u32))
+    Ok(core) => match codegen::component::splice(codegen::shell::shell(), core) {
+      Ok(component) => IO::bind(
+        file::write(output, component),
+        fn(done: Result[Unit, IoError]) => after_write(done)
+      )
       Err(_) => IO::pure(Ok(1u32))
     }
+  }
+}
+
+fn after_loaded(
+  output: String,
+  loaded: Result[Bytes, frontend::loader::LoadError]
+): IO[Result[U32, IoError]] {
+  match loaded {
+    Err(_) => IO::pure(Ok(1u32))
+    Ok(bytes) => after_compiled(output, codegen::compile_source(100000u32, bytes))
+  }
+}
+
+fn after_read(
+  output: String,
+  source: String,
+  r: Result[Bytes, IoError]
+): IO[Result[U32, IoError]] {
+  match r {
+    Ok(bytes) => IO::bind(
+      frontend::loader::load_program(source, bytes),
+      fn(loaded: Result[Bytes, frontend::loader::LoadError]) => after_loaded(output, loaded)
+    )
     Err(e) => IO::pure(Err(e))
   }
 }
@@ -29,7 +53,7 @@ fn after_read(output: String, r: Result[Bytes, IoError]): IO[Result[U32, IoError
 fn compile_file(source: String, output: String): IO[Result[U32, IoError]] {
   IO::bind(
     file::read(source),
-    fn(r: Result[Bytes, IoError]) => after_read(output, r)
+    fn(r: Result[Bytes, IoError]) => after_read(output, source, r)
   )
 }
 

@@ -1,0 +1,334 @@
+use list_reverse
+// File-module expansion for the self-hosted CLI.
+//
+// The compiler is a tree of `mod name;` declarations. This module expands
+// those declarations into `mod name { ... }` blocks, recursively, exactly
+// like the native harness does before parsing. The expanded bytes go through
+// the ordinary `compile_source` path, so the self-hosted CLI needs no
+// Rust-side loader.
+
+pub enum LoadError {
+  LParse
+  LIo(IoError)
+}
+
+pub enum ModuleSource {
+  MSrc(String, String, Bytes)
+}
+
+pub enum ModLine {
+  MNone
+  MSome(Bool, String)
+}
+
+fn parent_dir(fuel: U32, path: String, index: U32, last: U32, found: Bool): String {
+  match fuel == 0u32 {
+    True => ""
+    False => match index >= path.length() {
+      True => match found {
+        True => path.slice(0u32, last)
+        False => ""
+      }
+      False => match path.to_bytes().get(index) == 47u32 {
+        True => parent_dir(fuel - 1u32, path, index + 1u32, index, True)
+        False => parent_dir(fuel - 1u32, path, index + 1u32, last, found)
+      }
+    }
+  }
+}
+
+fn byte_starts_with(bytes: Bytes, prefix: Bytes): Bool {
+  match bytes.length() >= prefix.length() {
+    False => False
+    True => bytes.slice(0u32, prefix.length()) == prefix
+  }
+}
+
+fn ident_byte(byte: U32): Bool {
+  match byte == 95u32 {
+    True => True
+    False => match byte >= 97u32 {
+      True => byte <= 122u32
+      False => match byte >= 65u32 {
+        True => byte <= 90u32
+        False => match byte >= 48u32 {
+          True => byte <= 57u32
+          False => False
+        }
+      }
+    }
+  }
+}
+
+fn ident_range(fuel: U32, line: Bytes, index: U32, end: U32): Bool {
+  match fuel == 0u32 {
+    True => False
+    False => match index >= end {
+      True => True
+      False => match ident_byte(line.get(index)) {
+        True => ident_range(fuel - 1u32, line, index + 1u32, end)
+        False => False
+      }
+    }
+  }
+}
+
+fn parse_mod_line(line: Bytes): ModLine {
+  let len = line.length()
+  match len == 0u32 {
+    True => ModLine::MNone
+    False => match line.get(len - 1u32) == 59u32 {
+      False => ModLine::MNone
+      True => match byte_starts_with(line, b"pub mod ") {
+        True => match ident_range(1000u32, line, 8u32, len - 1u32) {
+          False => ModLine::MNone
+          True => match line.slice(8u32, len - 1u32).to_str() {
+            Err(_) => ModLine::MNone
+            Ok(name) => ModLine::MSome(True, name)
+          }
+        }
+        False => match byte_starts_with(line, b"mod ") {
+          True => match ident_range(1000u32, line, 4u32, len - 1u32) {
+            False => ModLine::MNone
+            True => match line.slice(4u32, len - 1u32).to_str() {
+              Err(_) => ModLine::MNone
+              Ok(name) => ModLine::MSome(False, name)
+            }
+          }
+          False => ModLine::MNone
+        }
+      }
+    }
+  }
+}
+
+fn line_end(fuel: U32, bytes: Bytes, index: U32): U32 {
+  match fuel == 0u32 {
+    True => bytes.length()
+    False => match index >= bytes.length() {
+      True => bytes.length()
+      False => match bytes.get(index) == 10u32 {
+        True => index
+        False => line_end(fuel - 1u32, bytes, index + 1u32)
+      }
+    }
+  }
+}
+
+fn chunk_count(fuel: U32, chunks: List[Bytes]): U32 {
+  match fuel == 0u32 {
+    True => 0u32
+    False => match chunks {
+      Nil => 0u32
+      Cons(_, rest) => 1u32 + chunk_count(fuel - 1u32, rest)
+    }
+  }
+}
+
+fn chunk_take(fuel: U32, chunks: List[Bytes], count: U32, acc: List[Bytes]): List[Bytes] {
+  match fuel == 0u32 {
+    True => list_reverse[Bytes](acc, Nil)
+    False => match count == 0u32 {
+      True => list_reverse[Bytes](acc, Nil)
+      False => match chunks {
+        Nil => list_reverse[Bytes](acc, Nil)
+        Cons(chunk, rest) => chunk_take(fuel - 1u32, rest, count - 1u32, Cons(chunk, acc))
+      }
+    }
+  }
+}
+
+fn chunk_drop(fuel: U32, chunks: List[Bytes], count: U32): List[Bytes] {
+  match fuel == 0u32 {
+    True => chunks
+    False => match count == 0u32 {
+      True => chunks
+      False => match chunks {
+        Nil => Nil
+        Cons(_, rest) => chunk_drop(fuel - 1u32, rest, count - 1u32)
+      }
+    }
+  }
+}
+
+fn join_chunks(fuel: U32, chunks: List[Bytes]): Bytes {
+  match fuel == 0u32 {
+    True => b""
+    False => match chunks {
+      Nil => b""
+      Cons(chunk, Nil) => chunk
+      Cons(_, _) => {
+        let total = chunk_count(10000u32, chunks)
+        let half = total / 2u32
+        join_chunks(
+          fuel - 1u32,
+          chunk_take(10000u32, chunks, half, Nil)
+        ).concat(join_chunks(
+          fuel - 1u32,
+          chunk_drop(10000u32, chunks, half)
+        ))
+      }
+    }
+  }
+}
+
+fn after_nested_read(
+  nested: String,
+  nested_dir: String,
+  r: Result[Bytes, IoError]
+): IO[Result[ModuleSource, LoadError]] {
+  match r {
+    Ok(bytes) => IO::pure(Ok(ModuleSource::MSrc(nested, nested_dir, bytes)))
+    Err(e) => IO::pure(Err(LoadError::LIo(e)))
+  }
+}
+
+fn read_nested(dir: String, name: String): IO[Result[ModuleSource, LoadError]] {
+  let nested_dir = match dir.length() == 0u32 {
+    True => name
+    False => dir.concat("/").concat(name)
+  }
+  let nested = nested_dir.concat("/mod.neo")
+  IO::bind(
+    file::read(nested),
+    fn(r: Result[Bytes, IoError]) => after_nested_read(nested, nested_dir, r)
+  )
+}
+
+fn after_flat_read(
+  flat: String,
+  dir: String,
+  name: String,
+  r: Result[Bytes, IoError]
+): IO[Result[ModuleSource, LoadError]] {
+  match r {
+    Ok(bytes) => IO::pure(Ok(ModuleSource::MSrc(flat, dir, bytes)))
+    Err(IoError::NotFound) => read_nested(dir, name)
+    Err(e) => IO::pure(Err(LoadError::LIo(e)))
+  }
+}
+
+fn read_module(dir: String, name: String): IO[Result[ModuleSource, LoadError]] {
+  let flat = match dir.length() == 0u32 {
+    True => name.concat(".neo")
+    False => dir.concat("/").concat(name).concat(".neo")
+  }
+  IO::bind(
+    file::read(flat),
+    fn(r: Result[Bytes, IoError]) => after_flat_read(flat, dir, name, r)
+  )
+}
+
+fn after_module_text(
+  dir: String,
+  bytes: Bytes,
+  next: U32,
+  acc: List[Bytes],
+  name: String,
+  is_pub: Bool,
+  r: Result[Bytes, LoadError]
+): IO[Result[Bytes, LoadError]] {
+  match r {
+    Err(e) => IO::pure(Err(e))
+    Ok(child) => {
+      let open = b"mod "
+      let wrapped = (open
+        .concat(name.to_bytes())
+        .concat(b" {\n")
+        .concat(child)
+        .concat(b"\n}\n"))
+      expand_lines(100000u32, dir, bytes, next, Cons(wrapped, acc))
+    }
+  }
+}
+
+fn after_module_read(
+  dir: String,
+  bytes: Bytes,
+  next: U32,
+  acc: List[Bytes],
+  name: String,
+  is_pub: Bool,
+  r: Result[ModuleSource, LoadError]
+): IO[Result[Bytes, LoadError]] {
+  match r {
+    Err(e) => IO::pure(Err(e))
+    Ok(ModuleSource::MSrc(path, child_dir, child_bytes)) => IO::bind(
+      expand_text(100000u32, child_dir, child_bytes),
+      fn(child: Result[Bytes, LoadError]) => after_module_text(
+        dir,
+        bytes,
+        next,
+        acc,
+        name,
+        is_pub,
+        child
+      )
+    )
+  }
+}
+
+fn expand_lines(
+  fuel: U32,
+  dir: String,
+  bytes: Bytes,
+  start: U32,
+  acc: List[Bytes]
+): IO[Result[Bytes, LoadError]] {
+  match fuel == 0u32 {
+    True => IO::pure(Err(LoadError::LParse))
+    False => match start >= bytes.length() {
+      True => IO::pure(Ok(join_chunks(10000u32, list_reverse[Bytes](acc, Nil))))
+      False => {
+        let end = line_end(100000u32, bytes, start)
+        let next = match end < bytes.length() {
+          True => end + 1u32
+          False => end
+        }
+        let line = bytes.slice(start, end)
+        match parse_mod_line(line) {
+          ModLine::MNone => expand_lines(
+            fuel - 1u32,
+            dir,
+            bytes,
+            next,
+            Cons(line.concat(b"\n"), acc)
+          )
+          ModLine::MSome(is_pub, name) => IO::bind(
+            read_module(dir, name),
+            fn(r: Result[ModuleSource, LoadError]) => after_module_read(
+              dir,
+              bytes,
+              next,
+              acc,
+              name,
+              is_pub,
+              r
+            )
+          )
+        }
+      }
+    }
+  }
+}
+
+fn expand_text(fuel: U32, dir: String, bytes: Bytes): IO[Result[Bytes, LoadError]] {
+  expand_lines(fuel, dir, bytes, 0u32, Nil)
+}
+
+fn after_expand(
+  r: Result[Bytes, LoadError]
+): IO[Result[Bytes, LoadError]] {
+  match r {
+    Err(e) => IO::pure(Err(e))
+    Ok(bytes) => IO::pure(Ok(bytes))
+  }
+}
+
+/// Expand every file module under the root file's directory.
+pub fn load_program(path: String, bytes: Bytes): IO[Result[Bytes, LoadError]] {
+  IO::bind(
+    expand_text(100000u32, parent_dir(10000u32, path, 0u32, 0u32, False), bytes),
+    fn(r: Result[Bytes, LoadError]) => after_expand(r)
+  )
+}

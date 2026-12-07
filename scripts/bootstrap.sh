@@ -1,24 +1,50 @@
 #!/usr/bin/env bash
-# Build and verify the self-hosted compiler: S1 -> S2 -> S3.
+# Verify the self-hosted compiler from a released seed, using only wasmtime.
 #
-# Stage 1 is built by the native compiler, Stage 1 builds Stage 2, and Stage 2
-# builds Stage 3. The fixpoint test requires `sha256(S2) == sha256(S3)` and runs
-# the corpus differential. The verified Stage 2 component is installed at the
-# path given as the first argument (default: target/neo-selfhosted.wasm).
+# The seed is a self-hosted component (for example, a previously released
+# `neo-selfhosted.wasm`). It compiles the Stage 1 source tree directly: the
+# self-hosted loader expands `mod name;` declarations from `stage1/`.
+# The resulting S2 must reproduce itself byte for byte as S3.
+#
+# Usage: SEED=/path/to/seed.wasm scripts/bootstrap.sh [output.wasm]
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+seed="${SEED:-$root/target/neo-selfhosted.wasm}"
 out="${1:-$root/target/neo-selfhosted.wasm}"
-artifacts="$(mktemp -d)"
-trap 'rm -rf "$artifacts"' EXIT
+stack="${NEO_STACK:-536870912}"
+memory="${NEO_MEMORY:-2147483648}"
 
+if [[ ! -f "$seed" ]]; then
+  echo "seed not found: $seed" >&2
+  echo "set SEED to a self-hosted compiler component" >&2
+  exit 1
+fi
+
+mkdir -p "$root/target"
+work="$(mktemp -d "$root/target/neo-bootstrap-XXXXXX")"
+trap 'rm -rf "$work"' EXIT
 cd "$root"
-NEO_FIXPOINT_OUT="$artifacts" \
-  cargo test --offline --test stage1_fixpoint -- --ignored --nocapture
+
+run() {
+  wasmtime -W "max-memory-size=$memory" -W "max-wasm-stack=$stack" --dir "$root" "$@"
+}
+
+run "$seed" build stage1/driver.neo -o "$work/s2.wasm"
+run "$work/s2.wasm" build stage1/driver.neo -o "$work/s3.wasm"
+
+s2="$(sha256sum "$work/s2.wasm" | cut -d' ' -f1)"
+s3="$(sha256sum "$work/s3.wasm" | cut -d' ' -f1)"
+if [[ "$s2" != "$s3" ]]; then
+  echo "fixpoint failed: S2=$s2 S3=$s3" >&2
+  exit 1
+fi
+
+if command -v wasm-tools >/dev/null 2>&1; then
+  wasm-tools validate "$work/s2.wasm"
+fi
 
 mkdir -p "$(dirname "$out")"
-cp "$artifacts/s2.component.wasm" "$out"
+cp "$work/s2.wasm" "$out"
 echo "self-hosted compiler: $out"
-if command -v sha256sum >/dev/null 2>&1; then
-  sha256sum "$out"
-fi
+echo "sha256: $s3"

@@ -142,6 +142,34 @@ fn stage1_fixpoint_and_corpus_differential() {
         assert!(s2.starts_with(b"\0asm"), "S2 is not a wasm module");
         assert_valid("S2", &dir.join("s2.wasm"));
 
+        // The self-hosted loader must produce exactly the same compiler from
+        // the file-module tree as the harness does from its expanded source.
+        let direct_dir = repo()
+            .join("target")
+            .join(format!("neo-direct-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&direct_dir);
+        fs::create_dir_all(&direct_dir).expect("direct dir");
+        let direct_rel = format!(
+            "target/{}/s2.wasm",
+            direct_dir.file_name().unwrap().to_string_lossy()
+        );
+        let out = run_component(
+            &s1,
+            &repo(),
+            &["build", "stage1/driver.neo", "-o", &direct_rel],
+        );
+        assert!(
+            out.status.success(),
+            "S1 failed to compile the file-module tree: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let direct = fs::read(&direct_dir.join("s2.wasm")).expect("read direct S2");
+        let _ = fs::remove_dir_all(&direct_dir);
+        assert_eq!(
+            direct, s2,
+            "file-module compilation differs from expanded compilation"
+        );
+
         // Stage 2: S2 (already a component) compiles the same source,
         // producing S3. Both are complete components now that the driver
         // splices the embedded shell itself.
