@@ -13,10 +13,13 @@ fn after_write(r: Result[Unit, IoError]): IO[Result[U32, IoError]] {
 fn after_read(output: String, r: Result[Bytes, IoError]): IO[Result[U32, IoError]] {
   match r {
     Ok(bytes) => match codegen::compile_source(100000u32, bytes) {
-      Ok(wasm) => IO::bind(
-        file::write(output, wasm),
-        fn(done: Result[Unit, IoError]) => after_write(done)
-      )
+      Ok(core) => match codegen::component::splice(codegen::shell::shell(), core) {
+        Ok(component) => IO::bind(
+          file::write(output, component),
+          fn(done: Result[Unit, IoError]) => after_write(done)
+        )
+        Err(_) => IO::pure(Ok(1u32))
+      }
       Err(_) => IO::pure(Ok(1u32))
     }
     Err(e) => IO::pure(Err(e))

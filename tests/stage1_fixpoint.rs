@@ -91,10 +91,6 @@ fn run_component(component: &Path, cwd: &Path, args: &[&str]) -> Output {
         .expect("run wasmtime")
 }
 
-fn splice(shell: &[u8], core: &[u8]) -> Vec<u8> {
-    neo::codegen::splice_core_module(shell, core).expect("splice core into shell")
-}
-
 fn assert_valid(name: &str, path: &Path) {
     if Command::new("wasm-tools")
         .arg("--version")
@@ -146,11 +142,10 @@ fn stage1_fixpoint_and_corpus_differential() {
         assert!(s2.starts_with(b"\0asm"), "S2 is not a wasm module");
         assert_valid("S2", &dir.join("s2.wasm"));
 
-        // Stage 2: S2 compiles the same source, producing S3.
-        let shell = fs::read(repo().join("crates/neo-codegen/src/component_shell.wasm"))
-            .expect("read component shell");
-        let s2_component = splice(&shell, &s2);
-        fs::write(dir.join("s2.component.wasm"), &s2_component).expect("write S2 component");
+        // Stage 2: S2 (already a component) compiles the same source,
+        // producing S3. Both are complete components now that the driver
+        // splices the embedded shell itself.
+        fs::write(dir.join("s2.component.wasm"), &s2).expect("write S2 component");
         let out = compile(&dir.join("s2.component.wasm"), &dir, "self.neo", "s3.wasm");
         assert!(
             out.status.success(),
@@ -160,8 +155,7 @@ fn stage1_fixpoint_and_corpus_differential() {
         let s3 = fs::read(dir.join("s3.wasm")).expect("read S3");
         assert_valid("S3", &dir.join("s3.wasm"));
         assert_eq!(s2, s3, "S2 and S3 are not byte-identical");
-        let s3_component = splice(&shell, &s3);
-        fs::write(dir.join("s3.component.wasm"), &s3_component).expect("write S3 component");
+        fs::write(dir.join("s3.component.wasm"), &s3).expect("write S3 component");
 
         // The self-hosted CLI must report a missing input as a failure.
         let missing = run_component(&dir.join("s2.component.wasm"), &dir, &["missing.neo"]);
@@ -188,10 +182,8 @@ fn stage1_fixpoint_and_corpus_differential() {
             "S2 failed to compile hello.neo: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let hello_core = fs::read(dir.join("hello.wasm")).expect("read hello module");
         assert_valid("hello", &dir.join("hello.wasm"));
-        let hello = dir.join("hello.component.wasm");
-        fs::write(&hello, splice(&shell, &hello_core)).expect("write hello component");
+        let hello = dir.join("hello.wasm");
         let out = Command::new("wasmtime")
             .current_dir(&dir)
             .arg(&hello)

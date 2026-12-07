@@ -259,8 +259,12 @@ fn driver_runs_as_a_component() {
                 "{}",
                 String::from_utf8_lossy(&valid.stderr)
             );
-            let status = run_core_module("driver", &bytes);
-            assert_eq!(status.code(), Some(42));
+            let status = Command::new("wasmtime")
+                .current_dir(&dir)
+                .arg(&module)
+                .output()
+                .expect("run emitted component");
+            assert_eq!(status.status.code(), Some(42));
         }
         let _ = std::fs::remove_dir_all(&dir);
     });
