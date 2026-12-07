@@ -1,0 +1,839 @@
+
+use super::CtorInfo
+use super::EnumInfo
+use super::KernelError
+use super::Sort
+use super::Tm
+use super::Val
+
+pub fn infer_sort(
+  fuel: U32,
+  globals: fn(String) -> Option[EnumInfo],
+  ctx: List[Val],
+  value: Val
+): Result[Sort, KernelError] {
+  match fuel == 0u32 {
+    True => Err(KernelError::OutOfFuel)
+    False => match value {
+      Val::VProp => Ok(Sort::SProp)
+      Val::VType(level) => Ok(Sort::SType(level))
+      Val::VError(e) => Err(e)
+      Val::VNil => Err(KernelError::NotType)
+      Val::VCons(_, _) => Err(KernelError::NotType)
+      Val::VVar(level) => match kernel::core::apply::ctx_type_of(fuel - 1u32, ctx, level) {
+        Err(e) => Err(e)
+        Ok(ty) => infer_sort(fuel - 1u32, globals, ctx, ty)
+      }
+      Val::VConst(_) => Err(KernelError::NotType)
+      Val::VInd(name, _) => match name == "Array" {
+        True => Ok(Sort::SType(0u32))
+        False => match name == "U32" {
+          True => Ok(Sort::SType(0u32))
+          False => match name == "String" {
+            True => Ok(Sort::SType(0u32))
+            False => match name == "Bytes" {
+              True => Ok(Sort::SType(0u32))
+              False => match name == "Eq" {
+                True => Ok(Sort::SProp)
+                False => match globals(name) {
+                  Some(EnumInfo::EnumData(_, _, sort, _, _)) => Ok(sort)
+                  Some(EnumInfo::FnData(_, _)) => Err(KernelError::NotType)
+                  None => Err(KernelError::NotType)
+                }
+              }
+            }
+          }
+        }
+      }
+      Val::VCtor(_, _, _) => Err(KernelError::NotType)
+      Val::VPi(_, dom, cod, env) => match infer_sort(fuel - 1u32, globals, ctx, dom) {
+        Err(e) => Err(e)
+        Ok(sdom) => match kernel::core::eval::eval(fuel - 1u32, kernel::core::env::env_ext(env, Val::VVar(kernel::core::apply::ctx_len(ctx))), cod) {
+          Err(e) => Err(e)
+          Ok(vcod) => match infer_sort(fuel - 1u32, globals, Cons(dom, ctx), vcod) {
+            Err(e) => Err(e)
+            Ok(scod) => Ok(kernel::core::apply::sort_max(sdom, scod))
+          }
+        }
+      }
+      Val::VLam(_, _, _, _) => Err(KernelError::NotType)
+      Val::VApp(_, _) => Err(KernelError::NotType)
+    }
+  }
+}
+
+pub fn infer_ctor_apply(
+  fuel: U32,
+  globals: fn(String) -> Option[EnumInfo],
+  ctx: List[Val],
+  ty: Val,
+  args: Tm
+): Result[Val, KernelError] {
+  match fuel == 0u32 {
+    True => Err(KernelError::OutOfFuel)
+    False => match args {
+      Tm::TNil => Ok(ty)
+      Tm::TCons(arg, rest) => match ty {
+        Val::VPi(_, dom, cod, env) => match kernel::core::check::check(fuel - 1u32, globals, ctx, arg, dom) {
+          Ok(Unit) => match kernel::core::eval::eval(fuel - 1u32, kernel::core::apply::ctx_env(ctx), arg) {
+            Ok(value) => match kernel::core::eval::eval(fuel - 1u32, kernel::core::env::env_ext(env, value), cod) {
+              Ok(next) => infer_ctor_apply(fuel - 1u32, globals, ctx, next, rest)
+              Err(e) => Err(e)
+            }
+            Err(e) => Err(e)
+          }
+          Err(e) => Err(e)
+        }
+        Val::VError(e) => Err(e)
+        Val::VNil => Err(KernelError::Unsupported)
+        Val::VCons(_, _) => Err(KernelError::Unsupported)
+        Val::VVar(_) => Err(KernelError::Unsupported)
+        Val::VConst(_) => Err(KernelError::Unsupported)
+        Val::VType(_) => Err(KernelError::Unsupported)
+        Val::VProp => Err(KernelError::Unsupported)
+        Val::VInd(_, _) => Err(KernelError::Unsupported)
+        Val::VCtor(_, _, _) => Err(KernelError::Unsupported)
+        Val::VLam(_, _, _, _) => Err(KernelError::Unsupported)
+        Val::VApp(_, _) => Err(KernelError::Unsupported)
+      }
+      Tm::Var(_) => Err(KernelError::Unsupported)
+      Tm::Const(_) => Err(KernelError::Unsupported)
+      Tm::Ty(_) => Err(KernelError::Unsupported)
+      Tm::PropTy => Err(KernelError::Unsupported)
+      Tm::Ind(_, _) => Err(KernelError::Unsupported)
+      Tm::Ctor(_, _, _) => Err(KernelError::Unsupported)
+      Tm::Pi(_, _, _) => Err(KernelError::Unsupported)
+      Tm::Lam(_, _, _) => Err(KernelError::Unsupported)
+      Tm::App(_, _) => Err(KernelError::Unsupported)
+      Tm::Match(_, _) => Err(KernelError::Unsupported)
+      Tm::TBrNil => Err(KernelError::Unsupported)
+      Tm::TBrCons(_, _, _, _) => Err(KernelError::Unsupported)
+      Tm::Eq(_, _) => Err(KernelError::Unsupported)
+      Tm::ReflTm(_) => Err(KernelError::Unsupported)
+      Tm::J(_, _, _, _, _, _) => Err(KernelError::Unsupported)
+    }
+  }
+}
+
+pub fn starts_with(value: String, prefix: String): Bool {
+  match value.length() >= prefix.length() {
+    True => value.slice(0u32, prefix.length()) == prefix
+    False => False
+  }
+}
+
+pub fn tm_has_var(index: U32, tm: Tm): Bool {
+  match tm {
+    Tm::Var(i) => i == index
+    Tm::Const(_) => False
+    Tm::Ty(_) => False
+    Tm::PropTy => False
+    Tm::TNil => False
+    Tm::TCons(head, tail) => match tm_has_var(index, head) {
+      True => True
+      False => tm_has_var(index, tail)
+    }
+    Tm::Ind(_, args) => tm_has_var(index, args)
+    Tm::Ctor(_, _, args) => tm_has_var(index, args)
+    Tm::Pi(_, dom, cod) => match tm_has_var(index, dom) {
+      True => True
+      False => tm_has_var(index + 1u32, cod)
+    }
+    Tm::Lam(_, dom, body) => match tm_has_var(index, dom) {
+      True => True
+      False => tm_has_var(index + 1u32, body)
+    }
+    Tm::App(f, a) => match tm_has_var(index, f) {
+      True => True
+      False => tm_has_var(index, a)
+    }
+    Tm::Match(scrut, branches) => match tm_has_var(index, scrut) {
+      True => True
+      False => tm_has_var(index, branches)
+    }
+    Tm::TBrNil => False
+    Tm::TBrCons(_, binders, body, rest) => match tm_has_var(index + binders, body) {
+      True => True
+      False => tm_has_var(index, rest)
+    }
+    Tm::Eq(lhs, rhs) => match tm_has_var(index, lhs) {
+      True => True
+      False => tm_has_var(index, rhs)
+    }
+    Tm::ReflTm(value) => tm_has_var(index, value)
+    Tm::J(a, b, c, d, e, f) => match tm_has_var(index, a) {
+      True => True
+      False => match tm_has_var(index, b) {
+        True => True
+        False => match tm_has_var(index, c) {
+          True => True
+          False => match tm_has_var(index, d) {
+            True => True
+            False => match tm_has_var(index, e) {
+              True => True
+              False => tm_has_var(index, f)
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/// Shift every free variable in `tm` at or above `cutoff` by `by` levels.
+pub fn tm_shift(fuel: U32, by: U32, cutoff: U32, tm: Tm): Tm {
+  match fuel == 0u32 {
+    True => tm
+    False => match tm {
+      Tm::TNil => Tm::TNil
+      Tm::TCons(head, tail) => Tm::TCons(
+        tm_shift(fuel - 1u32, by, cutoff, head),
+        tm_shift(fuel - 1u32, by, cutoff, tail)
+      )
+      Tm::Var(index) => match index >= cutoff {
+        True => Tm::Var(index + by)
+        False => Tm::Var(index)
+      }
+      Tm::Const(name) => Tm::Const(name)
+      Tm::Ty(level) => Tm::Ty(level)
+      Tm::PropTy => Tm::PropTy
+      Tm::Ind(name, args) => Tm::Ind(name, tm_shift(fuel - 1u32, by, cutoff, args))
+      Tm::Ctor(name, index, args) => Tm::Ctor(
+        name,
+        index,
+        tm_shift(fuel - 1u32, by, cutoff, args)
+      )
+      Tm::Pi(name, dom, cod) => Tm::Pi(
+        name,
+        tm_shift(fuel - 1u32, by, cutoff, dom),
+        tm_shift(fuel - 1u32, by, cutoff + 1u32, cod)
+      )
+      Tm::Lam(name, dom, body) => Tm::Lam(
+        name,
+        tm_shift(fuel - 1u32, by, cutoff, dom),
+        tm_shift(fuel - 1u32, by, cutoff + 1u32, body)
+      )
+      Tm::App(f, a) => Tm::App(
+        tm_shift(fuel - 1u32, by, cutoff, f),
+        tm_shift(fuel - 1u32, by, cutoff, a)
+      )
+      Tm::Match(scrut, branches) => Tm::Match(
+        tm_shift(fuel - 1u32, by, cutoff, scrut),
+        tm_shift(fuel - 1u32, by, cutoff, branches)
+      )
+      Tm::TBrNil => Tm::TBrNil
+      Tm::TBrCons(index, binders, body, rest) => Tm::TBrCons(
+        index,
+        binders,
+        tm_shift(fuel - 1u32, by, cutoff + binders, body),
+        tm_shift(fuel - 1u32, by, cutoff, rest)
+      )
+      Tm::Eq(lhs, rhs) => Tm::Eq(
+        tm_shift(fuel - 1u32, by, cutoff, lhs),
+        tm_shift(fuel - 1u32, by, cutoff, rhs)
+      )
+      Tm::ReflTm(value) => Tm::ReflTm(tm_shift(fuel - 1u32, by, cutoff, value))
+      Tm::J(a, b, c, d, e, f) => Tm::J(
+        tm_shift(fuel - 1u32, by, cutoff, a),
+        tm_shift(fuel - 1u32, by, cutoff, b),
+        tm_shift(fuel - 1u32, by, cutoff, c),
+        tm_shift(fuel - 1u32, by, cutoff, d),
+        tm_shift(fuel - 1u32, by, cutoff, e),
+        tm_shift(fuel - 1u32, by, cutoff, f)
+      )
+    }
+  }
+}
+
+/// Structural equality of terms up to binder names.
+pub fn same_tm(fuel: U32, a: Tm, b: Tm): Bool {
+  match fuel == 0u32 {
+    True => False
+    False => match a {
+      Tm::TNil => match b {
+        Tm::TNil => True
+        Tm::TCons(b0, b1) => False
+        Tm::Var(b0) => False
+        Tm::Const(b0) => False
+        Tm::Ty(b0) => False
+        Tm::PropTy => False
+        Tm::Ind(b0, b1) => False
+        Tm::Ctor(b0, b1, b2) => False
+        Tm::Pi(b0, b1, b2) => False
+        Tm::Lam(b0, b1, b2) => False
+        Tm::App(b0, b1) => False
+        Tm::Match(b0, b1) => False
+        Tm::TBrNil => False
+        Tm::TBrCons(b0, b1, b2, b3) => False
+        Tm::Eq(b0, b1) => False
+        Tm::ReflTm(b0) => False
+        Tm::J(b0, b1, b2, b3, b4, b5) => False
+      }
+      Tm::TCons(a0, a1) => match b {
+        Tm::TNil => False
+        Tm::TCons(b0, b1) => kernel::core::eval::both(same_tm(fuel - 1u32, a0, b0), same_tm(fuel - 1u32, a1, b1))
+        Tm::Var(b0) => False
+        Tm::Const(b0) => False
+        Tm::Ty(b0) => False
+        Tm::PropTy => False
+        Tm::Ind(b0, b1) => False
+        Tm::Ctor(b0, b1, b2) => False
+        Tm::Pi(b0, b1, b2) => False
+        Tm::Lam(b0, b1, b2) => False
+        Tm::App(b0, b1) => False
+        Tm::Match(b0, b1) => False
+        Tm::TBrNil => False
+        Tm::TBrCons(b0, b1, b2, b3) => False
+        Tm::Eq(b0, b1) => False
+        Tm::ReflTm(b0) => False
+        Tm::J(b0, b1, b2, b3, b4, b5) => False
+      }
+      Tm::Var(a0) => match b {
+        Tm::TNil => False
+        Tm::TCons(b0, b1) => False
+        Tm::Var(b0) => a0 == b0
+        Tm::Const(b0) => False
+        Tm::Ty(b0) => False
+        Tm::PropTy => False
+        Tm::Ind(b0, b1) => False
+        Tm::Ctor(b0, b1, b2) => False
+        Tm::Pi(b0, b1, b2) => False
+        Tm::Lam(b0, b1, b2) => False
+        Tm::App(b0, b1) => False
+        Tm::Match(b0, b1) => False
+        Tm::TBrNil => False
+        Tm::TBrCons(b0, b1, b2, b3) => False
+        Tm::Eq(b0, b1) => False
+        Tm::ReflTm(b0) => False
+        Tm::J(b0, b1, b2, b3, b4, b5) => False
+      }
+      Tm::Const(a0) => match b {
+        Tm::TNil => False
+        Tm::TCons(b0, b1) => False
+        Tm::Var(b0) => False
+        Tm::Const(b0) => a0 == b0
+        Tm::Ty(b0) => False
+        Tm::PropTy => False
+        Tm::Ind(b0, b1) => False
+        Tm::Ctor(b0, b1, b2) => False
+        Tm::Pi(b0, b1, b2) => False
+        Tm::Lam(b0, b1, b2) => False
+        Tm::App(b0, b1) => False
+        Tm::Match(b0, b1) => False
+        Tm::TBrNil => False
+        Tm::TBrCons(b0, b1, b2, b3) => False
+        Tm::Eq(b0, b1) => False
+        Tm::ReflTm(b0) => False
+        Tm::J(b0, b1, b2, b3, b4, b5) => False
+      }
+      Tm::Ty(a0) => match b {
+        Tm::TNil => False
+        Tm::TCons(b0, b1) => False
+        Tm::Var(b0) => False
+        Tm::Const(b0) => False
+        Tm::Ty(b0) => a0 == b0
+        Tm::PropTy => False
+        Tm::Ind(b0, b1) => False
+        Tm::Ctor(b0, b1, b2) => False
+        Tm::Pi(b0, b1, b2) => False
+        Tm::Lam(b0, b1, b2) => False
+        Tm::App(b0, b1) => False
+        Tm::Match(b0, b1) => False
+        Tm::TBrNil => False
+        Tm::TBrCons(b0, b1, b2, b3) => False
+        Tm::Eq(b0, b1) => False
+        Tm::ReflTm(b0) => False
+        Tm::J(b0, b1, b2, b3, b4, b5) => False
+      }
+      Tm::PropTy => match b {
+        Tm::TNil => False
+        Tm::TCons(b0, b1) => False
+        Tm::Var(b0) => False
+        Tm::Const(b0) => False
+        Tm::Ty(b0) => False
+        Tm::PropTy => True
+        Tm::Ind(b0, b1) => False
+        Tm::Ctor(b0, b1, b2) => False
+        Tm::Pi(b0, b1, b2) => False
+        Tm::Lam(b0, b1, b2) => False
+        Tm::App(b0, b1) => False
+        Tm::Match(b0, b1) => False
+        Tm::TBrNil => False
+        Tm::TBrCons(b0, b1, b2, b3) => False
+        Tm::Eq(b0, b1) => False
+        Tm::ReflTm(b0) => False
+        Tm::J(b0, b1, b2, b3, b4, b5) => False
+      }
+      Tm::Ind(a0, a1) => match b {
+        Tm::TNil => False
+        Tm::TCons(b0, b1) => False
+        Tm::Var(b0) => False
+        Tm::Const(b0) => False
+        Tm::Ty(b0) => False
+        Tm::PropTy => False
+        Tm::Ind(b0, b1) => kernel::core::eval::both(a0 == b0, same_tm(fuel - 1u32, a1, b1))
+        Tm::Ctor(b0, b1, b2) => False
+        Tm::Pi(b0, b1, b2) => False
+        Tm::Lam(b0, b1, b2) => False
+        Tm::App(b0, b1) => False
+        Tm::Match(b0, b1) => False
+        Tm::TBrNil => False
+        Tm::TBrCons(b0, b1, b2, b3) => False
+        Tm::Eq(b0, b1) => False
+        Tm::ReflTm(b0) => False
+        Tm::J(b0, b1, b2, b3, b4, b5) => False
+      }
+      Tm::Ctor(a0, a1, a2) => match b {
+        Tm::TNil => False
+        Tm::TCons(b0, b1) => False
+        Tm::Var(b0) => False
+        Tm::Const(b0) => False
+        Tm::Ty(b0) => False
+        Tm::PropTy => False
+        Tm::Ind(b0, b1) => False
+        Tm::Ctor(b0, b1, b2) => kernel::core::eval::both(kernel::core::eval::both(a0 == b0, a1 == b1), same_tm(fuel - 1u32, a2, b2))
+        Tm::Pi(b0, b1, b2) => False
+        Tm::Lam(b0, b1, b2) => False
+        Tm::App(b0, b1) => False
+        Tm::Match(b0, b1) => False
+        Tm::TBrNil => False
+        Tm::TBrCons(b0, b1, b2, b3) => False
+        Tm::Eq(b0, b1) => False
+        Tm::ReflTm(b0) => False
+        Tm::J(b0, b1, b2, b3, b4, b5) => False
+      }
+      Tm::Pi(a0, a1, a2) => match b {
+        Tm::TNil => False
+        Tm::TCons(b0, b1) => False
+        Tm::Var(b0) => False
+        Tm::Const(b0) => False
+        Tm::Ty(b0) => False
+        Tm::PropTy => False
+        Tm::Ind(b0, b1) => False
+        Tm::Ctor(b0, b1, b2) => False
+        Tm::Pi(b0, b1, b2) => kernel::core::eval::both(same_tm(fuel - 1u32, a1, b1), same_tm(fuel - 1u32, a2, b2))
+        Tm::Lam(b0, b1, b2) => False
+        Tm::App(b0, b1) => False
+        Tm::Match(b0, b1) => False
+        Tm::TBrNil => False
+        Tm::TBrCons(b0, b1, b2, b3) => False
+        Tm::Eq(b0, b1) => False
+        Tm::ReflTm(b0) => False
+        Tm::J(b0, b1, b2, b3, b4, b5) => False
+      }
+      Tm::Lam(a0, a1, a2) => match b {
+        Tm::TNil => False
+        Tm::TCons(b0, b1) => False
+        Tm::Var(b0) => False
+        Tm::Const(b0) => False
+        Tm::Ty(b0) => False
+        Tm::PropTy => False
+        Tm::Ind(b0, b1) => False
+        Tm::Ctor(b0, b1, b2) => False
+        Tm::Pi(b0, b1, b2) => False
+        Tm::Lam(b0, b1, b2) => kernel::core::eval::both(same_tm(fuel - 1u32, a1, b1), same_tm(fuel - 1u32, a2, b2))
+        Tm::App(b0, b1) => False
+        Tm::Match(b0, b1) => False
+        Tm::TBrNil => False
+        Tm::TBrCons(b0, b1, b2, b3) => False
+        Tm::Eq(b0, b1) => False
+        Tm::ReflTm(b0) => False
+        Tm::J(b0, b1, b2, b3, b4, b5) => False
+      }
+      Tm::App(a0, a1) => match b {
+        Tm::TNil => False
+        Tm::TCons(b0, b1) => False
+        Tm::Var(b0) => False
+        Tm::Const(b0) => False
+        Tm::Ty(b0) => False
+        Tm::PropTy => False
+        Tm::Ind(b0, b1) => False
+        Tm::Ctor(b0, b1, b2) => False
+        Tm::Pi(b0, b1, b2) => False
+        Tm::Lam(b0, b1, b2) => False
+        Tm::App(b0, b1) => kernel::core::eval::both(same_tm(fuel - 1u32, a0, b0), same_tm(fuel - 1u32, a1, b1))
+        Tm::Match(b0, b1) => False
+        Tm::TBrNil => False
+        Tm::TBrCons(b0, b1, b2, b3) => False
+        Tm::Eq(b0, b1) => False
+        Tm::ReflTm(b0) => False
+        Tm::J(b0, b1, b2, b3, b4, b5) => False
+      }
+      Tm::Match(a0, a1) => match b {
+        Tm::TNil => False
+        Tm::TCons(b0, b1) => False
+        Tm::Var(b0) => False
+        Tm::Const(b0) => False
+        Tm::Ty(b0) => False
+        Tm::PropTy => False
+        Tm::Ind(b0, b1) => False
+        Tm::Ctor(b0, b1, b2) => False
+        Tm::Pi(b0, b1, b2) => False
+        Tm::Lam(b0, b1, b2) => False
+        Tm::App(b0, b1) => False
+        Tm::Match(b0, b1) => kernel::core::eval::both(same_tm(fuel - 1u32, a0, b0), same_tm(fuel - 1u32, a1, b1))
+        Tm::TBrNil => False
+        Tm::TBrCons(b0, b1, b2, b3) => False
+        Tm::Eq(b0, b1) => False
+        Tm::ReflTm(b0) => False
+        Tm::J(b0, b1, b2, b3, b4, b5) => False
+      }
+      Tm::TBrNil => match b {
+        Tm::TNil => False
+        Tm::TCons(b0, b1) => False
+        Tm::Var(b0) => False
+        Tm::Const(b0) => False
+        Tm::Ty(b0) => False
+        Tm::PropTy => False
+        Tm::Ind(b0, b1) => False
+        Tm::Ctor(b0, b1, b2) => False
+        Tm::Pi(b0, b1, b2) => False
+        Tm::Lam(b0, b1, b2) => False
+        Tm::App(b0, b1) => False
+        Tm::Match(b0, b1) => False
+        Tm::TBrNil => True
+        Tm::TBrCons(b0, b1, b2, b3) => False
+        Tm::Eq(b0, b1) => False
+        Tm::ReflTm(b0) => False
+        Tm::J(b0, b1, b2, b3, b4, b5) => False
+      }
+      Tm::TBrCons(a0, a1, a2, a3) => match b {
+        Tm::TNil => False
+        Tm::TCons(b0, b1) => False
+        Tm::Var(b0) => False
+        Tm::Const(b0) => False
+        Tm::Ty(b0) => False
+        Tm::PropTy => False
+        Tm::Ind(b0, b1) => False
+        Tm::Ctor(b0, b1, b2) => False
+        Tm::Pi(b0, b1, b2) => False
+        Tm::Lam(b0, b1, b2) => False
+        Tm::App(b0, b1) => False
+        Tm::Match(b0, b1) => False
+        Tm::TBrNil => False
+        Tm::TBrCons(b0, b1, b2, b3) => kernel::core::eval::both(kernel::core::eval::both(a0 == b0, a1 == b1), kernel::core::eval::both(same_tm(fuel - 1u32, a2, b2), same_tm(fuel - 1u32, a3, b3)))
+        Tm::Eq(b0, b1) => False
+        Tm::ReflTm(b0) => False
+        Tm::J(b0, b1, b2, b3, b4, b5) => False
+      }
+      Tm::Eq(a0, a1) => match b {
+        Tm::TNil => False
+        Tm::TCons(b0, b1) => False
+        Tm::Var(b0) => False
+        Tm::Const(b0) => False
+        Tm::Ty(b0) => False
+        Tm::PropTy => False
+        Tm::Ind(b0, b1) => False
+        Tm::Ctor(b0, b1, b2) => False
+        Tm::Pi(b0, b1, b2) => False
+        Tm::Lam(b0, b1, b2) => False
+        Tm::App(b0, b1) => False
+        Tm::Match(b0, b1) => False
+        Tm::TBrNil => False
+        Tm::TBrCons(b0, b1, b2, b3) => False
+        Tm::Eq(b0, b1) => kernel::core::eval::both(same_tm(fuel - 1u32, a0, b0), same_tm(fuel - 1u32, a1, b1))
+        Tm::ReflTm(b0) => False
+        Tm::J(b0, b1, b2, b3, b4, b5) => False
+      }
+      Tm::ReflTm(a0) => match b {
+        Tm::TNil => False
+        Tm::TCons(b0, b1) => False
+        Tm::Var(b0) => False
+        Tm::Const(b0) => False
+        Tm::Ty(b0) => False
+        Tm::PropTy => False
+        Tm::Ind(b0, b1) => False
+        Tm::Ctor(b0, b1, b2) => False
+        Tm::Pi(b0, b1, b2) => False
+        Tm::Lam(b0, b1, b2) => False
+        Tm::App(b0, b1) => False
+        Tm::Match(b0, b1) => False
+        Tm::TBrNil => False
+        Tm::TBrCons(b0, b1, b2, b3) => False
+        Tm::Eq(b0, b1) => False
+        Tm::ReflTm(b0) => same_tm(fuel - 1u32, a0, b0)
+        Tm::J(b0, b1, b2, b3, b4, b5) => False
+      }
+      Tm::J(a0, a1, a2, a3, a4, a5) => match b {
+        Tm::TNil => False
+        Tm::TCons(b0, b1) => False
+        Tm::Var(b0) => False
+        Tm::Const(b0) => False
+        Tm::Ty(b0) => False
+        Tm::PropTy => False
+        Tm::Ind(b0, b1) => False
+        Tm::Ctor(b0, b1, b2) => False
+        Tm::Pi(b0, b1, b2) => False
+        Tm::Lam(b0, b1, b2) => False
+        Tm::App(b0, b1) => False
+        Tm::Match(b0, b1) => False
+        Tm::TBrNil => False
+        Tm::TBrCons(b0, b1, b2, b3) => False
+        Tm::Eq(b0, b1) => False
+        Tm::ReflTm(b0) => False
+        Tm::J(b0, b1, b2, b3, b4, b5) => kernel::core::eval::both(kernel::core::eval::both(kernel::core::eval::both(same_tm(fuel - 1u32, a0, b0), same_tm(fuel - 1u32, a1, b1)), kernel::core::eval::both(same_tm(fuel - 1u32, a2, b2), same_tm(fuel - 1u32, a3, b3))), kernel::core::eval::both(same_tm(fuel - 1u32, a4, b4), same_tm(fuel - 1u32, a5, b5)))
+      }
+    }
+  }
+}
+
+pub fn abstract_at(
+  fuel: U32,
+  target: Tm,
+  replacement: Tm,
+  tm: Tm,
+  depth: U32
+): Tm {
+  match fuel == 0u32 {
+    True => tm
+    False => match same_tm(fuel - 1u32, tm, tm_shift(fuel - 1u32, depth, 0u32, target)) {
+      True => tm_shift(fuel - 1u32, depth, 0u32, replacement)
+      False => match tm {
+        Tm::TNil => Tm::TNil
+        Tm::TCons(a0, a1) => Tm::TCons(
+          abstract_at(fuel - 1u32, target, replacement, a0, depth),
+          abstract_at(fuel - 1u32, target, replacement, a1, depth)
+        )
+        Tm::Var(a0) => Tm::Var(a0)
+        Tm::Const(a0) => Tm::Const(a0)
+        Tm::Ty(a0) => Tm::Ty(a0)
+        Tm::PropTy => Tm::PropTy
+        Tm::Ind(a0, a1) => Tm::Ind(a0, abstract_at(fuel - 1u32, target, replacement, a1, depth))
+        Tm::Ctor(a0, a1, a2) => Tm::Ctor(a0, a1, abstract_at(fuel - 1u32, target, replacement, a2, depth))
+        Tm::Pi(a0, a1, a2) => Tm::Pi(
+          a0,
+          abstract_at(fuel - 1u32, target, replacement, a1, depth),
+          abstract_at(fuel - 1u32, target, replacement, a2, depth + 1u32)
+        )
+        Tm::Lam(a0, a1, a2) => Tm::Lam(
+          a0,
+          abstract_at(fuel - 1u32, target, replacement, a1, depth),
+          abstract_at(fuel - 1u32, target, replacement, a2, depth + 1u32)
+        )
+        Tm::App(a0, a1) => Tm::App(
+          abstract_at(fuel - 1u32, target, replacement, a0, depth),
+          abstract_at(fuel - 1u32, target, replacement, a1, depth)
+        )
+        Tm::Match(a0, a1) => Tm::Match(
+          abstract_at(fuel - 1u32, target, replacement, a0, depth),
+          abstract_at(fuel - 1u32, target, replacement, a1, depth)
+        )
+        Tm::TBrNil => Tm::TBrNil
+        Tm::TBrCons(a0, a1, a2, a3) => Tm::TBrCons(
+          a0,
+          a1,
+          abstract_at(fuel - 1u32, target, replacement, a2, depth + a1),
+          abstract_at(fuel - 1u32, target, replacement, a3, depth)
+        )
+        Tm::Eq(a0, a1) => Tm::Eq(
+          abstract_at(fuel - 1u32, target, replacement, a0, depth),
+          abstract_at(fuel - 1u32, target, replacement, a1, depth)
+        )
+        Tm::ReflTm(a0) => Tm::ReflTm(abstract_at(fuel - 1u32, target, replacement, a0, depth))
+        Tm::J(a0, a1, a2, a3, a4, a5) => Tm::J(
+          abstract_at(fuel - 1u32, target, replacement, a0, depth),
+          abstract_at(fuel - 1u32, target, replacement, a1, depth),
+          abstract_at(fuel - 1u32, target, replacement, a2, depth),
+          abstract_at(fuel - 1u32, target, replacement, a3, depth),
+          abstract_at(fuel - 1u32, target, replacement, a4, depth),
+          abstract_at(fuel - 1u32, target, replacement, a5, depth)
+        )
+      }
+    }
+  }
+}
+
+/// Replace every occurrence of `target` in `tm` with `replacement`,
+/// shifting under binders so no free variable is captured.
+pub fn abstract_term(fuel: U32, target: Tm, replacement: Tm, tm: Tm): Tm {
+  abstract_at(fuel, target, replacement, tm, 0u32)
+}
+
+pub fn infer_array_type(
+  fuel: U32,
+  globals: fn(String) -> Option[EnumInfo],
+  ctx: List[Val],
+  args: Tm
+): Result[Val, KernelError] {
+  match args {
+    Tm::TCons(elem, Tm::TNil) => match infer(fuel, globals, ctx, elem) {
+      Ok(_) => Ok(Val::VType(0u32))
+      Err(e) => Err(e)
+    }
+    Tm::TCons(_, _) => Err(KernelError::TypeMismatch)
+    Tm::Var(_) => Err(KernelError::TypeMismatch)
+    Tm::Const(_) => Err(KernelError::TypeMismatch)
+    Tm::Ty(_) => Err(KernelError::TypeMismatch)
+    Tm::PropTy => Err(KernelError::TypeMismatch)
+    Tm::TNil => Err(KernelError::TypeMismatch)
+    Tm::Ind(_, _) => Err(KernelError::TypeMismatch)
+    Tm::Ctor(_, _, _) => Err(KernelError::TypeMismatch)
+    Tm::Pi(_, _, _) => Err(KernelError::TypeMismatch)
+    Tm::Lam(_, _, _) => Err(KernelError::TypeMismatch)
+    Tm::App(_, _) => Err(KernelError::TypeMismatch)
+    Tm::Match(_, _) => Err(KernelError::TypeMismatch)
+    Tm::TBrNil => Err(KernelError::TypeMismatch)
+    Tm::TBrCons(_, _, _, _) => Err(KernelError::TypeMismatch)
+    Tm::Eq(_, _) => Err(KernelError::TypeMismatch)
+    Tm::ReflTm(_) => Err(KernelError::TypeMismatch)
+    Tm::J(_, _, _, _, _, _) => Err(KernelError::TypeMismatch)
+  }
+}
+
+pub fn infer(
+  fuel: U32,
+  globals: fn(String) -> Option[EnumInfo],
+  ctx: List[Val],
+  tm: Tm
+): Result[Val, KernelError] {
+  match fuel == 0u32 {
+    True => Err(KernelError::OutOfFuel)
+    False => match tm {
+      Tm::Var(index) => kernel::core::apply::ctx_get(ctx, index)
+      Tm::Ty(level) => Ok(Val::VType(level + 1u32))
+      Tm::PropTy => Ok(Val::VType(0u32))
+      Tm::Pi(name, dom, cod) => match kernel::core::eval::eval(fuel - 1u32, kernel::core::apply::ctx_env(ctx), dom) {
+        Ok(vdom) => match infer_sort(fuel - 1u32, globals, ctx, vdom) {
+          Ok(sdom) => match kernel::core::eval::eval(fuel - 1u32, kernel::core::env::env_ext(kernel::core::apply::ctx_env(ctx), Val::VVar(kernel::core::apply::ctx_len(ctx))), cod) {
+            Ok(vcod) => match infer_sort(fuel - 1u32, globals, Cons(vdom, ctx), vcod) {
+              Ok(scod) => Ok(kernel::core::apply::sort_value(kernel::core::apply::sort_max(sdom, scod)))
+              Err(e) => Err(e)
+            }
+            Err(e) => Err(e)
+          }
+          Err(e) => Err(e)
+        }
+        Err(e) => Err(e)
+      }
+      Tm::Lam(name, dom, body) => match kernel::core::eval::eval(fuel - 1u32, kernel::core::apply::ctx_env(ctx), dom) {
+        Ok(vdom) => match infer_sort(fuel - 1u32, globals, ctx, vdom) {
+          Ok(_) => match infer(fuel - 1u32, globals, Cons(vdom, ctx), body) {
+            Ok(body_ty) => match kernel::core::eval::quote(fuel - 1u32, kernel::core::apply::ctx_len(ctx) + 1u32, body_ty) {
+              Ok(cod) => Ok(Val::VPi(name, vdom, cod, kernel::core::apply::ctx_env(ctx)))
+              Err(e) => Err(e)
+            }
+            Err(e) => Err(e)
+          }
+          Err(e) => Err(e)
+        }
+        Err(e) => Err(e)
+      }
+      Tm::App(f, a) => match infer(fuel - 1u32, globals, ctx, f) {
+        Ok(Val::VPi(_, dom, cod, env)) => match kernel::core::check::check(fuel - 1u32, globals, ctx, a, dom) {
+          Ok(Unit) => match tm_has_var(0u32, cod) {
+            False => kernel::core::eval::eval(fuel - 1u32, kernel::core::env::env_ext(env, Val::VVar(0u32)), cod)
+            True => match kernel::core::eval::eval(fuel - 1u32, kernel::core::apply::ctx_env(ctx), a) {
+              Ok(value) => kernel::core::eval::eval(fuel - 1u32, kernel::core::env::env_ext(env, value), cod)
+              Err(e) => Err(e)
+            }
+          }
+          Err(e) => Err(e)
+        }
+        Ok(Val::VError(e)) => Err(e)
+        Ok(_) => Err(KernelError::NotFunction)
+        Err(e) => Err(e)
+      }
+      Tm::Eq(lhs, rhs) => match infer(fuel - 1u32, globals, ctx, lhs) {
+        Ok(ty) => match kernel::core::check::check(fuel - 1u32, globals, ctx, rhs, ty) {
+          Ok(Unit) => Ok(Val::VProp)
+          Err(e) => Err(e)
+        }
+        Err(e) => Err(e)
+      }
+      Tm::ReflTm(_) => Err(KernelError::Unsupported)
+      Tm::J(_, lhs, rhs, proof, motive, _) => match kernel::core::eval::eval(fuel - 1u32, kernel::core::apply::ctx_env(ctx), lhs) {
+        Ok(vlhs) => match kernel::core::eval::eval(fuel - 1u32, kernel::core::apply::ctx_env(ctx), rhs) {
+          Ok(vrhs) => match kernel::core::check::check(
+            fuel - 1u32,
+            globals,
+            ctx,
+            proof,
+            Val::VInd("Eq", Val::VCons(vlhs, Val::VCons(vrhs, Val::VNil)))
+          ) {
+            Ok(Unit) => match kernel::core::eval::eval(fuel - 1u32, kernel::core::apply::ctx_env(ctx), motive) {
+              Ok(vmotive) => kernel::core::apply::apply_val(fuel - 1u32, vmotive, vrhs)
+              Err(e) => Err(e)
+            }
+            Err(e) => Err(e)
+          }
+          Err(e) => Err(e)
+        }
+        Err(e) => Err(e)
+      }
+      Tm::Const(name) => match starts_with(name, "String:") {
+        True => Ok(Val::VInd("String", Val::VNil))
+        False => match starts_with(name, "Bytes:") {
+          True => Ok(Val::VInd("Bytes", Val::VNil))
+          False => match globals(name) {
+            Some(EnumInfo::EnumData(_, _, _, _, ctors)) => match kernel::core::apply::ctor_at(ctors, 0u32) {
+              Some(CtorInfo::CtorData(_, _, _, _, _, ty)) => kernel::core::eval::eval(fuel - 1u32, Val::VNil, ty)
+              None => Err(KernelError::UnknownCtor)
+            }
+            Some(EnumInfo::FnData(ty, _)) => kernel::core::eval::eval(fuel - 1u32, Val::VNil, ty)
+            None => match kernel::core::env::prim_ty(name) {
+              Some(ty) => Ok(ty)
+              None => Err(KernelError::Unsupported)
+            }
+          }
+        }
+      }
+      Tm::TNil => Err(KernelError::Unsupported)
+      Tm::TCons(_, _) => Err(KernelError::Unsupported)
+      Tm::Ind(name, args) => match name == "Array" {
+        True => infer_array_type(fuel - 1u32, globals, ctx, args)
+        False => match name == "U32" {
+          True => Ok(Val::VType(0u32))
+        False => match name == "String" {
+          True => Ok(Val::VType(0u32))
+          False => match name == "Bytes" {
+            True => Ok(Val::VType(0u32))
+            False => match name == "Unit" {
+              True => Ok(Val::VType(0u32))
+              False => match globals(name) {
+                Some(EnumInfo::EnumData(_, _, sort, _, ctors)) => match kernel::core::apply::ctor_at(ctors, 0u32) {
+                  Some(CtorInfo::CtorData(ctor_name, _, _, _, _, ty)) => match ctor_name == name {
+                    True => match kernel::core::eval::eval(fuel - 1u32, Val::VNil, ty) {
+                      Ok(vty) => infer_ctor_apply(fuel - 1u32, globals, ctx, vty, args)
+                      Err(e) => Err(e)
+                    }
+                    False => match kernel::core::eval::eval(fuel - 1u32, kernel::core::apply::ctx_env(ctx), args) {
+                      Ok(_) => Ok(kernel::core::apply::sort_value(sort))
+                      Err(e) => Err(e)
+                    }
+                  }
+                  None => Err(KernelError::UnknownCtor)
+                }
+                Some(EnumInfo::FnData(_, _)) => Err(KernelError::UnknownEnum)
+                None => Err(KernelError::UnknownEnum)
+              }
+            }
+          }
+        }
+      }
+      }
+      Tm::Ctor(name, index, args) => match name == "U32" {
+        True => Ok(Val::VInd("U32", Val::VNil))
+        False => match name == "String" {
+          True => Ok(Val::VInd("String", Val::VNil))
+          False => match name == "Bytes" {
+            True => Ok(Val::VInd("Bytes", Val::VNil))
+            False => match globals(name) {
+          Some(EnumInfo::EnumData(_, _, _, _, ctors)) => match kernel::core::apply::ctor_at(ctors, index) {
+            Some(CtorInfo::CtorData(_, _, _, _, _, ty)) => match kernel::core::eval::eval(fuel - 1u32, Val::VNil, ty) {
+              Ok(vty) => infer_ctor_apply(fuel - 1u32, globals, ctx, vty, args)
+              Err(e) => Err(e)
+            }
+            None => Err(KernelError::UnknownCtor)
+          }
+          Some(EnumInfo::FnData(_, _)) => Err(KernelError::UnknownEnum)
+          None => Err(KernelError::UnknownEnum)
+            }
+          }
+        }
+      }
+      Tm::Match(scrut, branches) => kernel::core::cases::infer_match(fuel - 1u32, globals, ctx, scrut, branches)
+      Tm::TBrNil => Err(KernelError::Unsupported)
+      Tm::TBrCons(_, _, _, _) => Err(KernelError::Unsupported)
+    }
+  }
+}

@@ -1,0 +1,133 @@
+
+use super::Tm
+
+pub fn u32_digits(fuel: U32, n: U32, acc: Bytes): Bytes {
+  match fuel == 0u32 {
+    True => acc
+    False => match n < 10u32 {
+      True => (n + 48u32).to_byte().concat(acc)
+      False => u32_digits(fuel - 1u32, n / 10u32, (n % 10u32 + 48u32).to_byte().concat(acc))
+    }
+  }
+}
+
+pub fn show_u32(fuel: U32, n: U32): String {
+  match u32_digits(fuel, n, b"").to_str() {
+    Ok(text) => text
+    Err(_) => "?"
+  }
+}
+
+pub fn list_at(names: List[String], index: U32): String {
+  match names {
+    Nil => "#"
+    Cons(name, rest) => match index == 0u32 {
+      True => name
+      False => list_at(rest, index - 1u32)
+    }
+  }
+}
+
+pub fn show_args(fuel: U32, names: List[String], args: Tm): String {
+  match fuel == 0u32 {
+    True => "?"
+    False => match args {
+      Tm::TNil => ""
+      Tm::TCons(arg, rest) => match rest {
+        Tm::TNil => show_tm(fuel - 1u32, names, arg)
+        Tm::TCons(_, _) => show_tm(fuel - 1u32, names, arg).concat(", ").concat(show_args(fuel - 1u32, names, rest))
+        Tm::Var(_) => show_tm(fuel - 1u32, names, arg)
+        Tm::Const(_) => show_tm(fuel - 1u32, names, arg)
+        Tm::Ty(_) => show_tm(fuel - 1u32, names, arg)
+        Tm::PropTy => show_tm(fuel - 1u32, names, arg)
+        Tm::Ind(_, _) => show_tm(fuel - 1u32, names, arg)
+        Tm::Ctor(_, _, _) => show_tm(fuel - 1u32, names, arg)
+        Tm::Pi(_, _, _) => show_tm(fuel - 1u32, names, arg)
+        Tm::Lam(_, _, _) => show_tm(fuel - 1u32, names, arg)
+        Tm::App(_, _) => show_tm(fuel - 1u32, names, arg)
+        Tm::Match(_, _) => show_tm(fuel - 1u32, names, arg)
+        Tm::TBrNil => show_tm(fuel - 1u32, names, arg)
+        Tm::TBrCons(_, _, _, _) => show_tm(fuel - 1u32, names, arg)
+        Tm::Eq(_, _) => show_tm(fuel - 1u32, names, arg)
+        Tm::ReflTm(_) => show_tm(fuel - 1u32, names, arg)
+        Tm::J(_, _, _, _, _, _) => show_tm(fuel - 1u32, names, arg)
+      }
+      Tm::Var(_) => "?"
+      Tm::Const(_) => "?"
+      Tm::Ty(_) => "?"
+      Tm::PropTy => "?"
+      Tm::Ind(_, _) => "?"
+      Tm::Ctor(_, _, _) => "?"
+      Tm::Pi(_, _, _) => "?"
+      Tm::Lam(_, _, _) => "?"
+      Tm::App(_, _) => "?"
+      Tm::Match(_, _) => "?"
+      Tm::TBrNil => "?"
+      Tm::TBrCons(_, _, _, _) => "?"
+      Tm::Eq(_, _) => "?"
+      Tm::ReflTm(_) => "?"
+      Tm::J(_, _, _, _, _, _) => "?"
+    }
+  }
+}
+
+pub fn show_tm(fuel: U32, names: List[String], tm: Tm): String {
+  match fuel == 0u32 {
+    True => "?"
+    False => match tm {
+      Tm::Var(index) => list_at(names, index)
+      Tm::Const(name) => name
+      Tm::Ty(level) => "Type ".concat(show_u32(fuel - 1u32, level))
+      Tm::PropTy => "Prop"
+      Tm::TNil => "[]"
+      Tm::TCons(_, _) => "[...]"
+      Tm::Ind(name, args) => match args {
+        Tm::TNil => name
+        Tm::TCons(_, _) => name.concat("(").concat(show_args(fuel - 1u32, names, args)).concat(")")
+        Tm::Var(_) => name
+        Tm::Const(_) => name
+        Tm::Ty(_) => name
+        Tm::PropTy => name
+        Tm::Ind(_, _) => name
+        Tm::Ctor(_, _, _) => name
+        Tm::Pi(_, _, _) => name
+        Tm::Lam(_, _, _) => name
+        Tm::App(_, _) => name
+        Tm::Match(_, _) => name
+        Tm::TBrNil => name
+        Tm::TBrCons(_, _, _, _) => name
+        Tm::Eq(_, _) => name
+        Tm::ReflTm(_) => name
+        Tm::J(_, _, _, _, _, _) => name
+      }
+      Tm::Ctor(name, _, args) => match args {
+        Tm::TNil => name
+        Tm::TCons(_, _) => name.concat("(").concat(show_args(fuel - 1u32, names, args)).concat(")")
+        Tm::Var(_) => name
+        Tm::Const(_) => name
+        Tm::Ty(_) => name
+        Tm::PropTy => name
+        Tm::Ind(_, _) => name
+        Tm::Ctor(_, _, _) => name
+        Tm::Pi(_, _, _) => name
+        Tm::Lam(_, _, _) => name
+        Tm::App(_, _) => name
+        Tm::Match(_, _) => name
+        Tm::TBrNil => name
+        Tm::TBrCons(_, _, _, _) => name
+        Tm::Eq(_, _) => name
+        Tm::ReflTm(_) => name
+        Tm::J(_, _, _, _, _, _) => name
+      }
+      Tm::Pi(name, dom, cod) => "fn(".concat(name).concat(": ").concat(show_tm(fuel - 1u32, names, dom)).concat(") -> ").concat(show_tm(fuel - 1u32, Cons(name, names), cod))
+      Tm::Lam(name, dom, body) => "fn(".concat(name).concat(": ").concat(show_tm(fuel - 1u32, names, dom)).concat(") => ").concat(show_tm(fuel - 1u32, Cons(name, names), body))
+      Tm::App(f, a) => show_tm(fuel - 1u32, names, f).concat("(").concat(show_tm(fuel - 1u32, names, a)).concat(")")
+      Tm::Match(_, _) => "match(...)"
+      Tm::TBrNil => "branch[]"
+      Tm::TBrCons(_, _, _, _) => "branch"
+      Tm::Eq(lhs, rhs) => show_tm(fuel - 1u32, names, lhs).concat(" = ").concat(show_tm(fuel - 1u32, names, rhs))
+      Tm::ReflTm(value) => "Refl(".concat(show_tm(fuel - 1u32, names, value)).concat(")")
+      Tm::J(_, _, _, _, _, _) => "J(...)"
+    }
+  }
+}

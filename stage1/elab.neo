@@ -46,7 +46,7 @@ fn lookup(name: String, names: List[String]): Option[U32] {
 }
 
 fn elab_eval(ctx: List[core::Val], tm: core::Tm): Result[core::Val, ElabError] {
-  match core::eval(10000, core::ctx_env(ctx), tm) {
+  match core::eval::eval(10000, core::apply::ctx_env(ctx), tm) {
     Ok(value) => Ok(value)
     Err(e) => Err(Kernel(e))
   }
@@ -222,7 +222,7 @@ fn elab_fn_type(
             Err(e) => Err(e)
             Ok(dom_val) => {
               let bind = match name == "" {
-                True => "_x".concat(core::show_u32(1000, depth))
+                True => "_x".concat(core::show::show_u32(1000, depth))
                 False => name
               }
               match elab_fn_type(
@@ -496,7 +496,7 @@ fn elab_bindings(
               Err(e) => Err(e)
               Ok(ty_tm) => match elab_eval(ctx, ty_tm) {
                 Err(e) => Err(e)
-                Ok(ty_val) => match core::check(10000, globals, ctx, value_tm, ty_val) {
+                Ok(ty_val) => match core::check::check(10000, globals, ctx, value_tm, ty_val) {
                   Err(e) => Err(Kernel(e))
                   Ok(Unit) => finish_binding(
                     fuel - 1u32,
@@ -514,7 +514,7 @@ fn elab_bindings(
             }
             None => match is_bare_numeral(value) {
               True => Err(Unsupported)
-              False => match core::infer(10000, globals, ctx, value_tm) {
+              False => match core::infer::infer(10000, globals, ctx, value_tm) {
               Err(e) => Err(Kernel(e))
               Ok(ty_val) => finish_binding(
                 fuel - 1u32,
@@ -635,7 +635,7 @@ fn finish_binding(
   ty_val: core::Val,
   value_tm: core::Tm
 ): Result[core::Tm, ElabError] {
-  match core::quote(10000, core::ctx_len(ctx), ty_val) {
+  match core::eval::quote(10000, core::apply::ctx_len(ctx), ty_val) {
     Err(e) => Err(Kernel(e))
     Ok(ty_tm) => match elab_bindings(
       fuel,
@@ -666,7 +666,7 @@ fn elab_lam_fallback(
 ): Result[core::Tm, ElabError] {
   match elab_lam(fuel, globals, ctx, names, binders, body) {
     Err(e) => Err(e)
-    Ok(tm) => match core::check(10000, globals, ctx, tm, expected) {
+    Ok(tm) => match core::check::check(10000, globals, ctx, tm, expected) {
       Err(e) => Err(Kernel(e))
       Ok(Unit) => Ok(tm)
     }
@@ -693,9 +693,9 @@ fn elab_lam_check(
           Ok(dom) => match elab_eval(ctx, dom) {
             Err(e) => Err(e)
             Ok(dom_val) => match expected {
-              core::Val::VPi(_, _, cod, env) => match core::eval(
+              core::Val::VPi(_, _, cod, env) => match core::eval::eval(
                 10000,
-                core::env_ext(env, core::Val::VVar(core::ctx_len(ctx))),
+                core::env::env_ext(env, core::Val::VVar(core::apply::ctx_len(ctx))),
                 cod
               ) {
                 Err(e) => Err(Kernel(e))
@@ -944,9 +944,9 @@ fn elab_app_check_args_globals(
           dom
         ) {
           Err(e) => Err(e)
-          Ok(arg_tm) => match core::eval(10000, core::ctx_env(ctx), arg_tm) {
+          Ok(arg_tm) => match core::eval::eval(10000, core::apply::ctx_env(ctx), arg_tm) {
             Err(e) => Err(Kernel(e))
-            Ok(arg_val) => match core::eval(10000, core::env_ext(env, arg_val), cod) {
+            Ok(arg_val) => match core::eval::eval(10000, core::env::env_ext(env, arg_val), cod) {
               Err(e) => Err(Kernel(e))
               Ok(next) => elab_app_check_args_globals(
                 fuel - 1u32,
@@ -1094,7 +1094,7 @@ fn elab_app_direct(
     True => Err(Trace("elab_app_direct"))
     False => match elab_expr(fuel - 1u32, globals, ctx, names, head) {
       Err(e) => Err(e)
-      Ok(head_tm) => match core::infer(10000, globals, ctx, head_tm) {
+      Ok(head_tm) => match core::infer::infer(10000, globals, ctx, head_tm) {
         Err(e) => Err(Kernel(e))
         Ok(fun_ty) => elab_app_check_args_globals(
           fuel - 1u32,
@@ -1194,7 +1194,7 @@ fn elab_expr(
           Err(e) => Err(e)
           Ok(ty_val) => match elab_expr(fuel - 1u32, globals, ctx, names, inner) {
             Err(e) => Err(e)
-            Ok(inner_tm) => match core::check(10000, globals, ctx, inner_tm, ty_val) {
+            Ok(inner_tm) => match core::check::check(10000, globals, ctx, inner_tm, ty_val) {
               Err(e) => Err(Kernel(e))
               Ok(Unit) => Ok(inner_tm)
             }
@@ -1366,7 +1366,7 @@ fn elab_fn(
               Err(e) => Err(e)
               Ok(body_tm) => {
                 let lowered = lower_ctors(1000, prelude_ctor_sigs(), body_tm)
-                match core::check(10000, globals, ctx, lowered, ret_val) {
+                match core::check::check(10000, globals, ctx, lowered, ret_val) {
                   Err(e) => Err(Kernel(e))
                   Ok(Unit) => Ok(FnResult(name, pi_chain(infos, ret_tm), lowered))
                 }
@@ -2434,15 +2434,15 @@ fn elab_body_checked(
         match keep_reduced {
           True => {
             let reduced = delta_reduce(1000, defs_table, lowered)
-            match core::check(10000, globals, ctx, reduced, ret_val) {
+            match core::check::check(10000, globals, ctx, reduced, ret_val) {
               Ok(Unit) => Ok(DPair(GDef(name, ty, reduced), GDef(name, ty, lowered)))
-              Err(_) => match core::check(10000, globals, ctx, lowered, ret_val) {
+              Err(_) => match core::check::check(10000, globals, ctx, lowered, ret_val) {
                 Ok(Unit) => Ok(DPair(GDef(name, ty, lowered), GDef(name, ty, lowered)))
                 Err(e) => Err(Kernel(e))
               }
             }
           }
-          False => match core::check(10000, globals, ctx, lowered, ret_val) {
+          False => match core::check::check(10000, globals, ctx, lowered, ret_val) {
             Ok(Unit) => Ok(DPair(GDef(name, ty, lowered), GDef(name, ty, lowered)))
             Err(e) => Err(Kernel(e))
           }
@@ -2454,7 +2454,7 @@ fn elab_body_checked(
 
 fn check_body_termination(def: GlobalDef): Result[Unit, ElabError] {
   match def {
-    GDef(name, ty, body) => match core::check_termination(
+    GDef(name, ty, body) => match core::termination::check_termination(
       core::FnList::FnCons(
         core::FnInfo::FnData(name, pi_arity(1000u32, ty), body),
         core::FnList::FnNil
@@ -2621,7 +2621,7 @@ fn check_enum_positivity(
     True => Err(Trace("check_enum_positivity"))
     False => match enums {
       Nil => Ok(Unit)
-      Cons(ESig(name, _), rest) => match core::check_positivity(globals, name) {
+      Cons(ESig(name, _), rest) => match core::positivity::check_positivity(globals, name) {
         Err(e) => Err(Positivity(e))
         Ok(Unit) => check_enum_positivity(fuel - 1u32, rest, globals)
       }
@@ -2706,7 +2706,7 @@ fn check_sigs(
     True => Err(Trace("check_sigs"))
     False => match sigs {
       Nil => Ok(Unit)
-      Cons(GSig(_, ty, _, _, _), rest) => match core::infer(10000, globals, Nil, ty) {
+      Cons(GSig(_, ty, _, _, _), rest) => match core::infer::infer(10000, globals, Nil, ty) {
         Err(e) => Err(Kernel(e))
         Ok(_) => check_sigs(fuel - 1u32, globals, rest)
       }
@@ -5150,9 +5150,9 @@ fn ctor_field_types(
     False => match count == 0u32 {
       True => Ok(CFields(list_reverse[core::Val](acc, Nil)))
       False => match value {
-        core::Val::VPi(_, dom, cod, env) => match core::eval(
+        core::Val::VPi(_, dom, cod, env) => match core::eval::eval(
           1000,
-          core::env_ext(env, core::Val::VVar(level)),
+          core::env::env_ext(env, core::Val::VVar(level)),
           cod
         ) {
           Err(e) => Err(Kernel(e))
@@ -5905,7 +5905,7 @@ fn ctor_fields_of(
 ): Result[List[core::Val], ElabError] {
   match fuel == 0u32 {
     True => Err(Trace("ctor_fields_of"))
-    False => match core::eval(10000, core::Val::VNil, ctor_ty) {
+    False => match core::eval::eval(10000, core::Val::VNil, ctor_ty) {
       Err(e) => Err(Kernel(e))
       Ok(ctor_val) => ctor_fields_apply(ctor_val, params, ctx, count)
     }
@@ -5918,7 +5918,7 @@ fn ctor_fields_apply(
   ctx: List[core::Val],
   count: U32
 ): Result[List[core::Val], ElabError] {
-  match core::apply_type(10000, ctor_val, params) {
+  match core::apply::apply_type(10000, ctor_val, params) {
     Err(e) => Err(Kernel(e))
     Ok(inst) => ctor_fields_inst(inst, ctx, count)
   }
@@ -5929,7 +5929,7 @@ fn ctor_fields_inst(
   ctx: List[core::Val],
   count: U32
 ): Result[List[core::Val], ElabError] {
-  match ctor_field_types(1000, count, inst, core::ctx_len(ctx), Nil) {
+  match ctor_field_types(1000, count, inst, core::apply::ctx_len(ctx), Nil) {
     Err(e) => Err(e)
     Ok(CFields(fields)) => Ok(fields)
   }
@@ -5954,8 +5954,8 @@ fn enum_name_of(ty: core::Val): String {
 
 fn scrut_level(ctx: List[core::Val], tm: core::Tm): Option[U32] {
   match tm {
-    core::Tm::Var(index) => match index < core::ctx_len(ctx) {
-      True => Some(core::ctx_len(ctx) - 1u32 - index)
+    core::Tm::Var(index) => match index < core::apply::ctx_len(ctx) {
+      True => Some(core::apply::ctx_len(ctx) - 1u32 - index)
       False => None
     }
     core::Tm::TNil => None
@@ -5981,7 +5981,7 @@ fn val_append_list(fuel: U32, front: core::Val, back: List[core::Val]): core::Va
   match fuel == 0u32 {
     True => front
     False => match front {
-      core::Val::VNil => core::val_list_chain(1000u32, back)
+      core::Val::VNil => core::refine::val_list_chain(1000u32, back)
       core::Val::VCons(head, rest) => core::Val::VCons(
         head,
         val_append_list(fuel - 1u32, rest, back)
@@ -6023,7 +6023,7 @@ fn branch_solutions(
           val_append_list(
             1000u32,
             params,
-            fresh_vals(1000u32, core::ctx_len(ctx), num_fields, Nil)
+            fresh_vals(1000u32, core::apply::ctx_len(ctx), num_fields, Nil)
           )
         )
       ),
@@ -6039,7 +6039,7 @@ fn expected_apply(
 ): Option[core::Val] {
   match expected {
     None => None
-    Some(ty) => Some(core::apply_solution(fuel, solutions, ty))
+    Some(ty) => Some(core::refine::apply_solution(fuel, solutions, ty))
   }
 }
 
@@ -6311,7 +6311,7 @@ fn branches_live(
   expected: Option[core::Val],
   scrut: Option[U32]
 ): Result[core::Tm, ElabError] {
-  match core::refine_constructor(fuel, globals, enum_name, ctor_index, params, ctx) {
+  match core::refine::refine_constructor(fuel, globals, enum_name, ctor_index, params, ctx) {
     Err(e) => Err(Kernel(e))
     Ok(core::Refinement::RImpossible) => branches_for_ctors(
       fuel,
@@ -6571,7 +6571,7 @@ fn elab_enum_match(
       }
       True => match rows_allowed(1000, rows, infos) {
         False => Err(Unsupported)
-        True => match core::quote(10000, core::ctx_len(ctx), scrut_ty) {
+        True => match core::eval::quote(10000, core::apply::ctx_len(ctx), scrut_ty) {
           Err(e) => Err(Kernel(e))
           Ok(ty_tm) => {
             let inner_ctx: List[core::Val] = Cons(scrut_ty, ctx)
@@ -6707,7 +6707,7 @@ fn eq_force_val(
   match fuel == 0u32 {
     True => value
     False => {
-      let reduced = core::whnf(fuel - 1u32, globals, value)
+      let reduced = core::eval::whnf(fuel - 1u32, globals, value)
       match reduced {
         core::Val::VNil => core::Val::VNil
         core::Val::VCons(head, tail) => core::Val::VCons(
@@ -6759,24 +6759,24 @@ fn eq_motive(
   expected: Option[core::Val],
   body: Surf
 ): Result[core::Tm, ElabError] {
-  let level = core::ctx_len(ctx) + 1u32
+  let level = core::apply::ctx_len(ctx) + 1u32
   match expected {
-    Some(exp) => match core::quote(10000, level, eq_force_val(10000u32, globals, exp)) {
+    Some(exp) => match core::eval::quote(10000, level, eq_force_val(10000u32, globals, exp)) {
       Err(e) => Err(Kernel(e))
-      Ok(res_tm) => match core::quote(10000, level, rhs) {
+      Ok(res_tm) => match core::eval::quote(10000, level, rhs) {
         Err(e) => Err(Kernel(e))
         Ok(target_tm) => Ok(core::Tm::Lam(
           "_",
           ty_tm,
-          core::abstract_term(100000, target_tm, core::Tm::Var(0u32), res_tm)
+          core::infer::abstract_term(100000, target_tm, core::Tm::Var(0u32), res_tm)
         ))
       }
     }
     None => match elab_expr(fuel - 1u32, globals, ctx, names, body) {
       Err(e) => Err(e)
-      Ok(body_tm) => match core::infer(10000, globals, ctx, body_tm) {
+      Ok(body_tm) => match core::infer::infer(10000, globals, ctx, body_tm) {
         Err(e) => Err(Kernel(e))
-        Ok(body_ty) => match core::quote(10000, level, eq_force_val(10000u32, globals, body_ty)) {
+        Ok(body_ty) => match core::eval::quote(10000, level, eq_force_val(10000u32, globals, body_ty)) {
           Err(e) => Err(Kernel(e))
           Ok(res_tm) => Ok(core::Tm::Lam("_", ty_tm, res_tm))
         }
@@ -6805,11 +6805,11 @@ fn elab_eq_match(
         let rhs = eq_force_val(10000u32, globals, rhs0)
         match eq_arm_body(arms) {
           Err(e) => Err(e)
-          Ok(body) => match core::quote(10000, core::ctx_len(ctx), lhs) {
+          Ok(body) => match core::eval::quote(10000, core::apply::ctx_len(ctx), lhs) {
             Err(e) => Err(Kernel(e))
-            Ok(lhs_tm) => match core::infer(10000, globals, ctx, lhs_tm) {
+            Ok(lhs_tm) => match core::infer::infer(10000, globals, ctx, lhs_tm) {
               Err(e) => Err(Kernel(e))
-              Ok(lhs_ty) => match core::quote(10000, core::ctx_len(ctx), lhs_ty) {
+              Ok(lhs_ty) => match core::eval::quote(10000, core::apply::ctx_len(ctx), lhs_ty) {
                 Err(e) => Err(Kernel(e))
                 Ok(ty_tm) => match eq_motive(
                   fuel - 1u32,
@@ -6822,9 +6822,9 @@ fn elab_eq_match(
                   body
                 ) {
                   Err(e) => Err(e)
-                  Ok(motive) => match core::eval(10000, core::ctx_env(ctx), motive) {
+                  Ok(motive) => match core::eval::eval(10000, core::apply::ctx_env(ctx), motive) {
                     Err(e) => Err(Kernel(e))
-                    Ok(motive_v) => match core::apply_val(10000, motive_v, lhs) {
+                    Ok(motive_v) => match core::apply::apply_val(10000, motive_v, lhs) {
                       Err(e) => Err(Kernel(e))
                       Ok(refl_expected) => match elab_check(
                         fuel - 1u32,
@@ -6836,7 +6836,7 @@ fn elab_eq_match(
                         refl_expected
                       ) {
                         Err(e) => Err(e)
-                        Ok(refl_case) => match core::quote(10000, core::ctx_len(ctx), rhs) {
+                        Ok(refl_case) => match core::eval::quote(10000, core::apply::ctx_len(ctx), rhs) {
                           Err(e) => Err(Kernel(e))
                           Ok(rhs_tm) => Ok(core::Tm::J(
                             ty_tm,
@@ -6884,7 +6884,7 @@ fn elab_match(
     True => Err(Trace("elab_match"))
     False => match elab_expr(fuel - 1u32, globals, ctx, names, scrut) {
       Err(e) => Err(e)
-      Ok(scrut_tm) => match core::infer(10000, globals, ctx, scrut_tm) {
+      Ok(scrut_tm) => match core::infer::infer(10000, globals, ctx, scrut_tm) {
         Err(e) => Err(Kernel(e))
         Ok(scrut_ty) => match scrut_ty {
           core::Val::VInd(enum_name, params) => match enum_name == "Eq" {
@@ -6948,7 +6948,7 @@ fn elab_match_check(
     True => Err(Trace("elab_match_check"))
     False => match elab_expr(fuel - 1u32, globals, ctx, names, scrut) {
       Err(e) => Err(e)
-      Ok(scrut_tm) => match core::infer(10000, globals, ctx, scrut_tm) {
+      Ok(scrut_tm) => match core::infer::infer(10000, globals, ctx, scrut_tm) {
         Err(e) => Err(Kernel(e))
         Ok(scrut_ty) => match scrut_ty {
           core::Val::VInd(enum_name, params) => match enum_name == "Eq" {
@@ -7013,7 +7013,7 @@ fn apply_ctor_params(fuel: U32, ty: core::Val, params: core::Val): Result[core::
     True => Err(Trace("apply_ctor_params"))
     False => match params {
       core::Val::VNil => Ok(ty)
-      core::Val::VCons(param, rest) => match core::apply_val(10000, ty, param) {
+      core::Val::VCons(param, rest) => match core::apply::apply_val(10000, ty, param) {
         Ok(next) => apply_ctor_params(fuel - 1u32, next, rest)
         Err(e) => Err(Kernel(e))
       }
@@ -7042,7 +7042,7 @@ fn quote_params(
     True => Err(Trace("quote_params"))
     False => match params {
       core::Val::VNil => Ok(list_reverse[core::Tm](acc, Nil))
-      core::Val::VCons(param, rest) => match core::quote(10000, level, param) {
+      core::Val::VCons(param, rest) => match core::eval::quote(10000, level, param) {
         Ok(tm) => quote_params(fuel - 1u32, level, rest, Cons(tm, acc))
         Err(e) => Err(Kernel(e))
       }
@@ -7086,9 +7086,9 @@ fn ctor_arg_tms(
           dom
         ) {
           Err(e) => Err(e)
-          Ok(arg_tm) => match core::eval(10000, core::ctx_env(ctx), arg_tm) {
+          Ok(arg_tm) => match core::eval::eval(10000, core::apply::ctx_env(ctx), arg_tm) {
             Err(e) => Err(Kernel(e))
-            Ok(arg_val) => match core::eval(10000, core::env_ext(env, arg_val), cod) {
+            Ok(arg_val) => match core::eval::eval(10000, core::env::env_ext(env, arg_val), cod) {
               Err(e) => Err(Kernel(e))
               Ok(next) => ctor_arg_tms(fuel - 1u32, globals, ctors, ctx, names, next, rest, Cons(arg_tm, acc))
             }
@@ -7130,11 +7130,11 @@ fn elab_ctor_check(
       ) {
         None => Err(Unsupported)
         Some(CSig(_, enum_name, index, num_params, num_fields, ty)) => match surf_len(1000, args) == num_fields {
-          True => match core::eval(10000, core::Val::VNil, ty) {
+          True => match core::eval::eval(10000, core::Val::VNil, ty) {
             Err(e) => Err(Kernel(e))
             Ok(ctor_ty) => match apply_ctor_params(1000, ctor_ty, expected_params) {
               Err(e) => Err(e)
-              Ok(field_ty) => match quote_params(1000, core::ctx_len(ctx), expected_params, Nil) {
+              Ok(field_ty) => match quote_params(1000, core::apply::ctx_len(ctx), expected_params, Nil) {
                 Err(e) => Err(e)
                 Ok(param_tms) => match ctor_arg_tms(
                   fuel - 1u32,
@@ -7284,7 +7284,7 @@ fn finish_binding_check(
   value_tm: core::Tm,
   expected: core::Val
 ): Result[core::Tm, ElabError] {
-  match core::quote(10000, core::ctx_len(ctx), ty_val) {
+  match core::eval::quote(10000, core::apply::ctx_len(ctx), ty_val) {
     Err(e) => Err(Kernel(e))
     Ok(ty_tm) => match elab_bindings_check(
       fuel,
@@ -7355,7 +7355,7 @@ fn elab_bindings_check(
             True => Err(Unsupported)
             False => match elab_expr(fuel - 1u32, globals, ctx, names, value) {
             Err(e) => Err(e)
-            Ok(value_tm) => match core::infer(10000, globals, ctx, value_tm) {
+            Ok(value_tm) => match core::infer::infer(10000, globals, ctx, value_tm) {
               Err(e) => Err(Kernel(e))
               Ok(ty_val) => finish_binding_check(
                 fuel - 1u32,
@@ -7433,7 +7433,7 @@ fn elab_check_fallback(
     True => Err(Trace("elab_check_fallback"))
     False => match elab_expr(fuel - 1u32, globals, ctx, names, surf) {
       Err(e) => Err(e)
-      Ok(tm) => match core::check(10000, globals, ctx, tm, expected) {
+      Ok(tm) => match core::check::check(10000, globals, ctx, tm, expected) {
         Err(e) => Err(Kernel(e))
         Ok(Unit) => Ok(tm)
       }
@@ -7490,7 +7490,7 @@ fn elab_check(
       Surf::SVar(name) => match lookup(name, names) {
         Some(_) => match elab_expr(fuel - 1u32, globals, ctx, names, surf) {
           Err(e) => Err(e)
-          Ok(tm) => match core::check(10000, globals, ctx, tm, expected) {
+          Ok(tm) => match core::check::check(10000, globals, ctx, tm, expected) {
             Err(e) => Err(Kernel(e))
             Ok(Unit) => Ok(tm)
           }
@@ -7499,7 +7499,7 @@ fn elab_check(
           Some(_) => elab_ctor_check(fuel - 1u32, globals, ctors, ctx, names, name, Nil, expected)
           None => match elab_expr(fuel - 1u32, globals, ctx, names, surf) {
             Err(e) => Err(e)
-            Ok(tm) => match core::check(10000, globals, ctx, tm, expected) {
+            Ok(tm) => match core::check::check(10000, globals, ctx, tm, expected) {
               Err(e) => Err(Kernel(e))
               Ok(Unit) => Ok(tm)
             }
@@ -7510,7 +7510,7 @@ fn elab_check(
         Some(_) => elab_ctor_check(fuel - 1u32, globals, ctors, ctx, names, name, Nil, expected)
         None => match elab_expr(fuel - 1u32, globals, ctx, names, surf) {
           Err(e) => Err(e)
-          Ok(tm) => match core::check(10000, globals, ctx, tm, expected) {
+          Ok(tm) => match core::check::check(10000, globals, ctx, tm, expected) {
             Err(e) => Err(Kernel(e))
             Ok(Unit) => Ok(tm)
           }
@@ -7520,7 +7520,7 @@ fn elab_check(
         Some(name) => match name == "IO::pure" {
           True => match surface::to_list(1000, args) {
             Cons(arg, Nil) => match io_ty_arg(expected) {
-              Ok(inner) => match core::quote(10000, core::ctx_len(ctx), inner) {
+              Ok(inner) => match core::eval::quote(10000, core::apply::ctx_len(ctx), inner) {
                 Err(e) => Err(Kernel(e))
                 Ok(inner_tm) => match elab_check(
                   fuel - 1u32,
@@ -7548,7 +7548,7 @@ fn elab_check(
                 surface::to_list(1000, args)
               ) {
                 Err(e) => Err(e)
-                Ok(io_tm) => match core::check(10000, globals, ctx, io_tm, expected) {
+                Ok(io_tm) => match core::check::check(10000, globals, ctx, io_tm, expected) {
                   Err(e) => Err(Kernel(e))
                   Ok(Unit) => Ok(io_tm)
                 }
@@ -7567,7 +7567,7 @@ fn elab_check(
               surface::to_list(1000, args)
             ) {
               Err(e) => Err(e)
-              Ok(io_tm) => match core::check(10000, globals, ctx, io_tm, expected) {
+              Ok(io_tm) => match core::check::check(10000, globals, ctx, io_tm, expected) {
                 Err(e) => Err(Kernel(e))
                 Ok(Unit) => Ok(io_tm)
               }
@@ -7595,7 +7595,7 @@ fn elab_check(
                 surface::to_list(1000, args)
               ) {
                 Err(e) => Err(e)
-                Ok(app_tm) => match core::check(10000, globals, ctx, app_tm, expected) {
+                Ok(app_tm) => match core::check::check(10000, globals, ctx, app_tm, expected) {
                   Err(e) => Err(Kernel(e))
                   Ok(Unit) => Ok(app_tm)
                 }
@@ -7621,14 +7621,14 @@ fn elab_check(
                   surface::to_list(1000, args)
                 ) {
                   Err(e) => Err(e)
-                  Ok(app_tm) => match core::check(10000, globals, ctx, app_tm, expected) {
+                  Ok(app_tm) => match core::check::check(10000, globals, ctx, app_tm, expected) {
                     Err(e) => Err(Kernel(e))
                     Ok(Unit) => Ok(app_tm)
                   }
                 }
                 Ok(None) => match elab_expr(fuel - 1u32, globals, ctx, names, Surf::SVar(name)) {
                   Err(e) => Err(e)
-                  Ok(fun_tm) => match core::infer(10000, globals, ctx, fun_tm) {
+                  Ok(fun_tm) => match core::infer::infer(10000, globals, ctx, fun_tm) {
                     Err(e) => Err(Kernel(e))
                     Ok(fun_ty) => match elab_app_check_args(
                       fuel - 1u32,
@@ -7641,7 +7641,7 @@ fn elab_check(
                       surface::to_list(1000, args)
                     ) {
                       Err(e) => Err(e)
-                      Ok(app_tm) => match core::check(10000, globals, ctx, app_tm, expected) {
+                      Ok(app_tm) => match core::check::check(10000, globals, ctx, app_tm, expected) {
                         Err(e) => Err(Kernel(e))
                         Ok(Unit) => Ok(app_tm)
                       }
@@ -7652,7 +7652,7 @@ fn elab_check(
             }
             Cons(_, _) => match elab_app_expr(fuel - 1u32, globals, ctx, names, head, implicit, args) {
               Err(e) => Err(e)
-              Ok(app_tm) => match core::check(10000, globals, ctx, app_tm, expected) {
+              Ok(app_tm) => match core::check::check(10000, globals, ctx, app_tm, expected) {
                 Err(e) => Err(Kernel(e))
                 Ok(Unit) => Ok(app_tm)
               }
@@ -7833,9 +7833,9 @@ fn elab_app_check_args(
           dom
         ) {
           Err(e) => Err(e)
-          Ok(arg_tm) => match core::eval(10000, core::ctx_env(ctx), arg_tm) {
+          Ok(arg_tm) => match core::eval::eval(10000, core::apply::ctx_env(ctx), arg_tm) {
             Err(e) => Err(Kernel(e))
-            Ok(arg_val) => match core::eval(10000, core::env_ext(env, arg_val), cod) {
+            Ok(arg_val) => match core::eval::eval(10000, core::env::env_ext(env, arg_val), cod) {
               Err(e) => Err(Kernel(e))
               Ok(next) => elab_app_check_args(
                 fuel - 1u32,
@@ -7919,7 +7919,7 @@ fn elab_method_expr(
     True => Err(Trace("elab_method_expr"))
     False => match elab_expr(fuel - 1u32, globals, ctx, names, receiver) {
       Err(e) => Err(e)
-      Ok(rec_tm) => match core::infer(10000, globals, ctx, rec_tm) {
+      Ok(rec_tm) => match core::infer::infer(10000, globals, ctx, rec_tm) {
         Err(e) => Err(Kernel(e))
         Ok(core::Val::VInd(type_name, type_args)) => match method_head(
           globals,
@@ -7930,7 +7930,7 @@ fn elab_method_expr(
         ) {
           Err(e) => Err(e)
           Ok(None) => Err(Unsupported)
-          Ok(Some(fun_tm)) => match core::infer(10000, globals, ctx, fun_tm) {
+          Ok(Some(fun_tm)) => match core::infer::infer(10000, globals, ctx, fun_tm) {
             Err(e) => Err(Kernel(e))
             Ok(fun_ty) => match apply_checked(
               globals,
@@ -7980,11 +7980,11 @@ fn apply_checked(
   arg_tm: core::Tm
 ): Result[ApplyResult, ElabError] {
   match fun_ty {
-    core::Val::VPi(_, dom, cod, env) => match core::check(10000, globals, ctx, arg_tm, dom) {
+    core::Val::VPi(_, dom, cod, env) => match core::check::check(10000, globals, ctx, arg_tm, dom) {
       Err(e) => Err(Kernel(e))
-      Ok(Unit) => match core::eval(10000, core::ctx_env(ctx), arg_tm) {
+      Ok(Unit) => match core::eval::eval(10000, core::apply::ctx_env(ctx), arg_tm) {
         Err(e) => Err(Kernel(e))
-        Ok(arg_val) => match core::eval(10000, core::env_ext(env, arg_val), cod) {
+        Ok(arg_val) => match core::eval::eval(10000, core::env::env_ext(env, arg_val), cod) {
           Err(e) => Err(Kernel(e))
           Ok(next) => Ok(Applied(core::Tm::App(fun_tm, arg_tm), next))
         }
@@ -8019,7 +8019,7 @@ fn elab_method_check(
     True => Err(Trace("elab_method_check"))
     False => match elab_expr(fuel - 1u32, globals, ctx, names, receiver) {
       Err(e) => Err(e)
-      Ok(rec_tm) => match core::infer(10000, globals, ctx, rec_tm) {
+      Ok(rec_tm) => match core::infer::infer(10000, globals, ctx, rec_tm) {
         Err(e) => Err(Kernel(e))
         Ok(core::Val::VInd(type_name, type_args)) => match method_head(
           globals,
@@ -8030,7 +8030,7 @@ fn elab_method_check(
         ) {
           Err(e) => Err(e)
           Ok(None) => Err(Unsupported)
-          Ok(Some(fun_tm)) => match core::infer(10000, globals, ctx, fun_tm) {
+          Ok(Some(fun_tm)) => match core::infer::infer(10000, globals, ctx, fun_tm) {
             Err(e) => Err(Kernel(e))
             Ok(fun_ty) => match apply_checked(
               globals,
@@ -8051,7 +8051,7 @@ fn elab_method_check(
                 args
               ) {
                 Err(e) => Err(e)
-                Ok(method_tm) => match core::check(10000, globals, ctx, method_tm, expected) {
+                Ok(method_tm) => match core::check::check(10000, globals, ctx, method_tm, expected) {
                   Err(e) => Err(Kernel(e))
                   Ok(Unit) => Ok(method_tm)
                 }
@@ -8087,11 +8087,11 @@ fn elab_eq_expr(
     True => Err(Trace("elab_eq_expr"))
     False => match elab_expr(fuel - 1u32, globals, ctx, names, lhs) {
       Err(e) => Err(e)
-      Ok(lhs_tm) => match core::infer(10000, globals, ctx, lhs_tm) {
+      Ok(lhs_tm) => match core::infer::infer(10000, globals, ctx, lhs_tm) {
         Err(e) => Err(Kernel(e))
         Ok(lhs_ty) => match elab_expr(fuel - 1u32, globals, ctx, names, rhs) {
           Err(e) => Err(e)
-          Ok(rhs_tm) => match core::check(10000, globals, ctx, rhs_tm, lhs_ty) {
+          Ok(rhs_tm) => match core::check::check(10000, globals, ctx, rhs_tm, lhs_ty) {
             Err(e) => Err(Kernel(e))
             Ok(Unit) => Ok(core::Tm::Eq(lhs_tm, rhs_tm))
           }
@@ -8111,13 +8111,13 @@ fn elab_refl_check(
   match expected {
     core::Val::VInd(name, args) => match name == "Eq" {
       True => match args {
-        core::Val::VCons(lhs, core::Val::VCons(rhs, core::Val::VNil)) => match core::quote(
+        core::Val::VCons(lhs, core::Val::VCons(rhs, core::Val::VNil)) => match core::eval::quote(
           1000,
-          core::ctx_len(ctx),
+          core::apply::ctx_len(ctx),
           lhs
         ) {
           Err(e) => Err(Kernel(e))
-          Ok(lhs_tm) => match core::check(
+          Ok(lhs_tm) => match core::check::check(
             1000,
             globals,
             ctx,
@@ -8162,7 +8162,7 @@ fn quote_first_arg(
   level: U32
 ): Result[Option[core::Tm], ElabError] {
   match args {
-    core::Val::VCons(first, _) => match core::quote(10000, level, first) {
+    core::Val::VCons(first, _) => match core::eval::quote(10000, level, first) {
       Err(e) => Err(Kernel(e))
       Ok(tm) => Ok(Some(tm))
     }
@@ -8284,7 +8284,7 @@ fn list_method_head(
   type_args: core::Val,
   ctx: List[core::Val]
 ): Result[Option[core::Tm], ElabError] {
-  match quote_first_arg(type_args, core::ctx_len(ctx)) {
+  match quote_first_arg(type_args, core::apply::ctx_len(ctx)) {
     Err(e) => Err(e)
     Ok(None) => Ok(None)
     Ok(Some(tm)) => Ok(Some(core::Tm::App(core::Tm::Const(name), tm)))
@@ -8297,13 +8297,13 @@ fn result_method_head(
   ctx: List[core::Val]
 ): Result[Option[core::Tm], ElabError] {
   match type_args {
-    core::Val::VCons(first, core::Val::VCons(second, _)) => match core::quote(
+    core::Val::VCons(first, core::Val::VCons(second, _)) => match core::eval::quote(
       1000,
-      core::ctx_len(ctx),
+      core::apply::ctx_len(ctx),
       first
     ) {
       Err(e) => Err(Kernel(e))
-      Ok(first_tm) => match core::quote(10000, core::ctx_len(ctx), second) {
+      Ok(first_tm) => match core::eval::quote(10000, core::apply::ctx_len(ctx), second) {
         Err(e) => Err(Kernel(e))
         Ok(second_tm) => Ok(Some(core::Tm::App(
           core::Tm::App(core::Tm::Const(name), first_tm),
@@ -8362,9 +8362,9 @@ fn io_ty_arg(value: core::Val): Result[core::Val, ElabError] {
 
 fn io_lambda_result(value: core::Val, level: U32): Result[core::Val, ElabError] {
   match value {
-    core::Val::VPi(_, _, cod, env) => match core::eval(
+    core::Val::VPi(_, _, cod, env) => match core::eval::eval(
       1000,
-      core::env_ext(env, core::Val::VVar(level)),
+      core::env::env_ext(env, core::Val::VVar(level)),
       cod
     ) {
       Err(e) => Err(Kernel(e))
@@ -8398,9 +8398,9 @@ fn elab_io_call(
       True => match args {
         Cons(arg, Nil) => match elab_expr(fuel - 1u32, globals, ctx, names, arg) {
           Err(e) => Err(e)
-          Ok(arg_tm) => match core::infer(10000, globals, ctx, arg_tm) {
+          Ok(arg_tm) => match core::infer::infer(10000, globals, ctx, arg_tm) {
             Err(e) => Err(Kernel(e))
-            Ok(ty) => match core::quote(10000, core::ctx_len(ctx), ty) {
+            Ok(ty) => match core::eval::quote(10000, core::apply::ctx_len(ctx), ty) {
               Err(e) => Err(Kernel(e))
               Ok(ty_tm) => Ok(core::Tm::Ctor(
                 "IO",
@@ -8417,21 +8417,21 @@ fn elab_io_call(
         True => match args {
           Cons(m, Cons(kk, Nil)) => match elab_expr(fuel - 1u32, globals, ctx, names, m) {
             Err(e) => Err(e)
-            Ok(m_tm) => match core::infer(10000, globals, ctx, m_tm) {
+            Ok(m_tm) => match core::infer::infer(10000, globals, ctx, m_tm) {
               Err(e) => Err(Kernel(e))
               Ok(m_ty) => match io_ty_arg(m_ty) {
                 Err(e) => Err(e)
                 Ok(a_ty) => match elab_expr(fuel - 1u32, globals, ctx, names, kk) {
                   Err(e) => Err(e)
-                  Ok(k_tm) => match core::infer(10000, globals, ctx, k_tm) {
+                  Ok(k_tm) => match core::infer::infer(10000, globals, ctx, k_tm) {
                     Err(e) => Err(Kernel(e))
-                    Ok(k_ty) => match io_lambda_result(k_ty, core::ctx_len(ctx)) {
+                    Ok(k_ty) => match io_lambda_result(k_ty, core::apply::ctx_len(ctx)) {
                       Err(e) => Err(e)
                       Ok(result_ty) => match io_ty_arg(result_ty) {
                         Err(e) => Err(e)
-                        Ok(b_ty) => match core::quote(10000, core::ctx_len(ctx), a_ty) {
+                        Ok(b_ty) => match core::eval::quote(10000, core::apply::ctx_len(ctx), a_ty) {
                           Err(e) => Err(Kernel(e))
-                          Ok(a_tm) => match core::quote(10000, core::ctx_len(ctx), b_ty) {
+                          Ok(a_tm) => match core::eval::quote(10000, core::apply::ctx_len(ctx), b_ty) {
                             Err(e) => Err(Kernel(e))
                             Ok(b_tm) => Ok(core::Tm::Ctor(
                               "IO",
@@ -8928,15 +8928,15 @@ fn elab_list_call(
     False => match args {
       Cons(first, rest) => match elab_expr(fuel - 1u32, globals, ctx, names, first) {
         Err(e) => Err(e)
-        Ok(first_tm) => match core::infer(10000, globals, ctx, first_tm) {
+        Ok(first_tm) => match core::infer::infer(10000, globals, ctx, first_tm) {
           Err(e) => Err(Kernel(e))
           Ok(first_ty) => match list_arg_type(first_ty) {
             Err(e) => Err(e)
-            Ok(element) => match core::quote(10000, core::ctx_len(ctx), element) {
+            Ok(element) => match core::eval::quote(10000, core::apply::ctx_len(ctx), element) {
               Err(e) => Err(Kernel(e))
               Ok(element_tm) => {
                 let fun_tm = core::Tm::App(core::Tm::Const(name), element_tm)
-                match core::infer(10000, globals, ctx, fun_tm) {
+                match core::infer::infer(10000, globals, ctx, fun_tm) {
                   Err(e) => Err(Kernel(e))
                   Ok(fun_ty) => elab_app_check_args(
                     fuel - 1u32,
@@ -8967,7 +8967,7 @@ fn dump_defs(fuel: U32, defs: List[GlobalDef], acc: String): String {
       Cons(GDef(name, ty, _), rest) => dump_defs(
         fuel - 1u32,
         rest,
-        acc.concat(name).concat(" = ").concat(core::show_tm(1000, Nil, ty)).concat("\n")
+        acc.concat(name).concat(" = ").concat(core::show::show_tm(1000, Nil, ty)).concat("\n")
       )
     }
   }
@@ -9188,7 +9188,7 @@ fn elab_bin_expr(
     True => Err(Trace("elab_bin_expr"))
     False => match elab_expr(fuel - 1u32, globals, ctx, names, lhs) {
       Err(e) => Err(e)
-      Ok(lhs_tm) => match core::infer(10000, globals, ctx, lhs_tm) {
+      Ok(lhs_tm) => match core::infer::infer(10000, globals, ctx, lhs_tm) {
         Err(e) => Err(Kernel(e))
         Ok(core::Val::VInd(type_name, type_args)) => match bin_prim(type_name, op) {
           None => Err(Unsupported)
@@ -9249,7 +9249,7 @@ fn leading_types(
         core::Val::VType(level) => match level == 0u32 {
           True => {
             let fresh = core::Val::VVar(base + count)
-            match core::eval(10000, core::env_ext(env, fresh), cod) {
+            match core::eval::eval(10000, core::env::env_ext(env, fresh), cod) {
               Ok(next) => leading_types(fuel - 1u32, next, base, count + 1u32, Cons(fresh, acc))
               Err(_) => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
             }
@@ -9301,7 +9301,7 @@ fn walk_implicit(
       False => match ty {
         core::Val::VPi(_, _, cod, env) => {
           let fresh = core::Val::VVar(base + count)
-          match core::eval(10000, core::env_ext(env, fresh), cod) {
+          match core::eval::eval(10000, core::env::env_ext(env, fresh), cod) {
             Ok(next) => walk_implicit(fuel - 1u32, next, base, count + 1u32, remaining - 1u32, Cons(fresh, acc))
             Err(_) => LInfo(count, ty, list_reverse[core::Val](acc, Nil))
           }
@@ -9384,7 +9384,7 @@ fn match_types(
     True => MStuck
     False => match pattern {
       core::Val::VVar(level) => match imp_member(level, flexible) {
-        True => match core::occurs_var(level, actual) {
+        True => match core::refine::occurs_var(level, actual) {
           True => MStuck
           False => MOk(Cons(ISol(level, actual), solutions))
         }
@@ -9706,7 +9706,7 @@ fn quote_resolved(
     True => Err(Trace("quote_resolved"))
     False => match values {
       Nil => Ok(list_reverse[core::Tm](acc, Nil))
-      Cons(value, rest) => match core::quote(10000, level, value) {
+      Cons(value, rest) => match core::eval::quote(10000, level, value) {
         Err(e) => Err(Kernel(e))
         Ok(tm) => quote_resolved(fuel - 1u32, level, rest, Cons(tm, acc))
       }
@@ -9795,7 +9795,7 @@ fn quote_param(
     True => core::Tm::Ty(0u32)
     False => match fresh {
       core::Val::VVar(fresh_level) => match imp_lookup(solutions, fresh_level) {
-        Some(value) => match core::quote(1000, level, value) {
+        Some(value) => match core::eval::quote(1000, level, value) {
           Ok(tm) => tm
           Err(_) => core::Tm::Ty(0u32)
         }
@@ -9855,7 +9855,7 @@ fn quote_chain(
       core::Val::VNil => Some(list_reverse[core::Tm](acc, Nil))
       core::Val::VCons(head, tail) => {
         let resolved = resolve_imp(1000, solutions, head)
-        match core::quote(10000, level, resolved) {
+        match core::eval::quote(10000, level, resolved) {
           Ok(tm) => quote_chain(fuel - 1u32, level, solutions, tail, Cons(tm, acc))
           Err(_) => None
         }
@@ -9890,11 +9890,11 @@ fn ctor_field_infer(
 ): Result[CtorBuilt, ElabError] {
   match elab_expr(fuel, globals, ctx, names, arg) {
     Err(e) => Err(e)
-    Ok(arg_tm) => match core::infer(10000, globals, ctx, arg_tm) {
+    Ok(arg_tm) => match core::infer::infer(10000, globals, ctx, arg_tm) {
       Err(e) => Err(Kernel(e))
-      Ok(arg_ty) => match core::eval(10000, core::ctx_env(ctx), arg_tm) {
+      Ok(arg_ty) => match core::eval::eval(10000, core::apply::ctx_env(ctx), arg_tm) {
         Err(e) => Err(Kernel(e))
-        Ok(arg_val) => match core::apply_val(10000, ty, arg_val) {
+        Ok(arg_val) => match core::apply::apply_val(10000, ty, arg_val) {
           Err(e) => Err(Kernel(e))
           Ok(next) => ctor_infer_fields(
             fuel - 1u32,
@@ -9930,9 +9930,9 @@ fn ctor_field_check(
 ): Result[CtorBuilt, ElabError] {
   match elab_check(fuel, globals, ctors, ctx, names, arg, dom) {
     Err(e) => Err(e)
-    Ok(arg_tm) => match core::eval(10000, core::ctx_env(ctx), arg_tm) {
+    Ok(arg_tm) => match core::eval::eval(10000, core::apply::ctx_env(ctx), arg_tm) {
       Err(e) => Err(Kernel(e))
-      Ok(arg_val) => match core::apply_val(10000, ty, arg_val) {
+      Ok(arg_val) => match core::apply::apply_val(10000, ty, arg_val) {
         Err(e) => Err(Kernel(e))
         Ok(next) => ctor_infer_fields(
           fuel - 1u32,
@@ -10018,12 +10018,12 @@ fn elab_ctor_infer(
 ): Result[core::Tm, ElabError] {
   match fuel == 0u32 {
     True => Err(Trace("elab_ctor_infer"))
-    False => match core::eval(10000, core::Val::VNil, ty) {
+    False => match core::eval::eval(10000, core::Val::VNil, ty) {
       Err(e) => Err(Kernel(e))
       Ok(ctor_ty) => {
-        let base = core::ctx_len(ctx)
+        let base = core::apply::ctx_len(ctx)
         let fresh = fresh_vals(1000, base, num_params, Nil)
-        match core::apply_type(10000, ctor_ty, core::val_list_chain(1000, fresh)) {
+        match core::apply::apply_type(10000, ctor_ty, core::refine::val_list_chain(1000, fresh)) {
           Err(e) => Err(Kernel(e))
           Ok(field_ty) => {
             let built = ctor_infer_fields(
@@ -10087,13 +10087,13 @@ fn match_imp_args(
       Cons(arg, rest) => match ty {
         core::Val::VPi(_, dom, _, _) => match elab_meta_arg(fuel - 1u32, globals, ctors, ctx, names, arg) {
           Err(e) => Err(e)
-          Ok(arg_tm) => match core::infer(10000, globals, ctx, arg_tm) {
+          Ok(arg_tm) => match core::infer::infer(10000, globals, ctx, arg_tm) {
             Err(_) => Ok(None)
             Ok(arg_ty) => match match_types(1000, flexible, solutions, dom, arg_ty) {
               MStuck => Ok(None)
-              MOk(next_solutions) => match core::eval(10000, core::ctx_env(ctx), arg_tm) {
+              MOk(next_solutions) => match core::eval::eval(10000, core::apply::ctx_env(ctx), arg_tm) {
                 Err(_) => Ok(None)
-                Ok(arg_val) => match core::apply_val(10000, ty, arg_val) {
+                Ok(arg_val) => match core::apply::apply_val(10000, ty, arg_val) {
                   Err(_) => Ok(None)
                   Ok(next_ty) => match_imp_args(
                     fuel - 1u32,
@@ -10275,9 +10275,9 @@ fn implicit_head(
       Some(_) => Ok(None)
       None => match args {
         Nil => Ok(None)
-        Cons(_, _) => match core::infer(10000, globals, ctx, core::Tm::Const(name)) {
+        Cons(_, _) => match core::infer::infer(10000, globals, ctx, core::Tm::Const(name)) {
           Err(e) => Err(Kernel(e))
-          Ok(fun_ty) => match implicit_types(globals, name, fun_ty, core::ctx_len(ctx)) {
+          Ok(fun_ty) => match implicit_types(globals, name, fun_ty, core::apply::ctx_len(ctx)) {
             LInfo(count, explicit_ty, fresh) => match count == 0u32 {
               True => Ok(None)
               False => match match_imp_args(
@@ -10297,7 +10297,7 @@ fn implicit_head(
                   None => Ok(None)
                   Some(params) => match quote_resolved(
                     1000,
-                    core::ctx_len(ctx),
+                    core::apply::ctx_len(ctx),
                     params,
                     Nil
                   ) {
@@ -10308,7 +10308,7 @@ fn implicit_head(
                       param_tms
                     ) {
                       Err(e) => Err(e)
-                      Ok(fun_tm) => match core::infer(10000, globals, ctx, fun_tm) {
+                      Ok(fun_tm) => match core::infer::infer(10000, globals, ctx, fun_tm) {
                         Err(e) => Err(Kernel(e))
                         Ok(fun_ty2) => Ok(Some(IApplied(fun_tm, fun_ty2)))
                       }

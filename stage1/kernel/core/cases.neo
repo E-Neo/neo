@@ -1,0 +1,362 @@
+
+use super::BranchLookup
+use super::CtorInfo
+use super::CtorList
+use super::EnumInfo
+use super::InferState
+use super::KernelError
+use super::Refinement
+use super::Solution
+use super::Tm
+use super::Val
+
+pub fn infer_match(
+  fuel: U32,
+  globals: fn(String) -> Option[EnumInfo],
+  ctx: List[Val],
+  scrut: Tm,
+  branches: Tm
+): Result[Val, KernelError] {
+  match kernel::core::infer::infer(fuel, globals, ctx, scrut) {
+    Ok(Val::VInd(enum_name, params)) => match globals(enum_name) {
+      Some(EnumInfo::EnumData(_, _, _, _, ctors)) => infer_ctors(
+        fuel,
+        globals,
+        ctx,
+        enum_name,
+        params,
+        ctors,
+        branches,
+        InferState::InferNone
+      )
+      Some(EnumInfo::FnData(_, _)) => Err(KernelError::UnknownEnum)
+      None => Err(KernelError::UnknownEnum)
+    }
+    Ok(Val::VError(e)) => Err(e)
+    Ok(Val::VNil) => Err(KernelError::Unsupported)
+    Ok(Val::VCons(_, _)) => Err(KernelError::Unsupported)
+    Ok(Val::VVar(_)) => Err(KernelError::Unsupported)
+    Ok(Val::VConst(_)) => Err(KernelError::Unsupported)
+    Ok(Val::VType(_)) => Err(KernelError::Unsupported)
+    Ok(Val::VProp) => Err(KernelError::Unsupported)
+    Ok(Val::VCtor(_, _, _)) => Err(KernelError::Unsupported)
+    Ok(Val::VPi(_, _, _, _)) => Err(KernelError::Unsupported)
+    Ok(Val::VLam(_, _, _, _)) => Err(KernelError::Unsupported)
+    Ok(Val::VApp(_, _)) => Err(KernelError::Unsupported)
+    Err(e) => Err(e)
+  }
+}
+
+pub fn infer_ctors(
+  fuel: U32,
+  globals: fn(String) -> Option[EnumInfo],
+  ctx: List[Val],
+  enum_name: String,
+  params: Val,
+  ctors: CtorList,
+  branches: Tm,
+  state: InferState
+): Result[Val, KernelError] {
+  match fuel == 0u32 {
+    True => Err(KernelError::OutOfFuel)
+    False => match ctors {
+      CtorList::CNil => match state {
+        InferState::InferNone => Err(KernelError::Unsupported)
+        InferState::InferSome(ty) => Ok(ty)
+      }
+      CtorList::CCons(CtorInfo::CtorData(_, _, index, _, num_fields, _), rest) => match kernel::core::refine::refine_constructor(
+        fuel - 1u32,
+        globals,
+        enum_name,
+        index,
+        params,
+        ctx
+      ) {
+        Ok(Refinement::RImpossible) => infer_ctors(
+          fuel - 1u32,
+          globals,
+          ctx,
+          enum_name,
+          params,
+          rest,
+          branches,
+          state
+        )
+        Ok(Refinement::RPossible(refined_ctx, fields, _)) => match kernel::core::apply::branch_at(branches, index) {
+          BranchLookup::BSome(binders, body) => match binders == num_fields {
+            True => match state {
+              InferState::InferNone => match kernel::core::infer::infer(
+                fuel - 1u32,
+                globals,
+                fields.reverse().append(refined_ctx),
+                body
+              ) {
+                Ok(ty) => infer_ctors(
+                  fuel - 1u32,
+                  globals,
+                  ctx,
+                  enum_name,
+                  params,
+                  rest,
+                  branches,
+                  InferState::InferSome(ty)
+                )
+                Err(e) => Err(e)
+              }
+              InferState::InferSome(ty) => match kernel::core::check::check(
+                fuel - 1u32,
+                globals,
+                fields.reverse().append(refined_ctx),
+                body,
+                ty
+              ) {
+                Ok(Unit) => infer_ctors(
+                  fuel - 1u32,
+                  globals,
+                  ctx,
+                  enum_name,
+                  params,
+                  rest,
+                  branches,
+                  InferState::InferSome(ty)
+                )
+                Err(e) => Err(e)
+              }
+            }
+            False => Err(KernelError::BadBranch)
+          }
+          BranchLookup::BNone => Err(KernelError::NotExhaustive)
+        }
+        Err(e) => Err(e)
+      }
+    }
+  }
+}
+
+pub fn check_match(
+  fuel: U32,
+  globals: fn(String) -> Option[EnumInfo],
+  ctx: List[Val],
+  scrut: Tm,
+  branches: Tm,
+  expected: Val
+): Result[Unit, KernelError] {
+  match kernel::core::infer::infer(fuel, globals, ctx, scrut) {
+    Ok(Val::VInd(enum_name, params)) => match globals(enum_name) {
+      Some(EnumInfo::EnumData(_, _, _, _, ctors)) => check_ctors(
+        fuel,
+        globals,
+        ctx,
+        expected,
+        enum_name,
+        params,
+        ctors,
+        branches,
+        scrutinee_level(ctx, scrut)
+      )
+      Some(EnumInfo::FnData(_, _)) => Err(KernelError::UnknownEnum)
+      None => Err(KernelError::UnknownEnum)
+    }
+    Ok(Val::VError(e)) => Err(e)
+    Ok(Val::VNil) => Err(KernelError::Unsupported)
+    Ok(Val::VCons(_, _)) => Err(KernelError::Unsupported)
+    Ok(Val::VVar(_)) => Err(KernelError::Unsupported)
+    Ok(Val::VConst(_)) => Err(KernelError::Unsupported)
+    Ok(Val::VType(_)) => Err(KernelError::Unsupported)
+    Ok(Val::VProp) => Err(KernelError::Unsupported)
+    Ok(Val::VCtor(_, _, _)) => Err(KernelError::Unsupported)
+    Ok(Val::VPi(_, _, _, _)) => Err(KernelError::Unsupported)
+    Ok(Val::VLam(_, _, _, _)) => Err(KernelError::Unsupported)
+    Ok(Val::VApp(_, _)) => Err(KernelError::Unsupported)
+    Err(e) => Err(e)
+  }
+}
+
+pub fn scrutinee_level(ctx: List[Val], tm: Tm): Option[U32] {
+  match tm {
+    Tm::Var(index) => match index < kernel::core::apply::ctx_len(ctx) {
+      True => Some(kernel::core::apply::ctx_len(ctx) - 1u32 - index)
+      False => None
+    }
+    Tm::TNil => None
+    Tm::TCons(_, _) => None
+    Tm::Const(_) => None
+    Tm::Ty(_) => None
+    Tm::PropTy => None
+    Tm::Ind(_, _) => None
+    Tm::Ctor(_, _, _) => None
+    Tm::Pi(_, _, _) => None
+    Tm::Lam(_, _, _) => None
+    Tm::App(_, _) => None
+    Tm::Match(_, _) => None
+    Tm::TBrNil => None
+    Tm::TBrCons(_, _, _, _) => None
+    Tm::Eq(_, _) => None
+    Tm::ReflTm(_) => None
+    Tm::J(_, _, _, _, _, _) => None
+  }
+}
+
+pub fn val_chain_append(fuel: U32, front: Val, back: Val): Val {
+  match fuel == 0u32 {
+    True => front
+    False => match front {
+      Val::VNil => back
+      Val::VCons(head, rest) => Val::VCons(
+        head,
+        val_chain_append(fuel - 1u32, rest, back)
+      )
+      Val::VVar(_) => front
+      Val::VConst(_) => front
+      Val::VType(_) => front
+      Val::VProp => front
+      Val::VInd(_, _) => front
+      Val::VCtor(_, _, _) => front
+      Val::VPi(_, _, _, _) => front
+      Val::VLam(_, _, _, _) => front
+      Val::VApp(_, _) => front
+      Val::VError(_) => front
+    }
+  }
+}
+
+pub fn fresh_val_chain(fuel: U32, level: U32, remaining: U32): Val {
+  match fuel == 0u32 {
+    True => Val::VNil
+    False => match remaining == 0u32 {
+      True => Val::VNil
+      False => Val::VCons(
+        Val::VVar(level),
+        fresh_val_chain(fuel - 1u32, level + 1u32, remaining - 1u32)
+      )
+    }
+  }
+}
+
+/// Branch typing follows the reference elaborator's motive: the expected type
+/// mentions the scrutinee, and the branch sees it replaced by the constructor
+/// value built from the branch fields. `solutions` covers the enum's indices;
+/// this adds the scrutinee occurrence itself.
+pub fn check_branch_solutions(
+  scrut: Option[U32],
+  enum_name: String,
+  index: U32,
+  params: Val,
+  level: U32,
+  num_fields: U32,
+  solutions: List[Solution]
+): List[Solution] {
+  match scrut {
+    None => solutions
+    Some(scrut_level) => Cons(
+      Solution::Sol(
+        scrut_level,
+        Val::VCtor(
+          enum_name,
+          index,
+          val_chain_append(
+            1000u32,
+            params,
+            fresh_val_chain(1000u32, level, num_fields)
+          )
+        )
+      ),
+      solutions
+    )
+  }
+}
+
+pub fn check_ctors(
+  fuel: U32,
+  globals: fn(String) -> Option[EnumInfo],
+  ctx: List[Val],
+  expected: Val,
+  enum_name: String,
+  params: Val,
+  ctors: CtorList,
+  branches: Tm,
+  scrut: Option[U32]
+): Result[Unit, KernelError] {
+  match fuel == 0u32 {
+    True => Err(KernelError::OutOfFuel)
+    False => match ctors {
+      CtorList::CNil => Ok(Unit)
+      CtorList::CCons(CtorInfo::CtorData(_, _, index, _, num_fields, _), rest) => match kernel::core::refine::refine_constructor(
+        fuel - 1u32,
+        globals,
+        enum_name,
+        index,
+        params,
+        ctx
+      ) {
+        Ok(Refinement::RImpossible) => check_ctors(
+          fuel - 1u32,
+          globals,
+          ctx,
+          expected,
+          enum_name,
+          params,
+          rest,
+          branches,
+          scrut
+        )
+        Ok(Refinement::RPossible(refined_ctx, fields, solutions)) => match kernel::core::apply::branch_at(branches, index) {
+          BranchLookup::BSome(binders, body) => match binders == num_fields {
+            True => match kernel::core::check::check(
+              fuel - 1u32,
+              globals,
+              fields.reverse().append(refined_ctx),
+              body,
+              kernel::core::refine::apply_solution(
+                fuel - 1u32,
+                check_branch_solutions(
+                  scrut,
+                  enum_name,
+                  index,
+                  params,
+                  kernel::core::apply::ctx_len(ctx),
+                  num_fields,
+                  solutions
+                ),
+                expected
+              )
+            ) {
+              Ok(Unit) => check_ctors(
+                fuel - 1u32,
+                globals,
+                ctx,
+                expected,
+                enum_name,
+                params,
+                rest,
+                branches,
+                scrut
+              )
+              Err(e) => Err(e)
+            }
+            False => Err(KernelError::BadBranch)
+          }
+          BranchLookup::BNone => Err(KernelError::NotExhaustive)
+        }
+        Err(e) => Err(e)
+      }
+    }
+  }
+}
+
+pub fn check_infer(
+  fuel: U32,
+  globals: fn(String) -> Option[EnumInfo],
+  ctx: List[Val],
+  tm: Tm,
+  expected: Val
+): Result[Unit, KernelError] {
+  match kernel::core::infer::infer(fuel, globals, ctx, tm) {
+    Ok(found) => match kernel::core::eval::conv(fuel, globals, kernel::core::apply::ctx_len(ctx), found, expected) {
+      Ok(True) => Ok(Unit)
+      Ok(False) => Err(KernelError::TypeMismatch)
+      Err(e) => Err(e)
+    }
+    Err(e) => Err(e)
+  }
+}

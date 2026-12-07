@@ -1,0 +1,688 @@
+
+use super::BranchLookup
+use super::EnumInfo
+use super::JBind
+use super::KernelError
+use super::Tm
+use super::Val
+use super::ValSpine
+
+pub fn is_refl_value(value: Val): Bool {
+  match value {
+    Val::VCtor(name, _, _) => name == "Refl"
+    Val::VNil => False
+    Val::VCons(_, _) => False
+    Val::VVar(_) => False
+    Val::VConst(_) => False
+    Val::VType(_) => False
+    Val::VProp => False
+    Val::VInd(_, _) => False
+    Val::VPi(_, _, _, _) => False
+    Val::VLam(_, _, _, _) => False
+    Val::VApp(_, _) => False
+    Val::VError(_) => False
+  }
+}
+
+pub fn j_stuck(
+  fuel: U32,
+  env: Val,
+  ty: Tm,
+  lhs: Tm,
+  rhs: Tm,
+  proof: Val,
+  motive: Tm,
+  refl_case: Tm
+): Result[Val, KernelError] {
+  match eval(fuel, env, ty) {
+    Ok(vty) => match eval(fuel, env, lhs) {
+      Ok(vlhs) => match eval(fuel, env, rhs) {
+        Ok(vrhs) => match eval(fuel, env, motive) {
+          Ok(vmotive) => match eval(fuel, env, refl_case) {
+            Ok(vrefl) => Ok(j_value(vty, vlhs, vrhs, proof, vmotive, vrefl))
+            Err(e) => Err(e)
+          }
+          Err(e) => Err(e)
+        }
+        Err(e) => Err(e)
+      }
+      Err(e) => Err(e)
+    }
+    Err(e) => Err(e)
+  }
+}
+
+pub fn j_value(
+  ty: Val,
+  lhs: Val,
+  rhs: Val,
+  proof: Val,
+  motive: Val,
+  refl_case: Val
+): Val {
+  Val::VApp(
+    Val::VApp(
+      Val::VApp(
+        Val::VApp(
+          Val::VApp(Val::VApp(Val::VConst("prim:J"), ty), lhs),
+          rhs
+        ),
+        proof
+      ),
+      motive
+    ),
+    refl_case
+  )
+}
+
+pub fn j_spine(fuel: U32, value: Val, acc: List[Val]): Option[List[Val]] {
+  match fuel == 0u32 {
+    True => None
+    False => match value {
+      Val::VApp(f, a) => j_spine(fuel - 1u32, f, Cons(a, acc))
+      Val::VConst(name) => match name == "prim:J" {
+        True => Some(acc.reverse())
+        False => None
+      }
+      Val::VNil => None
+      Val::VCons(_, _) => None
+      Val::VVar(_) => None
+      Val::VType(_) => None
+      Val::VProp => None
+      Val::VInd(_, _) => None
+      Val::VCtor(_, _, _) => None
+      Val::VPi(_, _, _, _) => None
+      Val::VLam(_, _, _, _) => None
+      Val::VError(_) => None
+    }
+  }
+}
+
+pub fn list_six(values: List[Val]): JBind {
+  match values {
+    Nil => JBind::JNone
+    Cons(a1, r1) => match r1 {
+      Nil => JBind::JNone
+      Cons(a2, r2) => match r2 {
+        Nil => JBind::JNone
+        Cons(a3, r3) => match r3 {
+          Nil => JBind::JNone
+          Cons(a4, r4) => match r4 {
+            Nil => JBind::JNone
+            Cons(a5, r5) => match r5 {
+              Nil => JBind::JNone
+              Cons(a6, r6) => match r6 {
+                Nil => JBind::JSix(a1, a2, a3, a4, a5, a6)
+                Cons(_, _) => JBind::JNone
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn quote_j_args(
+  fuel: U32,
+  level: U32,
+  args: List[Val]
+): Result[Option[Tm], KernelError] {
+  match fuel == 0u32 {
+    True => Err(KernelError::OutOfFuel)
+    False => match list_six(args) {
+      JBind::JNone => Ok(None)
+      JBind::JSix(a1, a2, a3, a4, a5, a6) => match quote(fuel - 1u32, level, a1) {
+        Ok(t1) => match quote(fuel - 1u32, level, a2) {
+          Ok(t2) => match quote(fuel - 1u32, level, a3) {
+            Ok(t3) => match quote(fuel - 1u32, level, a4) {
+              Ok(t4) => match quote(fuel - 1u32, level, a5) {
+                Ok(t5) => match quote(fuel - 1u32, level, a6) {
+                  Ok(t6) => Ok(Some(Tm::J(t1, t2, t3, t4, t5, t6)))
+                  Err(e) => Err(e)
+                }
+                Err(e) => Err(e)
+              }
+              Err(e) => Err(e)
+            }
+            Err(e) => Err(e)
+          }
+          Err(e) => Err(e)
+        }
+        Err(e) => Err(e)
+      }
+    }
+  }
+}
+
+pub fn quote_app(fuel: U32, level: U32, f: Val, a: Val): Result[Tm, KernelError] {
+  match quote(fuel, level, f) {
+    Ok(qf) => match quote(fuel, level, a) {
+      Ok(qa) => Ok(Tm::App(qf, qa))
+      Err(e) => Err(e)
+    }
+    Err(e) => Err(e)
+  }
+}
+
+pub fn eval(fuel: U32, env: Val, tm: Tm): Result[Val, KernelError] {
+  match fuel == 0u32 {
+    True => Err(KernelError::OutOfFuel)
+    False => match tm {
+      Tm::TNil => Ok(Val::VNil)
+      Tm::TCons(head, tail) => match eval(fuel - 1u32, env, head) {
+        Ok(vhead) => match eval(fuel - 1u32, env, tail) {
+          Ok(vtail) => Ok(Val::VCons(vhead, vtail))
+          Err(e) => Err(e)
+        }
+        Err(e) => Err(e)
+      }
+      Tm::Var(index) => Ok(kernel::core::env::env_lookup(fuel - 1u32, env, index))
+      Tm::Const(name) => Ok(Val::VConst(name))
+      Tm::Ty(level) => Ok(Val::VType(level))
+      Tm::PropTy => Ok(Val::VProp)
+      Tm::Ind(name, args) => match eval(fuel - 1u32, env, args) {
+        Ok(vargs) => Ok(Val::VInd(name, vargs))
+        Err(e) => Err(e)
+      }
+      Tm::Ctor(name, index, args) => match eval(fuel - 1u32, env, args) {
+        Ok(vargs) => Ok(Val::VCtor(name, index, vargs))
+        Err(e) => Err(e)
+      }
+      Tm::Pi(name, dom, cod) => match eval(fuel - 1u32, env, dom) {
+        Ok(vdom) => Ok(Val::VPi(name, vdom, cod, env))
+        Err(e) => Err(e)
+      }
+      Tm::Lam(name, dom, body) => match eval(fuel - 1u32, env, dom) {
+        Ok(vdom) => Ok(Val::VLam(name, vdom, body, env))
+        Err(e) => Err(e)
+      }
+      Tm::App(f, a) => match eval(fuel - 1u32, env, f) {
+        Ok(Val::VLam(name, _, body, closure_env)) => match eval(fuel - 1u32, env, a) {
+          Ok(value) => eval(fuel - 1u32, kernel::core::env::env_ext(closure_env, value), body)
+          Err(e) => Err(e)
+        }
+        Ok(Val::VApp(Val::VConst(name), x)) => match eval(fuel - 1u32, env, a) {
+          Ok(value) => Ok(kernel::core::env::apply_builtin(name, x, value))
+          Err(e) => Err(e)
+        }
+        Ok(Val::VError(e)) => Err(e)
+        Ok(neutral) => match eval(fuel - 1u32, env, a) {
+          Ok(value) => Ok(Val::VApp(neutral, value))
+          Err(e) => Err(e)
+        }
+        Err(e) => Err(e)
+      }
+      Tm::Match(scrut, branches) => match eval(fuel - 1u32, env, scrut) {
+        Ok(Val::VCtor(_, index, args)) => match kernel::core::apply::branch_at(branches, index) {
+          BranchLookup::BSome(_, body) => eval(fuel - 1u32, kernel::core::apply::env_extend_list(fuel - 1u32, env, args), body)
+          BranchLookup::BNone => Err(KernelError::Unsupported)
+        }
+        Ok(_) => Err(KernelError::Unsupported)
+        Err(e) => Err(e)
+      }
+      Tm::TBrNil => Err(KernelError::Unsupported)
+      Tm::TBrCons(_, _, _, _) => Err(KernelError::Unsupported)
+      Tm::Eq(lhs, rhs) => match eval(fuel - 1u32, env, lhs) {
+        Ok(vlhs) => match eval(fuel - 1u32, env, rhs) {
+          Ok(vrhs) => Ok(Val::VInd("Eq", Val::VCons(vlhs, Val::VCons(vrhs, Val::VNil))))
+          Err(e) => Err(e)
+        }
+        Err(e) => Err(e)
+      }
+      Tm::ReflTm(value) => match eval(fuel - 1u32, env, value) {
+        Ok(v) => Ok(Val::VCtor("Refl", 0u32, Val::VCons(v, Val::VNil)))
+        Err(e) => Err(e)
+      }
+      Tm::J(ty, lhs, rhs, proof, motive, refl_case) => match eval(fuel - 1u32, env, proof) {
+        Ok(proof_val) => match is_refl_value(proof_val) {
+          True => eval(fuel - 1u32, env, refl_case)
+          False => j_stuck(fuel - 1u32, env, ty, lhs, rhs, proof_val, motive, refl_case)
+        }
+        Err(e) => Err(e)
+      }
+    }
+  }
+}
+
+pub fn quote(fuel: U32, level: U32, value: Val): Result[Tm, KernelError] {
+  match fuel == 0u32 {
+    True => Err(KernelError::OutOfFuel)
+    False => match value {
+      Val::VNil => Ok(Tm::TNil)
+      Val::VCons(head, tail) => match quote(fuel - 1u32, level, head) {
+        Ok(qhead) => match quote(fuel - 1u32, level, tail) {
+          Ok(qtail) => Ok(Tm::TCons(qhead, qtail))
+          Err(e) => Err(e)
+        }
+        Err(e) => Err(e)
+      }
+      Val::VVar(index) => match index < level {
+        True => Ok(Tm::Var(level - 1u32 - index))
+        False => Err(KernelError::Unbound)
+      }
+      Val::VConst(name) => Ok(Tm::Const(name))
+      Val::VType(level) => Ok(Tm::Ty(level))
+      Val::VProp => Ok(Tm::PropTy)
+      Val::VInd(name, args) => match quote(fuel - 1u32, level, args) {
+        Ok(qargs) => Ok(Tm::Ind(name, qargs))
+        Err(e) => Err(e)
+      }
+      Val::VCtor(name, index, args) => match quote(fuel - 1u32, level, args) {
+        Ok(qargs) => Ok(Tm::Ctor(name, index, qargs))
+        Err(e) => Err(e)
+      }
+      Val::VPi(name, dom, cod, env) => match quote(fuel - 1u32, level, dom) {
+        Ok(qdom) => match eval(fuel - 1u32, kernel::core::env::env_ext(env, Val::VVar(level)), cod) {
+          Ok(vcod) => match quote(fuel - 1u32, level + 1u32, vcod) {
+            Ok(qcod) => Ok(Tm::Pi(name, qdom, qcod))
+            Err(e) => Err(e)
+          }
+          Err(e) => Err(e)
+        }
+        Err(e) => Err(e)
+      }
+      Val::VLam(name, dom, body, env) => match quote(fuel - 1u32, level, dom) {
+        Ok(qdom) => match eval(fuel - 1u32, kernel::core::env::env_ext(env, Val::VVar(level)), body) {
+          Ok(vbody) => match quote(fuel - 1u32, level + 1u32, vbody) {
+            Ok(qbody) => Ok(Tm::Lam(name, qdom, qbody))
+            Err(e) => Err(e)
+          }
+          Err(e) => Err(e)
+        }
+        Err(e) => Err(e)
+      }
+      Val::VApp(f, a) => match j_spine(fuel - 1u32, value, Nil) {
+        Some(spine_args) => match quote_j_args(fuel - 1u32, level, spine_args) {
+          Ok(Some(tm)) => Ok(tm)
+          Ok(None) => quote_app(fuel - 1u32, level, f, a)
+          Err(e) => Err(e)
+        }
+        None => quote_app(fuel - 1u32, level, f, a)
+      }
+      Val::VError(e) => Err(e)
+    }
+  }
+}
+
+pub fn normalize(fuel: U32, tm: Tm): Result[Tm, KernelError] {
+  match eval(fuel, Val::VNil, tm) {
+    Ok(value) => quote(fuel, 0u32, value)
+    Err(e) => Err(e)
+  }
+}
+
+pub fn both(a: Bool, b: Bool): Bool {
+  match a {
+    True => b
+    False => False
+  }
+}
+
+pub fn val_take(fuel: U32, values: List[Val], count: U32, acc: List[Val]): List[Val] {
+  match fuel == 0u32 {
+    True => acc
+    False => match values {
+      Nil => acc
+      Cons(value, rest) => match count == 0u32 {
+        True => acc
+        False => val_take(fuel - 1u32, rest, count - 1u32, Cons(value, acc))
+      }
+    }
+  }
+}
+
+pub fn val_reverse(fuel: U32, values: List[Val], acc: List[Val]): List[Val] {
+  match fuel == 0u32 {
+    True => acc
+    False => match values {
+      Nil => acc
+      Cons(value, rest) => val_reverse(fuel - 1u32, rest, Cons(value, acc))
+    }
+  }
+}
+
+pub fn val_drop(fuel: U32, values: List[Val], count: U32): List[Val] {
+  match fuel == 0u32 {
+    True => values
+    False => match values {
+      Nil => Nil
+      Cons(_, rest) => match count == 0u32 {
+        True => values
+        False => val_drop(fuel - 1u32, rest, count - 1u32)
+      }
+    }
+  }
+}
+
+pub fn val_spine(fuel: U32, value: Val, acc: List[Val]): ValSpine {
+  match fuel == 0u32 {
+    True => ValSpine::VSp(value, acc)
+    False => match value {
+      Val::VApp(f, a) => val_spine(fuel - 1u32, f, Cons(a, acc))
+      Val::VNil => ValSpine::VSp(value, acc)
+      Val::VCons(_, _) => ValSpine::VSp(value, acc)
+      Val::VVar(_) => ValSpine::VSp(value, acc)
+      Val::VConst(_) => ValSpine::VSp(value, acc)
+      Val::VType(_) => ValSpine::VSp(value, acc)
+      Val::VProp => ValSpine::VSp(value, acc)
+      Val::VInd(_, _) => ValSpine::VSp(value, acc)
+      Val::VCtor(_, _, _) => ValSpine::VSp(value, acc)
+      Val::VPi(_, _, _, _) => ValSpine::VSp(value, acc)
+      Val::VLam(_, _, _, _) => ValSpine::VSp(value, acc)
+      Val::VError(_) => ValSpine::VSp(value, acc)
+    }
+  }
+}
+
+pub fn tm_pi_arity(fuel: U32, ty: Tm): U32 {
+  match fuel == 0u32 {
+    True => 0u32
+    False => match ty {
+      Tm::Pi(_, _, cod) => 1u32 + tm_pi_arity(fuel - 1u32, cod)
+      Tm::TNil => 0u32
+      Tm::TCons(_, _) => 0u32
+      Tm::Var(_) => 0u32
+      Tm::Const(_) => 0u32
+      Tm::Ty(_) => 0u32
+      Tm::PropTy => 0u32
+      Tm::Ind(_, _) => 0u32
+      Tm::Ctor(_, _, _) => 0u32
+      Tm::Lam(_, _, _) => 0u32
+      Tm::App(_, _) => 0u32
+      Tm::Match(_, _) => 0u32
+      Tm::TBrNil => 0u32
+      Tm::TBrCons(_, _, _, _) => 0u32
+      Tm::Eq(_, _) => 0u32
+      Tm::ReflTm(_) => 0u32
+      Tm::J(_, _, _, _, _, _) => 0u32
+    }
+  }
+}
+
+pub fn apply_rest(fuel: U32, globals: fn(String) -> Option[EnumInfo], value: Val, rest: List[Val]): Val {
+  match fuel == 0u32 {
+    True => value
+    False => match rest {
+      Nil => value
+      Cons(arg, more) => match kernel::core::apply::apply_val(10000, value, arg) {
+        Ok(next) => apply_rest(fuel - 1u32, globals, next, more)
+        Err(_) => value
+      }
+    }
+  }
+}
+
+/// Reduces a value whose head is a known top-level function by unfolding its
+/// checked body. Applications that cannot step (neutral arguments, missing
+/// arguments) stay opaque, so this is definitional unfolding without losing
+/// the neutral form.
+pub fn whnf(fuel: U32, globals: fn(String) -> Option[EnumInfo], value: Val): Val {
+  match fuel == 0u32 {
+    True => value
+    False => match value {
+      Val::VApp(_, _) => match val_spine(fuel - 1u32, value, Nil) {
+        ValSpine::VSp(Val::VConst(name), args) => match globals(name) {
+          Some(EnumInfo::FnData(ty, body)) => {
+            let arity = tm_pi_arity(1000u32, ty)
+            match kernel::core::refine::val_list_len(args) >= arity {
+              False => value
+              True => {
+                let used_rev = val_take(1000u32, args, arity, Nil)
+                let used = val_reverse(1000u32, used_rev, Nil)
+                let rest = val_drop(1000u32, args, arity)
+                match eval(10000, kernel::core::apply::env_extend_list(10000, Val::VNil, kernel::core::refine::val_list_chain(10000, used)), body) {
+                  Ok(next) => whnf(fuel - 1u32, globals, apply_rest(fuel - 1u32, globals, next, rest))
+                  Err(_) => value
+                }
+              }
+            }
+          }
+          Some(EnumInfo::EnumData(_, _, _, _, _)) => value
+          None => value
+        }
+        ValSpine::VSp(_, _) => value
+      }
+      Val::VConst(name) => match globals(name) {
+        Some(EnumInfo::FnData(ty, body)) => match tm_pi_arity(1000u32, ty) == 0u32 {
+          True => match eval(10000, Val::VNil, body) {
+            Ok(next) => whnf(fuel - 1u32, globals, next)
+            Err(_) => value
+          }
+          False => value
+        }
+        Some(EnumInfo::EnumData(_, _, _, _, _)) => value
+        None => value
+      }
+      Val::VNil => value
+      Val::VCons(_, _) => value
+      Val::VVar(_) => value
+      Val::VType(_) => value
+      Val::VProp => value
+      Val::VInd(_, _) => value
+      Val::VCtor(_, _, _) => value
+      Val::VPi(_, _, _, _) => value
+      Val::VLam(_, _, _, _) => value
+      Val::VError(_) => value
+    }
+  }
+}
+
+pub fn conv(
+  fuel: U32,
+  globals: fn(String) -> Option[EnumInfo],
+  level: U32,
+  a0: Val,
+  b0: Val
+): Result[Bool, KernelError] {
+  match fuel == 0u32 {
+    True => Err(KernelError::OutOfFuel)
+    False => {
+      let a = whnf(fuel - 1u32, globals, a0)
+      let b = whnf(fuel - 1u32, globals, b0)
+      match a {
+      Val::VNil => match b {
+        Val::VNil => Ok(True)
+        Val::VCons(_, _) => Ok(False)
+        Val::VVar(_) => Ok(False)
+        Val::VConst(_) => Ok(False)
+        Val::VType(_) => Ok(False)
+        Val::VProp => Ok(False)
+        Val::VInd(_, _) => Ok(False)
+        Val::VCtor(_, _, _) => Ok(False)
+        Val::VPi(_, _, _, _) => Ok(False)
+        Val::VLam(_, _, _, _) => Ok(False)
+        Val::VApp(_, _) => Ok(False)
+        Val::VError(e) => Err(e)
+      }
+      Val::VCons(ah, at) => match b {
+        Val::VNil => Ok(False)
+        Val::VCons(bh, bt) => match conv(fuel - 1u32, globals, level, ah, bh) {
+          Ok(True) => conv(fuel - 1u32, globals, level, at, bt)
+          Ok(False) => Ok(False)
+          Err(e) => Err(e)
+        }
+        Val::VVar(_) => Ok(False)
+        Val::VConst(_) => Ok(False)
+        Val::VType(_) => Ok(False)
+        Val::VProp => Ok(False)
+        Val::VInd(_, _) => Ok(False)
+        Val::VCtor(_, _, _) => Ok(False)
+        Val::VPi(_, _, _, _) => Ok(False)
+        Val::VLam(_, _, _, _) => Ok(False)
+        Val::VApp(_, _) => Ok(False)
+        Val::VError(e) => Err(e)
+      }
+      Val::VVar(i) => match b {
+        Val::VVar(j) => match i == j {
+          True => Ok(True)
+          False => Ok(False)
+        }
+        Val::VNil => Ok(False)
+        Val::VCons(_, _) => Ok(False)
+        Val::VConst(_) => Ok(False)
+        Val::VType(_) => Ok(False)
+        Val::VProp => Ok(False)
+        Val::VInd(_, _) => Ok(False)
+        Val::VCtor(_, _, _) => Ok(False)
+        Val::VPi(_, _, _, _) => Ok(False)
+        Val::VLam(_, _, _, _) => Ok(False)
+        Val::VApp(_, _) => Ok(False)
+        Val::VError(e) => Err(e)
+      }
+      Val::VConst(x) => match b {
+        Val::VConst(y) => match x == y {
+          True => Ok(True)
+          False => Ok(False)
+        }
+        Val::VNil => Ok(False)
+        Val::VCons(_, _) => Ok(False)
+        Val::VVar(_) => Ok(False)
+        Val::VType(_) => Ok(False)
+        Val::VProp => Ok(False)
+        Val::VInd(_, _) => Ok(False)
+        Val::VCtor(_, _, _) => Ok(False)
+        Val::VPi(_, _, _, _) => Ok(False)
+        Val::VLam(_, _, _, _) => Ok(False)
+        Val::VApp(_, _) => Ok(False)
+        Val::VError(e) => Err(e)
+      }
+      Val::VType(x) => match b {
+        Val::VType(y) => match x == y {
+          True => Ok(True)
+          False => Ok(False)
+        }
+        Val::VNil => Ok(False)
+        Val::VCons(_, _) => Ok(False)
+        Val::VVar(_) => Ok(False)
+        Val::VConst(_) => Ok(False)
+        Val::VProp => Ok(False)
+        Val::VInd(_, _) => Ok(False)
+        Val::VCtor(_, _, _) => Ok(False)
+        Val::VPi(_, _, _, _) => Ok(False)
+        Val::VLam(_, _, _, _) => Ok(False)
+        Val::VApp(_, _) => Ok(False)
+        Val::VError(e) => Err(e)
+      }
+      Val::VProp => match b {
+        Val::VProp => Ok(True)
+        Val::VNil => Ok(False)
+        Val::VCons(_, _) => Ok(False)
+        Val::VVar(_) => Ok(False)
+        Val::VConst(_) => Ok(False)
+        Val::VType(_) => Ok(False)
+        Val::VInd(_, _) => Ok(False)
+        Val::VCtor(_, _, _) => Ok(False)
+        Val::VPi(_, _, _, _) => Ok(False)
+        Val::VLam(_, _, _, _) => Ok(False)
+        Val::VApp(_, _) => Ok(False)
+        Val::VError(e) => Err(e)
+      }
+      Val::VInd(xn, xa) => match b {
+        Val::VInd(yn, ya) => match xn == yn {
+          True => conv(fuel - 1u32, globals, level, xa, ya)
+          False => Ok(False)
+        }
+        Val::VNil => Ok(False)
+        Val::VCons(_, _) => Ok(False)
+        Val::VVar(_) => Ok(False)
+        Val::VConst(_) => Ok(False)
+        Val::VType(_) => Ok(False)
+        Val::VProp => Ok(False)
+        Val::VCtor(_, _, _) => Ok(False)
+        Val::VPi(_, _, _, _) => Ok(False)
+        Val::VLam(_, _, _, _) => Ok(False)
+        Val::VApp(_, _) => Ok(False)
+        Val::VError(e) => Err(e)
+      }
+      Val::VCtor(xn, xi, xa) => match b {
+        Val::VCtor(yn, yi, ya) => match xn == yn {
+          True => match xi == yi {
+            True => conv(fuel - 1u32, globals, level, xa, ya)
+            False => Ok(False)
+          }
+          False => Ok(False)
+        }
+        Val::VNil => Ok(False)
+        Val::VCons(_, _) => Ok(False)
+        Val::VVar(_) => Ok(False)
+        Val::VConst(_) => Ok(False)
+        Val::VType(_) => Ok(False)
+        Val::VProp => Ok(False)
+        Val::VInd(_, _) => Ok(False)
+        Val::VPi(_, _, _, _) => Ok(False)
+        Val::VLam(_, _, _, _) => Ok(False)
+        Val::VApp(_, _) => Ok(False)
+        Val::VError(e) => Err(e)
+      }
+      Val::VPi(xn, xd, xc, xe) => match b {
+        Val::VPi(yn, yd, yc, ye) => match conv(fuel - 1u32, globals, level, xd, yd) {
+          Ok(True) => match eval(fuel - 1u32, kernel::core::env::env_ext(xe, Val::VVar(level)), xc) {
+            Ok(xv) => match eval(fuel - 1u32, kernel::core::env::env_ext(ye, Val::VVar(level)), yc) {
+              Ok(yv) => conv(fuel - 1u32, globals, level + 1u32, xv, yv)
+              Err(e) => Err(e)
+            }
+            Err(e) => Err(e)
+          }
+          Ok(False) => Ok(False)
+          Err(e) => Err(e)
+        }
+        Val::VNil => Ok(False)
+        Val::VCons(_, _) => Ok(False)
+        Val::VVar(_) => Ok(False)
+        Val::VConst(_) => Ok(False)
+        Val::VType(_) => Ok(False)
+        Val::VProp => Ok(False)
+        Val::VInd(_, _) => Ok(False)
+        Val::VCtor(_, _, _) => Ok(False)
+        Val::VLam(_, _, _, _) => Ok(False)
+        Val::VApp(_, _) => Ok(False)
+        Val::VError(e) => Err(e)
+      }
+      Val::VLam(xn, xd, xb, xe) => match b {
+        Val::VLam(yn, yd, yb, ye) => match conv(fuel - 1u32, globals, level, xd, yd) {
+          Ok(True) => match eval(fuel - 1u32, kernel::core::env::env_ext(xe, Val::VVar(level)), xb) {
+            Ok(xv) => match eval(fuel - 1u32, kernel::core::env::env_ext(ye, Val::VVar(level)), yb) {
+              Ok(yv) => conv(fuel - 1u32, globals, level + 1u32, xv, yv)
+              Err(e) => Err(e)
+            }
+            Err(e) => Err(e)
+          }
+          Ok(False) => Ok(False)
+          Err(e) => Err(e)
+        }
+        Val::VNil => Ok(False)
+        Val::VCons(_, _) => Ok(False)
+        Val::VVar(_) => Ok(False)
+        Val::VConst(_) => Ok(False)
+        Val::VType(_) => Ok(False)
+        Val::VProp => Ok(False)
+        Val::VInd(_, _) => Ok(False)
+        Val::VCtor(_, _, _) => Ok(False)
+        Val::VPi(_, _, _, _) => Ok(False)
+        Val::VApp(_, _) => Ok(False)
+        Val::VError(e) => Err(e)
+      }
+      Val::VApp(xf, xa) => match b {
+        Val::VApp(yf, ya) => match conv(fuel - 1u32, globals, level, xf, yf) {
+          Ok(True) => conv(fuel - 1u32, globals, level, xa, ya)
+          Ok(False) => Ok(False)
+          Err(e) => Err(e)
+        }
+        Val::VNil => Ok(False)
+        Val::VCons(_, _) => Ok(False)
+        Val::VVar(_) => Ok(False)
+        Val::VConst(_) => Ok(False)
+        Val::VType(_) => Ok(False)
+        Val::VProp => Ok(False)
+        Val::VInd(_, _) => Ok(False)
+        Val::VCtor(_, _, _) => Ok(False)
+        Val::VPi(_, _, _, _) => Ok(False)
+        Val::VLam(_, _, _, _) => Ok(False)
+        Val::VError(e) => Err(e)
+      }
+      Val::VError(e) => Err(e)
+    }
+    }
+  }
+}

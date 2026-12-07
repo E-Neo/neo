@@ -1,0 +1,510 @@
+
+use super::CtorInfo
+use super::EnumInfo
+use super::KernelError
+use super::Refinement
+use super::Solution
+use super::Telescope
+use super::UnifyOutcome
+use super::Val
+
+pub fn solution_lookup(solutions: List[Solution], level: U32): Option[Val] {
+  match solutions {
+    Nil => None
+    Cons(Solution::Sol(other, value), rest) => match other == level {
+      True => Some(value)
+      False => solution_lookup(rest, level)
+    }
+  }
+}
+
+pub fn occurs_var(level: U32, value: Val): Bool {
+  match value {
+    Val::VVar(other) => other == level
+    Val::VNil => False
+    Val::VCons(head, tail) => match occurs_var(level, head) {
+      True => True
+      False => occurs_var(level, tail)
+    }
+    Val::VConst(_) => False
+    Val::VType(_) => False
+    Val::VProp => False
+    Val::VInd(_, args) => occurs_var(level, args)
+    Val::VCtor(_, _, args) => occurs_var(level, args)
+    Val::VPi(_, _, _, _) => False
+    Val::VLam(_, _, _, _) => False
+    Val::VApp(f, a) => match occurs_var(level, f) {
+      True => True
+      False => occurs_var(level, a)
+    }
+    Val::VError(_) => False
+  }
+}
+
+pub fn apply_solution(fuel: U32, solutions: List[Solution], value: Val): Val {
+  match fuel == 0u32 {
+    True => value
+    False => match value {
+      Val::VVar(level) => match solution_lookup(solutions, level) {
+        Some(solution) => apply_solution(fuel - 1u32, solutions, solution)
+        None => Val::VVar(level)
+      }
+      Val::VNil => Val::VNil
+      Val::VCons(head, tail) => Val::VCons(
+        apply_solution(fuel - 1u32, solutions, head),
+        apply_solution(fuel - 1u32, solutions, tail)
+      )
+      Val::VConst(name) => Val::VConst(name)
+      Val::VType(level) => Val::VType(level)
+      Val::VProp => Val::VProp
+      Val::VInd(name, args) => Val::VInd(name, apply_solution(fuel - 1u32, solutions, args))
+      Val::VCtor(name, index, args) => Val::VCtor(name, index, apply_solution(fuel - 1u32, solutions, args))
+      Val::VPi(name, dom, cod, env) => Val::VPi(name, apply_solution(fuel - 1u32, solutions, dom), cod, env)
+      Val::VLam(name, dom, body, env) => Val::VLam(name, apply_solution(fuel - 1u32, solutions, dom), body, env)
+      Val::VApp(f, a) => Val::VApp(
+        apply_solution(fuel - 1u32, solutions, f),
+        apply_solution(fuel - 1u32, solutions, a)
+      )
+      Val::VError(e) => Val::VError(e)
+    }
+  }
+}
+
+pub fn map_solutions(fuel: U32, solutions: List[Solution], values: List[Val]): List[Val] {
+  match fuel == 0u32 {
+    True => values
+    False => match values {
+      Nil => Nil
+      Cons(value, rest) => Cons(
+        apply_solution(fuel - 1u32, solutions, value),
+        map_solutions(fuel - 1u32, solutions, rest)
+      )
+    }
+  }
+}
+
+pub fn substitute_solutions(
+  fuel: U32,
+  level: U32,
+  value: Val,
+  solutions: List[Solution]
+): List[Solution] {
+  match solutions {
+    Nil => Nil
+    Cons(Solution::Sol(other, old), rest) => match other == level {
+      True => substitute_solutions(fuel, level, value, rest)
+      False => Cons(
+        Solution::Sol(other, apply_solution(fuel, Cons(Solution::Sol(level, value), Nil), old)),
+        substitute_solutions(fuel, level, value, rest)
+      )
+    }
+  }
+}
+
+pub fn solve_var(
+  fuel: U32,
+  solutions: List[Solution],
+  level: U32,
+  value: Val
+): UnifyOutcome {
+  let normalized = apply_solution(fuel, solutions, value)
+  match occurs_var(level, normalized) {
+    True => UnifyOutcome::UStuck
+    False => UnifyOutcome::UOk(Cons(
+      Solution::Sol(level, normalized),
+      substitute_solutions(fuel, level, normalized, solutions)
+    ))
+  }
+}
+
+pub fn unify(
+  fuel: U32,
+  solutions: List[Solution],
+  a: Val,
+  b: Val
+): UnifyOutcome {
+  match fuel == 0u32 {
+    True => UnifyOutcome::UStuck
+    False => {
+      let na = apply_solution(fuel - 1u32, solutions, a)
+      let nb = apply_solution(fuel - 1u32, solutions, b)
+      match na {
+      Val::VVar(level) => match solution_lookup(solutions, level) {
+        Some(value) => unify(fuel - 1u32, solutions, value, nb)
+        None => match nb {
+          Val::VVar(other) => match level == other {
+            True => UnifyOutcome::UOk(solutions)
+            False => solve_var(fuel - 1u32, solutions, level, Val::VVar(other))
+          }
+          Val::VNil => solve_var(fuel - 1u32, solutions, level, nb)
+          Val::VCons(_, _) => solve_var(fuel - 1u32, solutions, level, nb)
+          Val::VConst(_) => solve_var(fuel - 1u32, solutions, level, nb)
+          Val::VType(_) => solve_var(fuel - 1u32, solutions, level, nb)
+          Val::VProp => solve_var(fuel - 1u32, solutions, level, nb)
+          Val::VInd(_, _) => solve_var(fuel - 1u32, solutions, level, nb)
+          Val::VCtor(_, _, _) => solve_var(fuel - 1u32, solutions, level, nb)
+          Val::VPi(_, _, _, _) => solve_var(fuel - 1u32, solutions, level, nb)
+          Val::VLam(_, _, _, _) => solve_var(fuel - 1u32, solutions, level, nb)
+          Val::VApp(_, _) => solve_var(fuel - 1u32, solutions, level, nb)
+          Val::VError(_) => solve_var(fuel - 1u32, solutions, level, nb)
+        }
+      }
+      Val::VNil => match nb {
+        Val::VNil => UnifyOutcome::UOk(solutions)
+        Val::VVar(other) => solve_var(fuel - 1u32, solutions, other, Val::VNil)
+        Val::VCons(_, _) => UnifyOutcome::UStuck
+        Val::VConst(_) => UnifyOutcome::UStuck
+        Val::VType(_) => UnifyOutcome::UStuck
+        Val::VProp => UnifyOutcome::UStuck
+        Val::VInd(_, _) => UnifyOutcome::UStuck
+        Val::VCtor(_, _, _) => UnifyOutcome::UStuck
+        Val::VPi(_, _, _, _) => UnifyOutcome::UStuck
+        Val::VLam(_, _, _, _) => UnifyOutcome::UStuck
+        Val::VApp(_, _) => UnifyOutcome::UStuck
+        Val::VError(_) => UnifyOutcome::UStuck
+      }
+      Val::VCons(ah, at) => match nb {
+        Val::VCons(bh, bt) => match unify(fuel - 1u32, solutions, ah, bh) {
+          UnifyOutcome::UOk(s2) => unify(fuel - 1u32, s2, at, bt)
+          UnifyOutcome::UImpossible => UnifyOutcome::UImpossible
+          UnifyOutcome::UStuck => UnifyOutcome::UStuck
+        }
+        Val::VVar(other) => solve_var(fuel - 1u32, solutions, other, Val::VCons(ah, at))
+        Val::VNil => UnifyOutcome::UStuck
+        Val::VConst(_) => UnifyOutcome::UStuck
+        Val::VType(_) => UnifyOutcome::UStuck
+        Val::VProp => UnifyOutcome::UStuck
+        Val::VInd(_, _) => UnifyOutcome::UStuck
+        Val::VCtor(_, _, _) => UnifyOutcome::UStuck
+        Val::VPi(_, _, _, _) => UnifyOutcome::UStuck
+        Val::VLam(_, _, _, _) => UnifyOutcome::UStuck
+        Val::VApp(_, _) => UnifyOutcome::UStuck
+        Val::VError(_) => UnifyOutcome::UStuck
+      }
+      Val::VType(u) => match nb {
+        Val::VType(v) => match u == v {
+          True => UnifyOutcome::UOk(solutions)
+          False => UnifyOutcome::UStuck
+        }
+        Val::VVar(other) => solve_var(fuel - 1u32, solutions, other, Val::VType(u))
+        Val::VNil => UnifyOutcome::UStuck
+        Val::VCons(_, _) => UnifyOutcome::UStuck
+        Val::VConst(_) => UnifyOutcome::UStuck
+        Val::VProp => UnifyOutcome::UStuck
+        Val::VInd(_, _) => UnifyOutcome::UStuck
+        Val::VCtor(_, _, _) => UnifyOutcome::UStuck
+        Val::VPi(_, _, _, _) => UnifyOutcome::UStuck
+        Val::VLam(_, _, _, _) => UnifyOutcome::UStuck
+        Val::VApp(_, _) => UnifyOutcome::UStuck
+        Val::VError(_) => UnifyOutcome::UStuck
+      }
+      Val::VProp => match nb {
+        Val::VProp => UnifyOutcome::UOk(solutions)
+        Val::VVar(other) => solve_var(fuel - 1u32, solutions, other, Val::VProp)
+        Val::VNil => UnifyOutcome::UStuck
+        Val::VCons(_, _) => UnifyOutcome::UStuck
+        Val::VConst(_) => UnifyOutcome::UStuck
+        Val::VType(_) => UnifyOutcome::UStuck
+        Val::VInd(_, _) => UnifyOutcome::UStuck
+        Val::VCtor(_, _, _) => UnifyOutcome::UStuck
+        Val::VPi(_, _, _, _) => UnifyOutcome::UStuck
+        Val::VLam(_, _, _, _) => UnifyOutcome::UStuck
+        Val::VApp(_, _) => UnifyOutcome::UStuck
+        Val::VError(_) => UnifyOutcome::UStuck
+      }
+      Val::VInd(n, args) => match nb {
+        Val::VInd(m, args2) => match n == m {
+          True => unify(fuel - 1u32, solutions, args, args2)
+          False => UnifyOutcome::UImpossible
+        }
+        Val::VVar(other) => solve_var(fuel - 1u32, solutions, other, Val::VInd(n, args))
+        Val::VNil => UnifyOutcome::UStuck
+        Val::VCons(_, _) => UnifyOutcome::UStuck
+        Val::VConst(_) => UnifyOutcome::UStuck
+        Val::VType(_) => UnifyOutcome::UStuck
+        Val::VProp => UnifyOutcome::UStuck
+        Val::VCtor(_, _, _) => UnifyOutcome::UStuck
+        Val::VPi(_, _, _, _) => UnifyOutcome::UStuck
+        Val::VLam(_, _, _, _) => UnifyOutcome::UStuck
+        Val::VApp(_, _) => UnifyOutcome::UStuck
+        Val::VError(_) => UnifyOutcome::UStuck
+      }
+      Val::VCtor(n, i, args) => match nb {
+        Val::VCtor(m, j, args2) => match n == m {
+          True => match i == j {
+            True => unify(fuel - 1u32, solutions, args, args2)
+            False => UnifyOutcome::UImpossible
+          }
+          False => UnifyOutcome::UImpossible
+        }
+        Val::VVar(other) => solve_var(fuel - 1u32, solutions, other, Val::VCtor(n, i, args))
+        Val::VNil => UnifyOutcome::UStuck
+        Val::VCons(_, _) => UnifyOutcome::UStuck
+        Val::VConst(_) => UnifyOutcome::UStuck
+        Val::VType(_) => UnifyOutcome::UStuck
+        Val::VProp => UnifyOutcome::UStuck
+        Val::VInd(_, _) => UnifyOutcome::UStuck
+        Val::VPi(_, _, _, _) => UnifyOutcome::UStuck
+        Val::VLam(_, _, _, _) => UnifyOutcome::UStuck
+        Val::VApp(_, _) => UnifyOutcome::UStuck
+        Val::VError(_) => UnifyOutcome::UStuck
+      }
+      Val::VApp(f, x) => match nb {
+        Val::VApp(g, y) => match unify(fuel - 1u32, solutions, f, g) {
+          UnifyOutcome::UOk(s2) => unify(fuel - 1u32, s2, x, y)
+          UnifyOutcome::UImpossible => UnifyOutcome::UImpossible
+          UnifyOutcome::UStuck => UnifyOutcome::UStuck
+        }
+        Val::VVar(other) => solve_var(fuel - 1u32, solutions, other, Val::VApp(f, x))
+        Val::VNil => UnifyOutcome::UStuck
+        Val::VCons(_, _) => UnifyOutcome::UStuck
+        Val::VConst(_) => UnifyOutcome::UStuck
+        Val::VType(_) => UnifyOutcome::UStuck
+        Val::VProp => UnifyOutcome::UStuck
+        Val::VInd(_, _) => UnifyOutcome::UStuck
+        Val::VCtor(_, _, _) => UnifyOutcome::UStuck
+        Val::VPi(_, _, _, _) => UnifyOutcome::UStuck
+        Val::VLam(_, _, _, _) => UnifyOutcome::UStuck
+        Val::VError(_) => UnifyOutcome::UStuck
+      }
+      Val::VConst(n) => match nb {
+        Val::VConst(m) => match n == m {
+          True => UnifyOutcome::UOk(solutions)
+          False => UnifyOutcome::UStuck
+        }
+        Val::VVar(other) => solve_var(fuel - 1u32, solutions, other, Val::VConst(n))
+        Val::VNil => UnifyOutcome::UStuck
+        Val::VCons(_, _) => UnifyOutcome::UStuck
+        Val::VType(_) => UnifyOutcome::UStuck
+        Val::VProp => UnifyOutcome::UStuck
+        Val::VInd(_, _) => UnifyOutcome::UStuck
+        Val::VCtor(_, _, _) => UnifyOutcome::UStuck
+        Val::VPi(_, _, _, _) => UnifyOutcome::UStuck
+        Val::VLam(_, _, _, _) => UnifyOutcome::UStuck
+        Val::VApp(_, _) => UnifyOutcome::UStuck
+        Val::VError(_) => UnifyOutcome::UStuck
+      }
+      Val::VPi(_, _, _, _) => match nb {
+        Val::VPi(_, _, _, _) => UnifyOutcome::UStuck
+        Val::VVar(other) => solve_var(fuel - 1u32, solutions, other, na)
+        Val::VNil => UnifyOutcome::UStuck
+        Val::VCons(_, _) => UnifyOutcome::UStuck
+        Val::VConst(_) => UnifyOutcome::UStuck
+        Val::VType(_) => UnifyOutcome::UStuck
+        Val::VProp => UnifyOutcome::UStuck
+        Val::VInd(_, _) => UnifyOutcome::UStuck
+        Val::VCtor(_, _, _) => UnifyOutcome::UStuck
+        Val::VLam(_, _, _, _) => UnifyOutcome::UStuck
+        Val::VApp(_, _) => UnifyOutcome::UStuck
+        Val::VError(_) => UnifyOutcome::UStuck
+      }
+      Val::VLam(_, _, _, _) => match nb {
+        Val::VLam(_, _, _, _) => UnifyOutcome::UStuck
+        Val::VVar(other) => solve_var(fuel - 1u32, solutions, other, na)
+        Val::VNil => UnifyOutcome::UStuck
+        Val::VCons(_, _) => UnifyOutcome::UStuck
+        Val::VConst(_) => UnifyOutcome::UStuck
+        Val::VType(_) => UnifyOutcome::UStuck
+        Val::VProp => UnifyOutcome::UStuck
+        Val::VInd(_, _) => UnifyOutcome::UStuck
+        Val::VCtor(_, _, _) => UnifyOutcome::UStuck
+        Val::VPi(_, _, _, _) => UnifyOutcome::UStuck
+        Val::VApp(_, _) => UnifyOutcome::UStuck
+        Val::VError(_) => UnifyOutcome::UStuck
+      }
+      Val::VError(_) => UnifyOutcome::UStuck
+    }
+    }
+  }
+}
+
+pub fn ctor_telescope(
+  fuel: U32,
+  ty: Val,
+  level: U32,
+  fields: List[Val]
+): Result[Telescope, KernelError] {
+  match fuel == 0u32 {
+    True => Err(KernelError::OutOfFuel)
+    False => match ty {
+      Val::VPi(_, dom, cod, env) => match kernel::core::eval::eval(fuel - 1u32, kernel::core::env::env_ext(env, Val::VVar(level)), cod) {
+        Ok(next) => ctor_telescope(fuel - 1u32, next, level + 1u32, Cons(dom, fields))
+        Err(e) => Err(e)
+      }
+      Val::VInd(_, _) => Ok(Telescope::Telesc(fields.reverse(), ty))
+      Val::VError(e) => Err(e)
+      Val::VNil => Err(KernelError::Unsupported)
+      Val::VCons(_, _) => Err(KernelError::Unsupported)
+      Val::VVar(_) => Err(KernelError::Unsupported)
+      Val::VConst(_) => Err(KernelError::Unsupported)
+      Val::VType(_) => Err(KernelError::Unsupported)
+      Val::VProp => Err(KernelError::Unsupported)
+      Val::VCtor(_, _, _) => Err(KernelError::Unsupported)
+      Val::VLam(_, _, _, _) => Err(KernelError::Unsupported)
+      Val::VApp(_, _) => Err(KernelError::Unsupported)
+    }
+  }
+}
+
+pub fn val_list_chain(fuel: U32, values: List[Val]): Val {
+  match fuel == 0u32 {
+    True => Val::VNil
+    False => match values {
+      Nil => Val::VNil
+      Cons(value, rest) => Val::VCons(value, val_list_chain(fuel - 1u32, rest))
+    }
+  }
+}
+
+pub fn val_list_len(values: List[Val]): U32 {
+  match values {
+    Nil => 0u32
+    Cons(_, rest) => 1u32 + val_list_len(rest)
+  }
+}
+
+pub fn val_list_get(values: List[Val], index: U32): Option[Val] {
+  match values {
+    Nil => None
+    Cons(value, rest) => match index == 0u32 {
+      True => Some(value)
+      False => val_list_get(rest, index - 1u32)
+    }
+  }
+}
+
+pub fn solution_expected(
+  ctx: List[Val],
+  fields: List[Val],
+  level: U32
+): Result[Val, KernelError] {
+  let base = kernel::core::apply::ctx_len(ctx)
+  let field_count = val_list_len(fields)
+  match level < base {
+    True => kernel::core::apply::ctx_get(ctx, base - 1u32 - level)
+    False => match level < base + field_count {
+      True => match val_list_get(fields, level - base) {
+        Some(ty) => Ok(ty)
+        None => Err(KernelError::Unbound)
+      }
+      False => Err(KernelError::Unbound)
+    }
+  }
+}
+
+pub fn check_one_solution(
+  globals: fn(String) -> Option[EnumInfo],
+  ctx: List[Val],
+  fields: List[Val],
+  solutions: List[Solution],
+  level: U32,
+  value: Val
+): Result[Unit, KernelError] {
+  let temp_level = kernel::core::apply::ctx_len(ctx) + val_list_len(fields)
+  let full_ctx = fields.reverse().append(ctx)
+  match solution_expected(ctx, fields, level) {
+    Ok(ty) => match kernel::core::eval::quote(100, temp_level, value) {
+      Ok(tm) => match kernel::core::infer::infer(100, globals, full_ctx, tm) {
+        Ok(inferred) => match kernel::core::eval::conv(
+          100,
+          globals,
+          temp_level,
+          inferred,
+          apply_solution(100, solutions, ty)
+        ) {
+          Ok(True) => Ok(Unit)
+          Ok(False) => Err(KernelError::TypeMismatch)
+          Err(e) => Err(e)
+        }
+        Err(e) => Err(e)
+      }
+      Err(e) => Err(e)
+    }
+    Err(e) => Err(e)
+  }
+}
+
+pub fn check_solutions(
+  fuel: U32,
+  globals: fn(String) -> Option[EnumInfo],
+  ctx: List[Val],
+  fields: List[Val],
+  solutions: List[Solution]
+): Result[Unit, KernelError] {
+  match fuel == 0u32 {
+    True => Err(KernelError::OutOfFuel)
+    False => match solutions {
+      Nil => Ok(Unit)
+      Cons(Solution::Sol(level, value), rest) => match check_one_solution(
+        globals,
+        ctx,
+        fields,
+        solutions,
+        level,
+        value
+      ) {
+        Ok(Unit) => check_solutions(fuel - 1u32, globals, ctx, fields, rest)
+        Err(e) => Err(e)
+      }
+    }
+  }
+}
+
+pub fn refine_constructor(
+  fuel: U32,
+  globals: fn(String) -> Option[EnumInfo],
+  enum_name: String,
+  index: U32,
+  params: Val,
+  ctx: List[Val]
+): Result[Refinement, KernelError] {
+  match globals(enum_name) {
+    Some(EnumInfo::EnumData(_, _, _, _, ctors)) => match kernel::core::apply::ctor_at(ctors, index) {
+      Some(CtorInfo::CtorData(_, _, _, _, _, ty)) => match kernel::core::eval::eval(fuel, Val::VNil, ty) {
+        Ok(vty) => match kernel::core::apply::apply_type(fuel, vty, params) {
+          Ok(field_ty) => match ctor_telescope(fuel, field_ty, kernel::core::apply::ctx_len(ctx), Nil) {
+            Ok(Telescope::Telesc(fields, result)) => match unify(
+              fuel,
+              Nil,
+              result,
+              Val::VInd(enum_name, params)
+            ) {
+              UnifyOutcome::UImpossible => Ok(Refinement::RImpossible)
+              UnifyOutcome::UStuck => Err(KernelError::Unsupported)
+              UnifyOutcome::UOk(solutions) => match check_solutions(
+                fuel,
+                globals,
+                ctx,
+                fields,
+                solutions
+              ) {
+                Ok(Unit) => match kernel::core::eval::conv(
+                  fuel,
+                  globals,
+                  kernel::core::apply::ctx_len(ctx) + val_list_len(fields),
+                  apply_solution(fuel, solutions, result),
+                  apply_solution(fuel, solutions, Val::VInd(enum_name, params))
+                ) {
+                  Ok(True) => Ok(Refinement::RPossible(
+                    map_solutions(fuel, solutions, ctx),
+                    map_solutions(fuel, solutions, fields),
+                    solutions
+                  ))
+                  Ok(False) => Err(KernelError::TypeMismatch)
+                  Err(e) => Err(e)
+                }
+                Err(e) => Err(e)
+              }
+            }
+            Err(e) => Err(e)
+          }
+          Err(e) => Err(e)
+        }
+        Err(e) => Err(e)
+      }
+      None => Err(KernelError::UnknownCtor)
+    }
+    Some(EnumInfo::FnData(_, _)) => Err(KernelError::UnknownEnum)
+    None => Err(KernelError::UnknownEnum)
+  }
+}

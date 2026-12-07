@@ -1,0 +1,115 @@
+
+use super::EnumInfo
+use super::KernelError
+use super::Tm
+use super::Val
+
+pub fn check(
+  fuel: U32,
+  globals: fn(String) -> Option[EnumInfo],
+  ctx: List[Val],
+  tm: Tm,
+  expected: Val
+): Result[Unit, KernelError] {
+  match fuel == 0u32 {
+    True => Err(KernelError::OutOfFuel)
+    False => match tm {
+      Tm::Lam(name, dom, body) => match expected {
+        Val::VPi(_, pdom, cod, env) => match kernel::core::eval::eval(fuel - 1u32, kernel::core::apply::ctx_env(ctx), dom) {
+          Ok(vdom) => match kernel::core::eval::conv(fuel - 1u32, globals, kernel::core::apply::ctx_len(ctx), vdom, pdom) {
+            Ok(True) => match kernel::core::eval::eval(fuel - 1u32, kernel::core::env::env_ext(env, Val::VVar(kernel::core::apply::ctx_len(ctx))), cod) {
+              Ok(codv) => check(fuel - 1u32, globals, Cons(pdom, ctx), body, codv)
+              Err(e) => Err(e)
+            }
+            Ok(False) => Err(KernelError::TypeMismatch)
+            Err(e) => Err(e)
+          }
+          Err(e) => Err(e)
+        }
+        Val::VError(e) => Err(e)
+        Val::VNil => Err(KernelError::NotFunction)
+        Val::VCons(_, _) => Err(KernelError::NotFunction)
+        Val::VVar(_) => Err(KernelError::NotFunction)
+        Val::VConst(_) => Err(KernelError::NotFunction)
+        Val::VType(_) => Err(KernelError::NotFunction)
+        Val::VProp => Err(KernelError::NotFunction)
+        Val::VInd(_, _) => Err(KernelError::NotFunction)
+        Val::VCtor(_, _, _) => Err(KernelError::NotFunction)
+        Val::VLam(_, _, _, _) => Err(KernelError::NotFunction)
+        Val::VApp(_, _) => Err(KernelError::NotFunction)
+      }
+      Tm::ReflTm(value) => match expected {
+        Val::VInd(name, Val::VCons(lhs, Val::VCons(rhs, Val::VNil))) => match name == "Eq" {
+          True => match kernel::core::eval::eval(fuel - 1u32, kernel::core::apply::ctx_env(ctx), value) {
+            Ok(v) => match kernel::core::eval::conv(fuel - 1u32, globals, kernel::core::apply::ctx_len(ctx), v, lhs) {
+              Ok(True) => match kernel::core::eval::conv(fuel - 1u32, globals, kernel::core::apply::ctx_len(ctx), lhs, rhs) {
+                Ok(True) => Ok(Unit)
+                Ok(False) => Err(KernelError::TypeMismatch)
+                Err(e) => Err(e)
+              }
+              Ok(False) => Err(KernelError::TypeMismatch)
+              Err(e) => Err(e)
+            }
+            Err(e) => Err(e)
+          }
+          False => Err(KernelError::TypeMismatch)
+        }
+        Val::VInd(_, _) => Err(KernelError::TypeMismatch)
+        Val::VNil => Err(KernelError::TypeMismatch)
+        Val::VCons(_, _) => Err(KernelError::TypeMismatch)
+        Val::VVar(_) => Err(KernelError::TypeMismatch)
+        Val::VConst(_) => Err(KernelError::TypeMismatch)
+        Val::VType(_) => Err(KernelError::TypeMismatch)
+        Val::VProp => Err(KernelError::TypeMismatch)
+        Val::VCtor(_, _, _) => Err(KernelError::TypeMismatch)
+        Val::VPi(_, _, _, _) => Err(KernelError::TypeMismatch)
+        Val::VLam(_, _, _, _) => Err(KernelError::TypeMismatch)
+        Val::VApp(_, _) => Err(KernelError::TypeMismatch)
+        Val::VError(e) => Err(e)
+      }
+      Tm::J(_, lhs, rhs, proof, motive, refl_case) => match kernel::core::eval::eval(fuel - 1u32, kernel::core::apply::ctx_env(ctx), lhs) {
+        Ok(vlhs) => match kernel::core::eval::eval(fuel - 1u32, kernel::core::apply::ctx_env(ctx), rhs) {
+          Ok(vrhs) => match check(
+            fuel - 1u32,
+            globals,
+            ctx,
+            proof,
+            Val::VInd("Eq", Val::VCons(vlhs, Val::VCons(vrhs, Val::VNil)))
+          ) {
+            Ok(Unit) => match kernel::core::eval::eval(fuel - 1u32, kernel::core::apply::ctx_env(ctx), motive) {
+              Ok(vmotive) => match kernel::core::apply::apply_val(fuel - 1u32, vmotive, vlhs) {
+                Ok(lhs_ty) => match kernel::core::apply::apply_val(fuel - 1u32, vmotive, vrhs) {
+                  Ok(rhs_ty) => match kernel::core::eval::conv(fuel - 1u32, globals, kernel::core::apply::ctx_len(ctx), rhs_ty, expected) {
+                    Ok(True) => check(fuel - 1u32, globals, ctx, refl_case, lhs_ty)
+                    Ok(False) => Err(KernelError::TypeMismatch)
+                    Err(e) => Err(e)
+                  }
+                  Err(e) => Err(e)
+                }
+                Err(e) => Err(e)
+              }
+              Err(e) => Err(e)
+            }
+            Err(e) => Err(e)
+          }
+          Err(e) => Err(e)
+        }
+        Err(e) => Err(e)
+      }
+      Tm::Var(_) => kernel::core::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected)
+      Tm::Ty(_) => kernel::core::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected)
+      Tm::PropTy => kernel::core::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected)
+      Tm::Pi(_, _, _) => kernel::core::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected)
+      Tm::App(_, _) => kernel::core::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected)
+      Tm::Eq(_, _) => kernel::core::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected)
+      Tm::Const(_) => kernel::core::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected)
+      Tm::TNil => kernel::core::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected)
+      Tm::TCons(_, _) => kernel::core::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected)
+      Tm::Ind(_, _) => kernel::core::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected)
+      Tm::Ctor(_, _, _) => kernel::core::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected)
+      Tm::Match(scrut, branches) => kernel::core::cases::check_match(fuel - 1u32, globals, ctx, scrut, branches, expected)
+      Tm::TBrNil => kernel::core::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected)
+      Tm::TBrCons(_, _, _, _) => kernel::core::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected)
+    }
+  }
+}
