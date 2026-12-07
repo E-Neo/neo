@@ -45,10 +45,6 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
         "examples/methods.neo",
         "methods outside the self-hosted subset",
     ),
-    (
-        "examples/operators.neo",
-        "overloaded Nat operators are not lowered",
-    ),
     ("examples/proofs.neo", "dependent proof surface"),
 ];
 

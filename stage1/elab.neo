@@ -968,7 +968,7 @@ fn elab_expr(
       Surf::SNumU32(n) => Ok(core::Tm::Ctor("U32", n, core::Tm::TNil))
       Surf::SNum(n) => Err(Unsupported)
       Surf::SStr(bytes) => Ok(core::Tm::Const("String:".concat(string_literal(bytes))))
-      Surf::SBytes(bytes) => Ok(core::Tm::Const("Bytes:".concat(bytes_hex(1000, bytes, 0u32, ""))))
+      Surf::SBytes(bytes) => Ok(core::Tm::Const("Bytes:".concat(bytes_hex(bytes))))
       Surf::SParen(inner) => elab_expr(fuel - 1u32, globals, ctx, names, inner)
       Surf::SApp(head, implicit, args) => match head_name(head) {
         Some(name) => match name == "IO::pure" {
@@ -2581,11 +2581,269 @@ fn elab_defs(
   }
 }
 
+fn name_in_list(name: String, names: List[String]): Bool {
+  match names {
+    Nil => False
+    Cons(other, rest) => match other == name {
+      True => True
+      False => name_in_list(name, rest)
+    }
+  }
+}
+
+fn is_nat_prelude_name(name: String): Bool {
+  match name.length() >= 4u32 {
+    True => name.slice(0u32, 4u32) == "nat_"
+    False => False
+  }
+}
+
+/// Reference implementations for the built-in Nat operations. The prelude
+/// supplies their types; these bodies let codegen lower calls without a
+/// separate runtime; unused definitions are pruned by reachability.
+fn nat_prelude_source(): Bytes {
+  b"fn nat_add(a: Nat, b: Nat): Nat {\n  match a {\n    Zero => b\n    Succ(p) => Succ(nat_add(p, b))\n  }\n}\n\nfn nat_sub(a: Nat, b: Nat): Nat {\n  match a {\n    Zero => Zero\n    Succ(p) => match b {\n      Zero => Succ(p)\n      Succ(q) => nat_sub(p, q)\n    }\n  }\n}\n\nfn nat_mul(a: Nat, b: Nat): Nat {\n  match a {\n    Zero => Zero\n    Succ(p) => nat_add(b, nat_mul(p, b))\n  }\n}\n\nfn nat_eq(a: Nat, b: Nat): Bool {\n  match a {\n    Zero => match b {\n      Zero => True\n      Succ(_) => False\n    }\n    Succ(p) => match b {\n      Zero => False\n      Succ(q) => nat_eq(p, q)\n    }\n  }\n}\n\nfn nat_ne(a: Nat, b: Nat): Bool {\n  match nat_eq(a, b) {\n    True => False\n    False => True\n  }\n}\n\nfn nat_lt(a: Nat, b: Nat): Bool {\n  match a {\n    Zero => match b {\n      Zero => False\n      Succ(_) => True\n    }\n    Succ(p) => match b {\n      Zero => False\n      Succ(q) => nat_lt(p, q)\n    }\n  }\n}\n\nfn nat_le(a: Nat, b: Nat): Bool {\n  match a {\n    Zero => True\n    Succ(p) => match b {\n      Zero => False\n      Succ(q) => nat_le(p, q)\n    }\n  }\n}\n\nfn nat_gt(a: Nat, b: Nat): Bool {\n  nat_lt(b, a)\n}\n\nfn nat_ge(a: Nat, b: Nat): Bool {\n  nat_le(b, a)\n}\n\nfn nat_div2(a: Nat): Nat {\n  match a {\n    Zero => Zero\n    Succ(Zero) => Zero\n    Succ(Succ(p)) => Succ(nat_div2(p))\n  }\n}\n\nfn nat_mod2(a: Nat): Nat {\n  match a {\n    Zero => Zero\n    Succ(Zero) => Succ(Zero)\n    Succ(Succ(p)) => nat_mod2(p)\n  }\n}\n\nfn nat_and_bit(x: Nat, y: Nat): Nat {\n  match x {\n    Zero => Zero\n    Succ(_) => match y {\n      Zero => Zero\n      Succ(_) => Succ(Zero)\n    }\n  }\n}\n\nfn nat_or_bit(x: Nat, y: Nat): Nat {\n  match x {\n    Zero => y\n    Succ(_) => Succ(Zero)\n  }\n}\n\nfn nat_xor_bit(x: Nat, y: Nat): Nat {\n  match x {\n    Zero => y\n    Succ(_) => match y {\n      Zero => Succ(Zero)\n      Succ(_) => Zero\n    }\n  }\n}\n\nfn nat_add_if(bit: Nat, x: Nat, acc: Nat): Nat {\n  match bit {\n    Zero => acc\n    Succ(_) => nat_add(x, acc)\n  }\n}\n\nfn nat_both_zero(a: Nat, b: Nat): Bool {\n  match a {\n    Zero => match b {\n      Zero => True\n      Succ(_) => False\n    }\n    Succ(_) => False\n  }\n}\n\nfn nat_and_bits(fuel: Nat, a: Nat, b: Nat, pow: Nat, acc: Nat): Nat {\n  match fuel {\n    Zero => acc\n    Succ(g) => match nat_both_zero(a, b) {\n      True => acc\n      False => nat_and_bits(g, nat_div2(a), nat_div2(b), nat_mul(pow, 2), nat_add_if(nat_and_bit(nat_mod2(a), nat_mod2(b)), pow, acc))\n    }\n  }\n}\n\nfn nat_and(a: Nat, b: Nat): Nat {\n  nat_and_bits(nat_add(a, b), a, b, 1, 0)\n}\n\nfn nat_or_bits(fuel: Nat, a: Nat, b: Nat, pow: Nat, acc: Nat): Nat {\n  match fuel {\n    Zero => acc\n    Succ(g) => match nat_both_zero(a, b) {\n      True => acc\n      False => nat_or_bits(g, nat_div2(a), nat_div2(b), nat_mul(pow, 2), nat_add_if(nat_or_bit(nat_mod2(a), nat_mod2(b)), pow, acc))\n    }\n  }\n}\n\nfn nat_or(a: Nat, b: Nat): Nat {\n  nat_or_bits(nat_add(a, b), a, b, 1, 0)\n}\n\nfn nat_xor_bits(fuel: Nat, a: Nat, b: Nat, pow: Nat, acc: Nat): Nat {\n  match fuel {\n    Zero => acc\n    Succ(g) => match nat_both_zero(a, b) {\n      True => acc\n      False => nat_xor_bits(g, nat_div2(a), nat_div2(b), nat_mul(pow, 2), nat_add_if(nat_xor_bit(nat_mod2(a), nat_mod2(b)), pow, acc))\n    }\n  }\n}\n\nfn nat_xor(a: Nat, b: Nat): Nat {\n  nat_xor_bits(nat_add(a, b), a, b, 1, 0)\n}\n\nfn nat_shl(a: Nat, b: Nat): Nat {\n  match b {\n    Zero => a\n    Succ(p) => match a {\n      Zero => Zero\n      Succ(_) => nat_shl(nat_mul(a, 2), p)\n    }\n  }\n}\n\nfn nat_shr(a: Nat, b: Nat): Nat {\n  match b {\n    Zero => a\n    Succ(p) => match a {\n      Zero => Zero\n      Succ(_) => nat_shr(nat_div2(a), p)\n    }\n  }\n}\n\nfn nat_div_aux(a: Nat, b: Nat, q: Nat, r: Nat): Nat {\n  match a {\n    Zero => q\n    Succ(p) => match b {\n      Zero => Zero\n      Succ(bp) => match nat_eq(r, bp) {\n        True => nat_div_aux(p, b, Succ(q), Zero)\n        False => nat_div_aux(p, b, q, Succ(r))\n      }\n    }\n  }\n}\n\nfn nat_div(a: Nat, b: Nat): Nat {\n  nat_div_aux(a, b, Zero, Zero)\n}\n\nfn nat_rem_aux(a: Nat, b: Nat, r: Nat): Nat {\n  match a {\n    Zero => r\n    Succ(p) => match b {\n      Zero => Zero\n      Succ(bp) => match nat_eq(r, bp) {\n        True => nat_rem_aux(p, b, Zero)\n        False => nat_rem_aux(p, b, Succ(r))\n      }\n    }\n  }\n}\n\nfn nat_rem(a: Nat, b: Nat): Nat {\n  nat_rem_aux(a, b, Zero)\n}\n\n"
+}
+
+fn name_list_append(left: List[String], right: List[String]): List[String] {
+  match left {
+    Nil => right
+    Cons(name, rest) => Cons(name, name_list_append(rest, right))
+  }
+}
+
+/// Names the built-in Nat helpers call directly.
+fn nat_deps(name: String): List[String] {
+  match name == "nat_mul" {
+    True => Cons("nat_add", Nil)
+    False => match name == "nat_ne" {
+      True => Cons("nat_eq", Nil)
+      False => match name == "nat_gt" {
+        True => Cons("nat_lt", Nil)
+        False => match name == "nat_ge" {
+          True => Cons("nat_le", Nil)
+          False => match name == "nat_add_if" {
+            True => Cons("nat_add", Nil)
+            False => match name == "nat_and_bits" {
+              True => Cons("nat_div2", Cons("nat_mod2", Cons("nat_mul", Cons("nat_add_if", Cons("nat_and_bit", Cons("nat_both_zero", Nil))))))
+              False => match name == "nat_and" {
+                True => Cons("nat_and_bits", Cons("nat_add", Nil))
+                False => match name == "nat_or_bits" {
+                  True => Cons("nat_div2", Cons("nat_mod2", Cons("nat_mul", Cons("nat_add_if", Cons("nat_or_bit", Cons("nat_both_zero", Nil))))))
+                  False => match name == "nat_or" {
+                    True => Cons("nat_or_bits", Cons("nat_add", Nil))
+                    False => match name == "nat_xor_bits" {
+                      True => Cons("nat_div2", Cons("nat_mod2", Cons("nat_mul", Cons("nat_add_if", Cons("nat_xor_bit", Cons("nat_both_zero", Nil))))))
+                      False => match name == "nat_xor" {
+                        True => Cons("nat_xor_bits", Cons("nat_add", Nil))
+                        False => match name == "nat_shl" {
+                          True => Cons("nat_mul", Nil)
+                          False => match name == "nat_shr" {
+                            True => Cons("nat_div2", Nil)
+                            False => match name == "nat_div_aux" {
+                              True => Cons("nat_eq", Nil)
+                              False => match name == "nat_div" {
+                                True => Cons("nat_div_aux", Nil)
+                                False => match name == "nat_rem_aux" {
+                                  True => Cons("nat_eq", Nil)
+                                  False => match name == "nat_rem" {
+                                    True => Cons("nat_rem_aux", Nil)
+                                    False => Nil
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+fn nat_closure(fuel: U32, work: List[String], acc: List[String]): List[String] {
+  match fuel == 0u32 {
+    True => acc
+    False => match work {
+      Nil => acc
+      Cons(name, rest) => match name_in_list(name, acc) {
+        True => nat_closure(fuel - 1u32, rest, acc)
+        False => nat_closure(
+          fuel - 1u32,
+          name_list_append(nat_deps(name), rest),
+          Cons(name, acc)
+        )
+      }
+    }
+  }
+}
+
+fn scan_nat_tm(tm: core::Tm, acc: List[String]): List[String] {
+  match tm {
+    core::Tm::TNil => acc
+    core::Tm::TCons(head, tail) => scan_nat_tm(tail, scan_nat_tm(head, acc))
+    core::Tm::Var(_) => acc
+    core::Tm::Const(name) => match is_nat_prelude_name(name) {
+      True => Cons(name, acc)
+      False => acc
+    }
+    core::Tm::Ty(_) => acc
+    core::Tm::PropTy => acc
+    core::Tm::Ind(_, args) => scan_nat_tm(args, acc)
+    core::Tm::Ctor(_, _, args) => scan_nat_tm(args, acc)
+    core::Tm::Pi(_, dom, cod) => scan_nat_tm(cod, scan_nat_tm(dom, acc))
+    core::Tm::Lam(_, ty, body) => scan_nat_tm(body, scan_nat_tm(ty, acc))
+    core::Tm::App(fun, arg) => scan_nat_tm(arg, scan_nat_tm(fun, acc))
+    core::Tm::Match(scrut, branches) => scan_nat_tm(branches, scan_nat_tm(scrut, acc))
+    core::Tm::TBrNil => acc
+    core::Tm::TBrCons(_, _, pattern, body) => scan_nat_tm(body, scan_nat_tm(pattern, acc))
+    core::Tm::Eq(lhs, rhs) => scan_nat_tm(rhs, scan_nat_tm(lhs, acc))
+    core::Tm::ReflTm(inner) => scan_nat_tm(inner, acc)
+    core::Tm::J(first, second, third, fourth, fifth, sixth) => scan_nat_tm(
+      sixth,
+      scan_nat_tm(fifth, scan_nat_tm(fourth, scan_nat_tm(third, scan_nat_tm(second, scan_nat_tm(first, acc)))))
+    )
+  }
+}
+
+fn scan_nat_defs(defs: List[GlobalDef], acc: List[String]): List[String] {
+  match defs {
+    Nil => acc
+    Cons(GDef(_, _, body), rest) => scan_nat_defs(rest, scan_nat_tm(body, acc))
+  }
+}
+
+fn nat_item_name(item: Surf): Option[String] {
+  match item {
+    Surf::SFn(_, _, name, _, _, _, _) => Some(name)
+    Surf::SNil => None
+    Surf::SCons(_, _) => None
+    Surf::ONone => None
+    Surf::OSome(_) => None
+    Surf::SProgram(_) => None
+    Surf::SMod(_, _, _) => None
+    Surf::SUse(_, _) => None
+    Surf::SUseName(_, _) => None
+    Surf::SUseGlob(_) => None
+    Surf::SUseGroup(_, _) => None
+    Surf::SEnum(_, _, _, _, _) => None
+    Surf::SCtor(_, _, _) => None
+    Surf::SField(_, _) => None
+    Surf::SImpl(_, _, _) => None
+    Surf::SExtern(_, _, _, _, _, _) => None
+    Surf::SParam(_, _, _) => None
+    Surf::SBlock(_, _) => None
+    Surf::SBinding(_, _, _) => None
+    Surf::SBinder(_, _, _) => None
+    Surf::SArm(_, _) => None
+    Surf::SPatWild => None
+    Surf::SPatVar(_) => None
+    Surf::SPatCtor(_, _) => None
+    Surf::SVar(_) => None
+    Surf::SPath(_) => None
+    Surf::SNum(_) => None
+    Surf::SNumU32(_) => None
+    Surf::SStr(_) => None
+    Surf::SBytes(_) => None
+    Surf::SType(_) => None
+    Surf::SProp => None
+    Surf::SFnType(_, _) => None
+    Surf::SFnLam(_, _) => None
+    Surf::SApp(_, _, _) => None
+    Surf::SMethod(_, _, _, _, _) => None
+    Surf::SBin(_, _, _) => None
+    Surf::SMatch(_, _) => None
+    Surf::SEq(_, _) => None
+    Surf::SRefl => None
+    Surf::SAscribe(_, _) => None
+    Surf::SParen(_) => None
+  }
+}
+
+fn filter_nat_items(
+  fuel: U32,
+  needed: List[String],
+  items: List[Surf],
+  acc: List[Surf]
+): List[Surf] {
+  match fuel == 0u32 {
+    True => list_reverse[Surf](acc, Nil)
+    False => match items {
+      Nil => list_reverse[Surf](acc, Nil)
+      Cons(item, rest) => match nat_item_name(item) {
+        None => filter_nat_items(fuel - 1u32, needed, rest, acc)
+        Some(name) => match name_in_list(name, needed) {
+          True => filter_nat_items(fuel - 1u32, needed, rest, Cons(item, acc))
+          False => filter_nat_items(fuel - 1u32, needed, rest, acc)
+        }
+      }
+    }
+  }
+}
+
+fn surf_list_append(left: List[Surf], right: List[Surf]): List[Surf] {
+  match left {
+    Nil => right
+    Cons(item, rest) => Cons(item, surf_list_append(rest, right))
+  }
+}
+
+fn surf_items_surf(fuel: U32, items: List[Surf]): Surf {
+  match fuel == 0u32 {
+    True => Surf::SNil
+    False => match items {
+      Nil => Surf::SNil
+      Cons(item, rest) => Surf::SCons(item, surf_items_surf(fuel - 1u32, rest))
+    }
+  }
+}
+
+fn combine_nat_items(needed: List[String], nat_surf: Surf, user_surf: Surf): Surf {
+  let nat_items = filter_nat_items(1000u32, needed, surface::program_items(nat_surf), Nil)
+  let all_items = surf_list_append(nat_items, surface::program_items(user_surf))
+  Surf::SProgram(surf_items_surf(1000000u32, all_items))
+}
+
+fn nat_combined_surf(
+  needed: List[String],
+  user_surf: Surf
+): Result[Surf, ElabError] {
+  match entry::parse_source(nat_prelude_source()) {
+    Err(_) => Err(Unsupported)
+    Ok(nat_surf) => Ok(combine_nat_items(needed, nat_surf, user_surf))
+  }
+}
+
 pub fn elab_program(bytes: Bytes): Result[ProgramElab, ElabError] {
   let begun = region_begin()
   match entry::parse_source(bytes) {
     Err(_) => Err(Unsupported)
-    Ok(surf) => elab_surf(surf)
+    Ok(surf) => match elab_surf(surf) {
+      Err(e) => Err(e)
+      Ok(first) => match first {
+        PElab(_, _, defs, _) => match nat_closure(
+          100u32,
+          scan_nat_defs(defs, Nil),
+          Nil
+        ) {
+          Nil => Ok(first)
+          Cons(name, rest) => match nat_combined_surf(Cons(name, rest), surf) {
+            Err(e) => Err(e)
+            Ok(combined) => {
+              let begun_again = region_begin()
+              elab_surf(combined)
+            }
+          }
+        }
+      }
+    }
   }
 }
 
@@ -2593,7 +2851,25 @@ pub fn elab_program_lowered(bytes: Bytes): Result[ProgramElab, ElabError] {
   let begun = region_begin()
   match entry::parse_source(bytes) {
     Err(_) => Err(Unsupported)
-    Ok(surf) => elab_surf_lowered(surf)
+    Ok(surf) => match elab_surf_lowered(surf) {
+      Err(e) => Err(e)
+      Ok(first) => match first {
+        PElab(_, _, defs, _) => match nat_closure(
+          100u32,
+          scan_nat_defs(defs, Nil),
+          Nil
+        ) {
+          Nil => Ok(first)
+          Cons(name, rest) => match nat_combined_surf(Cons(name, rest), surf) {
+            Err(e) => Err(e)
+            Ok(combined) => {
+              let begun_again = region_begin()
+              elab_surf_lowered(combined)
+            }
+          }
+        }
+      }
+    }
   }
 }
 
@@ -6175,7 +6451,10 @@ pub fn demo_elab_bad_nat(): U32 {
 fn first_body(defs: List[GlobalDef]): Option[core::Tm] {
   match defs {
     Nil => None
-    Cons(GDef(_, _, body), _) => Some(body)
+    Cons(GDef(name, _, body), rest) => match is_nat_prelude_name(name) {
+      True => first_body(rest)
+      False => Some(body)
+    }
   }
 }
 
@@ -6850,6 +7129,17 @@ fn elab_check(
           }
         None => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
       }
+      Surf::SBin(op, lhs, rhs) => elab_bin_check(
+        fuel - 1u32,
+        globals,
+        ctors,
+        ctx,
+        names,
+        op,
+        lhs,
+        rhs,
+        expected
+      )
       Surf::SParen(inner) => elab_check(fuel - 1u32, globals, ctors, ctx, names, inner, expected)
       Surf::SAscribe(inner, ty) => match elab_type(fuel - 1u32, ctx, names, ty) {
         Err(e) => Err(e)
@@ -8465,9 +8755,12 @@ fn dump_defs(fuel: U32, defs: List[GlobalDef], acc: String): String {
 }
 
 pub fn dump_program(bytes: Bytes): Result[String, ElabError] {
-  match elab_program(bytes) {
-    Err(e) => Err(e)
-    Ok(PElab(_, defs, _, _)) => Ok(dump_defs(1000, defs, ""))
+  match entry::parse_source(bytes) {
+    Err(_) => Err(Unsupported)
+    Ok(surf) => match elab_surf(surf) {
+      Err(e) => Err(e)
+      Ok(PElab(_, defs, _, _)) => Ok(dump_defs(1000, defs, ""))
+    }
   }
 }
 
@@ -8537,22 +8830,33 @@ fn hex_digit(value: U32): String {
   }
 }
 
-fn bytes_hex(fuel: U32, bytes: Bytes, pos: U32, acc: String): String {
+fn hex_byte(byte: U32): String {
+  hex_digit(byte / 16u32).concat(hex_digit(byte % 16u32))
+}
+
+/// Hex-encode `bytes[start..end]` with balanced concatenation. Building the
+/// result as a balanced tree keeps the number of interned bytes near
+/// `O(n log n)` instead of `O(n^2)` for a long literal.
+fn bytes_hex_range(fuel: U32, bytes: Bytes, start: U32, end: U32): String {
   match fuel == 0u32 {
-    True => acc
-    False => match pos >= bytes.length() {
-      True => acc
-      False => {
-        let byte = bytes.get(pos)
-        bytes_hex(
-          fuel - 1u32,
-          bytes,
-          pos + 1u32,
-          acc.concat(hex_digit(byte / 16u32)).concat(hex_digit(byte % 16u32))
-        )
+    True => ""
+    False => match end <= start {
+      True => ""
+      False => match end == start + 1u32 {
+        True => hex_byte(bytes.get(start))
+        False => {
+          let mid = (start + end) / 2u32
+          bytes_hex_range(fuel - 1u32, bytes, start, mid).concat(
+            bytes_hex_range(fuel - 1u32, bytes, mid, end)
+          )
+        }
       }
     }
   }
+}
+
+fn bytes_hex(bytes: Bytes): String {
+  bytes_hex_range(64u32, bytes, 0u32, bytes.length())
 }
 
 pub fn demo_elab_string_literal(): U32 {
@@ -8636,6 +8940,67 @@ fn bin_prim(type_name: String, op: U32): Option[String] {
   }
 }
 
+fn elab_bin_check(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctors: List[CtorSig],
+  ctx: List[core::Val],
+  names: List[String],
+  op: U32,
+  lhs: Surf,
+  rhs: Surf,
+  expected: core::Val
+): Result[core::Tm, ElabError] {
+  match fuel == 0u32 {
+    True => Err(Trace("elab_bin_check"))
+    False => match op <= 9u32 {
+      True => match expected {
+        core::Val::VInd(type_name, _) => match bin_prim(type_name, op) {
+          Some(prim) => match elab_check(
+            fuel - 1u32,
+            globals,
+            ctors,
+            ctx,
+            names,
+            lhs,
+            expected
+          ) {
+            Err(e) => Err(e)
+            Ok(lhs_tm) => match elab_check(
+              fuel - 1u32,
+              globals,
+              ctors,
+              ctx,
+              names,
+              rhs,
+              expected
+            ) {
+              Err(e) => Err(e)
+              Ok(rhs_tm) => Ok(core::Tm::App(
+                core::Tm::App(core::Tm::Const(prim), lhs_tm),
+                rhs_tm
+              ))
+            }
+          }
+          None => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+        }
+        core::Val::VNil => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+        core::Val::VCons(_, _) => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+        core::Val::VVar(_) => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+        core::Val::VConst(_) => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+        core::Val::VType(_) => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+        core::Val::VProp => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+        core::Val::VCtor(_, _, _) => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+        core::Val::VPi(_, _, _, _) => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+        core::Val::VLam(_, _, _, _) => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+        core::Val::VApp(_, _) => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+        core::Val::VError(e) => Err(Kernel(e))
+      }
+      False => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+    }
+  }
+}
+
 fn elab_bin_expr(
   fuel: U32,
   globals: fn(String) -> Option[core::EnumInfo],
@@ -8651,9 +9016,16 @@ fn elab_bin_expr(
       Err(e) => Err(e)
       Ok(lhs_tm) => match core::infer(10000, globals, ctx, lhs_tm) {
         Err(e) => Err(Kernel(e))
-        Ok(core::Val::VInd(type_name, _)) => match bin_prim(type_name, op) {
+        Ok(core::Val::VInd(type_name, type_args)) => match bin_prim(type_name, op) {
           None => Err(Unsupported)
-          Some(name) => match elab_expr(fuel - 1u32, globals, ctx, names, rhs) {
+          Some(name) => match elab_check_domain(
+            fuel - 1u32,
+            globals,
+            ctx,
+            names,
+            rhs,
+            core::Val::VInd(type_name, type_args)
+          ) {
             Err(e) => Err(e)
             Ok(rhs_tm) => Ok(core::Tm::App(
               core::Tm::App(core::Tm::Const(name), lhs_tm),
