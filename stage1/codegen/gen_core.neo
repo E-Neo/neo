@@ -1,0 +1,392 @@
+use super::super::elab
+use super::super::kernel::core
+use super::Code
+use super::CtorEntry
+use super::FnEntry
+use super::Gen
+use super::LitEntry
+use super::LowerError
+use super::RPrim
+use super::runtime
+
+pub fn gen_args(
+  fuel: U32,
+  args: List[core::Tm],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match fuel == 0u32 {
+    True => Err(LowerError::LErOutOfFuel)
+    False => match args {
+      Nil => Ok(Gen::G(codegen::literals::code_chunk(b""), next))
+      Cons(arg, rest) => match codegen::gen_app::gen(fuel - 1u32, arg, ctors, entries, lits, tag_base, env, next) {
+        Err(e) => Err(e)
+        Ok(compiled) => match compiled {
+          Gen::G(code, next_one) => match gen_args(fuel - 1u32, rest, ctors, entries, lits, tag_base, env, next_one) {
+            Err(e) => Err(e)
+            Ok(more) => match more {
+              Gen::G(more_code, next_two) => Ok(
+                Gen::G(codegen::emit::code_append(code, more_code), next_two)
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn gen_len_app(
+  fuel: U32,
+  args: List[core::Tm],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match args {
+    Cons(arg, Nil) => match codegen::gen_app::gen(fuel, arg, ctors, entries, lits, tag_base, env, next) {
+      Err(e) => Err(e)
+      Ok(compiled) => match compiled {
+        Gen::G(code, next_one) => Ok(
+          Gen::G(codegen::emit::code_append(code, codegen::literals::code_chunk(codegen::ops::i32_load(8u32))), next_one)
+        )
+      }
+    }
+    Nil => Err(LowerError::LErUnsupported)
+    Cons(_, Cons(_, _)) => Err(LowerError::LErUnsupported)
+  }
+}
+
+pub fn tag_cell(tag_base: U32, index: U32): U32 {
+  tag_base + index * 4u32
+}
+
+pub fn bool_tag_index(ctors: List[CtorEntry], short: String, full: String): Option[U32] {
+  match codegen::ops::ctor_by_name(ctors, short) {
+    Some(entry) => match entry {
+      CtorEntry::CEntry(_, _, index, _, _) => Some(index)
+    }
+    None => match codegen::ops::ctor_by_name(ctors, full) {
+      Some(entry) => match entry {
+        CtorEntry::CEntry(_, _, index, _, _) => Some(index)
+      }
+      None => None
+    }
+  }
+}
+
+/// Turn a 0/1 comparison flag into a `Bool` constructor pointer.
+pub fn bool_from_flag(ctors: List[CtorEntry], tag_base: U32): Option[Bytes] {
+  match bool_tag_index(ctors, "True", "Bool::True") {
+    None => None
+    Some(t) => match bool_tag_index(ctors, "False", "Bool::False") {
+      None => None
+      Some(f) => {
+        let branch = b"\x04\x7f"
+        let tcode = codegen::ops::i32_const(tag_cell(tag_base, t))
+        let fcode = codegen::ops::i32_const(tag_cell(tag_base, f))
+        Some(branch.concat(tcode).concat(b"\x05").concat(fcode).concat(b"\x0b"))
+      }
+    }
+  }
+}
+
+pub fn is_comparison(op: U32): Bool {
+  match op >= 70u32 {
+    True => op <= 79u32
+    False => False
+  }
+}
+
+pub fn is_div_rem(op: U32): Bool {
+  match op == 110u32 {
+    True => True
+    False => op == 112u32
+  }
+}
+
+/// Division by zero is total in Neo: it yields zero instead of trapping.
+/// The two arguments are already on the stack; capture them in fresh locals so
+/// the divisor can be tested before the machine division.
+pub fn div_guard(opcode: U32, next: U32): Bytes {
+  let capture = codegen::ops::local_set(next + 1u32).concat(codegen::ops::local_set(next))
+  let test = codegen::ops::local_get(next + 1u32).concat(codegen::ops::i32_eqz())
+  let divide = codegen::ops::local_get(next).concat(codegen::ops::local_get(next + 1u32)).concat(opcode.to_byte())
+  let zero = codegen::ops::i32_const(0u32)
+  let branch = runtime::if_i32().concat(zero).concat(runtime::else_()).concat(divide).concat(runtime::end_())
+  capture.concat(test).concat(branch)
+}
+
+pub fn gen_ctor_fields(
+  fuel: U32,
+  fields: List[core::Tm],
+  ptr: U32,
+  offset: U32,
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32,
+  acc: Code
+): Result[Gen, LowerError] {
+  match fuel == 0u32 {
+    True => Err(LowerError::LErOutOfFuel)
+    False => match fields {
+      Nil => Ok(Gen::G(acc, next))
+      Cons(field, rest) => match codegen::gen_app::gen(
+        fuel - 1u32,
+        field,
+        ctors,
+        entries,
+        lits,
+        tag_base,
+        env,
+        next
+      ) {
+        Err(e) => Err(e)
+        Ok(compiled) => match compiled {
+          Gen::G(field_code, next_one) => {
+            let store = codegen::emit::code_append(codegen::emit::code_append(codegen::literals::code_chunk(codegen::ops::local_get(ptr)), field_code), codegen::literals::code_chunk(codegen::ops::i32_store(offset)))
+            gen_ctor_fields(
+              fuel - 1u32,
+              rest,
+              ptr,
+              offset + 4u32,
+              ctors,
+              entries,
+              lits,
+              tag_base,
+              env,
+              next_one,
+              codegen::emit::code_append(acc, store)
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn gen_ctor_app(
+  fuel: U32,
+  index: U32,
+  fields: List[core::Tm],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match fuel == 0u32 {
+    True => Err(LowerError::LErOutOfFuel)
+    False => match codegen::shapes::count_args(fields) == 0u32 {
+    True => Ok(Gen::G(codegen::literals::code_chunk(codegen::ops::i32_const(tag_cell(tag_base, index))), next))
+    False => {
+      let size = 4u32 * (1u32 + codegen::shapes::count_args(fields))
+      let ptr = next
+      let alloc = codegen::ops::i32_const(size).concat(codegen::ops::call(codegen::emit::alloc_index())).concat(codegen::ops::local_set(ptr))
+      let front = alloc.concat(codegen::ops::local_get(ptr)).concat(codegen::ops::i32_const(index)).concat(codegen::ops::i32_store(0u32))
+      match gen_ctor_fields(
+        fuel - 1u32,
+        fields,
+        ptr,
+        4u32,
+        ctors,
+        entries,
+        lits,
+        tag_base,
+        env,
+        next + 1u32,
+        codegen::literals::code_chunk(front)
+      ) {
+        Err(e) => Err(e)
+        Ok(compiled) => match compiled {
+          Gen::G(code, next_one) => Ok(Gen::G(codegen::emit::code_append(code, codegen::literals::code_chunk(codegen::ops::local_get(ptr))), next_one))
+        }
+      }
+    }
+  }
+  }
+}
+
+pub fn bind_branch_locals(scrut: U32, binders: U32, remaining: U32, base: U32): Bytes {
+  match remaining == 0u32 {
+    True => b""
+    False => {
+      let position = binders - remaining
+      let field = binders - 1u32 - position
+      let head = codegen::ops::local_get(scrut).concat(codegen::ops::i32_load(4u32 + 4u32 * field))
+      let stored = head.concat(codegen::ops::local_set(base + position))
+      stored.concat(bind_branch_locals(scrut, binders, remaining - 1u32, base))
+    }
+  }
+}
+
+pub fn gen_branches(
+  fuel: U32,
+  scrut: U32,
+  branches: core::Tm,
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match fuel == 0u32 {
+    True => Err(LowerError::LErOutOfFuel)
+    False => match branches {
+      core::Tm::TBrNil => Ok(Gen::G(codegen::literals::code_chunk(b"\x00"), next))
+      core::Tm::TBrCons(index, binders, body, rest) => {
+        let loads = bind_branch_locals(scrut, binders, binders, next)
+        let env_new = codegen::ops::range_locals(binders, next, env)
+        let next_body = next + binders
+        match codegen::gen_app::gen(
+          fuel - 1u32,
+          body,
+          ctors,
+          entries,
+          lits,
+          tag_base,
+          env_new,
+          next_body
+        ) {
+          Err(e) => Err(e)
+          Ok(compiled) => match compiled {
+            Gen::G(body_code, next_after) => match gen_branches(
+              fuel - 1u32,
+              scrut,
+              rest,
+              ctors,
+              entries,
+              lits,
+              tag_base,
+              env,
+              next_after
+            ) {
+              Err(e) => Err(e)
+              Ok(rest_compiled) => match rest_compiled {
+                Gen::G(else_code, next_end) => {
+                  let test = codegen::ops::local_get(scrut).concat(codegen::ops::i32_load(0u32)).concat(codegen::ops::i32_const(index)).concat(codegen::ops::i32_eq())
+                  let head = test.concat(b"\x04\x7f").concat(loads)
+                  let joined = codegen::emit::code_append(codegen::emit::code_append(codegen::literals::code_chunk(head), body_code), codegen::literals::code_chunk(b"\x05"))
+                  let with_else = codegen::emit::code_append(joined, else_code)
+                  Ok(Gen::G(codegen::emit::code_append(with_else, codegen::literals::code_chunk(b"\x0b")), next_end))
+                }
+              }
+            }
+          }
+        }
+      }
+      core::Tm::TNil => Err(LowerError::LErUnsupported)
+      core::Tm::TCons(_, _) => Err(LowerError::LErUnsupported)
+      core::Tm::Var(_) => Err(LowerError::LErUnsupported)
+      core::Tm::Const(_) => Err(LowerError::LErUnsupported)
+      core::Tm::Ty(_) => Err(LowerError::LErUnsupported)
+      core::Tm::PropTy => Err(LowerError::LErUnsupported)
+      core::Tm::Ind(_, _) => Err(LowerError::LErUnsupported)
+      core::Tm::Ctor(_, _, _) => Err(LowerError::LErUnsupported)
+      core::Tm::Pi(_, _, _) => Err(LowerError::LErUnsupported)
+      core::Tm::Lam(_, _, _) => Err(LowerError::LErUnsupported)
+      core::Tm::App(_, _) => Err(LowerError::LErUnsupported)
+      core::Tm::Match(_, _) => Err(LowerError::LErUnsupported)
+      core::Tm::Eq(_, _) => Err(LowerError::LErUnsupported)
+      core::Tm::ReflTm(_) => Err(LowerError::LErUnsupported)
+      core::Tm::J(_, _, _, _, _, _) => Err(LowerError::LErUnsupported)
+    }
+  }
+}
+
+pub fn gen_match(
+  fuel: U32,
+  scrut_tm: core::Tm,
+  branches: core::Tm,
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match fuel == 0u32 {
+    True => Err(LowerError::LErOutOfFuel)
+    False => match codegen::gen_app::gen(fuel - 1u32, scrut_tm, ctors, entries, lits, tag_base, env, next) {
+    Err(e) => Err(e)
+    Ok(compiled) => match compiled {
+      Gen::G(scrut_code, next_one) => {
+        let local = next_one
+        match gen_branches(
+          fuel - 1u32,
+          local,
+          branches,
+          ctors,
+          entries,
+          lits,
+          tag_base,
+          env,
+          next_one + 1u32
+        ) {
+          Err(e) => Err(e)
+          Ok(rest_compiled) => match rest_compiled {
+            Gen::G(code, next_two) => Ok(
+              Gen::G(codegen::emit::code_append(codegen::emit::code_append(scrut_code, codegen::literals::code_chunk(codegen::ops::local_set(local))), code), next_two)
+            )
+          }
+        }
+      }
+    }
+  }
+  }
+}
+
+pub fn rprim_of(name: String): RPrim {
+  match name == "str_eq" {
+    True => RPrim::REq
+    False => match name == "bytes_eq" {
+      True => RPrim::REq
+      False => match name == "str_ne" {
+        True => RPrim::RNe
+        False => match name == "bytes_ne" {
+          True => RPrim::RNe
+          False => match name == "str_concat" {
+            True => RPrim::RConcat
+            False => match name == "bytes_concat" {
+              True => RPrim::RConcat
+              False => match name == "str_slice" {
+                True => RPrim::RSlice
+                False => match name == "bytes_slice" {
+                  True => RPrim::RSlice
+                  False => match name == "bytes_get" {
+                    True => RPrim::RGet
+                    False => match name == "bytes_from_u32" {
+                      True => RPrim::RFromU32
+                      False => match name == "str_to_bytes" {
+                        True => RPrim::RIdent
+                        False => match name == "str_from_bytes" {
+                          True => RPrim::RIdent
+                          False => match name == "bytes_utf8_check" {
+                            True => RPrim::RUtf8
+                            False => RPrim::RNone
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

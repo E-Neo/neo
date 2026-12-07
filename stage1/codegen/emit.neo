@@ -1,0 +1,119 @@
+use super::super::elab
+use super::super::kernel::core
+use super::Code
+use super::Lift
+use super::io
+use super::runtime
+
+/// The allocator follows the twenty WASI imports.
+pub fn alloc_index(): U32 { 20u32 }
+
+/// Runtime helpers occupy functions 21..26.
+pub fn runtime_base(): U32 { 21u32 }
+
+/// The first user function comes after the allocator, runtime helpers, and
+/// the four WASI bodies (read, write, args, realloc).
+pub fn user_base(): U32 { 20u32 + 1u32 + runtime::count() + io::count() }
+
+/// Type indices: 0 is `(i32) -> i32` for the allocator, 1 is
+/// `(i32, i32) -> i32`, 2 is `(i32, i32, i32) -> i32`, and user signatures
+/// start at 3.
+pub fn sig_unary(): U32 { 0u32 }
+
+pub fn sig_binary(): U32 { 1u32 }
+
+pub fn sig_ternary(): U32 { 2u32 }
+
+pub fn user_type_base(): U32 { 3u32 }
+
+pub fn code_append(left: Code, right: Code): Code {
+  Code::CApp(left, right)
+}
+
+pub fn code_chunks(code: Code, acc: List[Bytes]): List[Bytes] {
+  match code {
+    Code::CNil => acc
+    Code::CChunk(bytes) => Cons(bytes, acc)
+    Code::CApp(left, right) => code_chunks(left, code_chunks(right, acc))
+  }
+}
+
+pub fn list_count(items: List[Bytes]): U32 {
+  match items {
+    Nil => 0u32
+    Cons(_, rest) => 1u32 + list_count(rest)
+  }
+}
+
+pub fn list_take(count: U32, items: List[Bytes]): List[Bytes] {
+  match count == 0u32 {
+    True => Nil
+    False => match items {
+      Nil => Nil
+      Cons(item, rest) => Cons(item, list_take(count - 1u32, rest))
+    }
+  }
+}
+
+pub fn list_drop(count: U32, items: List[Bytes]): List[Bytes] {
+  match count == 0u32 {
+    True => items
+    False => match items {
+      Nil => Nil
+      Cons(_, rest) => list_drop(count - 1u32, rest)
+    }
+  }
+}
+
+pub fn join_fallback(items: List[Bytes]): Bytes {
+  match items {
+    Nil => b""
+    Cons(item, rest) => item.concat(join_fallback(rest))
+  }
+}
+
+/// Balanced concatenation keeps rendering near O(n log n) instead of O(n^2).
+pub fn code_join_chunks(fuel: Nat, items: List[Bytes]): Bytes {
+  match fuel {
+    Zero => join_fallback(items)
+    Succ(k) => match items {
+      Nil => b""
+      Cons(item, Nil) => item
+      Cons(_, _) => {
+        let half = list_count(items) / 2u32
+        code_join_chunks(k, list_take(half, items)).concat(code_join_chunks(k, list_drop(half, items)))
+      }
+    }
+  }
+}
+
+pub fn render_code(code: Code): Bytes {
+  code_join_chunks(64, code_chunks(code, Nil))
+}
+
+pub fn lifts_append(left: List[Lift], right: List[Lift]): List[Lift] {
+  match left {
+    Nil => right
+    Cons(item, rest) => Cons(item, lifts_append(rest, right))
+  }
+}
+
+pub fn mk_app(head: core::Tm, args: List[core::Tm]): core::Tm {
+  match args {
+    Nil => head
+    Cons(arg, rest) => mk_app(core::Tm::App(head, arg), rest)
+  }
+}
+
+pub fn cap_args(fuel: U32, count: U32, acc: List[core::Tm]): List[core::Tm] {
+  match fuel == 0u32 {
+    True => acc
+    False => match count == 0u32 {
+      True => acc
+      False => cap_args(fuel - 1u32, count - 1u32, Cons(
+        core::Tm::Var(count - 1u32),
+        acc
+      ))
+    }
+  }
+}

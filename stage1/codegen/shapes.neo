@@ -1,0 +1,213 @@
+use super::super::elab
+use super::super::kernel::core
+use super::AppSpine
+use super::FnEntry
+use super::wasm
+
+pub fn pi_doms(fuel: U32, ty: core::Tm): List[core::Tm] {
+  match fuel == 0u32 {
+    True => Nil
+    False => match ty {
+      core::Tm::Pi(_, dom, cod) => Cons(dom, pi_doms(fuel - 1u32, cod))
+      core::Tm::TNil => Nil
+      core::Tm::TCons(_, _) => Nil
+      core::Tm::Var(_) => Nil
+      core::Tm::Const(_) => Nil
+      core::Tm::Ty(_) => Nil
+      core::Tm::PropTy => Nil
+      core::Tm::Ind(_, _) => Nil
+      core::Tm::Ctor(_, _, _) => Nil
+      core::Tm::Lam(_, _, _) => Nil
+      core::Tm::App(_, _) => Nil
+      core::Tm::Match(_, _) => Nil
+      core::Tm::TBrNil => Nil
+      core::Tm::TBrCons(_, _, _, _) => Nil
+      core::Tm::Eq(_, _) => Nil
+      core::Tm::ReflTm(_) => Nil
+      core::Tm::J(_, _, _, _, _, _) => Nil
+    }
+  }
+}
+
+pub fn count_types(types: List[core::Tm]): U32 {
+  match types {
+    Nil => 0u32
+    Cons(_, rest) => 1u32 + count_types(rest)
+  }
+}
+
+pub fn count_infos(infos: List[elab::ParamInfo]): U32 {
+  match infos {
+    Nil => 0u32
+    Cons(_, rest) => 1u32 + count_infos(rest)
+  }
+}
+
+pub fn sig_params(sigs: List[elab::GlobalSig], name: String): Option[U32] {
+  match sigs {
+    Nil => None
+    Cons(sig, rest) => match sig {
+      elab::GlobalSig::GSig(other, _, elab::ParamCtx::PParams(_, _, infos), _, _) => match other == name {
+        True => Some(count_infos(infos))
+        False => sig_params(rest, name)
+      }
+    }
+  }
+}
+
+pub fn take_doms(count: U32, doms: List[core::Tm]): List[core::Tm] {
+  match count == 0u32 {
+    True => Nil
+    False => match doms {
+      Nil => Nil
+      Cons(dom, rest) => Cons(dom, take_doms(count - 1u32, rest))
+    }
+  }
+}
+
+/// Runtime parameter domains: all declared parameters minus the implicit type
+/// parameters. Result function types are not parameters.
+pub fn def_runtime_doms(
+  sigs: List[elab::GlobalSig],
+  name: String,
+  ty: core::Tm
+): List[core::Tm] {
+  let num_types = count_type_params(1000u32, ty)
+  match sig_params(sigs, name) {
+    None => drop_doms(num_types, pi_doms(1000u32, ty))
+    Some(total) => drop_doms(num_types, take_doms(total, pi_doms(1000u32, ty)))
+  }
+}
+
+pub fn count_args(args: List[core::Tm]): U32 {
+  match args {
+    Nil => 0u32
+    Cons(_, rest) => 1u32 + count_args(rest)
+  }
+}
+
+/// Number of leading implicit type parameters, which are erased at runtime.
+pub fn count_type_params(fuel: U32, ty: core::Tm): U32 {
+  match fuel == 0u32 {
+    True => 0u32
+    False => match ty {
+      core::Tm::Pi(_, dom, cod) => match dom {
+        core::Tm::Ty(_) => 1u32 + count_type_params(fuel - 1u32, cod)
+        core::Tm::Pi(_, _, _) => 0u32
+        core::Tm::TNil => 0u32
+        core::Tm::TCons(_, _) => 0u32
+        core::Tm::Var(_) => 0u32
+        core::Tm::Const(_) => 0u32
+        core::Tm::PropTy => 0u32
+        core::Tm::Ind(_, _) => 0u32
+        core::Tm::Ctor(_, _, _) => 0u32
+        core::Tm::Lam(_, _, _) => 0u32
+        core::Tm::App(_, _) => 0u32
+        core::Tm::Match(_, _) => 0u32
+        core::Tm::TBrNil => 0u32
+        core::Tm::TBrCons(_, _, _, _) => 0u32
+        core::Tm::Eq(_, _) => 0u32
+        core::Tm::ReflTm(_) => 0u32
+        core::Tm::J(_, _, _, _, _, _) => 0u32
+      }
+      core::Tm::TNil => 0u32
+      core::Tm::TCons(_, _) => 0u32
+      core::Tm::Var(_) => 0u32
+      core::Tm::Const(_) => 0u32
+      core::Tm::Ty(_) => 0u32
+      core::Tm::PropTy => 0u32
+      core::Tm::Ind(_, _) => 0u32
+      core::Tm::Ctor(_, _, _) => 0u32
+      core::Tm::Lam(_, _, _) => 0u32
+      core::Tm::App(_, _) => 0u32
+      core::Tm::Match(_, _) => 0u32
+      core::Tm::TBrNil => 0u32
+      core::Tm::TBrCons(_, _, _, _) => 0u32
+      core::Tm::Eq(_, _) => 0u32
+      core::Tm::ReflTm(_) => 0u32
+      core::Tm::J(_, _, _, _, _, _) => 0u32
+    }
+  }
+}
+
+pub fn drop_doms(count: U32, doms: List[core::Tm]): List[core::Tm] {
+  match count == 0u32 {
+    True => doms
+    False => match doms {
+      Nil => Nil
+      Cons(_, rest) => drop_doms(count - 1u32, rest)
+    }
+  }
+}
+
+/// Locals 0..n-1 are the parameters in order. De Bruijn index 0 is the last
+/// parameter, so the environment is built head-last.
+pub fn entry_env(fuel: U32, types: List[core::Tm], index: U32, acc: List[U32]): List[U32] {
+  match fuel == 0u32 {
+    True => acc
+    False => match types {
+      Nil => acc
+      Cons(_, rest) => entry_env(fuel - 1u32, rest, index + 1u32, Cons(index, acc))
+    }
+  }
+}
+
+pub fn nth(fuel: U32, env: List[U32], index: U32): Option[U32] {
+  match fuel == 0u32 {
+    True => None
+    False => match env {
+      Nil => None
+      Cons(local, rest) => match index == 0u32 {
+        True => Some(local)
+        False => nth(fuel - 1u32, rest, index - 1u32)
+      }
+    }
+  }
+}
+
+pub fn app_spine(fuel: U32, head: core::Tm, acc: List[core::Tm]): AppSpine {
+  match fuel == 0u32 {
+    True => AppSpine::ASp(head, acc)
+    False => match head {
+      core::Tm::App(f, a) => app_spine(fuel - 1u32, f, Cons(a, acc))
+      core::Tm::TNil => AppSpine::ASp(core::Tm::TNil, acc)
+      core::Tm::TCons(a, b) => AppSpine::ASp(core::Tm::TCons(a, b), acc)
+      core::Tm::Var(i) => AppSpine::ASp(core::Tm::Var(i), acc)
+      core::Tm::Const(s) => AppSpine::ASp(core::Tm::Const(s), acc)
+      core::Tm::Ty(u) => AppSpine::ASp(core::Tm::Ty(u), acc)
+      core::Tm::PropTy => AppSpine::ASp(core::Tm::PropTy, acc)
+      core::Tm::Ind(s, t) => AppSpine::ASp(core::Tm::Ind(s, t), acc)
+      core::Tm::Ctor(s, u, t) => AppSpine::ASp(core::Tm::Ctor(s, u, t), acc)
+      core::Tm::Pi(s, a, b) => AppSpine::ASp(core::Tm::Pi(s, a, b), acc)
+      core::Tm::Lam(s, a, b) => AppSpine::ASp(core::Tm::Lam(s, a, b), acc)
+      core::Tm::Match(a, b) => AppSpine::ASp(core::Tm::Match(a, b), acc)
+      core::Tm::TBrNil => AppSpine::ASp(core::Tm::TBrNil, acc)
+      core::Tm::TBrCons(a, b, c, d) => AppSpine::ASp(core::Tm::TBrCons(a, b, c, d), acc)
+      core::Tm::Eq(a, b) => AppSpine::ASp(core::Tm::Eq(a, b), acc)
+      core::Tm::ReflTm(a) => AppSpine::ASp(core::Tm::ReflTm(a), acc)
+      core::Tm::J(a, b, c, d, e, f) => AppSpine::ASp(core::Tm::J(a, b, c, d, e, f), acc)
+    }
+  }
+}
+
+pub fn find_fn(entries: List[FnEntry], name: String): Option[FnEntry] {
+  match entries {
+    Nil => None
+    Cons(entry, rest) => match entry {
+      FnEntry::FEntry(current, _, _, _, _, _) => match current == name {
+        True => Some(entry)
+        False => find_fn(rest, name)
+      }
+    }
+  }
+}
+
+pub fn repeat_i32(fuel: U32, count: U32): List[U32] {
+  match fuel == 0u32 {
+    True => Nil
+    False => match count == 0u32 {
+      True => Nil
+      False => Cons(wasm::i32_type(), repeat_i32(fuel - 1u32, count - 1u32))
+    }
+  }
+}

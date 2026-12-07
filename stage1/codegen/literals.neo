@@ -1,0 +1,301 @@
+use super::super::elab
+use super::super::kernel::core
+use super::Code
+use super::Layout
+use super::Lift
+use super::LitEntry
+use super::LitInfo
+
+/// Wrap a byte fragment as a code rope.
+pub fn code_chunk(bytes: Bytes): Code {
+  Code::CChunk(bytes)
+}
+
+pub fn code_prefix_of(value: String, prefix: String): Bool {
+  match value.length() >= prefix.length() {
+    True => value.slice(0u32, prefix.length()) == prefix
+    False => False
+  }
+}
+
+pub fn code_hex_value(ch: String): Option[U32] {
+  match ch == "0" {
+    True => Some(0u32)
+    False => match ch == "1" {
+    True => Some(1u32)
+    False => match ch == "2" {
+    True => Some(2u32)
+    False => match ch == "3" {
+    True => Some(3u32)
+    False => match ch == "4" {
+    True => Some(4u32)
+    False => match ch == "5" {
+    True => Some(5u32)
+    False => match ch == "6" {
+    True => Some(6u32)
+    False => match ch == "7" {
+    True => Some(7u32)
+    False => match ch == "8" {
+    True => Some(8u32)
+    False => match ch == "9" {
+    True => Some(9u32)
+    False => match ch == "a" {
+    True => Some(10u32)
+    False => match ch == "b" {
+    True => Some(11u32)
+    False => match ch == "c" {
+    True => Some(12u32)
+    False => match ch == "d" {
+    True => Some(13u32)
+    False => match ch == "e" {
+    True => Some(14u32)
+    False => match ch == "f" {
+    True => Some(15u32)
+    False => match ch == "A" {
+    True => Some(10u32)
+    False => match ch == "B" {
+    True => Some(11u32)
+    False => match ch == "C" {
+    True => Some(12u32)
+    False => match ch == "D" {
+    True => Some(13u32)
+    False => match ch == "E" {
+    True => Some(14u32)
+    False => match ch == "F" {
+    True => Some(15u32)
+    False => None
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+  }
+}
+
+pub fn hex_decode(fuel: U32, text: String, index: U32, acc: Bytes): Bytes {
+  match fuel == 0u32 {
+    True => acc
+    False => match index + 1u32 < text.length() {
+      True => match code_hex_value(text.slice(index, index + 1u32)) {
+        None => acc
+        Some(hi) => match code_hex_value(text.slice(index + 1u32, index + 2u32)) {
+          None => acc
+          Some(lo) => hex_decode(
+            fuel - 1u32,
+            text,
+            index + 2u32,
+            acc.concat((hi * 16u32 + lo).to_byte())
+          )
+        }
+      }
+      False => acc
+    }
+  }
+}
+
+/// The raw bytes behind a literal's kernel name, if it has one.
+pub fn literal_bytes(name: String): Option[Bytes] {
+  match code_prefix_of(name, "String:") {
+    True => Some(name.slice(7u32, name.length()).to_bytes())
+    False => match code_prefix_of(name, "Bytes:") {
+      True => Some(hex_decode(name.length(), name.slice(6u32, name.length()), 0u32, b""))
+      False => None
+    }
+  }
+}
+
+pub fn lit_known(lits: List[LitInfo], name: String): Bool {
+  match lits {
+    Nil => False
+    Cons(info, rest) => match info {
+      LitInfo::LInfo(other, _) => match other == name {
+        True => True
+        False => lit_known(rest, name)
+      }
+    }
+  }
+}
+
+pub fn add_lit(lits: List[LitInfo], name: String): List[LitInfo] {
+  match lit_known(lits, name) {
+    True => lits
+    False => match literal_bytes(name) {
+      None => lits
+      Some(bytes) => Cons(LitInfo::LInfo(name, bytes), lits)
+    }
+  }
+}
+
+pub fn collect_lits_tm(fuel: U32, tm: core::Tm, acc: List[LitInfo]): List[LitInfo] {
+  match fuel == 0u32 {
+    True => acc
+    False => match tm {
+      core::Tm::Const(name) => add_lit(acc, name)
+      core::Tm::TNil => acc
+      core::Tm::TCons(head, tail) => collect_lits_tm(
+        fuel - 1u32,
+        tail,
+        collect_lits_tm(fuel - 1u32, head, acc)
+      )
+      core::Tm::Var(_) => acc
+      core::Tm::Ty(_) => acc
+      core::Tm::PropTy => acc
+      core::Tm::Ind(_, args) => collect_lits_tm(fuel - 1u32, args, acc)
+      core::Tm::Ctor(_, _, args) => collect_lits_tm(fuel - 1u32, args, acc)
+      core::Tm::Pi(_, dom, cod) => collect_lits_tm(
+        fuel - 1u32,
+        cod,
+        collect_lits_tm(fuel - 1u32, dom, acc)
+      )
+      core::Tm::Lam(_, dom, body) => collect_lits_tm(
+        fuel - 1u32,
+        body,
+        collect_lits_tm(fuel - 1u32, dom, acc)
+      )
+      core::Tm::App(f, a) => collect_lits_tm(
+        fuel - 1u32,
+        a,
+        collect_lits_tm(fuel - 1u32, f, acc)
+      )
+      core::Tm::Match(scrut, branches) => collect_lits_tm(
+        fuel - 1u32,
+        branches,
+        collect_lits_tm(fuel - 1u32, scrut, acc)
+      )
+      core::Tm::TBrNil => acc
+      core::Tm::TBrCons(_, _, body, rest) => collect_lits_tm(
+        fuel - 1u32,
+        rest,
+        collect_lits_tm(fuel - 1u32, body, acc)
+      )
+      core::Tm::Eq(a, b) => collect_lits_tm(
+        fuel - 1u32,
+        b,
+        collect_lits_tm(fuel - 1u32, a, acc)
+      )
+      core::Tm::ReflTm(a) => collect_lits_tm(fuel - 1u32, a, acc)
+      core::Tm::J(a, b, c, d, e, f) => collect_lits_tm(
+        fuel - 1u32,
+        f,
+        collect_lits_tm(
+          fuel - 1u32,
+          e,
+          collect_lits_tm(
+            fuel - 1u32,
+            d,
+            collect_lits_tm(
+              fuel - 1u32,
+              c,
+              collect_lits_tm(
+                fuel - 1u32,
+                b,
+                collect_lits_tm(fuel - 1u32, a, acc)
+              )
+            )
+          )
+        )
+      )
+    }
+  }
+}
+
+pub fn collect_lits_defs(fuel: U32, defs: List[elab::GlobalDef], acc: List[LitInfo]): List[LitInfo] {
+  match fuel == 0u32 {
+    True => acc
+    False => match defs {
+      Nil => acc
+      Cons(def, rest) => match def {
+        elab::GlobalDef::GDef(_, _, body) => collect_lits_defs(
+          fuel - 1u32,
+          rest,
+          collect_lits_tm(fuel - 1u32, body, acc)
+        )
+      }
+    }
+  }
+}
+
+pub fn collect_lits_lifts(fuel: U32, lifts: List[Lift], acc: List[LitInfo]): List[LitInfo] {
+  match fuel == 0u32 {
+    True => acc
+    False => match lifts {
+      Nil => acc
+      Cons(lift, rest) => match lift {
+        Lift::LSlot(_, _, _, body, _) => collect_lits_lifts(
+          fuel - 1u32,
+          rest,
+          collect_lits_tm(fuel - 1u32, body, acc)
+        )
+      }
+    }
+  }
+}
+
+pub fn le32_bytes(value: U32): Bytes {
+  let b0 = (value % 256u32).to_byte()
+  let b1 = ((value / 256u32) % 256u32).to_byte()
+  let b2 = ((value / 65536u32) % 256u32).to_byte()
+  let b3 = (value / 16777216u32).to_byte()
+  b0.concat(b1).concat(b2).concat(b3)
+}
+
+/// Assign every literal a data address and a 12-byte descriptor
+/// `[data_ptr, 0, length]`, matching the Stage 0 runtime layout.
+pub fn layout_lits(
+  fuel: U32,
+  lits: List[LitInfo],
+  offset: U32,
+  entries: List[LitEntry],
+  blob: Bytes
+): Layout {
+  match fuel == 0u32 {
+    True => Layout::Lay(entries, blob, offset)
+    False => match lits {
+      Nil => Layout::Lay(entries, blob, offset)
+      Cons(info, rest) => match info {
+        LitInfo::LInfo(name, bytes) => {
+          let desc_ptr = offset + bytes.length()
+          let d0 = le32_bytes(offset)
+          let d1 = le32_bytes(0u32)
+          let d2 = le32_bytes(bytes.length())
+          let desc = d0.concat(d1).concat(d2)
+          layout_lits(
+            fuel - 1u32,
+            rest,
+            desc_ptr + 12u32,
+            Cons(LitEntry::LEntry(name, desc_ptr), entries),
+            blob.concat(bytes).concat(desc)
+          )
+        }
+      }
+    }
+  }
+}
+
+pub fn lit_ptr(lits: List[LitEntry], name: String): Option[U32] {
+  match lits {
+    Nil => None
+    Cons(entry, rest) => match entry {
+      LitEntry::LEntry(other, ptr) => match other == name {
+        True => Some(ptr)
+        False => lit_ptr(rest, name)
+      }
+    }
+  }
+}

@@ -1,0 +1,218 @@
+use super::super::elab
+use super::super::kernel::core
+use super::CtorEntry
+use super::runtime
+use super::wasm
+
+pub fn i32_load(offset: U32): Bytes {
+  b"\x28\x02".concat(wasm::uleb_bytes(offset))
+}
+
+pub fn i32_store(offset: U32): Bytes {
+  b"\x36\x02".concat(wasm::uleb_bytes(offset))
+}
+
+pub fn align_up(value: U32, align: U32): U32 {
+  ((value + align - 1u32) / align) * align
+}
+
+pub fn ctor_by_name(ctors: List[CtorEntry], name: String): Option[CtorEntry] {
+  match ctors {
+    Nil => None
+    Cons(entry, rest) => match entry {
+      CtorEntry::CEntry(other, _, _, _, _) => match other == name {
+        True => Some(entry)
+        False => ctor_by_name(rest, name)
+      }
+    }
+  }
+}
+
+pub fn ctor_by_index(
+  ctors: List[CtorEntry],
+  enum_name: String,
+  index: U32
+): Option[CtorEntry] {
+  match ctors {
+    Nil => None
+    Cons(entry, rest) => match entry {
+      CtorEntry::CEntry(_, other_enum, other_index, _, _) => match other_enum == enum_name {
+        True => match other_index == index {
+          True => Some(entry)
+          False => ctor_by_index(rest, enum_name, index)
+        }
+        False => ctor_by_index(rest, enum_name, index)
+      }
+    }
+  }
+}
+
+pub fn ctor_max_index(ctors: List[CtorEntry]): U32 {
+  match ctors {
+    Nil => 0u32
+    Cons(entry, rest) => match entry {
+      CtorEntry::CEntry(_, _, index, _, _) => {
+        let rest_max = ctor_max_index(rest)
+        match index > rest_max {
+          True => index
+          False => rest_max
+        }
+      }
+    }
+  }
+}
+
+/// Erase the leading type parameters of a constructor application.
+pub fn code_ctor_fields(num_params: U32, args: List[core::Tm]): List[core::Tm] {
+  match num_params == 0u32 {
+    True => args
+    False => match args {
+      Nil => Nil
+      Cons(_, rest) => code_ctor_fields(num_params - 1u32, rest)
+    }
+  }
+}
+
+/// `Tm` encodes lists as `TNil`/`TCons`; codegen works on real lists.
+pub fn tm_list_to_list(fuel: U32, tm: core::Tm): List[core::Tm] {
+  match fuel == 0u32 {
+    True => Nil
+    False => match tm {
+      core::Tm::TCons(head, tail) => Cons(
+        head,
+        tm_list_to_list(fuel - 1u32, tail)
+      )
+      core::Tm::TNil => Nil
+      core::Tm::Var(_) => Nil
+      core::Tm::Const(_) => Nil
+      core::Tm::Ty(_) => Nil
+      core::Tm::PropTy => Nil
+      core::Tm::Ind(_, _) => Nil
+      core::Tm::Ctor(_, _, _) => Nil
+      core::Tm::Pi(_, _, _) => Nil
+      core::Tm::Lam(_, _, _) => Nil
+      core::Tm::App(_, _) => Nil
+      core::Tm::Match(_, _) => Nil
+      core::Tm::TBrNil => Nil
+      core::Tm::TBrCons(_, _, _, _) => Nil
+      core::Tm::Eq(_, _) => Nil
+      core::Tm::ReflTm(_) => Nil
+      core::Tm::J(_, _, _, _, _, _) => Nil
+    }
+  }
+}
+
+/// `[base, base+1, ..., base+count-1]`.
+pub fn range_locals(count: U32, base: U32, acc: List[U32]): List[U32] {
+  match count == 0u32 {
+    True => acc
+    False => range_locals(count - 1u32, base, Cons(base + count - 1u32, acc))
+  }
+}
+
+/// Static tag cells: word `i` holds `i`, so a nullary constructor is a pointer
+/// to its cell and every constructor value is a pointer with the tag first.
+pub fn tag_blob(count: U32, index: U32, acc: Bytes): Bytes {
+  match count == 0u32 {
+    True => acc
+    False => tag_blob(count - 1u32, index + 1u32, acc.concat(codegen::literals::le32_bytes(index)))
+  }
+}
+
+pub fn i32_eqz(): Bytes {
+  b"\x45"
+}
+
+pub fn i32_eq(): Bytes {
+  b"\x46"
+}
+
+pub fn i32_ne(): Bytes {
+  b"\x47"
+}
+
+pub fn pages_for(end: U32): U32 {
+  match end == 0u32 {
+    True => 0u32
+    False => {
+      let pages = (end + 65535u32) / 65536u32
+      match pages == 0u32 {
+        True => 1u32
+        False => pages
+      }
+    }
+  }
+}
+
+pub fn i32_const(value: U32): Bytes {
+  b"\x41".concat(runtime::sleb(value))
+}
+
+pub fn local_get(index: U32): Bytes {
+  b"\x20".concat(wasm::uleb_bytes(index))
+}
+
+pub fn local_set(index: U32): Bytes {
+  b"\x21".concat(wasm::uleb_bytes(index))
+}
+
+pub fn call(index: U32): Bytes {
+  b"\x10".concat(wasm::uleb_bytes(index))
+}
+
+pub fn call_indirect(type_index: U32): Bytes {
+  b"\x11".concat(wasm::uleb_bytes(type_index)).concat(wasm::uleb_bytes(0u32))
+}
+
+/// The wasm opcode for a primitive U32 operation, if `name` is one.
+pub fn u32_op_byte(name: String): Option[U32] {
+  match name == "u32_add" {
+    True => Some(106u32)
+    False => match name == "u32_sub" {
+      True => Some(107u32)
+      False => match name == "u32_mul" {
+        True => Some(108u32)
+        False => match name == "u32_div" {
+          True => Some(110u32)
+          False => match name == "u32_rem" {
+            True => Some(112u32)
+            False => match name == "u32_and" {
+              True => Some(113u32)
+              False => match name == "u32_or" {
+                True => Some(114u32)
+                False => match name == "u32_xor" {
+                  True => Some(115u32)
+                  False => match name == "u32_shl" {
+                    True => Some(116u32)
+                    False => match name == "u32_shr" {
+                      True => Some(118u32)
+                      False => match name == "u32_eq" {
+                        True => Some(70u32)
+                        False => match name == "u32_ne" {
+                          True => Some(71u32)
+                          False => match name == "u32_lt" {
+                            True => Some(73u32)
+                            False => match name == "u32_gt" {
+                              True => Some(75u32)
+                              False => match name == "u32_le" {
+                                True => Some(77u32)
+                                False => match name == "u32_ge" {
+                                  True => Some(79u32)
+                                  False => None
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

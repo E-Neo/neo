@@ -1,0 +1,317 @@
+use super::super::elab
+use super::super::kernel::core
+use super::io
+use super::wasm
+
+pub fn name_in(names: List[String], name: String): Bool {
+  match names {
+    Nil => False
+    Cons(other, rest) => match other == name {
+      True => True
+      False => name_in(rest, name)
+    }
+  }
+}
+
+pub fn find_def_body(defs: List[elab::GlobalDef], name: String): Option[core::Tm] {
+  match defs {
+    Nil => None
+    Cons(def, rest) => match def {
+      elab::GlobalDef::GDef(other, _, body) => match other == name {
+        True => Some(body)
+        False => find_def_body(rest, name)
+      }
+    }
+  }
+}
+
+pub fn collect_consts_tm(fuel: U32, tm: core::Tm, acc: List[String]): List[String] {
+  match fuel == 0u32 {
+    True => acc
+    False => match tm {
+      core::Tm::Const(name) => Cons(name, acc)
+      core::Tm::TNil => acc
+      core::Tm::TCons(head, tail) => collect_consts_tm(
+        fuel - 1u32,
+        tail,
+        collect_consts_tm(fuel - 1u32, head, acc)
+      )
+      core::Tm::Var(_) => acc
+      core::Tm::Ty(_) => acc
+      core::Tm::PropTy => acc
+      core::Tm::Ind(_, args) => collect_consts_tm(fuel - 1u32, args, acc)
+      core::Tm::Ctor(_, _, args) => collect_consts_tm(fuel - 1u32, args, acc)
+      core::Tm::Pi(_, dom, cod) => collect_consts_tm(
+        fuel - 1u32,
+        cod,
+        collect_consts_tm(fuel - 1u32, dom, acc)
+      )
+      core::Tm::Lam(_, dom, body) => collect_consts_tm(
+        fuel - 1u32,
+        body,
+        collect_consts_tm(fuel - 1u32, dom, acc)
+      )
+      core::Tm::App(f, a) => collect_consts_tm(
+        fuel - 1u32,
+        a,
+        collect_consts_tm(fuel - 1u32, f, acc)
+      )
+      core::Tm::Match(scrut, branches) => collect_consts_tm(
+        fuel - 1u32,
+        branches,
+        collect_consts_tm(fuel - 1u32, scrut, acc)
+      )
+      core::Tm::TBrNil => acc
+      core::Tm::TBrCons(_, _, body, rest) => collect_consts_tm(
+        fuel - 1u32,
+        rest,
+        collect_consts_tm(fuel - 1u32, body, acc)
+      )
+      core::Tm::Eq(a, b) => collect_consts_tm(
+        fuel - 1u32,
+        b,
+        collect_consts_tm(fuel - 1u32, a, acc)
+      )
+      core::Tm::ReflTm(a) => collect_consts_tm(fuel - 1u32, a, acc)
+      core::Tm::J(a, b, c, d, e, f) => collect_consts_tm(
+        fuel - 1u32,
+        f,
+        collect_consts_tm(
+          fuel - 1u32,
+          e,
+          collect_consts_tm(
+            fuel - 1u32,
+            d,
+            collect_consts_tm(
+              fuel - 1u32,
+              c,
+              collect_consts_tm(
+                fuel - 1u32,
+                b,
+                collect_consts_tm(fuel - 1u32, a, acc)
+              )
+            )
+          )
+        )
+      )
+    }
+  }
+}
+
+pub fn reach_names(
+  fuel: U32,
+  defs: List[elab::GlobalDef],
+  work: List[String],
+  reach: List[String]
+): List[String] {
+  match fuel == 0u32 {
+    True => reach
+    False => match work {
+      Nil => reach
+      Cons(name, rest) => match name_in(reach, name) {
+        True => reach_names(fuel - 1u32, defs, rest, reach)
+        False => match find_def_body(defs, name) {
+          None => reach_names(fuel - 1u32, defs, rest, reach)
+          Some(body) => reach_names(
+            fuel - 1u32,
+            defs,
+            collect_consts_tm(fuel - 1u32, body, rest),
+            Cons(name, reach)
+          )
+        }
+      }
+    }
+  }
+}
+
+pub fn filter_defs(
+  defs: List[elab::GlobalDef],
+  reach: List[String]
+): List[elab::GlobalDef] {
+  match defs {
+    Nil => Nil
+    Cons(def, rest) => match def {
+      elab::GlobalDef::GDef(name, _, _) => match name_in(reach, name) {
+        True => Cons(def, filter_defs(rest, reach))
+        False => filter_defs(rest, reach)
+      }
+    }
+  }
+}
+
+pub fn reachable_defs(
+  fuel: U32,
+  defs: List[elab::GlobalDef]
+): List[elab::GlobalDef] {
+  match find_def_body(defs, "main") {
+    None => defs
+    Some(_) => {
+      let reach = reach_names(fuel, defs, Cons("main", Nil), Nil)
+      filter_defs(defs, reach)
+    }
+  }
+}
+
+pub fn unit_sig(): wasm::FnSig {
+  wasm::FnSig::Sig(Nil, Cons(wasm::i32_type(), Nil))
+}
+
+pub fn in_sig(count: U32): wasm::FnSig {
+  wasm::FnSig::Sig(codegen::shapes::repeat_i32(1000u32, count), Nil)
+}
+
+pub fn read3_sig(): wasm::FnSig {
+  wasm::FnSig::Sig(
+    Cons(wasm::i32_type(), Cons(wasm::i64_type(), Cons(wasm::i32_type(), Nil))),
+    Nil
+  )
+}
+
+pub fn open7_sig(): wasm::FnSig {
+  in_sig(7u32)
+}
+
+pub fn dread_sig(): wasm::FnSig {
+  wasm::FnSig::Sig(
+    Cons(
+      wasm::i32_type(),
+      Cons(wasm::i64_type(), Cons(wasm::i64_type(), Cons(wasm::i32_type(), Nil)))
+    ),
+    Nil
+  )
+}
+
+pub fn dwrite_sig(): wasm::FnSig {
+  wasm::FnSig::Sig(
+    Cons(
+      wasm::i32_type(),
+      Cons(
+        wasm::i32_type(),
+        Cons(
+          wasm::i32_type(),
+          Cons(wasm::i64_type(), Cons(wasm::i32_type(), Nil))
+        )
+      )
+    ),
+    Nil
+  )
+}
+
+pub fn io_sigs(): List[wasm::FnSig] {
+  Cons(
+    io::read_sig(),
+    Cons(
+      io::write_sig(),
+      Cons(
+        io::args_sig(),
+        Cons(
+          io::realloc_sig(),
+          Cons(io::stream_write_sig(), Nil)
+        )
+      )
+    )
+  )
+}
+
+/// The nine distinct signatures used by the twenty WASI imports.
+pub fn import_sigs(): List[wasm::FnSig] {
+  Cons(
+    in_sig(1u32),
+    Cons(
+      in_sig(4u32),
+      Cons(
+        in_sig(1u32),
+        Cons(
+          unit_sig(),
+          Cons(
+            read3_sig(),
+            Cons(
+              open7_sig(),
+              Cons(
+                dread_sig(),
+                Cons(dwrite_sig(), Cons(in_sig(2u32), Nil))
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+}
+
+pub fn imp(module: String, field: String, ty: U32): wasm::ImportDef {
+  wasm::ImportDef::Imp(module, field, ty)
+}
+
+pub fn wasi_imports(base: U32): List[wasm::ImportDef] {
+  let r = base
+  let w4 = base + 1u32
+  let d = base + 2u32
+  let rw = base + 3u32
+  let ir = base + 4u32
+  let o = base + 5u32
+  let dr = base + 6u32
+  let dw = base + 7u32
+  let rr = base + 8u32
+  Cons(
+    imp("wasi:cli/stdout@0.2.9", "get-stdout", rw),
+    Cons(
+      imp("wasi:cli/stderr@0.2.9", "get-stderr", rw),
+      Cons(
+        imp("wasi:io/streams@0.2.9", "[method]output-stream.blocking-write-and-flush", w4),
+        Cons(
+          imp("wasi:io/error@0.2.9", "[resource-drop]error", d),
+          Cons(
+            imp("wasi:io/streams@0.2.9", "[resource-drop]output-stream", d),
+            Cons(
+              imp("wasi:cli/environment@0.2.9", "get-arguments", r),
+              Cons(
+                imp("wasi:cli/stdin@0.2.9", "get-stdin", rw),
+                Cons(
+                  imp("wasi:io/streams@0.2.9", "[method]input-stream.blocking-read", ir),
+                  Cons(
+                    imp("wasi:io/streams@0.2.9", "[resource-drop]input-stream", d),
+                    Cons(
+                      imp("wasi:filesystem/preopens@0.2.9", "get-directories", r),
+                      Cons(
+                        imp("wasi:filesystem/types@0.2.9", "[method]descriptor.open-at", o),
+                        Cons(
+                          imp("wasi:filesystem/types@0.2.9", "[method]descriptor.read", dr),
+                          Cons(
+                            imp("wasi:filesystem/types@0.2.9", "[method]descriptor.write", dw),
+                            Cons(
+                              imp("wasi:filesystem/types@0.2.9", "[resource-drop]descriptor", d),
+                              Cons(
+                                imp("wasi:cli/exit@0.2.9", "exit-with-code", d),
+                                Cons(
+                                  imp("wasi:cli/environment@0.2.9", "get-environment", r),
+                                  Cons(
+                                    imp("wasi:filesystem/types@0.2.9", "[method]descriptor.create-directory-at", w4),
+                                    Cons(
+                                      imp("wasi:filesystem/types@0.2.9", "[method]descriptor.read-directory", rr),
+                                      Cons(
+                                        imp("wasi:filesystem/types@0.2.9", "[method]directory-entry-stream.read-directory-entry", rr),
+                                        Cons(
+                                          imp("wasi:filesystem/types@0.2.9", "[resource-drop]directory-entry-stream", d),
+                                          Nil
+                                        )
+                                      )
+                                    )
+                                  )
+                                )
+                              )
+                            )
+                          )
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+}
