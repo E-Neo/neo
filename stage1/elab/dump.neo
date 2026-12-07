@@ -1,0 +1,263 @@
+use super::super::frontend::entry
+use super::super::frontend::surface
+use super::super::frontend::surface::Surf
+use super::super::frontend::resolve
+use super::super::kernel::core
+use list_reverse
+use super::CtorSig
+use super::ElabError
+use super::GlobalDef
+
+pub fn dump_defs(fuel: U32, defs: List[GlobalDef], acc: String): String {
+  match fuel == 0u32 {
+    True => acc
+    False => match defs {
+      Nil => acc
+      Cons(GlobalDef::GDef(name, ty, _), rest) => dump_defs(
+        fuel - 1u32,
+        rest,
+        acc.concat(name).concat(" = ").concat(core::show::show_tm(1000, Nil, ty)).concat("\n")
+      )
+    }
+  }
+}
+
+pub fn string_literal(bytes: Bytes): String {
+  match bytes.to_str() {
+    Ok(text) => text
+    Err(_) => "?"
+  }
+}
+
+pub fn hex_digit(value: U32): String {
+  match value == 0u32 {
+    True => "0"
+    False => match value == 1u32 {
+      True => "1"
+      False => match value == 2u32 {
+        True => "2"
+        False => match value == 3u32 {
+          True => "3"
+          False => match value == 4u32 {
+            True => "4"
+            False => match value == 5u32 {
+              True => "5"
+              False => match value == 6u32 {
+                True => "6"
+                False => match value == 7u32 {
+                  True => "7"
+                  False => match value == 8u32 {
+                    True => "8"
+                    False => match value == 9u32 {
+                      True => "9"
+                      False => match value == 10u32 {
+                        True => "a"
+                        False => match value == 11u32 {
+                          True => "b"
+                          False => match value == 12u32 {
+                            True => "c"
+                            False => match value == 13u32 {
+                              True => "d"
+                              False => match value == 14u32 {
+                                True => "e"
+                                False => "f"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn hex_byte(byte: U32): String {
+  hex_digit(byte / 16u32).concat(hex_digit(byte % 16u32))
+}
+
+/// Hex-encode `bytes[start..end]` with balanced concatenation. Building the
+/// result as a balanced tree keeps the number of interned bytes near
+/// `O(n log n)` instead of `O(n^2)` for a long literal.
+pub fn bytes_hex_range(fuel: U32, bytes: Bytes, start: U32, end: U32): String {
+  match fuel == 0u32 {
+    True => ""
+    False => match end <= start {
+      True => ""
+      False => match end == start + 1u32 {
+        True => hex_byte(bytes.get(start))
+        False => {
+          let mid = (start + end) / 2u32
+          bytes_hex_range(fuel - 1u32, bytes, start, mid).concat(
+            bytes_hex_range(fuel - 1u32, bytes, mid, end)
+          )
+        }
+      }
+    }
+  }
+}
+
+pub fn bytes_hex(bytes: Bytes): String {
+  bytes_hex_range(64u32, bytes, 0u32, bytes.length())
+}
+
+pub fn bin_prim(type_name: String, op: U32): Option[String] {
+  match type_name == "U32" {
+    True => elab::types::prim_name(op)
+    False => match type_name == "Nat" {
+      True => elab::types::nat_name(op)
+      False => match type_name == "Bool" {
+        True => match op == 14u32 {
+          True => Some("bool_eq")
+          False => match op == 15u32 {
+            True => Some("bool_ne")
+            False => None
+          }
+        }
+        False => match type_name == "Unit" {
+          True => match op == 14u32 {
+            True => Some("unit_eq")
+            False => match op == 15u32 {
+              True => Some("unit_ne")
+              False => None
+            }
+          }
+          False => match type_name == "String" {
+            True => match op == 14u32 {
+              True => Some("str_eq")
+              False => match op == 15u32 {
+                True => Some("str_ne")
+                False => None
+              }
+            }
+            False => match type_name == "Bytes" {
+              True => match op == 14u32 {
+                True => Some("bytes_eq")
+                False => match op == 15u32 {
+                  True => Some("bytes_ne")
+                  False => None
+                }
+              }
+              False => None
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn elab_bin_check(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctors: List[CtorSig],
+  ctx: List[core::Val],
+  names: List[String],
+  op: U32,
+  lhs: Surf,
+  rhs: Surf,
+  expected: core::Val
+): Result[core::Tm, ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("elab_bin_check"))
+    False => match op <= 9u32 {
+      True => match expected {
+        core::Val::VInd(type_name, _) => match bin_prim(type_name, op) {
+          Some(prim) => match elab::bindings::elab_check(
+            fuel - 1u32,
+            globals,
+            ctors,
+            ctx,
+            names,
+            lhs,
+            expected
+          ) {
+            Err(e) => Err(e)
+            Ok(lhs_tm) => match elab::bindings::elab_check(
+              fuel - 1u32,
+              globals,
+              ctors,
+              ctx,
+              names,
+              rhs,
+              expected
+            ) {
+              Err(e) => Err(e)
+              Ok(rhs_tm) => Ok(core::Tm::App(
+                core::Tm::App(core::Tm::Const(prim), lhs_tm),
+                rhs_tm
+              ))
+            }
+          }
+          None => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+        }
+        core::Val::VNil => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+        core::Val::VCons(_, _) => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+        core::Val::VVar(_) => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+        core::Val::VConst(_) => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+        core::Val::VType(_) => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+        core::Val::VProp => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+        core::Val::VCtor(_, _, _) => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+        core::Val::VPi(_, _, _, _) => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+        core::Val::VLam(_, _, _, _) => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+        core::Val::VApp(_, _) => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+        core::Val::VError(e) => Err(ElabError::Kernel(e))
+      }
+      False => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+    }
+  }
+}
+
+pub fn elab_bin_expr(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  op: U32,
+  lhs: Surf,
+  rhs: Surf
+): Result[core::Tm, ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("elab_bin_expr"))
+    False => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, lhs) {
+      Err(e) => Err(e)
+      Ok(lhs_tm) => match core::infer::infer(10000, globals, ctx, lhs_tm) {
+        Err(e) => Err(ElabError::Kernel(e))
+        Ok(core::Val::VInd(type_name, type_args)) => match bin_prim(type_name, op) {
+          None => Err(ElabError::Unsupported)
+          Some(name) => match elab::app::elab_check_domain(
+            fuel - 1u32,
+            globals,
+            ctx,
+            names,
+            rhs,
+            core::Val::VInd(type_name, type_args)
+          ) {
+            Err(e) => Err(e)
+            Ok(rhs_tm) => Ok(core::Tm::App(
+              core::Tm::App(core::Tm::Const(name), lhs_tm),
+              rhs_tm
+            ))
+          }
+        }
+        Ok(core::Val::VNil) => Err(ElabError::Unsupported)
+        Ok(core::Val::VCons(_, _)) => Err(ElabError::Unsupported)
+        Ok(core::Val::VVar(_)) => Err(ElabError::Unsupported)
+        Ok(core::Val::VConst(_)) => Err(ElabError::Unsupported)
+        Ok(core::Val::VType(_)) => Err(ElabError::Unsupported)
+        Ok(core::Val::VProp) => Err(ElabError::Unsupported)
+        Ok(core::Val::VCtor(_, _, _)) => Err(ElabError::Unsupported)
+        Ok(core::Val::VPi(_, _, _, _)) => Err(ElabError::Unsupported)
+        Ok(core::Val::VLam(_, _, _, _)) => Err(ElabError::Unsupported)
+        Ok(core::Val::VApp(_, _)) => Err(ElabError::Unsupported)
+        Ok(core::Val::VError(e)) => Err(ElabError::Kernel(e))
+      }
+    }
+  }
+}

@@ -1,0 +1,134 @@
+use super::super::frontend::entry
+use super::super::frontend::surface
+use super::super::frontend::surface::Surf
+use super::super::frontend::resolve
+use super::super::kernel::core
+use list_reverse
+use super::CtorSig
+use super::ElabError
+
+pub fn elab_match(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  scrut: Surf,
+  arms: Surf
+): Result[core::Tm, ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("elab_match"))
+    False => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, scrut) {
+      Err(e) => Err(e)
+      Ok(scrut_tm) => match core::infer::infer(10000, globals, ctx, scrut_tm) {
+        Err(e) => Err(ElabError::Kernel(e))
+        Ok(scrut_ty) => match scrut_ty {
+          core::Val::VInd(enum_name, params) => match enum_name == "Eq" {
+            True => elab::equality::elab_eq_match(
+              fuel - 1u32,
+              globals,
+              elab::prelude::prelude_ctor_sigs(),
+              ctx,
+              names,
+              None,
+              params,
+              scrut_tm,
+              surface::to_list(1000, arms)
+            )
+            False => match globals(enum_name) {
+              Some(core::EnumInfo::EnumData(_, _, _, _, ctors)) => elab::enum_match::elab_enum_match(
+                fuel - 1u32,
+                globals,
+                elab::prelude::prelude_ctor_sigs(),
+                ctx,
+                names,
+                None,
+                params,
+                scrut_ty,
+                scrut_tm,
+                ctors,
+                surface::to_list(1000, arms)
+              )
+              Some(core::EnumInfo::FnData(_, _)) => Err(ElabError::Unsupported)
+              None => Err(ElabError::Unsupported)
+            }
+          }
+          core::Val::VNil => Err(ElabError::Unsupported)
+          core::Val::VCons(_, _) => Err(ElabError::Unsupported)
+          core::Val::VVar(_) => Err(ElabError::Unsupported)
+          core::Val::VConst(_) => Err(ElabError::Unsupported)
+          core::Val::VType(_) => Err(ElabError::Unsupported)
+          core::Val::VProp => Err(ElabError::Unsupported)
+          core::Val::VCtor(_, _, _) => Err(ElabError::Unsupported)
+          core::Val::VPi(_, _, _, _) => Err(ElabError::Unsupported)
+          core::Val::VLam(_, _, _, _) => Err(ElabError::Unsupported)
+          core::Val::VApp(_, _) => Err(ElabError::Unsupported)
+          core::Val::VError(e) => Err(ElabError::Kernel(e))
+        }
+      }
+    }
+  }
+}
+
+pub fn elab_match_check(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctors: List[CtorSig],
+  ctx: List[core::Val],
+  names: List[String],
+  scrut: Surf,
+  arms: Surf,
+  expected: core::Val
+): Result[core::Tm, ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("elab_match_check"))
+    False => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, scrut) {
+      Err(e) => Err(e)
+      Ok(scrut_tm) => match core::infer::infer(10000, globals, ctx, scrut_tm) {
+        Err(e) => Err(ElabError::Kernel(e))
+        Ok(scrut_ty) => match scrut_ty {
+          core::Val::VInd(enum_name, params) => match enum_name == "Eq" {
+            True => elab::equality::elab_eq_match(
+              fuel - 1u32,
+              globals,
+              ctors,
+              ctx,
+              names,
+              Some(expected),
+              params,
+              scrut_tm,
+              surface::to_list(1000, arms)
+            )
+            False => match globals(enum_name) {
+              Some(core::EnumInfo::EnumData(_, _, _, _, enum_ctors)) => elab::enum_match::elab_enum_match(
+                fuel - 1u32,
+                globals,
+                ctors,
+                ctx,
+                names,
+                Some(expected),
+                params,
+                scrut_ty,
+                scrut_tm,
+                enum_ctors,
+                surface::to_list(1000, arms)
+              )
+              Some(core::EnumInfo::FnData(_, _)) => Err(ElabError::Unsupported)
+              None => Err(ElabError::Unsupported)
+            }
+          }
+          core::Val::VNil => Err(ElabError::Unsupported)
+          core::Val::VCons(_, _) => Err(ElabError::Unsupported)
+          core::Val::VVar(_) => Err(ElabError::Unsupported)
+          core::Val::VConst(_) => Err(ElabError::Unsupported)
+          core::Val::VType(_) => Err(ElabError::Unsupported)
+          core::Val::VProp => Err(ElabError::Unsupported)
+          core::Val::VCtor(_, _, _) => Err(ElabError::Unsupported)
+          core::Val::VPi(_, _, _, _) => Err(ElabError::Unsupported)
+          core::Val::VLam(_, _, _, _) => Err(ElabError::Unsupported)
+          core::Val::VApp(_, _) => Err(ElabError::Unsupported)
+          core::Val::VError(e) => Err(ElabError::Kernel(e))
+        }
+      }
+    }
+  }
+}

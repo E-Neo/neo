@@ -132,7 +132,7 @@ pub fn self_source() -> String {
     for (name, file) in [
         ("kernel", "kernel/mod.neo"),
         ("frontend", "frontend/mod.neo"),
-        ("elab", "elab.neo"),
+        ("elab", "elab/mod.neo"),
         ("codegen", "codegen/mod.neo"),
     ] {
         let path = root.join(file);

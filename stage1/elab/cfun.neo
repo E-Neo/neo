@@ -1,0 +1,281 @@
+use super::super::frontend::entry
+use super::super::frontend::surface
+use super::super::frontend::surface::Surf
+use super::super::frontend::resolve
+use super::super::kernel::core
+use list_reverse
+use super::CtorSig
+use super::ElabError
+
+pub fn surf_len(fuel: U32, values: List[Surf]): U32 {
+  match fuel == 0u32 {
+    True => 0u32
+    False => match values {
+      Nil => 0u32
+      Cons(_, rest) => 1u32 + surf_len(fuel - 1u32, rest)
+    }
+  }
+}
+
+pub fn apply_ctor_params(fuel: U32, ty: core::Val, params: core::Val): Result[core::Val, ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("apply_ctor_params"))
+    False => match params {
+      core::Val::VNil => Ok(ty)
+      core::Val::VCons(param, rest) => match core::apply::apply_val(10000, ty, param) {
+        Ok(next) => apply_ctor_params(fuel - 1u32, next, rest)
+        Err(e) => Err(ElabError::Kernel(e))
+      }
+      core::Val::VCons(_, _) => Err(ElabError::Unsupported)
+      core::Val::VVar(_) => Err(ElabError::Unsupported)
+      core::Val::VConst(_) => Err(ElabError::Unsupported)
+      core::Val::VType(_) => Err(ElabError::Unsupported)
+      core::Val::VProp => Err(ElabError::Unsupported)
+      core::Val::VInd(_, _) => Err(ElabError::Unsupported)
+      core::Val::VCtor(_, _, _) => Err(ElabError::Unsupported)
+      core::Val::VPi(_, _, _, _) => Err(ElabError::Unsupported)
+      core::Val::VLam(_, _, _, _) => Err(ElabError::Unsupported)
+      core::Val::VApp(_, _) => Err(ElabError::Unsupported)
+      core::Val::VError(_) => Err(ElabError::Unsupported)
+    }
+  }
+}
+
+pub fn quote_params(
+  fuel: U32,
+  level: U32,
+  params: core::Val,
+  acc: List[core::Tm]
+): Result[List[core::Tm], ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("quote_params"))
+    False => match params {
+      core::Val::VNil => Ok(list_reverse[core::Tm](acc, Nil))
+      core::Val::VCons(param, rest) => match core::eval::quote(10000, level, param) {
+        Ok(tm) => quote_params(fuel - 1u32, level, rest, Cons(tm, acc))
+        Err(e) => Err(ElabError::Kernel(e))
+      }
+      core::Val::VCons(_, _) => Err(ElabError::Unsupported)
+      core::Val::VVar(_) => Err(ElabError::Unsupported)
+      core::Val::VConst(_) => Err(ElabError::Unsupported)
+      core::Val::VType(_) => Err(ElabError::Unsupported)
+      core::Val::VProp => Err(ElabError::Unsupported)
+      core::Val::VInd(_, _) => Err(ElabError::Unsupported)
+      core::Val::VCtor(_, _, _) => Err(ElabError::Unsupported)
+      core::Val::VPi(_, _, _, _) => Err(ElabError::Unsupported)
+      core::Val::VLam(_, _, _, _) => Err(ElabError::Unsupported)
+      core::Val::VApp(_, _) => Err(ElabError::Unsupported)
+      core::Val::VError(_) => Err(ElabError::Unsupported)
+    }
+  }
+}
+
+pub fn ctor_arg_tms(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctors: List[CtorSig],
+  ctx: List[core::Val],
+  names: List[String],
+  ty: core::Val,
+  args: List[Surf],
+  acc: List[core::Tm]
+): Result[List[core::Tm], ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("ctor_arg_tms"))
+    False => match args {
+      Nil => Ok(list_reverse[core::Tm](acc, Nil))
+      Cons(arg, rest) => match ty {
+        core::Val::VPi(_, dom, cod, env) => match elab::bindings::elab_check(
+          fuel - 1u32,
+          globals,
+          ctors,
+          ctx,
+          names,
+          arg,
+          dom
+        ) {
+          Err(e) => Err(e)
+          Ok(arg_tm) => match core::eval::eval(10000, core::apply::ctx_env(ctx), arg_tm) {
+            Err(e) => Err(ElabError::Kernel(e))
+            Ok(arg_val) => match core::eval::eval(10000, core::env::env_ext(env, arg_val), cod) {
+              Err(e) => Err(ElabError::Kernel(e))
+              Ok(next) => ctor_arg_tms(fuel - 1u32, globals, ctors, ctx, names, next, rest, Cons(arg_tm, acc))
+            }
+          }
+        }
+        core::Val::VNil => Err(ElabError::Unsupported)
+        core::Val::VCons(_, _) => Err(ElabError::Unsupported)
+        core::Val::VVar(_) => Err(ElabError::Unsupported)
+        core::Val::VConst(_) => Err(ElabError::Unsupported)
+        core::Val::VType(_) => Err(ElabError::Unsupported)
+        core::Val::VProp => Err(ElabError::Unsupported)
+        core::Val::VInd(_, _) => Err(ElabError::Unsupported)
+        core::Val::VCtor(_, _, _) => Err(ElabError::Unsupported)
+        core::Val::VLam(_, _, _, _) => Err(ElabError::Unsupported)
+        core::Val::VApp(_, _) => Err(ElabError::Unsupported)
+        core::Val::VError(e) => Err(ElabError::Kernel(e))
+      }
+    }
+  }
+}
+
+pub fn elab_ctor_check(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctors: List[CtorSig],
+  ctx: List[core::Val],
+  names: List[String],
+  name: String,
+  args: List[Surf],
+  expected: core::Val
+): Result[core::Tm, ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("elab_ctor_check"))
+    False => match expected {
+      core::Val::VInd(expected_enum, expected_params) => match elab::enums::find_ctor_sig_in(
+        expected_enum,
+        name,
+        ctors
+      ) {
+        None => Err(ElabError::Unsupported)
+        Some(CtorSig::CSig(_, enum_name, index, num_params, num_fields, ty)) => match surf_len(1000, args) == num_fields {
+          True => match core::eval::eval(10000, core::Val::VNil, ty) {
+            Err(e) => Err(ElabError::Kernel(e))
+            Ok(ctor_ty) => match apply_ctor_params(1000, ctor_ty, expected_params) {
+              Err(e) => Err(e)
+              Ok(field_ty) => match quote_params(1000, core::apply::ctx_len(ctx), expected_params, Nil) {
+                Err(e) => Err(e)
+                Ok(param_tms) => match ctor_arg_tms(
+                  fuel - 1u32,
+                  globals,
+                  ctors,
+                  ctx,
+                  names,
+                  field_ty,
+                  args,
+                  Nil
+                ) {
+                  Err(e) => Err(e)
+                  Ok(field_tms) => Ok(core::Tm::Ctor(
+                    enum_name,
+                    index,
+                    elab::lower::tm_list(param_tms.append(field_tms))
+                  ))
+                }
+              }
+            }
+          }
+          False => Err(ElabError::Unsupported)
+        }
+      }
+      core::Val::VNil => Err(ElabError::Unsupported)
+      core::Val::VCons(_, _) => Err(ElabError::Unsupported)
+      core::Val::VVar(_) => Err(ElabError::Unsupported)
+      core::Val::VConst(_) => Err(ElabError::Unsupported)
+      core::Val::VType(_) => Err(ElabError::Unsupported)
+      core::Val::VProp => Err(ElabError::Unsupported)
+      core::Val::VCtor(_, _, _) => Err(ElabError::Unsupported)
+      core::Val::VPi(_, _, _, _) => Err(ElabError::Unsupported)
+      core::Val::VLam(_, _, _, _) => Err(ElabError::Unsupported)
+      core::Val::VApp(_, _) => Err(ElabError::Unsupported)
+      core::Val::VError(e) => Err(ElabError::Kernel(e))
+    }
+  }
+}
+
+/// Only a surface variable or path is a direct name; an application is not,
+/// because `f(a)(b)` applies the result of `f(a)`, not `f` itself.
+pub fn direct_head_name(head: Surf): Option[String] {
+  match head {
+    Surf::SVar(name) => Some(name)
+    Surf::SPath(name) => Some(name)
+    Surf::SParen(inner) => direct_head_name(inner)
+    Surf::SNil => None
+    Surf::SCons(_, _) => None
+    Surf::ONone => None
+    Surf::OSome(_) => None
+    Surf::SProgram(_) => None
+    Surf::SMod(_, _, _) => None
+    Surf::SUse(_, _) => None
+    Surf::SUseName(_, _) => None
+    Surf::SUseGlob(_) => None
+    Surf::SUseGroup(_, _) => None
+    Surf::SEnum(_, _, _, _, _) => None
+    Surf::SCtor(_, _, _) => None
+    Surf::SField(_, _) => None
+    Surf::SFn(_, _, _, _, _, _, _) => None
+    Surf::SImpl(_, _, _) => None
+    Surf::SExtern(_, _, _, _, _, _) => None
+    Surf::SParam(_, _, _) => None
+    Surf::SBlock(_, _) => None
+    Surf::SBinding(_, _, _) => None
+    Surf::SBinder(_, _, _) => None
+    Surf::SArm(_, _) => None
+    Surf::SPatWild => None
+    Surf::SPatVar(_) => None
+    Surf::SPatCtor(_, _) => None
+    Surf::SNum(_) => None
+    Surf::SNumU32(_) => None
+    Surf::SStr(_) => None
+    Surf::SBytes(_) => None
+    Surf::SType(_) => None
+    Surf::SProp => None
+    Surf::SFnType(_, _) => None
+    Surf::SFnLam(_, _) => None
+    Surf::SApp(_, _, _) => None
+    Surf::SMethod(_, _, _, _, _) => None
+    Surf::SBin(_, _, _) => None
+    Surf::SMatch(_, _) => None
+    Surf::SEq(_, _) => None
+    Surf::SRefl => None
+    Surf::SAscribe(_, _) => None
+  }
+}
+
+pub fn head_name(head: Surf): Option[String] {
+  match head {
+    Surf::SVar(name) => Some(name)
+    Surf::SPath(name) => Some(name)
+    Surf::SApp(inner, _, _) => head_name(inner)
+    Surf::SParen(inner) => head_name(inner)
+    Surf::SNil => None
+    Surf::SCons(_, _) => None
+    Surf::ONone => None
+    Surf::OSome(_) => None
+    Surf::SProgram(_) => None
+    Surf::SMod(_, _, _) => None
+    Surf::SUse(_, _) => None
+    Surf::SUseName(_, _) => None
+    Surf::SUseGlob(_) => None
+    Surf::SUseGroup(_, _) => None
+    Surf::SEnum(_, _, _, _, _) => None
+    Surf::SCtor(_, _, _) => None
+    Surf::SField(_, _) => None
+    Surf::SFn(_, _, _, _, _, _, _) => None
+    Surf::SImpl(_, _, _) => None
+    Surf::SExtern(_, _, _, _, _, _) => None
+    Surf::SParam(_, _, _) => None
+    Surf::SBlock(_, _) => None
+    Surf::SBinding(_, _, _) => None
+    Surf::SBinder(_, _, _) => None
+    Surf::SArm(_, _) => None
+    Surf::SPatWild => None
+    Surf::SPatVar(_) => None
+    Surf::SPatCtor(_, _) => None
+    Surf::SNum(_) => None
+    Surf::SNumU32(_) => None
+    Surf::SStr(_) => None
+    Surf::SBytes(_) => None
+    Surf::SType(_) => None
+    Surf::SProp => None
+    Surf::SFnType(_, _) => None
+    Surf::SFnLam(_, _) => None
+    Surf::SApp(_, _, _) => None
+    Surf::SMethod(_, _, _, _, _) => None
+    Surf::SBin(_, _, _) => None
+    Surf::SMatch(_, _) => None
+    Surf::SEq(_, _) => None
+    Surf::SRefl => None
+    Surf::SAscribe(_, _) => None
+  }
+}

@@ -1,0 +1,672 @@
+use super::super::frontend::entry
+use super::super::frontend::surface
+use super::super::frontend::surface::Surf
+use super::super::frontend::resolve
+use super::super::kernel::core
+use list_reverse
+use super::CtorSig
+use super::ElabError
+use super::EnumSig
+use super::FieldCtx
+use super::ParamCtx
+use super::ParamInfo
+
+pub fn is_enum(surf: Surf): Bool {
+  match surf {
+    Surf::SEnum(_, _, _, _, _) => True
+    Surf::SNil => False
+    Surf::SCons(_, _) => False
+    Surf::ONone => False
+    Surf::OSome(_) => False
+    Surf::SProgram(_) => False
+    Surf::SMod(_, _, _) => False
+    Surf::SUse(_, _) => False
+    Surf::SUseName(_, _) => False
+    Surf::SUseGlob(_) => False
+    Surf::SUseGroup(_, _) => False
+    Surf::SCtor(_, _, _) => False
+    Surf::SField(_, _) => False
+    Surf::SFn(_, _, _, _, _, _, _) => False
+    Surf::SImpl(_, _, _) => False
+    Surf::SExtern(_, _, _, _, _, _) => False
+    Surf::SParam(_, _, _) => False
+    Surf::SBlock(_, _) => False
+    Surf::SBinding(_, _, _) => False
+    Surf::SBinder(_, _, _) => False
+    Surf::SArm(_, _) => False
+    Surf::SPatWild => False
+    Surf::SPatVar(_) => False
+    Surf::SPatCtor(_, _) => False
+    Surf::SVar(_) => False
+    Surf::SPath(_) => False
+    Surf::SNum(_) => False
+    Surf::SNumU32(_) => False
+    Surf::SStr(_) => False
+    Surf::SBytes(_) => False
+    Surf::SType(_) => False
+    Surf::SProp => False
+    Surf::SFnType(_, _) => False
+    Surf::SFnLam(_, _) => False
+    Surf::SApp(_, _, _) => False
+    Surf::SMethod(_, _, _, _, _) => False
+    Surf::SBin(_, _, _) => False
+    Surf::SMatch(_, _) => False
+    Surf::SEq(_, _) => False
+    Surf::SRefl => False
+    Surf::SAscribe(_, _) => False
+    Surf::SParen(_) => False
+  }
+}
+
+pub fn elab_sort(surf: Surf): core::Sort {
+  match surf {
+    Surf::SProp => core::Sort::SProp
+    Surf::SType(level) => core::Sort::SType(level)
+    Surf::SParen(inner) => elab_sort(inner)
+    Surf::OSome(inner) => elab_sort(inner)
+    Surf::ONone => core::Sort::SType(0u32)
+    Surf::SNil => core::Sort::SType(0u32)
+    Surf::SCons(_, _) => core::Sort::SType(0u32)
+    Surf::SProgram(_) => core::Sort::SType(0u32)
+    Surf::SMod(_, _, _) => core::Sort::SType(0u32)
+    Surf::SUse(_, _) => core::Sort::SType(0u32)
+    Surf::SUseName(_, _) => core::Sort::SType(0u32)
+    Surf::SUseGlob(_) => core::Sort::SType(0u32)
+    Surf::SUseGroup(_, _) => core::Sort::SType(0u32)
+    Surf::SEnum(_, _, _, _, _) => core::Sort::SType(0u32)
+    Surf::SCtor(_, _, _) => core::Sort::SType(0u32)
+    Surf::SField(_, _) => core::Sort::SType(0u32)
+    Surf::SFn(_, _, _, _, _, _, _) => core::Sort::SType(0u32)
+    Surf::SImpl(_, _, _) => core::Sort::SType(0u32)
+    Surf::SExtern(_, _, _, _, _, _) => core::Sort::SType(0u32)
+    Surf::SParam(_, _, _) => core::Sort::SType(0u32)
+    Surf::SBlock(_, _) => core::Sort::SType(0u32)
+    Surf::SBinding(_, _, _) => core::Sort::SType(0u32)
+    Surf::SBinder(_, _, _) => core::Sort::SType(0u32)
+    Surf::SArm(_, _) => core::Sort::SType(0u32)
+    Surf::SPatWild => core::Sort::SType(0u32)
+    Surf::SPatVar(_) => core::Sort::SType(0u32)
+    Surf::SPatCtor(_, _) => core::Sort::SType(0u32)
+    Surf::SVar(_) => core::Sort::SType(0u32)
+    Surf::SPath(_) => core::Sort::SType(0u32)
+    Surf::SNum(_) => core::Sort::SType(0u32)
+    Surf::SNumU32(_) => core::Sort::SType(0u32)
+    Surf::SStr(_) => core::Sort::SType(0u32)
+    Surf::SBytes(_) => core::Sort::SType(0u32)
+    Surf::SFnType(_, _) => core::Sort::SType(0u32)
+    Surf::SFnLam(_, _) => core::Sort::SType(0u32)
+    Surf::SApp(_, _, _) => core::Sort::SType(0u32)
+    Surf::SMethod(_, _, _, _, _) => core::Sort::SType(0u32)
+    Surf::SBin(_, _, _) => core::Sort::SType(0u32)
+    Surf::SMatch(_, _) => core::Sort::SType(0u32)
+    Surf::SEq(_, _) => core::Sort::SType(0u32)
+    Surf::SRefl => core::Sort::SType(0u32)
+    Surf::SAscribe(_, _) => core::Sort::SType(0u32)
+  }
+}
+
+pub fn elab_fields(
+  fuel: U32,
+  ctx: List[core::Val],
+  names: List[String],
+  fields: List[Surf],
+  acc: List[core::Tm]
+): Result[FieldCtx, ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("elab_fields"))
+    False => match fields {
+      Nil => Ok(FieldCtx::FFields(ctx, names, list_reverse[core::Tm](acc, Nil)))
+      Cons(field, rest) => match field {
+        Surf::SField(name, ty) => match elab::types::elab_type(fuel - 1u32, ctx, names, ty) {
+          Err(e) => Err(e)
+          Ok(dom) => match elab::types::elab_eval(ctx, dom) {
+            Err(e) => Err(e)
+            Ok(dom_val) => elab_fields(
+              fuel - 1u32,
+              Cons(dom_val, ctx),
+              Cons(name, names),
+              rest,
+              Cons(dom, acc)
+            )
+          }
+        }
+        Surf::SNil => Err(ElabError::Unsupported)
+        Surf::SCons(_, _) => Err(ElabError::Unsupported)
+        Surf::ONone => Err(ElabError::Unsupported)
+        Surf::OSome(_) => Err(ElabError::Unsupported)
+        Surf::SProgram(_) => Err(ElabError::Unsupported)
+        Surf::SMod(_, _, _) => Err(ElabError::Unsupported)
+        Surf::SUse(_, _) => Err(ElabError::Unsupported)
+        Surf::SUseName(_, _) => Err(ElabError::Unsupported)
+        Surf::SUseGlob(_) => Err(ElabError::Unsupported)
+        Surf::SUseGroup(_, _) => Err(ElabError::Unsupported)
+        Surf::SEnum(_, _, _, _, _) => Err(ElabError::Unsupported)
+        Surf::SCtor(_, _, _) => Err(ElabError::Unsupported)
+        Surf::SFn(_, _, _, _, _, _, _) => Err(ElabError::Unsupported)
+        Surf::SImpl(_, _, _) => Err(ElabError::Unsupported)
+        Surf::SExtern(_, _, _, _, _, _) => Err(ElabError::Unsupported)
+        Surf::SParam(_, _, _) => Err(ElabError::Unsupported)
+        Surf::SBlock(_, _) => Err(ElabError::Unsupported)
+        Surf::SBinding(_, _, _) => Err(ElabError::Unsupported)
+        Surf::SBinder(_, _, _) => Err(ElabError::Unsupported)
+        Surf::SArm(_, _) => Err(ElabError::Unsupported)
+        Surf::SPatWild => Err(ElabError::Unsupported)
+        Surf::SPatVar(_) => Err(ElabError::Unsupported)
+        Surf::SPatCtor(_, _) => Err(ElabError::Unsupported)
+        Surf::SVar(_) => Err(ElabError::Unsupported)
+        Surf::SPath(_) => Err(ElabError::Unsupported)
+        Surf::SNum(_) => Err(ElabError::Unsupported)
+        Surf::SNumU32(_) => Err(ElabError::Unsupported)
+        Surf::SStr(_) => Err(ElabError::Unsupported)
+        Surf::SBytes(_) => Err(ElabError::Unsupported)
+        Surf::SType(_) => Err(ElabError::Unsupported)
+        Surf::SProp => Err(ElabError::Unsupported)
+        Surf::SFnType(_, _) => Err(ElabError::Unsupported)
+        Surf::SFnLam(_, _) => Err(ElabError::Unsupported)
+        Surf::SApp(_, _, _) => Err(ElabError::Unsupported)
+        Surf::SMethod(_, _, _, _, _) => Err(ElabError::Unsupported)
+        Surf::SBin(_, _, _) => Err(ElabError::Unsupported)
+        Surf::SMatch(_, _) => Err(ElabError::Unsupported)
+        Surf::SEq(_, _) => Err(ElabError::Unsupported)
+        Surf::SRefl => Err(ElabError::Unsupported)
+        Surf::SAscribe(_, _) => Err(ElabError::Unsupported)
+        Surf::SParen(_) => Err(ElabError::Unsupported)
+      }
+    }
+  }
+}
+
+pub fn tm_list_len(fuel: U32, values: List[core::Tm]): U32 {
+  match fuel == 0u32 {
+    True => 0u32
+    False => match values {
+      Nil => 0u32
+      Cons(_, rest) => 1u32 + tm_list_len(fuel - 1u32, rest)
+    }
+  }
+}
+
+pub fn pi_fields(fields: List[core::Tm], result: core::Tm): core::Tm {
+  match fields {
+    Nil => result
+    Cons(dom, rest) => core::Tm::Pi("f", dom, pi_fields(rest, result))
+  }
+}
+
+pub fn param_len(fuel: U32, infos: List[ParamInfo]): U32 {
+  match fuel == 0u32 {
+    True => 0u32
+    False => match infos {
+      Nil => 0u32
+      Cons(_, rest) => 1u32 + param_len(fuel - 1u32, rest)
+    }
+  }
+}
+
+pub fn param_args(fuel: U32, infos: List[ParamInfo], offset: U32): core::Tm {
+  match fuel == 0u32 {
+    True => core::Tm::TNil
+    False => match infos {
+      Nil => core::Tm::TNil
+      Cons(_, rest) => core::Tm::TCons(
+        core::Tm::Var(offset),
+        param_args(fuel - 1u32, rest, offset - 1u32)
+      )
+    }
+  }
+}
+
+pub fn default_indices(
+  fuel: U32,
+  infos: List[ParamInfo],
+  field_count: U32
+): core::Tm {
+  match param_len(fuel, infos) == 0u32 {
+    True => core::Tm::TNil
+    False => param_args(
+      1000,
+      infos,
+      param_len(1000, infos) + field_count - 1u32
+    )
+  }
+}
+
+pub fn elab_ctor(
+  fuel: U32,
+  enum_name: String,
+  infos: List[ParamInfo],
+  enum_ctx: List[core::Val],
+  enum_names: List[String],
+  index: U32,
+  surf: Surf
+): Result[core::CtorInfo, ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("elab_ctor"))
+    False => match surf {
+      Surf::SCtor(name, fields, result_surf) => {
+        let ctor_key = enum_name.concat("::").concat(name)
+        match elab_fields(
+        fuel - 1u32,
+        enum_ctx,
+        enum_names,
+        surface::to_list(1000, fields),
+        Nil
+      ) {
+        Err(e) => Err(e)
+        Ok(FieldCtx::FFields(ctx, names, field_tms)) => match elab::types::as_option(result_surf) {
+          Some(result) => match elab::types::elab_type(fuel - 1u32, ctx, names, result) {
+            Err(e) => Err(e)
+            Ok(result_tm) => Ok(core::CtorInfo::CtorData(
+              ctor_key,
+              enum_name,
+              index,
+              param_len(1000, infos),
+              tm_list_len(1000, field_tms),
+              elab::signature::pi_chain(infos, pi_fields(field_tms, result_tm))
+            ))
+          }
+          None => Ok(core::CtorInfo::CtorData(
+            ctor_key,
+            enum_name,
+            index,
+            param_len(1000, infos),
+            tm_list_len(1000, field_tms),
+            elab::signature::pi_chain(
+              infos,
+              pi_fields(
+                field_tms,
+                core::Tm::Ind(
+                  enum_name,
+                  default_indices(1000, infos, tm_list_len(1000, field_tms))
+                )
+              )
+            )
+          ))
+        }
+      }
+      }
+      Surf::SNil => Err(ElabError::Unsupported)
+      Surf::SCons(_, _) => Err(ElabError::Unsupported)
+      Surf::ONone => Err(ElabError::Unsupported)
+      Surf::OSome(_) => Err(ElabError::Unsupported)
+      Surf::SProgram(_) => Err(ElabError::Unsupported)
+      Surf::SMod(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SUse(_, _) => Err(ElabError::Unsupported)
+      Surf::SUseName(_, _) => Err(ElabError::Unsupported)
+      Surf::SUseGlob(_) => Err(ElabError::Unsupported)
+      Surf::SUseGroup(_, _) => Err(ElabError::Unsupported)
+      Surf::SEnum(_, _, _, _, _) => Err(ElabError::Unsupported)
+      Surf::SField(_, _) => Err(ElabError::Unsupported)
+      Surf::SFn(_, _, _, _, _, _, _) => Err(ElabError::Unsupported)
+      Surf::SImpl(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SExtern(_, _, _, _, _, _) => Err(ElabError::Unsupported)
+      Surf::SParam(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SBlock(_, _) => Err(ElabError::Unsupported)
+      Surf::SBinding(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SBinder(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SArm(_, _) => Err(ElabError::Unsupported)
+      Surf::SPatWild => Err(ElabError::Unsupported)
+      Surf::SPatVar(_) => Err(ElabError::Unsupported)
+      Surf::SPatCtor(_, _) => Err(ElabError::Unsupported)
+      Surf::SVar(_) => Err(ElabError::Unsupported)
+      Surf::SPath(_) => Err(ElabError::Unsupported)
+      Surf::SNum(_) => Err(ElabError::Unsupported)
+      Surf::SNumU32(_) => Err(ElabError::Unsupported)
+      Surf::SStr(_) => Err(ElabError::Unsupported)
+      Surf::SBytes(_) => Err(ElabError::Unsupported)
+      Surf::SType(_) => Err(ElabError::Unsupported)
+      Surf::SProp => Err(ElabError::Unsupported)
+      Surf::SFnType(_, _) => Err(ElabError::Unsupported)
+      Surf::SFnLam(_, _) => Err(ElabError::Unsupported)
+      Surf::SApp(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SMethod(_, _, _, _, _) => Err(ElabError::Unsupported)
+      Surf::SBin(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SMatch(_, _) => Err(ElabError::Unsupported)
+      Surf::SEq(_, _) => Err(ElabError::Unsupported)
+      Surf::SRefl => Err(ElabError::Unsupported)
+      Surf::SAscribe(_, _) => Err(ElabError::Unsupported)
+      Surf::SParen(_) => Err(ElabError::Unsupported)
+    }
+  }
+  }
+
+pub fn elab_ctors(
+  fuel: U32,
+  enum_name: String,
+  infos: List[ParamInfo],
+  enum_ctx: List[core::Val],
+  enum_names: List[String],
+  ctors: List[Surf],
+  index: U32
+): Result[core::CtorList, ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("elab_ctors"))
+    False => match ctors {
+      Nil => Ok(core::CtorList::CNil)
+      Cons(ctor, rest) => match elab_ctor(fuel - 1u32, enum_name, infos, enum_ctx, enum_names, index, ctor) {
+        Err(e) => Err(e)
+        Ok(info) => match elab_ctors(fuel - 1u32, enum_name, infos, enum_ctx, enum_names, rest, index + 1u32) {
+          Err(e) => Err(e)
+          Ok(more) => Ok(core::CtorList::CCons(info, more))
+        }
+      }
+    }
+  }
+}
+
+pub fn elab_enum(fuel: U32, surf: Surf): Result[EnumSig, ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("elab_enum"))
+    False => match surf {
+      Surf::SEnum(name, is_pub, params, sort, ctors) => match elab::signature::elab_params(
+        fuel - 1u32,
+        Nil,
+        Nil,
+        surface::to_list(1000, params),
+        Nil
+      ) {
+        Err(e) => Err(e)
+        Ok(ParamCtx::PParams(enum_ctx, enum_names, infos)) => match elab_ctors(
+          fuel - 1u32,
+          name,
+          infos,
+          enum_ctx,
+          enum_names,
+          surface::to_list(1000, ctors),
+          0u32
+        ) {
+          Err(e) => Err(e)
+          Ok(ctor_list) => Ok(EnumSig::ESig(
+            name,
+            core::EnumInfo::EnumData(
+              name,
+              param_len(1000, infos),
+              elab_sort(sort),
+              False,
+              ctor_list
+            )
+          ))
+        }
+      }
+      Surf::SNil => Err(ElabError::Unsupported)
+      Surf::SCons(_, _) => Err(ElabError::Unsupported)
+      Surf::ONone => Err(ElabError::Unsupported)
+      Surf::OSome(_) => Err(ElabError::Unsupported)
+      Surf::SProgram(_) => Err(ElabError::Unsupported)
+      Surf::SMod(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SUse(_, _) => Err(ElabError::Unsupported)
+      Surf::SUseName(_, _) => Err(ElabError::Unsupported)
+      Surf::SUseGlob(_) => Err(ElabError::Unsupported)
+      Surf::SUseGroup(_, _) => Err(ElabError::Unsupported)
+      Surf::SCtor(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SField(_, _) => Err(ElabError::Unsupported)
+      Surf::SFn(_, _, _, _, _, _, _) => Err(ElabError::Unsupported)
+      Surf::SImpl(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SExtern(_, _, _, _, _, _) => Err(ElabError::Unsupported)
+      Surf::SParam(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SBlock(_, _) => Err(ElabError::Unsupported)
+      Surf::SBinding(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SBinder(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SArm(_, _) => Err(ElabError::Unsupported)
+      Surf::SPatWild => Err(ElabError::Unsupported)
+      Surf::SPatVar(_) => Err(ElabError::Unsupported)
+      Surf::SPatCtor(_, _) => Err(ElabError::Unsupported)
+      Surf::SVar(_) => Err(ElabError::Unsupported)
+      Surf::SPath(_) => Err(ElabError::Unsupported)
+      Surf::SNum(_) => Err(ElabError::Unsupported)
+      Surf::SNumU32(_) => Err(ElabError::Unsupported)
+      Surf::SStr(_) => Err(ElabError::Unsupported)
+      Surf::SBytes(_) => Err(ElabError::Unsupported)
+      Surf::SType(_) => Err(ElabError::Unsupported)
+      Surf::SProp => Err(ElabError::Unsupported)
+      Surf::SFnType(_, _) => Err(ElabError::Unsupported)
+      Surf::SFnLam(_, _) => Err(ElabError::Unsupported)
+      Surf::SApp(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SMethod(_, _, _, _, _) => Err(ElabError::Unsupported)
+      Surf::SBin(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SMatch(_, _) => Err(ElabError::Unsupported)
+      Surf::SEq(_, _) => Err(ElabError::Unsupported)
+      Surf::SRefl => Err(ElabError::Unsupported)
+      Surf::SAscribe(_, _) => Err(ElabError::Unsupported)
+      Surf::SParen(_) => Err(ElabError::Unsupported)
+    }
+  }
+}
+
+pub fn collect_enums(items: List[Surf]): Result[List[EnumSig], ElabError] {
+  match items {
+    Nil => Ok(Nil)
+    Cons(item, rest) => match is_enum(item) {
+      True => match elab_enum(1000, item) {
+        Err(e) => Err(e)
+        Ok(sig) => match collect_enums(rest) {
+          Err(e) => Err(e)
+          Ok(more) => Ok(Cons(sig, more))
+        }
+      }
+      False => collect_enums(rest)
+    }
+  }
+}
+
+pub fn find_enum(name: String, enums: List[EnumSig]): Option[EnumSig] {
+  match enums {
+    Nil => None
+    Cons(sig, rest) => match sig {
+      EnumSig::ESig(other, _) => match other == name {
+        True => Some(sig)
+        False => find_enum(name, rest)
+      }
+    }
+  }
+}
+
+pub fn ctors_to_sigs(
+  enum_name: String,
+  num_params: U32,
+  ctors: core::CtorList
+): List[CtorSig] {
+  match ctors {
+    core::CtorList::CNil => Nil
+    core::CtorList::CCons(core::CtorInfo::CtorData(name, _, index, _, num_fields, ty), rest) => Cons(
+      CtorSig::CSig(name, enum_name, index, num_params, num_fields, ty),
+      ctors_to_sigs(enum_name, num_params, rest)
+    )
+  }
+}
+
+pub fn name_of_enum_sig(sig: EnumSig): String {
+  match sig {
+    EnumSig::ESig(name, _) => name
+  }
+}
+
+pub fn collect_ctor_sigs(enums: List[EnumSig]): List[CtorSig] {
+  match enums {
+    Nil => Nil
+    Cons(sig, rest) => match sig {
+      EnumSig::ESig(_, core::EnumInfo::EnumData(_, num_params, _, _, ctors)) => ctors_to_sigs(
+        name_of_enum_sig(sig),
+        num_params,
+        ctors
+      ).append(collect_ctor_sigs(rest))
+      EnumSig::ESig(_, core::EnumInfo::FnData(_, _)) => collect_ctor_sigs(rest)
+    }
+  }
+}
+
+pub fn ends_with(value: String, suffix: String): Bool {
+  match value.length() >= suffix.length() {
+    True => value.slice(value.length() - suffix.length(), value.length()) == suffix
+    False => False
+  }
+}
+
+pub fn string_byte(value: String, index: U32): U32 {
+  value.to_bytes().get(index)
+}
+
+pub fn last_path_sep(fuel: U32, value: String, index: U32, last: U32): U32 {
+  match fuel == 0u32 {
+    True => last
+    False => match index + 1u32 >= value.length() {
+      True => last
+      False => match string_byte(value, index) == 58u32 {
+        True => match string_byte(value, index + 1u32) == 58u32 {
+          True => last_path_sep(fuel - 1u32, value, index + 1u32, index)
+          False => last_path_sep(fuel - 1u32, value, index + 1u32, last)
+        }
+        False => last_path_sep(fuel - 1u32, value, index + 1u32, last)
+      }
+    }
+  }
+}
+
+pub fn short_path_name(value: String): String {
+  match last_path_sep(1000, value, 0u32, 0u32) == 0u32 {
+    True => value
+    False => value.slice(last_path_sep(1000, value, 0u32, 0u32) + 2u32, value.length())
+  }
+}
+
+pub fn path_parent(value: String): String {
+  match last_path_sep(1000, value, 0u32, 0u32) == 0u32 {
+    True => ""
+    False => value.slice(0u32, last_path_sep(1000, value, 0u32, 0u32))
+  }
+}
+
+pub fn path_short(value: String): String {
+  short_path_name(value)
+}
+
+pub fn prefix_loop(fuel: U32, value: Bytes, prefix: Bytes, index: U32, len: U32): Bool {
+  match fuel == 0u32 {
+    True => True
+    False => match index >= len {
+      True => True
+      False => match value.get(index) == prefix.get(index) {
+        True => prefix_loop(fuel - 1u32, value, prefix, index + 1u32, len)
+        False => False
+      }
+    }
+  }
+}
+
+pub fn prefix_of(value: String, prefix: String): Bool {
+  match value.length() >= prefix.length() {
+    True => prefix_loop(prefix.length(), value.to_bytes(), prefix.to_bytes(), 0u32, prefix.length())
+    False => False
+  }
+}
+
+pub fn parent_compatible(query_parent: String, key_parent: String): Bool {
+  match query_parent == key_parent {
+    True => True
+    False => match prefix_of(key_parent, query_parent.concat("::")) {
+      True => True
+      False => prefix_of(query_parent, key_parent.concat("::"))
+    }
+  }
+}
+
+pub fn ctor_name_matches(query: String, key: String): Bool {
+  match query == key {
+    True => True
+    False => match path_short(query) == path_short(key) {
+      True => match path_parent(query) == "" {
+        True => True
+        False => match path_parent(key) == "" {
+          True => True
+          False => parent_compatible(path_parent(query), path_parent(key))
+        }
+      }
+      False => False
+    }
+  }
+}
+
+pub fn find_ctor_scan(
+  name: String,
+  ctors: List[CtorSig],
+  suffix: Option[CtorSig]
+): Option[CtorSig] {
+  match ctors {
+    Nil => suffix
+    Cons(sig, rest) => match sig {
+      CtorSig::CSig(other, _, _, _, _, _) => match other == name {
+        True => Some(sig)
+        False => match suffix {
+          Some(_) => find_ctor_scan(name, rest, suffix)
+          None => match ctor_name_matches(name, other) {
+            True => find_ctor_scan(name, rest, Some(sig))
+            False => find_ctor_scan(name, rest, None)
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn is_literal_const(name: String): Bool {
+  match prefix_of(name, "String:") {
+    True => True
+    False => prefix_of(name, "Bytes:")
+  }
+}
+
+pub fn find_ctor_sig(name: String, ctors: List[CtorSig]): Option[CtorSig] {
+  match is_literal_const(name) {
+    True => None
+    False => find_ctor_scan(name, ctors, None)
+  }
+}
+
+pub fn find_ctor_sig_in_exact(
+  enum_name: String,
+  name: String,
+  ctors: List[CtorSig]
+): Option[CtorSig] {
+  match ctors {
+    Nil => None
+    Cons(sig, rest) => match sig {
+      CtorSig::CSig(other, owner, _, _, _, _) => match owner == enum_name {
+        True => match other == name {
+          True => Some(sig)
+          False => find_ctor_sig_in_exact(enum_name, name, rest)
+        }
+        False => find_ctor_sig_in_exact(enum_name, name, rest)
+      }
+    }
+  }
+}
+
+pub fn find_ctor_sig_in_suffix(
+  enum_name: String,
+  name: String,
+  ctors: List[CtorSig]
+): Option[CtorSig] {
+  match ctors {
+    Nil => None
+    Cons(sig, rest) => match sig {
+      CtorSig::CSig(other, owner, _, _, _, _) => match owner == enum_name {
+        True => match ctor_name_matches(name, other) {
+          True => Some(sig)
+          False => find_ctor_sig_in_suffix(enum_name, name, rest)
+        }
+        False => find_ctor_sig_in_suffix(enum_name, name, rest)
+      }
+    }
+  }
+}
+
+pub fn find_ctor_sig_in(
+  enum_name: String,
+  name: String,
+  ctors: List[CtorSig]
+): Option[CtorSig] {
+  match find_ctor_sig_in_exact(enum_name, name, ctors) {
+    Some(sig) => Some(sig)
+    None => find_ctor_sig_in_suffix(enum_name, name, ctors)
+  }
+}

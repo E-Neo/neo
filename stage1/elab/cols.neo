@@ -1,0 +1,608 @@
+use super::super::frontend::entry
+use super::super::frontend::surface
+use super::super::frontend::surface::Surf
+use super::super::frontend::resolve
+use super::super::kernel::core
+use list_reverse
+use super::CtorSig
+use super::ElabError
+use super::MatCol
+use super::MatRow
+
+pub fn enum_name_of(ty: core::Val): String {
+  match ty {
+    core::Val::VInd(name, _) => name
+    core::Val::VNil => ""
+    core::Val::VCons(_, _) => ""
+    core::Val::VVar(_) => ""
+    core::Val::VConst(_) => ""
+    core::Val::VType(_) => ""
+    core::Val::VProp => ""
+    core::Val::VCtor(_, _, _) => ""
+    core::Val::VPi(_, _, _, _) => ""
+    core::Val::VLam(_, _, _, _) => ""
+    core::Val::VApp(_, _) => ""
+    core::Val::VError(_) => ""
+  }
+}
+
+pub fn scrut_level(ctx: List[core::Val], tm: core::Tm): Option[U32] {
+  match tm {
+    core::Tm::Var(index) => match index < core::apply::ctx_len(ctx) {
+      True => Some(core::apply::ctx_len(ctx) - 1u32 - index)
+      False => None
+    }
+    core::Tm::TNil => None
+    core::Tm::TCons(_, _) => None
+    core::Tm::Const(_) => None
+    core::Tm::Ty(_) => None
+    core::Tm::PropTy => None
+    core::Tm::Ind(_, _) => None
+    core::Tm::Ctor(_, _, _) => None
+    core::Tm::Pi(_, _, _) => None
+    core::Tm::Lam(_, _, _) => None
+    core::Tm::App(_, _) => None
+    core::Tm::Match(_, _) => None
+    core::Tm::TBrNil => None
+    core::Tm::TBrCons(_, _, _, _) => None
+    core::Tm::Eq(_, _) => None
+    core::Tm::ReflTm(_) => None
+    core::Tm::J(_, _, _, _, _, _) => None
+  }
+}
+
+pub fn val_append_list(fuel: U32, front: core::Val, back: List[core::Val]): core::Val {
+  match fuel == 0u32 {
+    True => front
+    False => match front {
+      core::Val::VNil => core::refine::val_list_chain(1000u32, back)
+      core::Val::VCons(head, rest) => core::Val::VCons(
+        head,
+        val_append_list(fuel - 1u32, rest, back)
+      )
+      core::Val::VVar(_) => front
+      core::Val::VConst(_) => front
+      core::Val::VType(_) => front
+      core::Val::VProp => front
+      core::Val::VInd(_, _) => front
+      core::Val::VCtor(_, _, _) => front
+      core::Val::VPi(_, _, _, _) => front
+      core::Val::VLam(_, _, _, _) => front
+      core::Val::VApp(_, _) => front
+      core::Val::VError(_) => front
+    }
+  }
+}
+
+/// The branch expected type is the outer expected type with the scrutinee
+/// replaced by the constructor value built from the branch fields. This mirrors
+/// the reference elaborator's motive, which abstracts the scrutinee term.
+pub fn branch_solutions(
+  scrut: Option[U32],
+  enum_name: String,
+  ctor_index: U32,
+  params: core::Val,
+  ctx: List[core::Val],
+  num_fields: U32,
+  solutions: List[core::Solution]
+): List[core::Solution] {
+  match scrut {
+    None => solutions
+    Some(level) => Cons(
+      core::Solution::Sol(
+        level,
+        core::Val::VCtor(
+          enum_name,
+          ctor_index,
+          val_append_list(
+            1000u32,
+            params,
+            elab::implicit::fresh_vals(1000u32, core::apply::ctx_len(ctx), num_fields, Nil)
+          )
+        )
+      ),
+      solutions
+    )
+  }
+}
+
+pub fn expected_apply(
+  fuel: U32,
+  solutions: List[core::Solution],
+  expected: Option[core::Val]
+): Option[core::Val] {
+  match expected {
+    None => None
+    Some(ty) => Some(core::refine::apply_solution(fuel, solutions, ty))
+  }
+}
+
+pub fn compile_cols(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctor_sigs: List[CtorSig],
+  ctx: List[core::Val],
+  cols: List[MatCol],
+  rows: List[MatRow],
+  expected: Option[core::Val]
+): Result[core::Tm, ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("compile_cols"))
+    False => match cols {
+      Nil => compile_cols_end(fuel - 1u32, globals, ctor_sigs, ctx, rows, expected)
+      Cons(MatCol::PatCol(ty, index), rest) => compile_cols_head(
+        fuel - 1u32,
+        globals,
+        ctor_sigs,
+        ctx,
+        ty,
+        index,
+        rest,
+        rows,
+        expected
+      )
+    }
+  }
+}
+
+pub fn compile_cols_end(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctor_sigs: List[CtorSig],
+  ctx: List[core::Val],
+  rows: List[MatRow],
+  expected: Option[core::Val]
+): Result[core::Tm, ElabError] {
+  match rows {
+    Nil => Err(ElabError::Unsupported)
+    Cons(MatRow::PatRow(_, names, body), _) => elab::patterns::elab_branch_body(
+      fuel,
+      globals,
+      ctor_sigs,
+      ctx,
+      names,
+      body,
+      expected
+    )
+  }
+}
+
+pub fn compile_cols_head(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctor_sigs: List[CtorSig],
+  ctx: List[core::Val],
+  ty: core::Val,
+  index: U32,
+  rest: List[MatCol],
+  rows: List[MatRow],
+  expected: Option[core::Val]
+): Result[core::Tm, ElabError] {
+  match ty {
+    core::Val::VInd(enum_name, params) => match globals(enum_name) {
+      Some(core::EnumInfo::EnumData(_, _, _, _, ctors)) => compile_cols_enum(
+        fuel,
+        globals,
+        enum_name,
+        ctor_sigs,
+        ctx,
+        params,
+        elab::patterns::ctor_items(ctors),
+        index,
+        rest,
+        rows,
+        expected
+      )
+      Some(core::EnumInfo::FnData(_, _)) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
+      None => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
+    }
+    core::Val::VNil => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
+    core::Val::VCons(_, _) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
+    core::Val::VVar(_) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
+    core::Val::VConst(_) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
+    core::Val::VType(_) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
+    core::Val::VProp => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
+    core::Val::VCtor(_, _, _) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
+    core::Val::VPi(_, _, _, _) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
+    core::Val::VLam(_, _, _, _) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
+    core::Val::VApp(_, _) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
+    core::Val::VError(e) => Err(ElabError::Kernel(e))
+  }
+}
+
+pub fn compile_cols_drop(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctor_sigs: List[CtorSig],
+  ctx: List[core::Val],
+  index: U32,
+  rest: List[MatCol],
+  rows: List[MatRow],
+  expected: Option[core::Val]
+): Result[core::Tm, ElabError] {
+  compile_cols(
+    fuel,
+    globals,
+    ctor_sigs,
+    ctx,
+    rest,
+    elab::patterns::drop_col_rows(1000, rows, index, Nil),
+    expected
+  )
+}
+
+pub fn compile_cols_enum(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  enum_name: String,
+  ctor_sigs: List[CtorSig],
+  ctx: List[core::Val],
+  params: core::Val,
+  infos: List[core::CtorInfo],
+  index: U32,
+  rest: List[MatCol],
+  rows: List[MatRow],
+  expected: Option[core::Val]
+): Result[core::Tm, ElabError] {
+  match elab::patterns::any_ctor_pattern(1000, rows, infos) {
+    False => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
+    True => match branches_for_ctors(
+      fuel,
+      globals,
+      enum_name,
+      ctor_sigs,
+      ctx,
+      rest,
+      index,
+      params,
+      infos,
+      infos,
+      rows,
+      expected,
+      None
+    ) {
+      Err(e) => Err(e)
+      Ok(branches) => Ok(core::Tm::Match(core::Tm::Var(index), branches))
+    }
+  }
+}
+
+pub fn branches_for_ctors(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  enum_name: String,
+  ctor_sigs: List[CtorSig],
+  ctx: List[core::Val],
+  rest: List[MatCol],
+  index: U32,
+  params: core::Val,
+  all_infos: List[core::CtorInfo],
+  infos: List[core::CtorInfo],
+  rows: List[MatRow],
+  expected: Option[core::Val],
+  scrut: Option[U32]
+): Result[core::Tm, ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("branches_for_ctors"))
+    False => match infos {
+      Nil => Ok(core::Tm::TBrNil)
+      Cons(info, rest_infos) => branches_one(
+        fuel - 1u32,
+        globals,
+        enum_name,
+        ctor_sigs,
+        ctx,
+        rest,
+        index,
+        params,
+        all_infos,
+        info,
+        rest_infos,
+        rows,
+        expected,
+        scrut
+      )
+    }
+  }
+}
+
+pub fn branches_one(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  enum_name: String,
+  ctor_sigs: List[CtorSig],
+  ctx: List[core::Val],
+  rest: List[MatCol],
+  index: U32,
+  params: core::Val,
+  all_infos: List[core::CtorInfo],
+  info: core::CtorInfo,
+  rest_infos: List[core::CtorInfo],
+  rows: List[MatRow],
+  expected: Option[core::Val],
+  scrut: Option[U32]
+): Result[core::Tm, ElabError] {
+  match info {
+    core::CtorInfo::CtorData(ctor_name, _, ctor_index, _, num_fields, ctor_ty) => {
+      let live = elab::patterns::rows_for_ctor(1000, rows, ctor_name, num_fields, index, all_infos, ctor_sigs, Nil)
+      match live {
+        Nil => branches_for_ctors(
+          fuel,
+          globals,
+          enum_name,
+          ctor_sigs,
+          ctx,
+          rest,
+          index,
+          params,
+          all_infos,
+          rest_infos,
+          rows,
+          expected,
+          scrut
+        )
+        Cons(_, _) => branches_live(
+          fuel,
+          globals,
+          enum_name,
+          ctor_sigs,
+          ctx,
+          rest,
+          index,
+          params,
+          all_infos,
+          ctor_index,
+          num_fields,
+          ctor_ty,
+          live,
+          rest_infos,
+          rows,
+          expected,
+          scrut
+        )
+      }
+    }
+  }
+}
+
+pub fn branches_live(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  enum_name: String,
+  ctor_sigs: List[CtorSig],
+  ctx: List[core::Val],
+  rest: List[MatCol],
+  index: U32,
+  params: core::Val,
+  all_infos: List[core::CtorInfo],
+  ctor_index: U32,
+  num_fields: U32,
+  ctor_ty: core::Tm,
+  live: List[MatRow],
+  rest_infos: List[core::CtorInfo],
+  rows: List[MatRow],
+  expected: Option[core::Val],
+  scrut: Option[U32]
+): Result[core::Tm, ElabError] {
+  match core::refine::refine_constructor(fuel, globals, enum_name, ctor_index, params, ctx) {
+    Err(e) => Err(ElabError::Kernel(e))
+    Ok(core::Refinement::RImpossible) => branches_for_ctors(
+      fuel,
+      globals,
+      enum_name,
+      ctor_sigs,
+      ctx,
+      rest,
+      index,
+      params,
+      all_infos,
+      rest_infos,
+      rows,
+      expected,
+      scrut
+    )
+    Ok(core::Refinement::RPossible(refined_ctx, fields, solutions)) => {
+      let next_ctx = list_reverse[core::Val](fields, refined_ctx)
+      let next_cols = elab::patterns::cols_append(
+        1000,
+        elab::patterns::field_cols(1000, fields, num_fields, 0u32, Nil),
+        elab::patterns::cols_shift(1000, rest, num_fields)
+      )
+      match compile_cols(
+        fuel,
+        globals,
+        ctor_sigs,
+        next_ctx,
+        next_cols,
+        live,
+        expected_apply(
+          1000u32,
+          branch_solutions(scrut, enum_name, ctor_index, params, ctx, num_fields, solutions),
+          expected
+        )
+      ) {
+        Err(e) => Err(e)
+        Ok(body) => branches_tail(
+          fuel,
+          globals,
+          enum_name,
+          ctor_sigs,
+          ctx,
+          rest,
+          index,
+          params,
+          all_infos,
+          ctor_index,
+          num_fields,
+          body,
+          rest_infos,
+          rows,
+          expected,
+          scrut
+        )
+      }
+    }
+  }
+}
+
+pub fn branches_tail(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  enum_name: String,
+  ctor_sigs: List[CtorSig],
+  ctx: List[core::Val],
+  rest: List[MatCol],
+  index: U32,
+  params: core::Val,
+  all_infos: List[core::CtorInfo],
+  ctor_index: U32,
+  num_fields: U32,
+  body: core::Tm,
+  rest_infos: List[core::CtorInfo],
+  rows: List[MatRow],
+  expected: Option[core::Val],
+  scrut: Option[U32]
+): Result[core::Tm, ElabError] {
+  match branches_for_ctors(
+    fuel,
+    globals,
+    enum_name,
+    ctor_sigs,
+    ctx,
+    rest,
+    index,
+    params,
+    all_infos,
+    rest_infos,
+    rows,
+    expected,
+    scrut
+  ) {
+    Err(e) => Err(e)
+    Ok(rest_tm) => Ok(core::Tm::TBrCons(ctor_index, num_fields, body, rest_tm))
+  }
+}
+
+pub fn rows_have_catch_all(
+  fuel: U32,
+  rows: List[MatRow],
+  infos: List[core::CtorInfo]
+): Bool {
+  match fuel == 0u32 {
+    True => False
+    False => match rows {
+      Nil => False
+      Cons(row, rest) => match row {
+        MatRow::PatRow(pats, _, _) => match pats {
+          Nil => rows_have_catch_all(fuel - 1u32, rest, infos)
+          Cons(pat, _) => match elab::patterns::pat_is_field_ctor(pat, infos) {
+            True => rows_have_catch_all(fuel - 1u32, rest, infos)
+            False => True
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn rows_allowed(
+  fuel: U32,
+  rows: List[MatRow],
+  infos: List[core::CtorInfo]
+): Bool {
+  match rows_have_catch_all(fuel, rows, infos) {
+    False => True
+    True => match rows {
+      Nil => True
+      Cons(_, rest) => match rest {
+        Nil => True
+        Cons(_, _) => False
+      }
+    }
+  }
+}
+
+pub fn normalize_top_pat(infos: List[core::CtorInfo], pat: Surf): Surf {
+  match pat {
+    Surf::SPatVar(name) => match elab::patterns::zero_ctor_name(name, infos) {
+      True => Surf::SPatCtor(name, Surf::SNil)
+      False => pat
+    }
+    Surf::SPatCtor(_, _) => pat
+    Surf::SNil => pat
+    Surf::SCons(_, _) => pat
+    Surf::ONone => pat
+    Surf::OSome(_) => pat
+    Surf::SProgram(_) => pat
+    Surf::SMod(_, _, _) => pat
+    Surf::SUse(_, _) => pat
+    Surf::SUseName(_, _) => pat
+    Surf::SUseGlob(_) => pat
+    Surf::SUseGroup(_, _) => pat
+    Surf::SEnum(_, _, _, _, _) => pat
+    Surf::SCtor(_, _, _) => pat
+    Surf::SField(_, _) => pat
+    Surf::SFn(_, _, _, _, _, _, _) => pat
+    Surf::SImpl(_, _, _) => pat
+    Surf::SExtern(_, _, _, _, _, _) => pat
+    Surf::SParam(_, _, _) => pat
+    Surf::SBlock(_, _) => pat
+    Surf::SBinding(_, _, _) => pat
+    Surf::SBinder(_, _, _) => pat
+    Surf::SArm(_, _) => pat
+    Surf::SPatWild => pat
+    Surf::SVar(_) => pat
+    Surf::SPath(_) => pat
+    Surf::SNum(_) => pat
+    Surf::SNumU32(_) => pat
+    Surf::SStr(_) => pat
+    Surf::SBytes(_) => pat
+    Surf::SType(_) => pat
+    Surf::SProp => pat
+    Surf::SFnType(_, _) => pat
+    Surf::SFnLam(_, _) => pat
+    Surf::SApp(_, _, _) => pat
+    Surf::SMethod(_, _, _, _, _) => pat
+    Surf::SBin(_, _, _) => pat
+    Surf::SMatch(_, _) => pat
+    Surf::SEq(_, _) => pat
+    Surf::SRefl => pat
+    Surf::SAscribe(_, _) => pat
+    Surf::SParen(_) => pat
+  }
+}
+
+pub fn arms_to_rows(
+  fuel: U32,
+  infos: List[core::CtorInfo],
+  arms: List[Surf],
+  names: List[String],
+  acc: List[MatRow]
+): Result[List[MatRow], ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("arms_to_rows"))
+    False => match arms {
+      Nil => Ok(list_reverse[MatRow](acc, Nil))
+      Cons(arm, rest) => match elab::patterns::arm_pattern(arm) {
+        None => arms_to_rows(fuel - 1u32, infos, rest, names, acc)
+        Some(pattern) => match elab::patterns::arm_body(arm) {
+          None => Err(ElabError::Unsupported)
+          Some(body) => arms_to_rows(
+            fuel - 1u32,
+            infos,
+            rest,
+            names,
+            Cons(
+              MatRow::PatRow(
+                Cons(normalize_top_pat(infos, pattern), Nil),
+                names,
+                body
+              ),
+              acc
+            )
+          )
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,302 @@
+use super::super::frontend::entry
+use super::super::frontend::surface
+use super::super::frontend::surface::Surf
+use super::super::frontend::resolve
+use super::super::kernel::core
+use list_reverse
+use super::CtorSig
+use super::DefLists
+use super::DefPair
+use super::ElabError
+use super::EnumSig
+use super::GlobalDef
+use super::GlobalSig
+use super::ParamCtx
+
+/// Extends the signature globals with the bodies of already-elaborated
+/// definitions, so conversion can unfold earlier top-level functions.
+pub fn defs_globals(
+  base: fn(String) -> Option[core::EnumInfo],
+  defs_table: List[List[GlobalDef]],
+  name: String
+): Option[core::EnumInfo] {
+  match elab::delta::def_table_lookup(defs_table, name) {
+    Some(GlobalDef::GDef(_, ty, body)) => Some(core::EnumInfo::FnData(ty, body))
+    None => base(name)
+  }
+}
+
+pub fn defs_list_lookup(defs: List[GlobalDef], name: String): Option[GlobalDef] {
+  match defs {
+    Nil => None
+    Cons(GlobalDef::GDef(other, ty, body), rest) => match other == name {
+      True => Some(GlobalDef::GDef(other, ty, body))
+      False => defs_list_lookup(rest, name)
+    }
+  }
+}
+
+pub fn defs_list_globals(
+  base: fn(String) -> Option[core::EnumInfo],
+  defs: List[GlobalDef],
+  name: String
+): Option[core::EnumInfo] {
+  match defs_list_lookup(defs, name) {
+    Some(GlobalDef::GDef(_, ty, body)) => Some(core::EnumInfo::FnData(ty, body))
+    None => base(name)
+  }
+}
+
+pub fn elab_body(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctors: List[CtorSig],
+  defs_table: List[List[GlobalDef]],
+  sig: GlobalSig,
+  keep_reduced: Bool,
+  rctx: resolve::RContext
+): Result[DefPair, ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("elab_body"))
+    False => match sig {
+      GlobalSig::GSig(name, ty, ParamCtx::PParams(ctx, names, infos), ret_tm, body) => match resolve_body_checked(rctx, name, names, body) {
+        Err(e) => Err(e)
+        Ok(body2) => {
+          let globals2 = fn(n: String) => defs_globals(globals, defs_table, n)
+          elab_body_checked(fuel, globals2, ctors, defs_table, name, ty, ctx, names, ret_tm, body2, keep_reduced)
+        }
+      }
+    }
+  }
+}
+
+pub fn resolve_body_checked(
+  rctx: resolve::RContext,
+  name: String,
+  names: List[String],
+  body: Surf
+): Result[Surf, ElabError] {
+  match resolve::items::resolve_body(rctx, resolve::paths::parent_path(name), names, body) {
+    Err(_) => Err(ElabError::Unsupported)
+    Ok(resolved) => Ok(resolved)
+  }
+}
+
+pub fn elab_body_checked(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctors: List[CtorSig],
+  defs_table: List[List[GlobalDef]],
+  name: String,
+  ty: core::Tm,
+  ctx: List[core::Val],
+  names: List[String],
+  ret_tm: core::Tm,
+  body: Surf,
+  keep_reduced: Bool
+): Result[DefPair, ElabError] {
+  match elab::types::elab_eval(ctx, ret_tm) {
+    Err(e) => Err(e)
+    Ok(ret_val) => match elab::bindings::elab_check(fuel - 1u32, globals, ctors, ctx, names, body, ret_val) {
+      Err(e) => Err(e)
+      Ok(body_tm) => {
+        let lowered = elab::lower::lower_ctors(1000, ctors, body_tm)
+        match keep_reduced {
+          True => {
+            let reduced = elab::delta::delta_reduce(1000, defs_table, lowered)
+            match core::check::check(10000, globals, ctx, reduced, ret_val) {
+              Ok(Unit) => Ok(DefPair::DPair(GlobalDef::GDef(name, ty, reduced), GlobalDef::GDef(name, ty, lowered)))
+              Err(_) => match core::check::check(10000, globals, ctx, lowered, ret_val) {
+                Ok(Unit) => Ok(DefPair::DPair(GlobalDef::GDef(name, ty, lowered), GlobalDef::GDef(name, ty, lowered)))
+                Err(e) => Err(ElabError::Kernel(e))
+              }
+            }
+          }
+          False => match core::check::check(10000, globals, ctx, lowered, ret_val) {
+            Ok(Unit) => Ok(DefPair::DPair(GlobalDef::GDef(name, ty, lowered), GlobalDef::GDef(name, ty, lowered)))
+            Err(e) => Err(ElabError::Kernel(e))
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn check_body_termination(def: GlobalDef): Result[Unit, ElabError] {
+  match def {
+    GlobalDef::GDef(name, ty, body) => match core::termination::check_termination(
+      core::FnList::FnCons(
+        core::FnInfo::FnData(name, pi_arity(1000u32, ty), body),
+        core::FnList::FnNil
+      )
+    ) {
+      Err(e) => Err(ElabError::Termination(e))
+      Ok(Unit) => Ok(Unit)
+    }
+  }
+}
+
+pub fn collect_defs(
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctors: List[CtorSig],
+  defs: List[GlobalDef],
+  defs_table: List[List[GlobalDef]],
+  sigs: List[GlobalSig],
+  keep_reduced: Bool,
+  rctx: resolve::RContext
+): Result[DefLists, ElabError] {
+  match sigs {
+    Nil => Ok(DefLists::DLists(Nil, Nil))
+    Cons(sig, rest) => {
+      let dropped = region_scratch()
+      match elab_body(50000, globals, ctors, defs_table, sig, keep_reduced, rctx) {
+        Err(e) => Err(e)
+        Ok(pair) => match pair {
+          DefPair::DPair(def, lowered_def) => match check_body_termination(lowered_def) {
+            Err(e) => Err(e)
+            Ok(Unit) => {
+              let kept = region_persist()
+              let stored_low = copy_def(lowered_def)
+              // Compilation only needs the lowered body. Keeping the
+              // delta-reduced copy as well doubles persistent body memory and
+              // is the main self-compile peak; the demos still ask for it.
+              let table_def = match keep_reduced {
+                True => copy_def(def)
+                False => stored_low
+              }
+              let table = match keep_reduced {
+                True => elab::delta::def_table_insert(defs_table, table_def)
+                False => elab::delta::def_table_insert(defs_table, stored_low)
+              }
+              match collect_defs(globals, ctors, defs, table, rest, keep_reduced, rctx) {
+                Err(e) => Err(e)
+                Ok(more) => match more {
+                  DefLists::DLists(more_reduced, more_lowered) => {
+                    let kept2 = region_persist()
+                    let out_reduced: List[GlobalDef] = match keep_reduced {
+                      True => Cons(table_def, more_reduced)
+                      False => more_reduced
+                    }
+                    let out_lowered: List[GlobalDef] = Cons(stored_low, more_lowered)
+                    let dropped2 = region_scratch()
+                    Ok(DefLists::DLists(out_reduced, out_lowered))
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn copy_def(def: GlobalDef): GlobalDef {
+  match def {
+    // The name and signature type are allocated during the persistent
+    // signature phase, so only the scratch body needs copying.
+    GlobalDef::GDef(name, ty, body) => GlobalDef::GDef(name, ty, copy_tm(body))
+  }
+}
+
+/// Copy a name into the persistent region. Bodies are resolved and elaborated
+/// in scratch, so any name embedded in a term may have been built there: the
+/// resolver concatenates paths and the elaborator builds literal and binder
+/// names. Copying unconditionally keeps those strings alive once the scratch
+/// region is reused.
+pub fn copy_name(name: String): String {
+  name.concat("")
+}
+
+pub fn copy_tm(tm: core::Tm): core::Tm {
+  match tm {
+    core::Tm::TNil => core::Tm::TNil
+    core::Tm::TCons(head, tail) => core::Tm::TCons(copy_tm(head), copy_tm(tail))
+    core::Tm::Var(index) => core::Tm::Var(index)
+    core::Tm::Const(name) => core::Tm::Const(copy_name(name))
+    core::Tm::Ty(level) => core::Tm::Ty(level)
+    core::Tm::PropTy => core::Tm::PropTy
+    core::Tm::Ind(name, args) => core::Tm::Ind(copy_name(name), copy_tm(args))
+    core::Tm::Ctor(name, index, args) => core::Tm::Ctor(copy_name(name), index, copy_tm(args))
+    core::Tm::Pi(name, dom, cod) => core::Tm::Pi(copy_name(name), copy_tm(dom), copy_tm(cod))
+    core::Tm::Lam(name, dom, body) => core::Tm::Lam(copy_name(name), copy_tm(dom), copy_tm(body))
+    core::Tm::App(fun, arg) => core::Tm::App(copy_tm(fun), copy_tm(arg))
+    core::Tm::Match(scrut, branches) => core::Tm::Match(copy_tm(scrut), copy_tm(branches))
+    core::Tm::TBrNil => core::Tm::TBrNil
+    core::Tm::TBrCons(tag, arity, body, rest) => core::Tm::TBrCons(
+      tag,
+      arity,
+      copy_tm(body),
+      copy_tm(rest)
+    )
+    core::Tm::Eq(lhs, rhs) => core::Tm::Eq(copy_tm(lhs), copy_tm(rhs))
+    core::Tm::ReflTm(term) => core::Tm::ReflTm(copy_tm(term))
+    core::Tm::J(a, b, c, d, e, f) => core::Tm::J(
+      copy_tm(a),
+      copy_tm(b),
+      copy_tm(c),
+      copy_tm(d),
+      copy_tm(e),
+      copy_tm(f)
+    )
+  }
+}
+
+pub fn pi_arity(fuel: U32, ty: core::Tm): U32 {
+  match fuel == 0u32 {
+    True => 0u32
+    False => match ty {
+      core::Tm::Pi(_, _, cod) => 1u32 + pi_arity(fuel - 1u32, cod)
+      core::Tm::Var(_) => 0u32
+      core::Tm::Const(_) => 0u32
+      core::Tm::Ty(_) => 0u32
+      core::Tm::PropTy => 0u32
+      core::Tm::TNil => 0u32
+      core::Tm::TCons(_, _) => 0u32
+      core::Tm::Ind(_, _) => 0u32
+      core::Tm::Ctor(_, _, _) => 0u32
+      core::Tm::Lam(_, _, _) => 0u32
+      core::Tm::App(_, _) => 0u32
+      core::Tm::Match(_, _) => 0u32
+      core::Tm::TBrNil => 0u32
+      core::Tm::TBrCons(_, _, _, _) => 0u32
+      core::Tm::Eq(_, _) => 0u32
+      core::Tm::ReflTm(_) => 0u32
+      core::Tm::J(_, _, _, _, _, _) => 0u32
+    }
+  }
+}
+
+pub fn defs_to_fns(defs: List[GlobalDef]): core::FnList {
+  match defs {
+    Nil => core::FnList::FnNil
+    Cons(GlobalDef::GDef(name, ty, body), rest) => core::FnList::FnCons(
+      core::FnInfo::FnData(name, pi_arity(1000, ty), body),
+      defs_to_fns(rest)
+    )
+  }
+}
+
+pub fn check_enum_positivity(
+  fuel: U32,
+  enums: List[EnumSig],
+  globals: fn(String) -> Option[core::EnumInfo]
+): Result[Unit, ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("check_enum_positivity"))
+    False => match enums {
+      Nil => Ok(Unit)
+      Cons(EnumSig::ESig(name, _), rest) => match core::positivity::check_positivity(globals, name) {
+        Err(e) => Err(ElabError::Positivity(e))
+        Ok(Unit) => check_enum_positivity(fuel - 1u32, rest, globals)
+      }
+    }
+  }
+}
+
+pub fn surf_list(items: List[Surf]): Surf {
+  match items {
+    Nil => Surf::SNil
+    Cons(item, rest) => Surf::SCons(item, surf_list(rest))
+  }
+}

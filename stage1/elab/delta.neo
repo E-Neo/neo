@@ -1,0 +1,325 @@
+use super::super::frontend::entry
+use super::super::frontend::surface
+use super::super::frontend::surface::Surf
+use super::super::frontend::resolve
+use super::super::kernel::core
+use list_reverse
+use super::CtorSig
+use super::ElabError
+use super::GlobalDef
+use super::SpineResult
+
+pub fn def_bucket_list(
+  fuel: U32,
+  count: U32,
+  acc: List[List[GlobalDef]]
+): List[List[GlobalDef]] {
+  match fuel == 0u32 {
+    True => acc
+    False => match count == 0u32 {
+      True => acc
+      False => def_bucket_list(fuel - 1u32, count - 1u32, Cons(Nil, acc))
+    }
+  }
+}
+
+pub fn def_bucket_at(table: List[List[GlobalDef]], index: U32): List[GlobalDef] {
+  match table {
+    Nil => Nil
+    Cons(bucket, rest) => match index == 0u32 {
+      True => bucket
+      False => def_bucket_at(rest, index - 1u32)
+    }
+  }
+}
+
+pub fn def_bucket_update(
+  table: List[List[GlobalDef]],
+  index: U32,
+  def: GlobalDef
+): List[List[GlobalDef]] {
+  match table {
+    Nil => Nil
+    Cons(bucket, rest) => match index == 0u32 {
+      True => Cons(Cons(def, bucket), rest)
+      False => Cons(bucket, def_bucket_update(rest, index - 1u32, def))
+    }
+  }
+}
+
+pub fn def_table_insert(
+  table: List[List[GlobalDef]],
+  def: GlobalDef
+): List[List[GlobalDef]] {
+  match def {
+    GlobalDef::GDef(name, _, _) => def_bucket_update(table, elab::globals::name_hash(name), def)
+  }
+}
+
+pub fn def_table_lookup(
+  table: List[List[GlobalDef]],
+  name: String
+): Option[GlobalDef] {
+  match def_bucket_at(table, elab::globals::name_hash(name)) {
+    Nil => None
+    Cons(def, rest) => match def {
+      GlobalDef::GDef(other, _, _) => match other == name {
+        True => Some(def)
+        False => def_scan(rest, name)
+      }
+    }
+  }
+}
+
+pub fn def_scan(defs: List[GlobalDef], name: String): Option[GlobalDef] {
+  match defs {
+    Nil => None
+    Cons(def, rest) => match def {
+      GlobalDef::GDef(other, _, _) => match other == name {
+        True => Some(def)
+        False => def_scan(rest, name)
+      }
+    }
+  }
+}
+
+pub fn delta_at(
+  defs_table: List[List[GlobalDef]],
+  name: String,
+  args: List[core::Tm],
+  fallback: core::Tm
+): core::Tm {
+  match def_table_lookup(defs_table, name) {
+    None => fallback
+    Some(GlobalDef::GDef(_, ty, body)) => match elab::tmutil::tm_contains(1000, name, body) {
+      True => fallback
+      False => match elab::tmutil::tm_size(1000, body) < 80u32 {
+        True => elab::tmutil::apply_args(1000, elab::tmutil::wrap_lams(1000, ty, body), args)
+        False => fallback
+      }
+    }
+  }
+}
+
+pub fn delta_reduce(fuel: U32, defs_table: List[List[GlobalDef]], tm: core::Tm): core::Tm {
+  match fuel == 0u32 {
+    True => tm
+    False => match tm {
+      core::Tm::App(f, a) => match elab::lower::spine(1000, tm, Nil) {
+        SpineResult::Sp(head, args) => match head {
+          core::Tm::Const(name) => delta_at(
+            defs_table,
+            name,
+            args,
+            core::Tm::App(delta_reduce(fuel - 1u32, defs_table, f), delta_reduce(fuel - 1u32, defs_table, a))
+          )
+          core::Tm::Var(_) => core::Tm::App(
+            delta_reduce(fuel - 1u32, defs_table, f),
+            delta_reduce(fuel - 1u32, defs_table, a)
+          )
+          core::Tm::App(_, _) => core::Tm::App(
+            delta_reduce(fuel - 1u32, defs_table, f),
+            delta_reduce(fuel - 1u32, defs_table, a)
+          )
+          core::Tm::Ty(_) => core::Tm::App(
+            delta_reduce(fuel - 1u32, defs_table, f),
+            delta_reduce(fuel - 1u32, defs_table, a)
+          )
+          core::Tm::PropTy => core::Tm::App(
+            delta_reduce(fuel - 1u32, defs_table, f),
+            delta_reduce(fuel - 1u32, defs_table, a)
+          )
+          core::Tm::TNil => core::Tm::App(
+            delta_reduce(fuel - 1u32, defs_table, f),
+            delta_reduce(fuel - 1u32, defs_table, a)
+          )
+          core::Tm::TCons(_, _) => core::Tm::App(
+            delta_reduce(fuel - 1u32, defs_table, f),
+            delta_reduce(fuel - 1u32, defs_table, a)
+          )
+          core::Tm::Ind(_, _) => core::Tm::App(
+            delta_reduce(fuel - 1u32, defs_table, f),
+            delta_reduce(fuel - 1u32, defs_table, a)
+          )
+          core::Tm::Ctor(_, _, _) => core::Tm::App(
+            delta_reduce(fuel - 1u32, defs_table, f),
+            delta_reduce(fuel - 1u32, defs_table, a)
+          )
+          core::Tm::Pi(_, _, _) => core::Tm::App(
+            delta_reduce(fuel - 1u32, defs_table, f),
+            delta_reduce(fuel - 1u32, defs_table, a)
+          )
+          core::Tm::Lam(_, _, _) => core::Tm::App(
+            delta_reduce(fuel - 1u32, defs_table, f),
+            delta_reduce(fuel - 1u32, defs_table, a)
+          )
+          core::Tm::Match(_, _) => core::Tm::App(
+            delta_reduce(fuel - 1u32, defs_table, f),
+            delta_reduce(fuel - 1u32, defs_table, a)
+          )
+          core::Tm::TBrNil => core::Tm::App(
+            delta_reduce(fuel - 1u32, defs_table, f),
+            delta_reduce(fuel - 1u32, defs_table, a)
+          )
+          core::Tm::TBrCons(_, _, _, _) => core::Tm::App(
+            delta_reduce(fuel - 1u32, defs_table, f),
+            delta_reduce(fuel - 1u32, defs_table, a)
+          )
+          core::Tm::Eq(_, _) => core::Tm::App(
+            delta_reduce(fuel - 1u32, defs_table, f),
+            delta_reduce(fuel - 1u32, defs_table, a)
+          )
+          core::Tm::ReflTm(_) => core::Tm::App(
+            delta_reduce(fuel - 1u32, defs_table, f),
+            delta_reduce(fuel - 1u32, defs_table, a)
+          )
+          core::Tm::J(_, _, _, _, _, _) => core::Tm::App(
+            delta_reduce(fuel - 1u32, defs_table, f),
+            delta_reduce(fuel - 1u32, defs_table, a)
+          )
+        }
+      }
+      core::Tm::Const(name) => delta_at(defs_table, name, Nil, tm)
+      core::Tm::Pi(name, dom, cod) => core::Tm::Pi(
+        name,
+        delta_reduce(fuel - 1u32, defs_table, dom),
+        delta_reduce(fuel - 1u32, defs_table, cod)
+      )
+      core::Tm::Lam(name, dom, body) => core::Tm::Lam(
+        name,
+        delta_reduce(fuel - 1u32, defs_table, dom),
+        delta_reduce(fuel - 1u32, defs_table, body)
+      )
+      core::Tm::Ind(name, args) => core::Tm::Ind(name, delta_reduce(fuel - 1u32, defs_table, args))
+      core::Tm::Ctor(name, index, args) => core::Tm::Ctor(
+        name,
+        index,
+        delta_reduce(fuel - 1u32, defs_table, args)
+      )
+      core::Tm::Match(scrut, branches) => core::Tm::Match(
+        delta_reduce(fuel - 1u32, defs_table, scrut),
+        delta_reduce(fuel - 1u32, defs_table, branches)
+      )
+      core::Tm::TCons(head, tail) => core::Tm::TCons(
+        delta_reduce(fuel - 1u32, defs_table, head),
+        delta_reduce(fuel - 1u32, defs_table, tail)
+      )
+      core::Tm::TBrCons(index, binders, body, rest) => core::Tm::TBrCons(
+        index,
+        binders,
+        delta_reduce(fuel - 1u32, defs_table, body),
+        delta_reduce(fuel - 1u32, defs_table, rest)
+      )
+      core::Tm::Eq(lhs, rhs) => core::Tm::Eq(
+        delta_reduce(fuel - 1u32, defs_table, lhs),
+        delta_reduce(fuel - 1u32, defs_table, rhs)
+      )
+      core::Tm::ReflTm(value) => core::Tm::ReflTm(delta_reduce(fuel - 1u32, defs_table, value))
+      core::Tm::J(a, b, c, d, e, f) => core::Tm::J(
+        delta_reduce(fuel - 1u32, defs_table, a),
+        delta_reduce(fuel - 1u32, defs_table, b),
+        delta_reduce(fuel - 1u32, defs_table, c),
+        delta_reduce(fuel - 1u32, defs_table, d),
+        delta_reduce(fuel - 1u32, defs_table, e),
+        delta_reduce(fuel - 1u32, defs_table, f)
+      )
+      core::Tm::Var(_) => tm
+      core::Tm::Ty(_) => tm
+      core::Tm::PropTy => tm
+      core::Tm::TNil => tm
+      core::Tm::TBrNil => tm
+    }
+  }
+}
+
+pub fn list_function(name: String): Bool {
+  match name == "list_len" {
+    True => True
+    False => match name == "list_is_empty" {
+      True => True
+      False => match name == "list_append" {
+        True => True
+        False => name == "list_reverse"
+      }
+    }
+  }
+}
+
+pub fn list_arg_type(value: core::Val): Result[core::Val, ElabError] {
+  match value {
+    core::Val::VInd(name, args) => match name == "List" {
+      True => match args {
+        core::Val::VCons(element, core::Val::VNil) => Ok(element)
+        core::Val::VCons(_, _) => Err(ElabError::Unsupported)
+        core::Val::VNil => Err(ElabError::Unsupported)
+        core::Val::VVar(_) => Err(ElabError::Unsupported)
+        core::Val::VConst(_) => Err(ElabError::Unsupported)
+        core::Val::VType(_) => Err(ElabError::Unsupported)
+        core::Val::VProp => Err(ElabError::Unsupported)
+        core::Val::VInd(_, _) => Err(ElabError::Unsupported)
+        core::Val::VCtor(_, _, _) => Err(ElabError::Unsupported)
+        core::Val::VPi(_, _, _, _) => Err(ElabError::Unsupported)
+        core::Val::VLam(_, _, _, _) => Err(ElabError::Unsupported)
+        core::Val::VApp(_, _) => Err(ElabError::Unsupported)
+        core::Val::VError(e) => Err(ElabError::Kernel(e))
+      }
+      False => Err(ElabError::Unsupported)
+    }
+    core::Val::VError(e) => Err(ElabError::Kernel(e))
+    core::Val::VNil => Err(ElabError::Unsupported)
+    core::Val::VCons(_, _) => Err(ElabError::Unsupported)
+    core::Val::VVar(_) => Err(ElabError::Unsupported)
+    core::Val::VConst(_) => Err(ElabError::Unsupported)
+    core::Val::VType(_) => Err(ElabError::Unsupported)
+    core::Val::VProp => Err(ElabError::Unsupported)
+    core::Val::VCtor(_, _, _) => Err(ElabError::Unsupported)
+    core::Val::VPi(_, _, _, _) => Err(ElabError::Unsupported)
+    core::Val::VLam(_, _, _, _) => Err(ElabError::Unsupported)
+    core::Val::VApp(_, _) => Err(ElabError::Unsupported)
+  }
+}
+
+pub fn elab_list_call(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctors: List[CtorSig],
+  ctx: List[core::Val],
+  names: List[String],
+  name: String,
+  args: List[Surf]
+): Result[core::Tm, ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("elab_list_call"))
+    False => match args {
+      Cons(first, rest) => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, first) {
+        Err(e) => Err(e)
+        Ok(first_tm) => match core::infer::infer(10000, globals, ctx, first_tm) {
+          Err(e) => Err(ElabError::Kernel(e))
+          Ok(first_ty) => match list_arg_type(first_ty) {
+            Err(e) => Err(e)
+            Ok(element) => match core::eval::quote(10000, core::apply::ctx_len(ctx), element) {
+              Err(e) => Err(ElabError::Kernel(e))
+              Ok(element_tm) => {
+                let fun_tm = core::Tm::App(core::Tm::Const(name), element_tm)
+                match core::infer::infer(10000, globals, ctx, fun_tm) {
+                  Err(e) => Err(ElabError::Kernel(e))
+                  Ok(fun_ty) => elab::app::elab_app_check_args(
+                    fuel - 1u32,
+                    globals,
+                    ctors,
+                    ctx,
+                    names,
+                    fun_tm,
+                    fun_ty,
+                    args
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+      Nil => Err(ElabError::Unsupported)
+    }
+  }
+}

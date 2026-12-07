@@ -1,0 +1,538 @@
+use super::super::frontend::entry
+use super::super::frontend::surface
+use super::super::frontend::surface::Surf
+use super::super::frontend::resolve
+use super::super::kernel::core
+use list_reverse
+use super::CtorSig
+use super::ElabError
+use super::EnumSig
+use super::GlobalSig
+use super::ParamCtx
+use super::ParamInfo
+use super::SpineResult
+
+pub fn lower_index_args(
+  fuel: U32,
+  is_ctor: fn(String) -> Bool,
+  is_type: fn(String) -> Bool,
+  args: core::Tm
+): core::Tm {
+  match fuel == 0u32 {
+    True => args
+    False => match args {
+      core::Tm::TNil => core::Tm::TNil
+      core::Tm::TCons(arg, rest) => core::Tm::TCons(
+        lower_index_tm(fuel - 1u32, is_ctor, is_type, arg, True),
+        lower_index_args(fuel - 1u32, is_ctor, is_type, rest)
+      )
+      core::Tm::Var(_) => args
+      core::Tm::Const(_) => args
+      core::Tm::Ty(_) => args
+      core::Tm::PropTy => args
+      core::Tm::Ind(_, _) => args
+      core::Tm::Ctor(_, _, _) => args
+      core::Tm::Pi(_, _, _) => args
+      core::Tm::Lam(_, _, _) => args
+      core::Tm::App(_, _) => args
+      core::Tm::Match(_, _) => args
+      core::Tm::TBrNil => args
+      core::Tm::TBrCons(_, _, _, _) => args
+      core::Tm::Eq(_, _) => args
+      core::Tm::ReflTm(_) => args
+      core::Tm::J(_, _, _, _, _, _) => args
+    }
+  }
+}
+
+pub fn ind_app(fuel: U32, acc: core::Tm, args: core::Tm): core::Tm {
+  match fuel == 0u32 {
+    True => acc
+    False => match args {
+      core::Tm::TNil => acc
+      core::Tm::TCons(arg, rest) => ind_app(fuel - 1u32, core::Tm::App(acc, arg), rest)
+      core::Tm::Var(_) => acc
+      core::Tm::Const(_) => acc
+      core::Tm::Ty(_) => acc
+      core::Tm::PropTy => acc
+      core::Tm::Ind(_, _) => acc
+      core::Tm::Ctor(_, _, _) => acc
+      core::Tm::Pi(_, _, _) => acc
+      core::Tm::Lam(_, _, _) => acc
+      core::Tm::App(_, _) => acc
+      core::Tm::Match(_, _) => acc
+      core::Tm::TBrNil => acc
+      core::Tm::TBrCons(_, _, _, _) => acc
+      core::Tm::Eq(_, _) => acc
+      core::Tm::ReflTm(_) => acc
+      core::Tm::J(_, _, _, _, _, _) => acc
+    }
+  }
+}
+
+pub fn lower_index_tm(
+  fuel: U32,
+  is_ctor: fn(String) -> Bool,
+  is_type: fn(String) -> Bool,
+  tm: core::Tm,
+  in_args: Bool
+): core::Tm {
+  match fuel == 0u32 {
+    True => tm
+    False => match tm {
+      core::Tm::Ind(name, args) => match in_args {
+        True => match is_type(name) {
+          True => core::Tm::Ind(name, lower_index_args(fuel - 1u32, is_ctor, is_type, args))
+          False => ind_app(
+            fuel - 1u32,
+            core::Tm::Const(name),
+            lower_index_args(fuel - 1u32, is_ctor, is_type, args)
+          )
+        }
+        False => core::Tm::Ind(name, lower_index_args(fuel - 1u32, is_ctor, is_type, args))
+      }
+      core::Tm::App(f, a) => core::Tm::App(
+        lower_index_tm(fuel - 1u32, is_ctor, is_type, f, True),
+        lower_index_tm(fuel - 1u32, is_ctor, is_type, a, True)
+      )
+      core::Tm::Pi(name, dom, cod) => core::Tm::Pi(
+        name,
+        lower_index_tm(fuel - 1u32, is_ctor, is_type, dom, in_args),
+        lower_index_tm(fuel - 1u32, is_ctor, is_type, cod, in_args)
+      )
+      core::Tm::Lam(name, dom, body) => core::Tm::Lam(
+        name,
+        lower_index_tm(fuel - 1u32, is_ctor, is_type, dom, in_args),
+        lower_index_tm(fuel - 1u32, is_ctor, is_type, body, in_args)
+      )
+      core::Tm::Ctor(name, index, args) => core::Tm::Ctor(
+        name,
+        index,
+        lower_index_args(fuel - 1u32, is_ctor, is_type, args)
+      )
+      core::Tm::Match(scrut, branches) => core::Tm::Match(
+        lower_index_tm(fuel - 1u32, is_ctor, is_type, scrut, True),
+        lower_index_tm(fuel - 1u32, is_ctor, is_type, branches, True)
+      )
+      core::Tm::TCons(head, tail) => core::Tm::TCons(
+        lower_index_tm(fuel - 1u32, is_ctor, is_type, head, True),
+        lower_index_tm(fuel - 1u32, is_ctor, is_type, tail, True)
+      )
+      core::Tm::TBrCons(index, binders, body, rest) => core::Tm::TBrCons(
+        index,
+        binders,
+        lower_index_tm(fuel - 1u32, is_ctor, is_type, body, True),
+        lower_index_tm(fuel - 1u32, is_ctor, is_type, rest, True)
+      )
+      core::Tm::Eq(lhs, rhs) => core::Tm::Eq(
+        lower_index_tm(fuel - 1u32, is_ctor, is_type, lhs, True),
+        lower_index_tm(fuel - 1u32, is_ctor, is_type, rhs, True)
+      )
+      core::Tm::ReflTm(value) => core::Tm::ReflTm(
+        lower_index_tm(fuel - 1u32, is_ctor, is_type, value, True)
+      )
+      core::Tm::J(a, b, c, d, e, f) => core::Tm::J(
+        lower_index_tm(fuel - 1u32, is_ctor, is_type, a, True),
+        lower_index_tm(fuel - 1u32, is_ctor, is_type, b, True),
+        lower_index_tm(fuel - 1u32, is_ctor, is_type, c, True),
+        lower_index_tm(fuel - 1u32, is_ctor, is_type, d, True),
+        lower_index_tm(fuel - 1u32, is_ctor, is_type, e, True),
+        lower_index_tm(fuel - 1u32, is_ctor, is_type, f, True)
+      )
+      core::Tm::Var(_) => tm
+      core::Tm::Const(_) => tm
+      core::Tm::Ty(_) => tm
+      core::Tm::PropTy => tm
+      core::Tm::TNil => tm
+      core::Tm::TBrNil => tm
+    }
+  }
+}
+
+pub fn lower_type_indices(
+  fuel: U32,
+  is_ctor: fn(String) -> Bool,
+  is_type: fn(String) -> Bool,
+  ctors: List[CtorSig],
+  tm: core::Tm
+): core::Tm {
+  lower_ctors(fuel, ctors, lower_index_tm(fuel, is_ctor, is_type, tm, False))
+}
+
+pub fn lower_ctor_list(
+  is_ctor: fn(String) -> Bool,
+  is_type: fn(String) -> Bool,
+  ctors: List[CtorSig],
+  list: core::CtorList
+): core::CtorList {
+  match list {
+    core::CtorList::CNil => core::CtorList::CNil
+    core::CtorList::CCons(core::CtorInfo::CtorData(name, enum_name, index, num_params, num_fields, ty), rest) => core::CtorList::CCons(
+      core::CtorInfo::CtorData(
+        name,
+        enum_name,
+        index,
+        num_params,
+        num_fields,
+        lower_type_indices(1000, is_ctor, is_type, ctors, ty)
+      ),
+      lower_ctor_list(is_ctor, is_type, ctors, rest)
+    )
+  }
+}
+
+pub fn lower_enum_sigs(
+  enums: List[EnumSig],
+  ctors: List[CtorSig],
+  acc: List[EnumSig]
+): List[EnumSig] {
+  lower_enum_sigs_go(enums, enums, ctors, elab::signature::type_name_pred(enums), acc)
+}
+
+/// Constructor types are lowered against the whole enum list, not just the
+/// suffix that has not been visited yet: an enum may mention one declared
+/// later in the source, and that name must still be treated as a type.
+pub fn lower_enum_sigs_go(
+  remaining: List[EnumSig],
+  all_enums: List[EnumSig],
+  ctors: List[CtorSig],
+  is_type: fn(String) -> Bool,
+  acc: List[EnumSig]
+): List[EnumSig] {
+  match remaining {
+    Nil => list_reverse[EnumSig](acc, Nil)
+    Cons(sig, rest) => match sig {
+      EnumSig::ESig(name, core::EnumInfo::EnumData(_, num_params, sort, flag, ctor_list)) => lower_enum_sigs_go(
+        rest,
+        all_enums,
+        ctors,
+        is_type,
+        Cons(
+          EnumSig::ESig(
+            name,
+            core::EnumInfo::EnumData(
+              name,
+              num_params,
+              sort,
+              flag,
+              lower_ctor_list(
+                elab::signature::ctor_name_pred(ctors),
+                is_type,
+                ctors,
+                ctor_list
+              )
+            )
+          ),
+          acc
+        )
+      )
+      EnumSig::ESig(_, core::EnumInfo::FnData(_, _)) => lower_enum_sigs_go(
+        rest,
+        all_enums,
+        ctors,
+        is_type,
+        acc
+      )
+    }
+  }
+}
+
+pub fn lower_infos_step(
+  fuel: U32,
+  is_ctor: fn(String) -> Bool,
+  is_type: fn(String) -> Bool,
+  ctors: List[CtorSig],
+  name: String,
+  implicit: Bool,
+  dom: core::Tm,
+  rest: List[ParamInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  acc: List[ParamInfo]
+): Result[ParamCtx, ElabError] {
+  match elab::types::elab_eval(ctx, lower_type_indices(fuel, is_ctor, is_type, ctors, dom)) {
+    Err(e) => Err(e)
+    Ok(value) => lower_infos(
+      fuel,
+      is_ctor,
+      is_type,
+      ctors,
+      rest,
+      Cons(value, ctx),
+      Cons(name, names),
+      Cons(ParamInfo::PInfo(name, lower_type_indices(fuel, is_ctor, is_type, ctors, dom), implicit), acc)
+    )
+  }
+}
+
+pub fn lower_infos(
+  fuel: U32,
+  is_ctor: fn(String) -> Bool,
+  is_type: fn(String) -> Bool,
+  ctors: List[CtorSig],
+  infos: List[ParamInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  acc: List[ParamInfo]
+): Result[ParamCtx, ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("lower_infos"))
+    False => match infos {
+      Nil => Ok(ParamCtx::PParams(ctx, names, list_reverse[ParamInfo](acc, Nil)))
+      Cons(info, rest) => match info {
+        ParamInfo::PInfo(name, dom, implicit) => lower_infos_step(fuel - 1u32, is_ctor, is_type, ctors, name, implicit, dom, rest, ctx, names, acc)
+      }
+    }
+  }
+}
+
+pub fn lower_sig_done(
+  enums: List[EnumSig],
+  ctors: List[CtorSig],
+  name: String,
+  ty: core::Tm,
+  params: ParamCtx,
+  ret_tm: core::Tm,
+  body: Surf
+): Result[GlobalSig, ElabError] {
+  match params {
+    ParamCtx::PParams(ctx, names, infos) => Ok(GlobalSig::GSig(
+      name,
+      lower_type_indices(1000, elab::signature::ctor_name_pred(ctors), elab::signature::type_name_pred(enums), ctors, ty),
+      ParamCtx::PParams(ctx, names, infos),
+      lower_type_indices(
+        1000,
+        elab::signature::ctor_name_pred(ctors),
+        elab::signature::type_name_pred(enums),
+        ctors,
+        ret_tm
+      ),
+      body
+    ))
+  }
+}
+
+pub fn lower_sig_go(
+  fuel: U32,
+  enums: List[EnumSig],
+  ctors: List[CtorSig],
+  name: String,
+  ty: core::Tm,
+  params: ParamCtx,
+  ret_tm: core::Tm,
+  body: Surf
+): Result[GlobalSig, ElabError] {
+  match params {
+    ParamCtx::PParams(_, _, infos) => match lower_infos(fuel, elab::signature::ctor_name_pred(ctors), elab::signature::type_name_pred(enums), ctors, infos, Nil, Nil, Nil) {
+      Err(e) => Err(e)
+      Ok(result) => lower_sig_done(enums, ctors, name, ty, result, ret_tm, body)
+    }
+  }
+}
+
+pub fn lower_sig(
+  fuel: U32,
+  enums: List[EnumSig],
+  ctors: List[CtorSig],
+  sig: GlobalSig
+): Result[GlobalSig, ElabError] {
+  match sig {
+    GlobalSig::GSig(name, ty, params, ret_tm, body) => lower_sig_go(fuel, enums, ctors, name, ty, params, ret_tm, body)
+  }
+}
+
+pub fn collect_sigs(
+  enums: List[EnumSig],
+  ctors: List[CtorSig],
+  items: List[Surf]
+): Result[List[GlobalSig], ElabError] {
+  match items {
+    Nil => Ok(Nil)
+    Cons(item, rest) => match elab::signature::is_fn(item) {
+      True => match elab::signature::elab_signature(1000, item) {
+        Err(e) => Err(e)
+        Ok(sig) => match lower_sig(1000, enums, ctors, sig) {
+          Err(e) => Err(e)
+          Ok(lowered) => match collect_sigs(enums, ctors, rest) {
+            Err(e) => Err(e)
+            Ok(more) => Ok(Cons(lowered, more))
+          }
+        }
+      }
+      False => match elab::signature::check_impl_item(enums, item) {
+        Err(e) => Err(e)
+        Ok(_) => collect_sigs(enums, ctors, rest)
+      }
+    }
+  }
+}
+
+pub fn find_sig(name: String, sigs: List[GlobalSig]): Option[GlobalSig] {
+  match sigs {
+    Nil => None
+    Cons(sig, rest) => match sig {
+      GlobalSig::GSig(other, _, _, _, _) => match other == name {
+        True => Some(sig)
+        False => find_sig(name, rest)
+      }
+    }
+  }
+}
+
+pub fn spine(fuel: U32, tm: core::Tm, acc: List[core::Tm]): SpineResult {
+  match fuel == 0u32 {
+    True => SpineResult::Sp(tm, acc)
+    False => match tm {
+      core::Tm::App(f, a) => spine(fuel - 1u32, f, Cons(a, acc))
+      core::Tm::Var(_) => SpineResult::Sp(tm, acc)
+      core::Tm::Const(_) => SpineResult::Sp(tm, acc)
+      core::Tm::Ty(_) => SpineResult::Sp(tm, acc)
+      core::Tm::PropTy => SpineResult::Sp(tm, acc)
+      core::Tm::Ind(_, _) => SpineResult::Sp(tm, acc)
+      core::Tm::Ctor(_, _, _) => SpineResult::Sp(tm, acc)
+      core::Tm::Pi(_, _, _) => SpineResult::Sp(tm, acc)
+      core::Tm::Lam(_, _, _) => SpineResult::Sp(tm, acc)
+      core::Tm::Match(_, _) => SpineResult::Sp(tm, acc)
+      core::Tm::TNil => SpineResult::Sp(tm, acc)
+      core::Tm::TCons(_, _) => SpineResult::Sp(tm, acc)
+      core::Tm::TBrNil => SpineResult::Sp(tm, acc)
+      core::Tm::TBrCons(_, _, _, _) => SpineResult::Sp(tm, acc)
+      core::Tm::Eq(_, _) => SpineResult::Sp(tm, acc)
+      core::Tm::ReflTm(_) => SpineResult::Sp(tm, acc)
+      core::Tm::J(_, _, _, _, _, _) => SpineResult::Sp(tm, acc)
+    }
+  }
+}
+
+pub fn tm_list(items: List[core::Tm]): core::Tm {
+  match items {
+    Nil => core::Tm::TNil
+    Cons(item, rest) => core::Tm::TCons(item, tm_list(rest))
+  }
+}
+
+pub fn lower_args(fuel: U32, ctors: List[CtorSig], args: List[core::Tm], acc: List[core::Tm]): List[core::Tm] {
+  match fuel == 0u32 {
+    True => list_reverse[core::Tm](acc, Nil)
+    False => match args {
+      Nil => list_reverse[core::Tm](acc, Nil)
+      Cons(arg, rest) => lower_args(
+        fuel - 1u32,
+        ctors,
+        rest,
+        Cons(lower_ctors(1000, ctors, arg), acc)
+      )
+    }
+  }
+}
+
+pub fn lower_app_args(
+  fuel: U32,
+  ctors: List[CtorSig],
+  head: core::Tm,
+  args: List[core::Tm]
+): core::Tm {
+  elab::tmutil::apply_args(
+    1000,
+    lower_ctors(fuel - 1u32, ctors, head),
+    lower_args(fuel - 1u32, ctors, args, Nil)
+  )
+}
+
+pub fn lower_ctors(fuel: U32, ctors: List[CtorSig], tm: core::Tm): core::Tm {
+  match fuel == 0u32 {
+    True => tm
+    False => match tm {
+      core::Tm::Const(name) => match elab::enums::find_ctor_sig(name, ctors) {
+        Some(CtorSig::CSig(_, enum_name, index, num_params, _, _)) => match num_params == 0u32 {
+          True => core::Tm::Ctor(enum_name, index, core::Tm::TNil)
+          False => tm
+        }
+        None => tm
+      }
+      core::Tm::App(_, _) => match spine(1000, tm, Nil) {
+        SpineResult::Sp(head, args) => match head {
+          core::Tm::Const(name) => match elab::enums::find_ctor_sig(name, ctors) {
+            Some(CtorSig::CSig(_, enum_name, index, num_params, _, _)) => match num_params == 0u32 {
+              True => core::Tm::Ctor(
+                enum_name,
+                index,
+                tm_list(lower_args(fuel - 1u32, ctors, args, Nil))
+              )
+              False => elab::tmutil::apply_args(
+                1000,
+                head,
+                lower_args(fuel - 1u32, ctors, args, Nil)
+              )
+            }
+            None => elab::tmutil::apply_args(
+              1000,
+              head,
+              lower_args(fuel - 1u32, ctors, args, Nil)
+            )
+          }
+          core::Tm::App(_, _) => lower_app_args(fuel, ctors, head, args)
+          core::Tm::Var(_) => lower_app_args(fuel, ctors, head, args)
+          core::Tm::Ty(_) => lower_app_args(fuel, ctors, head, args)
+          core::Tm::PropTy => lower_app_args(fuel, ctors, head, args)
+          core::Tm::Ind(_, _) => lower_app_args(fuel, ctors, head, args)
+          core::Tm::Ctor(_, _, _) => lower_app_args(fuel, ctors, head, args)
+          core::Tm::Pi(_, _, _) => lower_app_args(fuel, ctors, head, args)
+          core::Tm::Lam(_, _, _) => lower_app_args(fuel, ctors, head, args)
+          core::Tm::Match(_, _) => lower_app_args(fuel, ctors, head, args)
+          core::Tm::TNil => lower_app_args(fuel, ctors, head, args)
+          core::Tm::TCons(_, _) => lower_app_args(fuel, ctors, head, args)
+          core::Tm::TBrNil => lower_app_args(fuel, ctors, head, args)
+          core::Tm::TBrCons(_, _, _, _) => lower_app_args(fuel, ctors, head, args)
+          core::Tm::Eq(_, _) => lower_app_args(fuel, ctors, head, args)
+          core::Tm::ReflTm(_) => lower_app_args(fuel, ctors, head, args)
+          core::Tm::J(_, _, _, _, _, _) => lower_app_args(fuel, ctors, head, args)
+        }
+      }
+      core::Tm::Ind(name, args) => core::Tm::Ind(name, lower_ctors(fuel - 1u32, ctors, args))
+      core::Tm::Ctor(name, index, args) => core::Tm::Ctor(name, index, lower_ctors(fuel - 1u32, ctors, args))
+      core::Tm::Pi(name, dom, cod) => core::Tm::Pi(
+        name,
+        lower_ctors(fuel - 1u32, ctors, dom),
+        lower_ctors(fuel - 1u32, ctors, cod)
+      )
+      core::Tm::Lam(name, dom, body) => core::Tm::Lam(
+        name,
+        lower_ctors(fuel - 1u32, ctors, dom),
+        lower_ctors(fuel - 1u32, ctors, body)
+      )
+      core::Tm::Match(scrut, branches) => core::Tm::Match(
+        lower_ctors(fuel - 1u32, ctors, scrut),
+        lower_ctors(fuel - 1u32, ctors, branches)
+      )
+      core::Tm::TCons(head, tail) => core::Tm::TCons(
+        lower_ctors(fuel - 1u32, ctors, head),
+        lower_ctors(fuel - 1u32, ctors, tail)
+      )
+      core::Tm::TBrCons(index, binders, body, rest) => core::Tm::TBrCons(
+        index,
+        binders,
+        lower_ctors(fuel - 1u32, ctors, body),
+        lower_ctors(fuel - 1u32, ctors, rest)
+      )
+      core::Tm::Eq(lhs, rhs) => core::Tm::Eq(
+        lower_ctors(fuel - 1u32, ctors, lhs),
+        lower_ctors(fuel - 1u32, ctors, rhs)
+      )
+      core::Tm::ReflTm(value) => core::Tm::ReflTm(lower_ctors(fuel - 1u32, ctors, value))
+      core::Tm::J(a, b, c, d, e, f) => core::Tm::J(
+        lower_ctors(fuel - 1u32, ctors, a),
+        lower_ctors(fuel - 1u32, ctors, b),
+        lower_ctors(fuel - 1u32, ctors, c),
+        lower_ctors(fuel - 1u32, ctors, d),
+        lower_ctors(fuel - 1u32, ctors, e),
+        lower_ctors(fuel - 1u32, ctors, f)
+      )
+      core::Tm::Var(_) => tm
+      core::Tm::Ty(_) => tm
+      core::Tm::PropTy => tm
+      core::Tm::TNil => tm
+      core::Tm::TBrNil => tm
+    }
+  }
+}

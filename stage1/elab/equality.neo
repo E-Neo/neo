@@ -1,0 +1,279 @@
+use super::super::frontend::entry
+use super::super::frontend::surface
+use super::super::frontend::surface::Surf
+use super::super::frontend::resolve
+use super::super::kernel::core
+use list_reverse
+use super::CtorSig
+use super::ElabError
+
+/// Extracts the single body of an equality elimination arm. The arm must be
+/// a `Refl` pattern (or a wildcard), matching the kernel's `J` eliminator.
+pub fn eq_arm_body(arms: List[Surf]): Result[Surf, ElabError] {
+  match arms {
+    Nil => Err(ElabError::Unsupported)
+    Cons(arm, rest) => match rest {
+      Cons(_, _) => Err(ElabError::Unsupported)
+      Nil => match elab::patterns::arm_pattern(arm) {
+        None => Err(ElabError::Unsupported)
+        Some(pattern) => match pattern {
+          Surf::SNil => Err(ElabError::Unsupported)
+          Surf::SCons(p0, p1) => Err(ElabError::Unsupported)
+          Surf::ONone => Err(ElabError::Unsupported)
+          Surf::OSome(p0) => Err(ElabError::Unsupported)
+          Surf::SProgram(p0) => Err(ElabError::Unsupported)
+          Surf::SMod(p0, p1, p2) => Err(ElabError::Unsupported)
+          Surf::SUse(p0, p1) => Err(ElabError::Unsupported)
+          Surf::SUseName(p0, p1) => Err(ElabError::Unsupported)
+          Surf::SUseGlob(p0) => Err(ElabError::Unsupported)
+          Surf::SUseGroup(p0, p1) => Err(ElabError::Unsupported)
+          Surf::SEnum(p0, p1, p2, p3, p4) => Err(ElabError::Unsupported)
+          Surf::SCtor(p0, p1, p2) => Err(ElabError::Unsupported)
+          Surf::SField(p0, p1) => Err(ElabError::Unsupported)
+          Surf::SFn(p0, p1, p2, p3, p4, p5, p6) => Err(ElabError::Unsupported)
+          Surf::SImpl(p0, p1, p2) => Err(ElabError::Unsupported)
+          Surf::SExtern(p0, p1, p2, p3, p4, p5) => Err(ElabError::Unsupported)
+          Surf::SParam(p0, p1, p2) => Err(ElabError::Unsupported)
+          Surf::SBlock(p0, p1) => Err(ElabError::Unsupported)
+          Surf::SBinding(p0, p1, p2) => Err(ElabError::Unsupported)
+          Surf::SBinder(p0, p1, p2) => Err(ElabError::Unsupported)
+          Surf::SArm(p0, p1) => Err(ElabError::Unsupported)
+          Surf::SPatWild => match elab::patterns::arm_body(arm) {
+            None => Err(ElabError::Unsupported)
+            Some(inner) => Ok(inner)
+          }
+          Surf::SPatVar(p0) => match p0 == "Refl" {
+            True => match elab::patterns::arm_body(arm) {
+              None => Err(ElabError::Unsupported)
+              Some(inner) => Ok(inner)
+            }
+            False => Err(ElabError::Unsupported)
+          }
+          Surf::SPatCtor(p0, p1) => Err(ElabError::Unsupported)
+          Surf::SVar(p0) => Err(ElabError::Unsupported)
+          Surf::SPath(p0) => Err(ElabError::Unsupported)
+          Surf::SNum(p0) => Err(ElabError::Unsupported)
+          Surf::SNumU32(p0) => Err(ElabError::Unsupported)
+          Surf::SStr(p0) => Err(ElabError::Unsupported)
+          Surf::SBytes(p0) => Err(ElabError::Unsupported)
+          Surf::SType(p0) => Err(ElabError::Unsupported)
+          Surf::SProp => Err(ElabError::Unsupported)
+          Surf::SFnType(p0, p1) => Err(ElabError::Unsupported)
+          Surf::SFnLam(p0, p1) => Err(ElabError::Unsupported)
+          Surf::SApp(p0, p1, p2) => Err(ElabError::Unsupported)
+          Surf::SMethod(p0, p1, p2, p3, p4) => Err(ElabError::Unsupported)
+          Surf::SBin(p0, p1, p2) => Err(ElabError::Unsupported)
+          Surf::SMatch(p0, p1) => Err(ElabError::Unsupported)
+          Surf::SEq(p0, p1) => Err(ElabError::Unsupported)
+          Surf::SRefl => Err(ElabError::Unsupported)
+          Surf::SAscribe(p0, p1) => Err(ElabError::Unsupported)
+          Surf::SParen(p0) => Err(ElabError::Unsupported)
+        }
+      }
+    }
+  }
+}
+
+pub fn eq_force_list(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  values: core::Val
+): core::Val {
+  match fuel == 0u32 {
+    True => values
+    False => match values {
+      core::Val::VNil => core::Val::VNil
+      core::Val::VCons(head, tail) => core::Val::VCons(
+        eq_force_val(fuel - 1u32, globals, head),
+        eq_force_list(fuel - 1u32, globals, tail)
+      )
+      core::Val::VVar(_) => values
+      core::Val::VConst(_) => values
+      core::Val::VType(_) => values
+      core::Val::VProp => values
+      core::Val::VInd(_, _) => values
+      core::Val::VCtor(_, _, _) => values
+      core::Val::VPi(_, _, _, _) => values
+      core::Val::VLam(_, _, _, _) => values
+      core::Val::VApp(_, _) => values
+      core::Val::VError(_) => values
+    }
+  }
+}
+
+/// Weak-head normalizes a value and its immediate arguments. Equality
+/// elimination abstracts the right-hand side out of the expected type, so
+/// reducible indices (for example `add(succ(p), zero)`) must expose that
+/// subterm first, mirroring the reference elaborator's eager evaluation.
+pub fn eq_force_val(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  value: core::Val
+): core::Val {
+  match fuel == 0u32 {
+    True => value
+    False => {
+      let reduced = core::eval::whnf(fuel - 1u32, globals, value)
+      match reduced {
+        core::Val::VNil => core::Val::VNil
+        core::Val::VCons(head, tail) => core::Val::VCons(
+          eq_force_val(fuel - 1u32, globals, head),
+          eq_force_list(fuel - 1u32, globals, tail)
+        )
+        core::Val::VInd(name, args) => core::Val::VInd(
+          name,
+          eq_force_list(fuel - 1u32, globals, args)
+        )
+        core::Val::VCtor(name, index, args) => core::Val::VCtor(
+          name,
+          index,
+          eq_force_list(fuel - 1u32, globals, args)
+        )
+        core::Val::VApp(f, a) => core::Val::VApp(
+          eq_force_val(fuel - 1u32, globals, f),
+          eq_force_val(fuel - 1u32, globals, a)
+        )
+        core::Val::VPi(name, dom, cod, env) => core::Val::VPi(
+          name,
+          eq_force_val(fuel - 1u32, globals, dom),
+          cod,
+          env
+        )
+        core::Val::VLam(name, dom, body, env) => core::Val::VLam(
+          name,
+          eq_force_val(fuel - 1u32, globals, dom),
+          body,
+          env
+        )
+        core::Val::VVar(_) => reduced
+        core::Val::VConst(_) => reduced
+        core::Val::VType(_) => reduced
+        core::Val::VProp => reduced
+        core::Val::VError(_) => reduced
+      }
+    }
+  }
+}
+
+pub fn eq_motive(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  ty_tm: core::Tm,
+  rhs: core::Val,
+  expected: Option[core::Val],
+  body: Surf
+): Result[core::Tm, ElabError] {
+  let level = core::apply::ctx_len(ctx) + 1u32
+  match expected {
+    Some(exp) => match core::eval::quote(10000, level, eq_force_val(10000u32, globals, exp)) {
+      Err(e) => Err(ElabError::Kernel(e))
+      Ok(res_tm) => match core::eval::quote(10000, level, rhs) {
+        Err(e) => Err(ElabError::Kernel(e))
+        Ok(target_tm) => Ok(core::Tm::Lam(
+          "_",
+          ty_tm,
+          core::infer::abstract_term(100000, target_tm, core::Tm::Var(0u32), res_tm)
+        ))
+      }
+    }
+    None => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, body) {
+      Err(e) => Err(e)
+      Ok(body_tm) => match core::infer::infer(10000, globals, ctx, body_tm) {
+        Err(e) => Err(ElabError::Kernel(e))
+        Ok(body_ty) => match core::eval::quote(10000, level, eq_force_val(10000u32, globals, body_ty)) {
+          Err(e) => Err(ElabError::Kernel(e))
+          Ok(res_tm) => Ok(core::Tm::Lam("_", ty_tm, res_tm))
+        }
+      }
+    }
+  }
+}
+
+/// Equality elimination: `match p { Refl => body }` becomes `J`.
+pub fn elab_eq_match(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctors: List[CtorSig],
+  ctx: List[core::Val],
+  names: List[String],
+  expected: Option[core::Val],
+  params: core::Val,
+  scrut_tm: core::Tm,
+  arms: List[Surf]
+): Result[core::Tm, ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("elab_eq_match"))
+    False => match params {
+      core::Val::VCons(lhs0, core::Val::VCons(rhs0, core::Val::VNil)) => {
+        let lhs = eq_force_val(10000u32, globals, lhs0)
+        let rhs = eq_force_val(10000u32, globals, rhs0)
+        match eq_arm_body(arms) {
+          Err(e) => Err(e)
+          Ok(body) => match core::eval::quote(10000, core::apply::ctx_len(ctx), lhs) {
+            Err(e) => Err(ElabError::Kernel(e))
+            Ok(lhs_tm) => match core::infer::infer(10000, globals, ctx, lhs_tm) {
+              Err(e) => Err(ElabError::Kernel(e))
+              Ok(lhs_ty) => match core::eval::quote(10000, core::apply::ctx_len(ctx), lhs_ty) {
+                Err(e) => Err(ElabError::Kernel(e))
+                Ok(ty_tm) => match eq_motive(
+                  fuel - 1u32,
+                  globals,
+                  ctx,
+                  names,
+                  ty_tm,
+                  rhs,
+                  expected,
+                  body
+                ) {
+                  Err(e) => Err(e)
+                  Ok(motive) => match core::eval::eval(10000, core::apply::ctx_env(ctx), motive) {
+                    Err(e) => Err(ElabError::Kernel(e))
+                    Ok(motive_v) => match core::apply::apply_val(10000, motive_v, lhs) {
+                      Err(e) => Err(ElabError::Kernel(e))
+                      Ok(refl_expected) => match elab::bindings::elab_check(
+                        fuel - 1u32,
+                        globals,
+                        ctors,
+                        ctx,
+                        names,
+                        body,
+                        refl_expected
+                      ) {
+                        Err(e) => Err(e)
+                        Ok(refl_case) => match core::eval::quote(10000, core::apply::ctx_len(ctx), rhs) {
+                          Err(e) => Err(ElabError::Kernel(e))
+                          Ok(rhs_tm) => Ok(core::Tm::J(
+                            ty_tm,
+                            lhs_tm,
+                            rhs_tm,
+                            scrut_tm,
+                            motive,
+                            refl_case
+                          ))
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      core::Val::VCons(_, _) => Err(ElabError::Unsupported)
+      core::Val::VNil => Err(ElabError::Unsupported)
+      core::Val::VVar(_) => Err(ElabError::Unsupported)
+      core::Val::VConst(_) => Err(ElabError::Unsupported)
+      core::Val::VType(_) => Err(ElabError::Unsupported)
+      core::Val::VProp => Err(ElabError::Unsupported)
+      core::Val::VInd(_, _) => Err(ElabError::Unsupported)
+      core::Val::VCtor(_, _, _) => Err(ElabError::Unsupported)
+      core::Val::VPi(_, _, _, _) => Err(ElabError::Unsupported)
+      core::Val::VLam(_, _, _, _) => Err(ElabError::Unsupported)
+      core::Val::VApp(_, _) => Err(ElabError::Unsupported)
+      core::Val::VError(e) => Err(ElabError::Kernel(e))
+    }
+  }
+}

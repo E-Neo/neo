@@ -1,0 +1,76 @@
+use super::super::frontend::entry
+use super::super::frontend::surface
+use super::super::frontend::surface::Surf
+use super::super::frontend::resolve
+use super::super::kernel::core
+use list_reverse
+use super::CtorSig
+use super::ElabError
+use super::MatCol
+
+pub fn elab_enum_match(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctor_sigs: List[CtorSig],
+  ctx: List[core::Val],
+  names: List[String],
+  expected: Option[core::Val],
+  params: core::Val,
+  scrut_ty: core::Val,
+  scrut_tm: core::Tm,
+  ctors: core::CtorList,
+  arms: List[Surf]
+): Result[core::Tm, ElabError] {
+  let infos = elab::patterns::ctor_items(ctors)
+  match elab::cols::arms_to_rows(1000, infos, arms, names, Nil) {
+    Err(e) => Err(e)
+    Ok(rows) => match elab::cols::rows_have_catch_all(1000, rows, infos) {
+      False => match elab::cols::branches_for_ctors(
+        fuel,
+        globals,
+        elab::cols::enum_name_of(scrut_ty),
+        ctor_sigs,
+        ctx,
+        Nil,
+        0u32,
+        params,
+        infos,
+        infos,
+        rows,
+        expected,
+        elab::cols::scrut_level(ctx, scrut_tm)
+      ) {
+        Err(e) => Err(e)
+        Ok(branches) => Ok(core::Tm::Match(scrut_tm, branches))
+      }
+      True => match elab::cols::rows_allowed(1000, rows, infos) {
+        False => Err(ElabError::Unsupported)
+        True => match core::eval::quote(10000, core::apply::ctx_len(ctx), scrut_ty) {
+          Err(e) => Err(ElabError::Kernel(e))
+          Ok(ty_tm) => {
+            let inner_ctx: List[core::Val] = Cons(scrut_ty, ctx)
+            let inner_names: List[String] = Cons("_", names)
+            match elab::cols::arms_to_rows(1000, infos, arms, inner_names, Nil) {
+              Err(e) => Err(e)
+              Ok(inner_rows) => match elab::cols::compile_cols(
+                fuel,
+                globals,
+                ctor_sigs,
+                inner_ctx,
+                Cons(MatCol::PatCol(scrut_ty, 0u32), Nil),
+                inner_rows,
+                expected
+              ) {
+                Err(e) => Err(e)
+                Ok(expr) => Ok(core::Tm::App(
+                  core::Tm::Lam("_", ty_tm, expr),
+                  scrut_tm
+                ))
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

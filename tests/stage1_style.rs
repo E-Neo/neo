@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 const MAX_LINES: usize = 1000;
 
 /// Files that still exceed the ceiling. Shrink this list; never grow it.
-const ALLOW: &[&str] = &["stage1/elab.neo", "stage1/kernel/core.neo"];
+const ALLOW: &[&str] = &[];
 
 fn collect(path: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(path).expect("read stage1 directory") {
