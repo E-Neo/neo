@@ -41,10 +41,10 @@ fn call_bytes(globals: &Globals, name: &str, bytes: &[u8]) -> V {
     force(globals, vapp(globals, function, argument))
 }
 
-fn text_of(value: &V) -> String {
-    match &**value {
-        Val::PrimLit(PrimLit::Str(bytes)) => String::from_utf8(bytes.to_vec()).unwrap(),
-        other => format!("{other:?}"),
+fn verdict(globals: &Globals, source: &str) -> u32 {
+    match &*call_bytes(globals, "elab::verdict_code", source.as_bytes()) {
+        Val::PrimLit(PrimLit::U32(n)) => *n,
+        other => panic!("expected U32 verdict, got {other:?}"),
     }
 }
 
@@ -53,8 +53,7 @@ fn annotated_let_checks_parameterized_constructor() {
     with_stack(|| {
         let source = "fn f(): List[U32] {\n  let e: List[U32] = Nil\n  e\n}\n";
         let globals = load("stage1/driver.neo");
-        let report = text_of(&call_bytes(&globals, "elab::debug_run", source.as_bytes()));
-        assert_eq!(report, "ok:0");
+        assert_eq!(verdict(&globals, source), 0);
     });
 }
 
@@ -63,7 +62,6 @@ fn lambda_body_match_uses_expected_type() {
     with_stack(|| {
         let source = "fn g(n: String): Option[U32] {\n  None\n}\nfn f(): fn(String) -> Option[U32] {\n  fn(name: String) => match g(name) {\n    Some(info) => Some(info)\n    None => None\n  }\n}\n";
         let globals = load("stage1/driver.neo");
-        let report = text_of(&call_bytes(&globals, "elab::debug_run", source.as_bytes()));
-        assert_eq!(report, "ok:0");
+        assert_eq!(verdict(&globals, source), 0);
     });
 }

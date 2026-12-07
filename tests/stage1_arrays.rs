@@ -37,10 +37,10 @@ fn call_bytes(globals: &Globals, name: &str, bytes: &[u8]) -> V {
     force(globals, vapp(globals, function, argument))
 }
 
-fn text_of(value: &V) -> String {
-    match &**value {
-        Val::PrimLit(PrimLit::Str(bytes)) => String::from_utf8(bytes.to_vec()).unwrap(),
-        other => format!("{other:?}"),
+fn verdict(globals: &Globals, source: &str) -> u32 {
+    match &*call_bytes(globals, "elab::verdict_code", source.as_bytes()) {
+        Val::PrimLit(PrimLit::U32(n)) => *n,
+        other => panic!("expected U32 verdict, got {other:?}"),
     }
 }
 
@@ -70,8 +70,7 @@ fn stage1_elaborates_array_methods() {
             ),
         ];
         for (name, source) in cases {
-            let report = text_of(&call_bytes(&globals, "elab::debug_run", source.as_bytes()));
-            eprintln!("{name}: {report}");
+            assert_eq!(verdict(&globals, source), 0, "array case `{name}` failed");
         }
     });
 }

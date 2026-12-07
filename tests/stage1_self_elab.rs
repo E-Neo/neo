@@ -8,31 +8,6 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::rc::Rc;
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-struct CountingAlloc;
-static ALLOC_BYTES: AtomicUsize = AtomicUsize::new(0);
-static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
-
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOC_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
-        ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        unsafe { System.dealloc(ptr, layout) }
-    }
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        ALLOC_BYTES.fetch_add(new_size, Ordering::Relaxed);
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL_ALLOC: CountingAlloc = CountingAlloc;
-
 use neo::core::PrimLit;
 use neo::elab::elaborate_program;
 use neo::env::Globals;
@@ -42,7 +17,7 @@ use neo::value::{V, Val};
 
 mod common;
 
-use common::{expand, self_source};
+use common::self_source;
 
 fn with_stack(f: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new()
@@ -70,10 +45,10 @@ fn call_bytes(globals: &Globals, name: &str, bytes: &[u8]) -> V {
     force(globals, vapp(globals, function, bytes_value(bytes)))
 }
 
-fn text_of(value: &V) -> String {
-    match &**value {
-        Val::PrimLit(PrimLit::Str(bytes)) => String::from_utf8(bytes.to_vec()).unwrap(),
-        other => format!("{other:?}"),
+fn verdict(globals: &Globals, source: &str) -> u32 {
+    match &*call_bytes(globals, "elab::verdict_code", source.as_bytes()) {
+        Val::PrimLit(PrimLit::U32(n)) => *n,
+        other => panic!("expected U32 verdict, got {other:?}"),
     }
 }
 
@@ -92,10 +67,10 @@ fn stage1_elaborates_its_own_source() {
     with_stack(|| {
         let source = self_source();
         let globals = load("stage1/driver.neo");
-        let report = text_of(&call_bytes(&globals, "elab::debug_run", source.as_bytes()));
-        if !report.starts_with("ok:0") {
+        let report = verdict(&globals, &source);
+        if report != 0 {
             panic!(
-                "Stage 1 rejected its own source ({report}), {} bytes",
+                "Stage 1 rejected its own source (code {report}), {} bytes",
                 source.len()
             );
         }
@@ -134,21 +109,6 @@ fn selfhost_probe_accepts_own_source() {
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "");
     });
 }
-
-#[test]
-#[ignore = "diagnostic helper for the self-elaboration harness"]
-fn locate_first_failure() {
-    with_stack(|| {
-        let source = self_source();
-        let globals = load("stage1/driver.neo");
-        let name = match &*call_bytes(&globals, "elab::debug_fail_name", source.as_bytes()) {
-            Val::PrimLit(PrimLit::Str(bytes)) => String::from_utf8(bytes.to_vec()).unwrap(),
-            other => panic!("expected String, got {other:?}"),
-        };
-        println!("first failure: {name}");
-    });
-}
-
 #[test]
 fn compiled_stage1_elaborates_a_program() {
     with_stack(|| {
@@ -202,175 +162,5 @@ fn compiled_stage1_elaborates_a_program() {
             "generated module rejected the program: {}",
             String::from_utf8_lossy(&run.stderr)
         );
-    });
-}
-
-#[test]
-#[ignore = "diagnostic probe for surface.neo"]
-fn surface_module_probe() {
-    with_stack(|| {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stage1");
-        let text = fs::read_to_string(root.join("frontend/surface.neo")).expect("surface");
-        let source = format!("mod frontend {{\n  mod surface {{\n{text}\n  }}\n}}\n");
-        let globals = load("stage1/driver.neo");
-        let name = match &*call_bytes(&globals, "elab::debug_fail_name", source.as_bytes()) {
-            Val::PrimLit(PrimLit::Str(bytes)) => String::from_utf8(bytes.to_vec()).unwrap(),
-            other => format!("{other:?}"),
-        };
-        println!("surface probe: {name}");
-    });
-}
-
-#[test]
-#[ignore = "diagnostic probe for the frontend subtree"]
-fn frontend_self_probe() {
-    with_stack(|| {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stage1");
-        let dir = root.join("frontend");
-        let source = format!(
-            "mod frontend {{\n{}\n}}\n",
-            expand(&dir.join("mod.neo"), &dir)
-        );
-        let globals = load("stage1/driver.neo");
-        let report = text_of(&call_bytes(&globals, "elab::debug_run", source.as_bytes()));
-        println!("frontend probe: {report}");
-        if !report.starts_with("ok:0") {
-            let detail = text_of(&call_bytes(
-                &globals,
-                "elab::debug_fail_name",
-                source.as_bytes(),
-            ));
-            println!("frontend detail: {detail}");
-        }
-    });
-}
-
-fn cut_kernel_branch(source: &str, start: &str, end: &str) -> String {
-    let i = source.find(start).expect("start marker");
-    let j = source[i..].find(end).expect("end marker") + i;
-    let mut out = String::new();
-    out.push_str(&source[..i]);
-    out.push_str(start);
-    out.push_str("Err(Unsupported)\n");
-    out.push_str(&source[j..]);
-    out
-}
-
-#[test]
-#[ignore = "diagnostic probe for the kernel check branches"]
-fn kernel_check_bisect() {
-    with_stack(|| {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stage1");
-        let dir = root.join("kernel");
-        let base = format!(
-            "mod kernel {{\n{}\n}}\n",
-            expand(&dir.join("mod.neo"), &dir)
-        );
-        let variants = [
-            ("full", base.clone()),
-            (
-                "no_lam",
-                cut_kernel_branch(
-                    &base,
-                    "      Lam(name, dom, body) => match expected {",
-                    "      ReflTm(value) => match expected {",
-                ),
-            ),
-            (
-                "no_refl",
-                cut_kernel_branch(
-                    &base,
-                    "      ReflTm(value) => match expected {",
-                    "      J(_, lhs, rhs, proof, motive, refl_case) =>",
-                ),
-            ),
-            (
-                "no_j",
-                cut_kernel_branch(
-                    &base,
-                    "      J(_, lhs, rhs, proof, motive, refl_case) =>",
-                    "      Var(_) => check_infer(",
-                ),
-            ),
-            (
-                "no_match",
-                cut_kernel_branch(
-                    &base,
-                    "      Match(scrut, branches) => check_match(",
-                    "      TBrNil => check_infer(",
-                ),
-            ),
-        ];
-        let globals = load("stage1/driver.neo");
-        for (name, source) in variants {
-            let report = text_of(&call_bytes(&globals, "elab::debug_run", source.as_bytes()));
-            println!("kernel check {name}: {report}");
-        }
-    });
-}
-
-#[test]
-#[ignore = "diagnostic probe for nested super uses"]
-fn nested_use_probe() {
-    with_stack(|| {
-        let source = "mod frontend {\n  mod surface {\n    enum Surf {\n      SNil\n      SCons(Surf, Surf)\n    }\n    fn scons(head: Surf, tail: Surf): Surf {\n      SCons(head, tail)\n    }\n  }\n  mod other {\n    use super::surface::Surf\n    fn f(x: Surf): Surf {\n      x\n    }\n  }\n}\n";
-        let globals = load("stage1/driver.neo");
-        let name = match &*call_bytes(&globals, "elab::debug_fail_name", source.as_bytes()) {
-            Val::PrimLit(PrimLit::Str(bytes)) => String::from_utf8(bytes.to_vec()).unwrap(),
-            other => format!("{other:?}"),
-        };
-        println!("nested use probe: {name}");
-    });
-}
-
-#[test]
-#[ignore = "diagnostic probe for the kernel subtree"]
-fn kernel_self_probe() {
-    with_stack(|| {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stage1");
-        let dir = root.join("kernel");
-        let source = format!(
-            "mod kernel {{\n{}\n}}\n",
-            expand(&dir.join("mod.neo"), &dir)
-        );
-        let globals = load("stage1/driver.neo");
-        let report = text_of(&call_bytes(&globals, "elab::debug_run", source.as_bytes()));
-        println!("kernel probe: {report}");
-        if !report.starts_with("ok:0") {
-            let detail = text_of(&call_bytes(
-                &globals,
-                "elab::debug_fail_name",
-                source.as_bytes(),
-            ));
-            println!("kernel detail: {detail}");
-        }
-    });
-}
-
-#[test]
-#[ignore = "diagnostic probe over an arbitrary expanded source file"]
-fn file_probe() {
-    with_stack(|| {
-        let path = std::env::var("NEO_PROBE_FILE").expect("NEO_PROBE_FILE");
-        let source = std::fs::read_to_string(&path).expect("read probe file");
-        let globals = load("stage1/driver.neo");
-        ALLOC_BYTES.store(0, Ordering::Relaxed);
-        ALLOC_COUNT.store(0, Ordering::Relaxed);
-        let started = std::time::Instant::now();
-        let report = text_of(&call_bytes(&globals, "elab::debug_run", source.as_bytes()));
-        println!(
-            "file probe: {report} alloc_bytes={} alloc_count={} elapsed={:?}",
-            ALLOC_BYTES.load(Ordering::Relaxed),
-            ALLOC_COUNT.load(Ordering::Relaxed),
-            started.elapsed()
-        );
-        if !report.starts_with("ok:0") && std::env::var("NEO_PROBE_DETAIL").is_ok() {
-            let detail = text_of(&call_bytes(
-                &globals,
-                "elab::debug_fail_name",
-                source.as_bytes(),
-            ));
-            println!("file detail: {detail}");
-        }
     });
 }

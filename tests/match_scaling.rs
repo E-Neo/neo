@@ -29,13 +29,6 @@ fn call(globals: &Globals, name: &str, bytes: &[u8]) -> V {
     let a: V = Rc::new(Val::PrimLit(PrimLit::Bytes(Rc::from(bytes))));
     force(globals, vapp(globals, f, a))
 }
-fn text(v: &V) -> String {
-    match &**v {
-        Val::PrimLit(PrimLit::Str(b)) => String::from_utf8(b.to_vec()).unwrap(),
-        o => format!("{o:?}"),
-    }
-}
-
 fn source(n: usize) -> String {
     let mut s = String::from("enum E {\n");
     for i in 0..n {
@@ -57,8 +50,8 @@ fn match_scaling() {
         for n in [10usize, 20, 40, 80, 120] {
             let src = source(n);
             let t = Instant::now();
-            let r = text(&call(&g, "elab::debug_run", src.as_bytes()));
-            eprintln!("n={n} arms: {:?} -> {r}", t.elapsed());
+            let r = call(&g, "elab::verdict_code", src.as_bytes());
+            eprintln!("n={n} arms: {:?} -> {r:?}", t.elapsed());
         }
     });
 }
@@ -83,8 +76,8 @@ fn ctor_count_scaling() {
         for m in [10usize, 50, 100, 200, 400] {
             let src = ctor_count_source(m, 100);
             let t = Instant::now();
-            let r = text(&call(&g, "elab::debug_run", src.as_bytes()));
-            eprintln!("ctors={m} fns=100: {:?} -> {r}", t.elapsed());
+            let r = call(&g, "elab::verdict_code", src.as_bytes());
+            eprintln!("ctors={m} fns=100: {:?} -> {r:?}", t.elapsed());
         }
     });
 }
