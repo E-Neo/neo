@@ -7471,6 +7471,7 @@ fn elab_method_expr(
       Ok(rec_tm) => match core::infer(10000, globals, ctx, rec_tm) {
         Err(e) => Err(Kernel(e))
         Ok(core::Val::VInd(type_name, type_args)) => match method_head(
+          globals,
           type_name,
           method,
           type_args,
@@ -7570,6 +7571,7 @@ fn elab_method_check(
       Ok(rec_tm) => match core::infer(10000, globals, ctx, rec_tm) {
         Err(e) => Err(Kernel(e))
         Ok(core::Val::VInd(type_name, type_args)) => match method_head(
+          globals,
           type_name,
           method,
           type_args,
@@ -7811,7 +7813,20 @@ fn array_method_head(
   }
 }
 
+fn user_method_head(
+  globals: fn(String) -> Option[core::EnumInfo],
+  type_name: String,
+  method: String
+): Result[Option[core::Tm], ElabError] {
+  let name = resolve::method_global(type_name, method)
+  match globals(name) {
+    Some(_) => Ok(Some(core::Tm::Const(name)))
+    None => Ok(None)
+  }
+}
+
 fn method_head(
+  globals: fn(String) -> Option[core::EnumInfo],
   type_name: String,
   method: String,
   type_args: core::Val,
@@ -7864,7 +7879,7 @@ fn method_head(
           }
           False => match type_name == "Array" {
             True => array_method_head(method, type_args, ctx)
-            False => Ok(None)
+            False => user_method_head(globals, type_name, method)
           }
         }
       }

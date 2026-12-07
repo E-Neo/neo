@@ -41,10 +41,6 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
         "indexed enums in user programs",
     ),
     ("examples/indexed_vec.neo", "indexed enums in user programs"),
-    (
-        "examples/methods.neo",
-        "methods outside the self-hosted subset",
-    ),
     ("examples/proofs.neo", "dependent proof surface"),
 ];
 
