@@ -23,7 +23,7 @@ fn with_stack(f: impl FnOnce() + Send + 'static) {
 }
 
 fn globals() -> Globals {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stage1/kernel/run.neo");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stage1/tests_main.neo");
     let program = neo::load::parse_file(path).expect("load Stage 1 kernel");
     let mut globals = new_globals().expect("prelude");
     elaborate_program(&mut globals, &program).expect("elaborate Stage 1 kernel");
@@ -45,75 +45,306 @@ fn u32_of(globals: &Globals, name: &str) -> u32 {
 fn kernel_slices_pass() {
     with_stack(|| {
         let globals = globals();
-        assert_eq!(u32_of(&globals, "core::demo_identity"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_pi"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_list"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_unbound"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_fuel"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_conv_alpha"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_conv_diff"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_check_identity"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_check_bad"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_infer_pi"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_infer_app"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_infer_ind_bool"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_infer_ctor_bool"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_check_ctor_bool"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_match_eval"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_match_check"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_match_missing"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_match_arity"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_eq_check"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_eq_bad"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_j_eval"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_j_check"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_j_stuck_eval"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_j_stuck_conv"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_j_stuck_conv_diff"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_positive_bool"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_negative_positivity"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_nested_positivity"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_show_type"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_show_lambda"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_show_pi"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_show_app"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_termination_good"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_termination_loop"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_termination_succ"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_infer_match"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_infer_j"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_refine_skip_impossible"), 1);
         assert_eq!(
-            u32_of(&globals, "core::demo_refine_ignore_bad_impossible"),
+            u32_of(&globals, "tests::kernel_checks::eval::demo_identity"),
             1
         );
-        assert_eq!(u32_of(&globals, "core::demo_refine_missing_possible"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_refine_vec_nil_possible"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_refine_vec_cons_possible"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_refine_vec_missing_cons"), 1);
+        assert_eq!(u32_of(&globals, "tests::kernel_checks::eval::demo_pi"), 1);
+        assert_eq!(u32_of(&globals, "tests::kernel_checks::eval::demo_list"), 1);
         assert_eq!(
-            u32_of(&globals, "core::demo_refine_vec_ignore_bad_impossible"),
+            u32_of(&globals, "tests::kernel_checks::eval::demo_unbound"),
             1
         );
-        assert_eq!(u32_of(&globals, "core::demo_refine_vec_non_refinable"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_refine_cyclic"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_u32_literal"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_u32_add_eval"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_u32_add_check"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_u32_type"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_u32_div_zero"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_u32_lt"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_string_type"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_str_length_check"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_bytes_get_check"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_unknown_prim_ty"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_global_fn_check"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_extern_check"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_io_pure_check"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_io_type"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_io_bind_check"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_refine_maybe"), 1);
-        assert_eq!(u32_of(&globals, "core::demo_check_maybe_match"), 1);
+        assert_eq!(u32_of(&globals, "tests::kernel_checks::eval::demo_fuel"), 1);
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::eval::demo_conv_alpha"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::eval::demo_conv_diff"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::check::demo_check_identity"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::check::demo_check_bad"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::check::demo_infer_pi"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::check::demo_infer_app"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::check::demo_infer_ind_bool"),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::kernel_checks::check::demo_infer_ctor_bool"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::kernel_checks::check::demo_check_ctor_bool"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::eval::demo_match_eval"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::check::demo_match_check"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::check::demo_match_missing"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::check::demo_match_arity"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::eval::demo_eq_check"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::eval::demo_eq_bad"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::eval::demo_j_eval"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::check::demo_j_check"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::eval::demo_j_stuck_eval"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::eval::demo_j_stuck_conv"),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::kernel_checks::eval::demo_j_stuck_conv_diff"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::check::demo_positive_bool"),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::kernel_checks::check::demo_negative_positivity"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::kernel_checks::check::demo_nested_positivity"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::eval::demo_show_type"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::eval::demo_show_lambda"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::eval::demo_show_pi"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::eval::demo_show_app"),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::kernel_checks::check::demo_termination_good"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::kernel_checks::check::demo_termination_loop"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::kernel_checks::check::demo_termination_succ"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::check::demo_infer_match"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::check::demo_infer_j"),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::kernel_checks::check::demo_refine_skip_impossible"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::kernel_checks::check::demo_refine_ignore_bad_impossible"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::kernel_checks::check::demo_refine_missing_possible"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::kernel_checks::check::demo_refine_vec_nil_possible"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::kernel_checks::check::demo_refine_vec_cons_possible"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::kernel_checks::check::demo_refine_vec_missing_cons"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::kernel_checks::check::demo_refine_vec_ignore_bad_impossible"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::kernel_checks::check::demo_refine_vec_non_refinable"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::check::demo_refine_cyclic"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::eval::demo_u32_literal"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::eval::demo_u32_add_eval"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::check::demo_u32_add_check"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::eval::demo_u32_type"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::eval::demo_u32_div_zero"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::eval::demo_u32_lt"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::eval::demo_string_type"),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::kernel_checks::eval::demo_str_length_check"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::eval::demo_bytes_get_check"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::eval::demo_unknown_prim_ty"),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::kernel_checks::check::demo_global_fn_check"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::check::demo_extern_check"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::check::demo_io_pure_check"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::check::demo_io_type"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::check::demo_io_bind_check"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::kernel_checks::check::demo_refine_maybe"),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::kernel_checks::check::demo_check_maybe_match"
+            ),
+            1
+        );
     });
 }
 
@@ -147,7 +378,7 @@ fn f[T: Type](v: Vec[T, Zero]): Nat {{
   }}
 }}"
             ),
-            "core::demo_refine_vec_nil_possible",
+            "tests::kernel_checks::check::demo_refine_vec_nil_possible",
         ),
         (
             "vec_cons_possible",
@@ -159,7 +390,7 @@ fn f[T: Type](v: Vec[T, Succ(Zero)]): T {{
   }}
 }}"
             ),
-            "core::demo_refine_vec_cons_possible",
+            "tests::kernel_checks::check::demo_refine_vec_cons_possible",
         ),
         (
             "vec_missing_cons",
@@ -171,7 +402,7 @@ fn f[T: Type](v: Vec[T, Zero]): Nat {{
   }}
 }}"
             ),
-            "core::demo_accept_refine_vec_missing_cons",
+            "tests::kernel_checks::check::demo_accept_refine_vec_missing_cons",
         ),
         (
             "vec_ignore_bad_impossible",
@@ -184,7 +415,7 @@ fn f[T: Type](v: Vec[T, Zero]): Nat {{
   }}
 }}"
             ),
-            "core::demo_refine_vec_ignore_bad_impossible",
+            "tests::kernel_checks::check::demo_refine_vec_ignore_bad_impossible",
         ),
         (
             "vec_non_refinable",
@@ -204,7 +435,7 @@ fn f[T: Type, n: Nat](v: Vec[T, pred(n)]): Nat {{
   }}
 }}"
             ),
-            "core::demo_accept_refine_vec_non_refinable",
+            "tests::kernel_checks::check::demo_accept_refine_vec_non_refinable",
         ),
         (
             "cyclic",
@@ -220,7 +451,7 @@ fn f[n: Nat](x: PairIdx[Succ(n), n]): Nat {
 }
 "#
             .to_string(),
-            "core::demo_accept_refine_cyclic",
+            "tests::kernel_checks::check::demo_accept_refine_cyclic",
         ),
     ];
     with_stack(move || {
@@ -242,37 +473,37 @@ fn primitive_and_io_acceptance_matches_stage0() {
         (
             "u32_add",
             "fn f(): U32 { 1u32 + 2u32 }",
-            "core::demo_u32_add_check",
+            "tests::kernel_checks::check::demo_u32_add_check",
         ),
         (
             "u32_div_zero",
             "fn f(): U32 { 1u32 / 0u32 }",
-            "core::demo_u32_div_zero",
+            "tests::kernel_checks::eval::demo_u32_div_zero",
         ),
         (
             "u32_lt",
             "fn f(): Bool { 1u32 < 2u32 }",
-            "core::demo_u32_lt",
+            "tests::kernel_checks::eval::demo_u32_lt",
         ),
         (
             "str_length",
             "fn f(): U32 { \"abc\".length() }",
-            "core::demo_str_length_check",
+            "tests::kernel_checks::eval::demo_str_length_check",
         ),
         (
             "bytes_get",
             "fn f(): U32 { b\"abc\".get(0u32) }",
-            "core::demo_bytes_get_check",
+            "tests::kernel_checks::eval::demo_bytes_get_check",
         ),
         (
             "global_fn",
             "fn id(x: U32): U32 { x }\nfn f(): U32 { id(3u32) }",
-            "core::demo_global_fn_check",
+            "tests::kernel_checks::check::demo_global_fn_check",
         ),
         (
             "io_pure",
             "fn f(): IO[U32] { IO::pure(1u32) }",
-            "core::demo_io_pure_check",
+            "tests::kernel_checks::check::demo_io_pure_check",
         ),
     ];
     with_stack(move || {
