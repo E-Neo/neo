@@ -25,7 +25,7 @@ use neo::prelude::new_globals;
 // self-hosted elaborator's stored terms larger, so a self-compile now peaks
 // above the previous 1 GiB envelope. Keep the bound explicit rather than
 // letting the runtime grow without limit.
-const MEMORY_MIB: u64 = 2048;
+const MEMORY_MIB: u64 = 1536;
 const STACK: &str = "536870912";
 
 /// Corpus programs the self-hosted compiler does not handle yet. The
@@ -163,7 +163,7 @@ fn stage1_fixpoint_and_corpus_differential() {
             "S1 failed to compile the file-module tree: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let direct = fs::read(&direct_dir.join("s2.wasm")).expect("read direct S2");
+        let direct = fs::read(direct_dir.join("s2.wasm")).expect("read direct S2");
         let _ = fs::remove_dir_all(&direct_dir);
         assert_eq!(
             direct, s2,
