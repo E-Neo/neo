@@ -1,0 +1,187 @@
+use super::super::full_lexer
+use super::super::surface
+use super::super::surface::Surf
+use list_reverse
+use super::BasePath
+use super::ParseError
+use super::Parsed
+use super::Tag
+use super::items::parse_items_until_brace
+use super::paths::parse_use_tree
+use super::tokens::advance
+use super::tokens::at
+use super::tokens::at_terminator
+use super::tokens::expect
+use super::tokens::expect_ident
+use super::tokens::join_module
+use super::tokens::surf_of_list
+
+pub fn parse_mod(
+  fuel: Nat,
+  tokens: List[full_lexer::Token],
+  prefix: String,
+  is_pub: Bool
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match expect(tokens, Tag::TMod) {
+      Err(e) => Err(e)
+      Ok(after_mod) => match expect_ident(after_mod) {
+        Err(e) => Err(e)
+        Ok(Parsed::P(name, rest)) => match at(rest, Tag::TSemicolon) {
+          True => Ok(Parsed::P(Surf::SMod(name, is_pub, Surf::ONone), advance(rest)))
+          False => match expect(rest, Tag::TLBrace) {
+            Err(e) => Err(e)
+            Ok(after_brace) => match parse_items_until_brace(k, after_brace, join_module(prefix, name), Nil) {
+              Err(e) => Err(e)
+              Ok(Parsed::P(items, after)) => Ok(Parsed::P(Surf::SProgram(items), after))
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn starts_with(value: String, prefix: String): Bool {
+  match value.length() >= prefix.length() {
+    True => value.slice(0u32, prefix.length()) == prefix
+    False => False
+  }
+}
+
+pub fn drop_prefix(value: String, prefix: String): String {
+  value.slice(prefix.length(), value.length())
+}
+
+pub fn last_sep_index(fuel: Nat, value: String, index: U32, last: U32): U32 {
+  match fuel {
+    Zero => last
+    Succ(k) => match index + 1u32 >= value.length() {
+      True => last
+      False => match value.slice(index, index + 2u32) == "::" {
+        True => last_sep_index(k, value, index + 1u32, index)
+        False => last_sep_index(k, value, index + 1u32, last)
+      }
+    }
+  }
+}
+
+pub fn parent_module(value: String): String {
+  match last_sep_index(1000, value, 0u32, 0u32) == 0u32 {
+    True => ""
+    False => value.slice(0u32, last_sep_index(1000, value, 0u32, 0u32))
+  }
+}
+
+pub fn strip_super(fuel: Nat, prefix: String, path: String): BasePath {
+  match fuel {
+    Zero => BasePath::Base(prefix, path)
+    Succ(k) => match path == "super" {
+      True => BasePath::Base(parent_module(prefix), "")
+      False => match starts_with(path, "super::") {
+        True => strip_super(k, parent_module(prefix), drop_prefix(path, "super::"))
+        False => BasePath::Base(prefix, path)
+      }
+    }
+  }
+}
+
+pub fn abs_use_path(fuel: Nat, prefix: String, path: String): String {
+  match path == "super" {
+    True => parent_module(prefix)
+    False => match starts_with(path, "super::") {
+      True => match strip_super(fuel, prefix, path) {
+        BasePath::Base(base, rest) => match rest == "" {
+          True => base
+          False => join_module(base, rest)
+        }
+      }
+      False => match path == "self" {
+        True => prefix
+        False => match starts_with(path, "self::") {
+          True => join_module(prefix, drop_prefix(path, "self::"))
+          False => path
+        }
+      }
+    }
+  }
+}
+
+pub fn abs_use_tree(fuel: Nat, prefix: String, tree: Surf): Surf {
+  match tree {
+    Surf::SUseName(path, alias) => Surf::SUseName(abs_use_path(fuel, prefix, path), alias)
+    Surf::SUseGlob(path) => Surf::SUseGlob(abs_use_path(fuel, prefix, path))
+    Surf::SUseGroup(base, trees) => Surf::SUseGroup(abs_use_path(fuel, prefix, base), abs_use_trees(1000, prefix, surface::to_list(1000, trees), Nil))
+    Surf::SNil => tree
+    Surf::SCons(_, _) => tree
+    Surf::ONone => tree
+    Surf::OSome(_) => tree
+    Surf::SProgram(_) => tree
+    Surf::SMod(_, _, _) => tree
+    Surf::SUse(_, _) => tree
+    Surf::SEnum(_, _, _, _, _) => tree
+    Surf::SCtor(_, _, _) => tree
+    Surf::SField(_, _) => tree
+    Surf::SFn(_, _, _, _, _, _, _) => tree
+    Surf::SImpl(_, _, _) => tree
+    Surf::SExtern(_, _, _, _, _, _) => tree
+    Surf::SParam(_, _, _) => tree
+    Surf::SBlock(_, _) => tree
+    Surf::SBinding(_, _, _) => tree
+    Surf::SBinder(_, _, _) => tree
+    Surf::SArm(_, _) => tree
+    Surf::SPatWild => tree
+    Surf::SPatVar(_) => tree
+    Surf::SPatCtor(_, _) => tree
+    Surf::SVar(_) => tree
+    Surf::SPath(_) => tree
+    Surf::SNum(_) => tree
+    Surf::SNumU32(_) => tree
+    Surf::SStr(_) => tree
+    Surf::SBytes(_) => tree
+    Surf::SType(_) => tree
+    Surf::SProp => tree
+    Surf::SFnType(_, _) => tree
+    Surf::SFnLam(_, _) => tree
+    Surf::SApp(_, _, _) => tree
+    Surf::SMethod(_, _, _, _, _) => tree
+    Surf::SBin(_, _, _) => tree
+    Surf::SMatch(_, _) => tree
+    Surf::SEq(_, _) => tree
+    Surf::SRefl => tree
+    Surf::SAscribe(_, _) => tree
+    Surf::SParen(_) => tree
+  }
+}
+
+pub fn abs_use_trees(fuel: Nat, prefix: String, trees: List[Surf], acc: List[Surf]): Surf {
+  match fuel {
+    Zero => surf_of_list(1000, list_reverse[Surf](acc, Nil))
+    Succ(k) => match trees {
+      Nil => surf_of_list(1000, list_reverse[Surf](acc, Nil))
+      Cons(tree, rest) => abs_use_trees(k, prefix, rest, Cons(abs_use_tree(k, prefix, tree), acc))
+    }
+  }
+}
+
+pub fn parse_use(
+  fuel: Nat,
+  tokens: List[full_lexer::Token],
+  prefix: String,
+  is_pub: Bool
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match expect(tokens, Tag::TUse) {
+      Err(e) => Err(e)
+      Ok(after_use) => match parse_use_tree(k, after_use) {
+        Err(e) => Err(e)
+        Ok(Parsed::P(tree, rest)) => match at_terminator(rest) {
+          True => Ok(Parsed::P(Surf::SUse(is_pub, abs_use_tree(1000, prefix, tree)), rest))
+          False => Err(ParseError::Unexpected)
+        }
+      }
+    }
+  }
+}

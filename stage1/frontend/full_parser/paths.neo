@@ -1,0 +1,249 @@
+use super::super::full_lexer
+use super::super::surface
+use super::super::surface::Surf
+use list_reverse
+use super::ParseError
+use super::Parsed
+use super::PathResult
+use super::Tag
+use super::expr::parse_expr
+use super::tokens::advance
+use super::tokens::append_seg
+use super::tokens::at
+use super::tokens::expect
+use super::tokens::expect_ident
+use super::tokens::named_field
+use super::tokens::skip_newlines
+use super::tokens::surf_of_list
+
+pub fn parse_path_tail(
+  fuel: Nat,
+  tokens: List[full_lexer::Token],
+  acc: String,
+  multi: Bool
+): Result[Parsed[PathResult], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match at(tokens, Tag::TColonColon) {
+      True => match expect_ident(advance(tokens)) {
+        Ok(Parsed::P(name, rest)) => parse_path_tail(k, rest, append_seg(acc, name), True)
+        Err(e) => Err(e)
+      }
+      False => match multi {
+        True => Ok(Parsed::P(PathResult::PathMulti(acc), tokens))
+        False => Ok(Parsed::P(PathResult::PathSingle(acc), tokens))
+      }
+    }
+  }
+}
+
+pub fn parse_path(
+  fuel: Nat,
+  tokens: List[full_lexer::Token]
+): Result[Parsed[PathResult], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match expect_ident(tokens) {
+      Ok(Parsed::P(name, rest)) => parse_path_tail(k, rest, name, False)
+      Err(e) => Err(e)
+    }
+  }
+}
+
+pub fn parse_params(
+  fuel: Nat,
+  tokens: List[full_lexer::Token],
+  open: Tag,
+  close: Tag,
+  implicit: Bool
+): Result[Parsed[List[Surf]], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match expect(tokens, open) {
+      Err(e) => Err(e)
+      Ok(after_open) => match at(after_open, close) {
+        True => match implicit {
+          True => Err(ParseError::Unexpected)
+          False => Ok(Parsed::P(Nil, advance(after_open)))
+        }
+        False => parse_params_loop(k, after_open, close, implicit, Nil)
+      }
+    }
+  }
+}
+
+pub fn parse_params_loop(
+  fuel: Nat,
+  tokens: List[full_lexer::Token],
+  close: Tag,
+  implicit: Bool,
+  acc: List[Surf]
+): Result[Parsed[List[Surf]], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match expect_ident(tokens) {
+      Err(e) => Err(e)
+      Ok(Parsed::P(name, after_name)) => match expect(after_name, Tag::TColon) {
+        Err(e) => Err(e)
+        Ok(after_colon) => match skip_newlines(k, after_colon) {
+          Err(e) => Err(e)
+          Ok(ty_tokens) => match parse_expr(k, ty_tokens) {
+            Err(e) => Err(e)
+            Ok(Parsed::P(ty, after_ty)) => match at(after_ty, Tag::TComma) {
+              True => parse_params_loop(k, advance(after_ty), close, implicit, Cons(Surf::SParam(name, ty, implicit), acc))
+              False => match expect(after_ty, close) {
+                Err(e) => Err(e)
+                Ok(after_close) => Ok(Parsed::P(
+                  list_reverse[Surf](Cons(Surf::SParam(name, ty, implicit), acc), Nil),
+                  after_close
+                ))
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn parse_fields(
+  fuel: Nat,
+  tokens: List[full_lexer::Token]
+): Result[Parsed[List[Surf]], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match expect(tokens, Tag::TLParen) {
+      Err(e) => Err(e)
+      Ok(after_open) => match at(after_open, Tag::TRParen) {
+        True => Ok(Parsed::P(Nil, advance(after_open)))
+        False => parse_fields_loop(k, after_open, Nil)
+      }
+    }
+  }
+}
+
+pub fn parse_fields_loop(
+  fuel: Nat,
+  tokens: List[full_lexer::Token],
+  acc: List[Surf]
+): Result[Parsed[List[Surf]], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match named_field(tokens) {
+      True => match expect_ident(tokens) {
+        Err(e) => Err(e)
+        Ok(Parsed::P(name, after_name)) => match expect(after_name, Tag::TColon) {
+          Err(e) => Err(e)
+          Ok(after_colon) => match skip_newlines(k, after_colon) {
+            Err(e) => Err(e)
+            Ok(ty_tokens) => match parse_expr(k, ty_tokens) {
+              Err(e) => Err(e)
+              Ok(Parsed::P(ty, after_ty)) => finish_field(k, after_ty, acc, Surf::SField(name, ty))
+            }
+          }
+        }
+      }
+      False => match parse_expr(k, tokens) {
+        Err(e) => Err(e)
+        Ok(Parsed::P(ty, after_ty)) => finish_field(k, after_ty, acc, Surf::SField("", ty))
+      }
+    }
+  }
+}
+
+pub fn finish_field(
+  fuel: Nat,
+  tokens: List[full_lexer::Token],
+  acc: List[Surf],
+  field: Surf
+): Result[Parsed[List[Surf]], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match at(tokens, Tag::TComma) {
+      True => parse_fields_loop(k, advance(tokens), Cons(field, acc))
+      False => match expect(tokens, Tag::TRParen) {
+        Err(e) => Err(e)
+        Ok(after_close) => Ok(Parsed::P(list_reverse[Surf](Cons(field, acc), Nil), after_close))
+      }
+    }
+  }
+}
+
+pub fn parse_use_tree(
+  fuel: Nat,
+  tokens: List[full_lexer::Token]
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match expect_ident(tokens) {
+      Err(e) => Err(e)
+      Ok(Parsed::P(name, rest)) => parse_use_tree_tail(k, rest, name)
+    }
+  }
+}
+
+pub fn parse_use_tree_tail(
+  fuel: Nat,
+  tokens: List[full_lexer::Token],
+  acc: String
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match at(tokens, Tag::TColonColon) {
+      True => match at(advance(tokens), Tag::TStar) {
+        True => Ok(Parsed::P(Surf::SUseGlob(acc), advance(advance(tokens))))
+        False => match at(advance(tokens), Tag::TLBrace) {
+          True => parse_use_group(k, advance(advance(tokens)), acc, Nil)
+          False => match expect_ident(advance(tokens)) {
+            Err(e) => Err(e)
+            Ok(Parsed::P(next, rest)) => parse_use_tree_tail(k, rest, append_seg(acc, next))
+          }
+        }
+      }
+      False => match at(tokens, Tag::TAs) {
+        True => match expect_ident(advance(tokens)) {
+          Err(e) => Err(e)
+          Ok(Parsed::P(alias, rest)) => Ok(Parsed::P(Surf::SUseName(acc, alias), rest))
+        }
+        False => Ok(Parsed::P(Surf::SUseName(acc, ""), tokens))
+      }
+    }
+  }
+}
+
+pub fn parse_use_group(
+  fuel: Nat,
+  tokens: List[full_lexer::Token],
+  prefix: String,
+  acc: List[Surf]
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match at(tokens, Tag::TRBrace) {
+      True => Ok(Parsed::P(Surf::SUseGroup(prefix, surf_of_list(k, list_reverse[Surf](acc, Nil))), advance(tokens)))
+      False => match parse_use_tree(k, tokens) {
+        Err(e) => Err(e)
+        Ok(Parsed::P(tree, rest)) => match at(rest, Tag::TComma) {
+          True => parse_use_group(k, skip_commas(k, rest), prefix, Cons(tree, acc))
+          False => match expect(rest, Tag::TRBrace) {
+            Err(e) => Err(e)
+            Ok(after) => Ok(Parsed::P(Surf::SUseGroup(prefix, surf_of_list(k, list_reverse[Surf](Cons(tree, acc), Nil))), after))
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn skip_commas(fuel: Nat, tokens: List[full_lexer::Token]): List[full_lexer::Token] {
+  match fuel {
+    Zero => tokens
+    Succ(k) => match at(tokens, Tag::TComma) {
+      True => skip_commas(k, advance(tokens))
+      False => match at(tokens, Tag::TNewline) {
+        True => skip_commas(k, advance(tokens))
+        False => tokens
+      }
+    }
+  }
+}

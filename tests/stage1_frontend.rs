@@ -477,7 +477,11 @@ fn stage1_rejects_overflowing_u32_literals() {
 }
 
 fn stage1_parse_ok(globals: &Globals, src: &str) -> bool {
-    let value = apply_bytes(globals, "full_parser::parse_source_default", src.as_bytes());
+    let value = apply_bytes(
+        globals,
+        "full_parser::blocks::parse_source_default",
+        src.as_bytes(),
+    );
     match &*value {
         Val::Ctor(name, 0, _) if name == "Result" => true,
         Val::Ctor(name, 1, _) if name == "Result" => false,

@@ -1399,17 +1399,31 @@ impl Tree<'_> {
     }
 
     fn resolve_path_ref(&self, module: &str, segments: &[String]) -> Result<NameTarget> {
-        let Some(first) = segments.first() else {
+        if segments.is_empty() {
             return Err(Error::new("empty path"));
-        };
-        if first == "self" || first == "super" {
-            let base = if first == "self" {
-                module.to_string()
-            } else {
-                self.parent_module(module)?
-            };
-            return self.walk_module(&base, &segments[1..], module);
         }
+        // Leading `self`/`super` segments compose: `super::super` walks two
+        // enclosing modules. The Stage 1 parser already absolutizes these
+        // recursively; the native resolver must agree with it.
+        let mut base = module.to_string();
+        let mut rest = segments;
+        loop {
+            match rest.first().map(String::as_str) {
+                Some("self") => rest = &rest[1..],
+                Some("super") => {
+                    base = self.parent_module(&base)?;
+                    rest = &rest[1..];
+                }
+                _ => break,
+            }
+        }
+        if base != module || rest.len() != segments.len() {
+            if rest.is_empty() {
+                return Err(Error::new("empty path"));
+            }
+            return self.walk_module(&base, rest, module);
+        }
+        let first = &segments[0];
         if segments.len() == 2 && first == "IO" && (segments[1] == "pure" || segments[1] == "bind")
         {
             return Ok(NameTarget::Item(format!("IO::{}", segments[1])));

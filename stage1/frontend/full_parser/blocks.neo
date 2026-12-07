@@ -1,0 +1,230 @@
+use super::super::full_lexer
+use super::super::surface
+use super::super::surface::Surf
+use list_reverse
+use super::ParseError
+use super::Parsed
+use super::PathResult
+use super::Tag
+use super::expr::is_mut_token
+use super::expr::parse_annotation
+use super::expr::parse_expr
+use super::items::parse_items_until_end
+use super::paths::parse_path
+use super::tokens::advance
+use super::tokens::at
+use super::tokens::expect
+use super::tokens::expect_ident
+use super::tokens::opt_surf
+use super::tokens::peek
+use super::tokens::skip_newlines
+use super::tokens::surf_of_list
+use super::tokens::token_code
+
+pub fn parse_pattern(
+  fuel: Nat,
+  tokens: List[full_lexer::Token]
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match at(tokens, Tag::TUnderscore) {
+      True => Ok(Parsed::P(Surf::SPatWild, advance(tokens)))
+      False => match token_code(peek(tokens)) == 0u32 {
+        True => match parse_path(k, tokens) {
+          Err(e) => Err(e)
+          Ok(Parsed::P(PathResult::PathSingle(name), rest)) => match at(rest, Tag::TLParen) {
+            True => match parse_pattern_args(k, rest) {
+              Err(e) => Err(e)
+              Ok(Parsed::P(args, after)) => Ok(Parsed::P(Surf::SPatCtor(name, args), after))
+            }
+            False => Ok(Parsed::P(Surf::SPatVar(name), rest))
+          }
+          Ok(Parsed::P(PathResult::PathMulti(name), rest)) => match at(rest, Tag::TLParen) {
+            True => match parse_pattern_args(k, rest) {
+              Err(e) => Err(e)
+              Ok(Parsed::P(args, after)) => Ok(Parsed::P(Surf::SPatCtor(name, args), after))
+            }
+            False => Ok(Parsed::P(Surf::SPatCtor(name, Surf::SNil), rest))
+          }
+        }
+        False => Err(ParseError::Unexpected)
+      }
+    }
+  }
+}
+
+pub fn parse_pattern_args(
+  fuel: Nat,
+  tokens: List[full_lexer::Token]
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match expect(tokens, Tag::TLParen) {
+      Err(e) => Err(e)
+      Ok(after_open) => match at(after_open, Tag::TRParen) {
+        True => Ok(Parsed::P(Surf::SNil, advance(after_open)))
+        False => parse_pattern_args_loop(k, after_open, Nil)
+      }
+    }
+  }
+}
+
+pub fn parse_pattern_args_loop(
+  fuel: Nat,
+  tokens: List[full_lexer::Token],
+  acc: List[Surf]
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match parse_pattern(k, tokens) {
+      Err(e) => Err(e)
+      Ok(Parsed::P(pattern, rest)) => match at(rest, Tag::TComma) {
+        True => parse_pattern_args_loop(k, advance(rest), Cons(pattern, acc))
+        False => match expect(rest, Tag::TRParen) {
+          Err(e) => Err(e)
+          Ok(after) => Ok(Parsed::P(surf_of_list(k, list_reverse[Surf](Cons(pattern, acc), Nil)), after))
+        }
+      }
+    }
+  }
+}
+
+pub fn parse_block(
+  fuel: Nat,
+  tokens: List[full_lexer::Token]
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match expect(tokens, Tag::TLBrace) {
+      Err(e) => Err(e)
+      Ok(after_brace) => parse_block_items(k, after_brace, Nil)
+    }
+  }
+}
+
+pub fn parse_block_items(
+  fuel: Nat,
+  tokens: List[full_lexer::Token],
+  acc: List[Surf]
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match skip_newlines(k, tokens) {
+      Err(e) => Err(e)
+      Ok(after_newlines) => match at(after_newlines, Tag::TRBrace) {
+        True => Err(ParseError::Unexpected)
+        False => match at(after_newlines, Tag::TEof) {
+          True => Err(ParseError::Unexpected)
+          False => match at(after_newlines, Tag::TLet) {
+            True => parse_binding(k, after_newlines, acc)
+            False => match parse_expr(k, after_newlines) {
+              Err(e) => Err(e)
+              Ok(Parsed::P(tail, rest)) => match at(rest, Tag::TNewline) {
+                True => match skip_newlines(k, rest) {
+                  Err(e) => Err(e)
+                  Ok(after_tail) => match at(after_tail, Tag::TRBrace) {
+                    True => Ok(Parsed::P(Surf::SBlock(surf_of_list(k, list_reverse[Surf](acc, Nil)), tail), advance(after_tail)))
+                    False => parse_block_items(
+                      k,
+                      after_tail,
+                      Cons(
+                        Surf::SBinding("_", Surf::OSome(Surf::SVar("Unit")), tail),
+                        acc
+                      )
+                    )
+                  }
+                }
+                False => match expect(rest, Tag::TRBrace) {
+                  Err(e) => Err(e)
+                  Ok(after_close) => Ok(Parsed::P(Surf::SBlock(surf_of_list(k, list_reverse[Surf](acc, Nil)), tail), after_close))
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn parse_binding(
+  fuel: Nat,
+  tokens: List[full_lexer::Token],
+  acc: List[Surf]
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match expect(tokens, Tag::TLet) {
+      Err(e) => Err(e)
+      Ok(after_let) => match is_mut_token(after_let) {
+        True => parse_binding_name(k, advance(after_let), acc)
+        False => parse_binding_name(k, after_let, acc)
+      }
+    }
+  }
+}
+
+pub fn parse_binding_name(
+  fuel: Nat,
+  tokens: List[full_lexer::Token],
+  acc: List[Surf]
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match expect_ident(tokens) {
+        Err(e) => Err(e)
+        Ok(Parsed::P(name, rest)) => match at(rest, Tag::TColon) {
+          True => match skip_newlines(k, advance(rest)) {
+            Err(e) => Err(e)
+            Ok(ty_tokens) => match parse_annotation(k, ty_tokens) {
+              Err(e) => Err(e)
+              Ok(Parsed::P(ty, after_ty)) => parse_binding_value(k, after_ty, name, Some(ty), acc)
+            }
+          }
+          False => parse_binding_value(k, rest, name, None, acc)
+        }
+      }
+    }
+  }
+
+pub fn parse_binding_value(
+  fuel: Nat,
+  tokens: List[full_lexer::Token],
+  name: String,
+  ty: Option[Surf],
+  acc: List[Surf]
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match expect(tokens, Tag::TEq) {
+      Err(e) => Err(e)
+      Ok(after_eq) => match skip_newlines(k, after_eq) {
+        Err(e) => Err(e)
+        Ok(value_tokens) => match parse_expr(k, value_tokens) {
+          Err(e) => Err(e)
+          Ok(Parsed::P(value, rest)) => match at(rest, Tag::TNewline) {
+            True => parse_block_items(k, advance(rest), Cons(Surf::SBinding(name, opt_surf(ty), value), acc))
+            False => match at(rest, Tag::TRBrace) {
+              True => Err(ParseError::Unexpected)
+              False => Err(ParseError::Unexpected)
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn parse_source(fuel: Nat, bytes: Bytes): Result[Surf, ParseError] {
+  match full_lexer::lex_source_with(fuel, bytes) {
+    Err(e) => Err(ParseError::Lex(e))
+    Ok(tokens) => match parse_items_until_end(fuel, tokens, "", Nil) {
+      Err(e) => Err(e)
+      Ok(Parsed::P(items, _)) => Ok(Surf::SProgram(surf_of_list(fuel, items)))
+    }
+  }
+}
+
+pub fn parse_source_default(bytes: Bytes): Result[Surf, ParseError] {
+  parse_source(2000, bytes)
+}
