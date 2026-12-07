@@ -105,16 +105,19 @@ fn u32_of(globals: &Globals, name: &str) -> u32 {
 #[test]
 fn frontend_lexes_and_parses() {
     with_stack(|| {
-        let globals = load("stage1/frontend/run.neo");
-        assert_eq!(u32_of(&globals, "probe::arith_parser::demo_parse_add"), 6);
+        let globals = load("stage1/tests_main.neo");
+        assert_eq!(
+            u32_of(&globals, "tests::frontend_checks::demo_parse_add"),
+            6
+        );
     });
 }
 
 #[test]
 fn codegen_emits_valid_wasm() {
     with_stack(|| {
-        let globals = load("stage1/codegen/run.neo");
-        let value = call(&globals, "wasm::demo_module");
+        let globals = load("stage1/tests_main.neo");
+        let value = call(&globals, "tests::codegen_checks::demo_module");
         let Val::PrimLit(PrimLit::Bytes(bytes)) = &*value else {
             panic!("wasm::demo_module is not Bytes: {value:?}");
         };
@@ -146,8 +149,8 @@ fn codegen_emits_valid_wasm() {
 #[test]
 fn codegen_emits_calling_module() {
     with_stack(|| {
-        let globals = load("stage1/codegen/run.neo");
-        let value = call(&globals, "wasm::demo_functions");
+        let globals = load("stage1/tests_main.neo");
+        let value = call(&globals, "tests::codegen_checks::demo_functions");
         let Val::PrimLit(PrimLit::Bytes(bytes)) = &*value else {
             panic!("wasm::demo_functions is not Bytes: {value:?}");
         };
@@ -193,8 +196,8 @@ fn codegen_emits_calling_module() {
 #[test]
 fn codegen_emits_memory_module() {
     with_stack(|| {
-        let globals = load("stage1/codegen/run.neo");
-        let value = call(&globals, "wasm::demo_memory");
+        let globals = load("stage1/tests_main.neo");
+        let value = call(&globals, "tests::codegen_checks::demo_memory");
         let Val::PrimLit(PrimLit::Bytes(bytes)) = &*value else {
             panic!("wasm::demo_memory is not Bytes: {value:?}");
         };
@@ -273,12 +276,12 @@ fn driver_runs_as_a_component() {
 #[test]
 fn stage1_splices_the_component_shell() {
     with_stack(|| {
-        let globals = load("stage1/codegen/run.neo");
+        let globals = load("stage1/tests_main.neo");
         let shell_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("crates/neo-codegen/src/component_shell.wasm");
         let shell = std::fs::read(&shell_path).expect("read shell");
         let core = first_core_module(&shell).to_vec();
-        let value = call_bytes(&globals, "component::splice", &shell, &core);
+        let value = call_bytes(&globals, "codegen::component::splice", &shell, &core);
         let Val::Ctor(name, index, args) = &*value else {
             panic!("expected a Result, got {value:?}");
         };
@@ -405,7 +408,7 @@ fn token_payload(index: usize, args: &[V]) -> Option<String> {
 }
 
 fn stage1_tokens(globals: &Globals, src: &str) -> Result<Vec<(String, Option<String>)>, ()> {
-    let value = apply_bytes(globals, "full_lexer::lex_source", src.as_bytes());
+    let value = apply_bytes(globals, "frontend::full_lexer::lex_source", src.as_bytes());
     let Val::Ctor(name, 0, args) = &*value else {
         return Err(());
     };
@@ -444,7 +447,7 @@ fn full_lexer_matches_stage0() {
         "fn g() { x << 1 >> 2 <= 3 >= 4 != 5 == 6 => 7 -> 8 }",
     ];
     with_stack(move || {
-        let globals = load("stage1/frontend/run.neo");
+        let globals = load("stage1/tests_main.neo");
         for src in sources {
             let stage0 = stage0_tokens(src).expect("Stage 0 lexes");
             let stage1 = stage1_tokens(&globals, src).expect("Stage 1 lexes");
@@ -457,7 +460,7 @@ fn full_lexer_matches_stage0() {
 fn full_lexer_rejects_like_stage0() {
     let sources = ["\"unterminated", "b\"\\xff\"", "\"\\q\"", "1 +"];
     with_stack(move || {
-        let globals = load("stage1/frontend/run.neo");
+        let globals = load("stage1/tests_main.neo");
         for src in sources {
             let stage0 = stage0_tokens(src).is_err();
             let stage1 = stage1_tokens(&globals, src).is_err();
@@ -469,7 +472,7 @@ fn full_lexer_rejects_like_stage0() {
 #[test]
 fn stage1_rejects_overflowing_u32_literals() {
     with_stack(|| {
-        let globals = load("stage1/frontend/run.neo");
+        let globals = load("stage1/tests_main.neo");
         assert!(stage1_tokens(&globals, "4294967295u32").is_ok());
         assert!(stage1_tokens(&globals, "4294967296u32").is_err());
         assert!(stage1_tokens(&globals, "9999999999u32").is_err());
@@ -479,7 +482,7 @@ fn stage1_rejects_overflowing_u32_literals() {
 fn stage1_parse_ok(globals: &Globals, src: &str) -> bool {
     let value = apply_bytes(
         globals,
-        "full_parser::blocks::parse_source_default",
+        "frontend::full_parser::blocks::parse_source_default",
         src.as_bytes(),
     );
     match &*value {
@@ -520,7 +523,7 @@ fn full_parser_matches_stage0_acceptance() {
         "fn f(): Nat { 1u32 2u32 }\n",
     ];
     with_stack(move || {
-        let globals = load("stage1/frontend/run.neo");
+        let globals = load("stage1/tests_main.neo");
         for src in sources {
             let stage0 = neo::parser::parse_source(src).is_ok();
             let stage1 = stage1_parse_ok(&globals, src);

@@ -1,0 +1,50 @@
+// Test-only codegen checks. Loaded from `stage1/tests_main.neo`.
+
+use codegen::wasm
+use codegen::wasm::DataDef
+use codegen::wasm::ExportDef
+use codegen::wasm::FnSig
+use codegen::wasm::FuncDef
+
+pub fn demo_module(): Bytes {
+  wasm::module_const(42u32)
+}
+
+pub fn demo_len(): U32 {
+  demo_module().length()
+}
+
+pub fn demo_functions(): Bytes {
+  let word = wasm::i32_type()
+  let unit_to_word: FnSig = wasm::FnSig::Sig(Nil, Cons(word, Nil))
+  let pair_to_word: FnSig = wasm::FnSig::Sig(Cons(word, Cons(word, Nil)), Cons(word, Nil))
+  let add_body = b"\x20\x00\x20\x01\x6a"
+  let const40 = b"\x41".concat(wasm::uleb_bytes(40u32))
+  let const2 = b"\x41".concat(wasm::uleb_bytes(2u32))
+  let main_body = const40.concat(const2).concat(b"\x10\x00")
+  let add: FuncDef = wasm::FuncDef::Fn(1u32, Nil, add_body)
+  let main: FuncDef = wasm::FuncDef::Fn(0u32, Nil, main_body)
+  let funcs: List[FuncDef] = Cons(add, Cons(main, Nil))
+  let exports: List[ExportDef] = Cons(
+    wasm::ExportDef::Exp("main", wasm::ExportKind::EFunc, 1u32),
+    Cons(wasm::ExportDef::Exp("add", wasm::ExportKind::EFunc, 0u32), Nil)
+  )
+  let sigs: List[FnSig] = Cons(unit_to_word, Cons(pair_to_word, Nil))
+  let datas: List[DataDef] = Nil
+  wasm::encode_module(wasm::ModuleDef::Mod(sigs, funcs, exports, datas, 0u32, Nil))
+}
+
+pub fn demo_memory(): Bytes {
+  let word = wasm::i32_type()
+  let sig: FnSig = wasm::FnSig::Sig(Nil, Cons(word, Nil))
+  let body = b"\x41".concat(wasm::uleb_bytes(7u32))
+  let func: FuncDef = wasm::FuncDef::Fn(0u32, Nil, body)
+  let sigs: List[FnSig] = Cons(sig, Nil)
+  let funcs: List[FuncDef] = Cons(func, Nil)
+  let exports: List[ExportDef] = Cons(
+    wasm::ExportDef::Exp("main", wasm::ExportKind::EFunc, 0u32),
+    Cons(wasm::ExportDef::Exp("memory", wasm::ExportKind::EMemory, 0u32), Nil)
+  )
+  let datas: List[DataDef] = Cons(wasm::DataDef::Dat(0u32, b"hi"), Nil)
+  wasm::encode_module(wasm::ModuleDef::Mod(sigs, funcs, exports, datas, 1u32, Nil))
+}

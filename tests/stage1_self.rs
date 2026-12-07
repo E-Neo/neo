@@ -56,24 +56,30 @@ fn read(relative: &str) -> Vec<u8> {
 #[test]
 fn source_chunking_matches_byte_length() {
     with_stack(|| {
-        let globals = load("stage1/frontend/run.neo");
+        let globals = load("stage1/tests_main.neo");
         let bytes = vec![b'a'; 2500];
-        let value = apply_bytes(&globals, "source::bytes_len_via_list", &bytes);
+        let value = apply_bytes(&globals, "frontend::source::bytes_len_via_list", &bytes);
         let Val::PrimLit(PrimLit::U32(length)) = &*value else {
             panic!("source::bytes_len_via_list did not return U32");
         };
         assert_eq!(*length as usize, bytes.len());
-        assert_eq!(u32_of(&globals, "source::demo_source_list"), 1);
+        assert_eq!(
+            u32_of(&globals, "tests::frontend_checks::demo_source_list"),
+            1
+        );
     });
 }
 
 #[test]
 fn entry_parses_small_stage1_source() {
     with_stack(|| {
-        let globals = load("stage1/frontend/run.neo");
-        assert_eq!(u32_of(&globals, "entry::demo_entry_parse"), 1);
+        let globals = load("stage1/tests_main.neo");
+        assert_eq!(
+            u32_of(&globals, "tests::frontend_checks::demo_entry_parse"),
+            1
+        );
         let bytes = read("stage1/frontend/entry.neo");
-        let value = apply_bytes(&globals, "entry::parse_source", &bytes);
+        let value = apply_bytes(&globals, "frontend::entry::parse_source", &bytes);
         let Val::Ctor(name, 0, _) = &*value else {
             panic!("small Stage 1 source did not parse: {value:?}");
         };
@@ -95,7 +101,7 @@ fn neo_files(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
 #[test]
 fn every_stage1_source_parses() {
     with_stack(|| {
-        let globals = load("stage1/frontend/run.neo");
+        let globals = load("stage1/tests_main.neo");
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stage1");
         let mut paths = Vec::new();
         neo_files(&root, &mut paths);
@@ -103,7 +109,7 @@ fn every_stage1_source_parses() {
         assert!(!paths.is_empty());
         for path in paths {
             let bytes = std::fs::read(&path).expect("read source");
-            let value = apply_bytes(&globals, "entry::parse_source", &bytes);
+            let value = apply_bytes(&globals, "frontend::entry::parse_source", &bytes);
             match &*value {
                 Val::Ctor(name, 0, _) => assert_eq!(name, "Result"),
                 other => panic!("{} did not parse: {other:?}", path.display()),

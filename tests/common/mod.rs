@@ -16,80 +16,8 @@ fn module_file(dir: &Path, name: &str) -> PathBuf {
     panic!("cannot find module `{name}` under {}", dir.display());
 }
 
-fn strip_test_functions(text: &str) -> String {
-    let mut out = String::new();
-    let mut skipping = false;
-    let mut depth = 0i32;
-    let mut seen_open = false;
-    let mut in_string = false;
-    let mut escape = false;
-
-    for line in text.lines() {
-        let trimmed = line.trim_start();
-        if !skipping {
-            let decl = trimmed
-                .strip_prefix("pub fn ")
-                .or_else(|| trimmed.strip_prefix("fn "));
-            if let Some(rest) = decl {
-                let name = rest.split(['(', '[']).next().unwrap_or("").trim();
-                if name.starts_with("demo_")
-                    || name.starts_with("debug_")
-                    || name.ends_with("_demo")
-                {
-                    skipping = true;
-                    depth = 0;
-                    seen_open = false;
-                    in_string = false;
-                    escape = false;
-                } else {
-                    out.push_str(line);
-                    out.push('\n');
-                    continue;
-                }
-            } else {
-                out.push_str(line);
-                out.push('\n');
-                continue;
-            }
-        }
-
-        let mut chars = line.chars().peekable();
-        while let Some(ch) = chars.next() {
-            if in_string {
-                if escape {
-                    escape = false;
-                } else if ch == '\\' {
-                    escape = true;
-                } else if ch == '"' {
-                    in_string = false;
-                }
-                continue;
-            }
-            if ch == '"' {
-                in_string = true;
-                continue;
-            }
-            if ch == '/' && chars.peek() == Some(&'/') {
-                break;
-            }
-            if ch == '{' {
-                depth += 1;
-                seen_open = true;
-            } else if ch == '}' {
-                depth -= 1;
-                if seen_open && depth <= 0 {
-                    skipping = false;
-                    break;
-                }
-            }
-        }
-    }
-    out
-}
-
 pub fn expand(path: &Path, dir: &Path) -> String {
-    let raw = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-    let text = strip_test_functions(&raw);
+    let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     let mut out = String::new();
     for line in text.lines() {
         let trimmed = line.trim_start();
