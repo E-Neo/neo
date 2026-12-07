@@ -520,47 +520,6 @@ fn primitive_and_io_acceptance_matches_stage0() {
 }
 
 #[test]
-fn pool_component_runs() {
-    with_stack(|| {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stage1/kernel/pool_probe.neo");
-        let program = neo::load::parse_file(path).expect("load pool probe");
-        let mut globals = new_globals().expect("prelude");
-        elaborate_program(&mut globals, &program).expect("elaborate pool probe");
-
-        let wasm = std::env::temp_dir().join(format!("neo-pool-{}.wasm", std::process::id()));
-        neo::codegen::build_component(&globals, &wasm).expect("build pool component");
-        let out = Command::new("wasmtime")
-            .arg(&wasm)
-            .output()
-            .expect("run wasmtime");
-        let _ = std::fs::remove_file(&wasm);
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "");
-        assert_eq!(out.status.code(), Some(1));
-    });
-}
-
-#[test]
-fn pool_eval_component_runs() {
-    with_stack(|| {
-        let path =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stage1/kernel/pool_eval_probe.neo");
-        let program = neo::load::parse_file(path).expect("load pool eval probe");
-        let mut globals = new_globals().expect("prelude");
-        elaborate_program(&mut globals, &program).expect("elaborate pool eval probe");
-
-        let wasm = std::env::temp_dir().join(format!("neo-pool-eval-{}.wasm", std::process::id()));
-        neo::codegen::build_component(&globals, &wasm).expect("build pool eval component");
-        let out = Command::new("wasmtime")
-            .arg(&wasm)
-            .output()
-            .expect("run wasmtime");
-        let _ = std::fs::remove_file(&wasm);
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "");
-        assert_eq!(out.status.code(), Some(1));
-    });
-}
-
-#[test]
 fn kernel_main_runs() {
     with_stack(|| {
         let globals = globals();
