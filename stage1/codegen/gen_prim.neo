@@ -455,6 +455,34 @@ pub fn list_tags(ctors: List[CtorEntry]): Option[ListTags] {
   }
 }
 
+/// Lower a compact numeric literal to the unary `Nat` value it denotes. The
+/// chain is built at runtime so the literal costs one loop, not one node per
+/// successor in the term.
+pub fn gen_nat_lit(
+  value: U32,
+  ctors: List[CtorEntry],
+  tag_base: U32,
+  next: U32
+): Result[Gen, LowerError] {
+  match ctor_tag(ctors, "Zero") {
+    None => Err(LowerError::LErCtorMissing)
+    Some(zero_tag) => match ctor_tag(ctors, "Succ") {
+      None => Err(LowerError::LErCtorMissing)
+      Some(succ_tag) => {
+        let count = next
+        let acc = next + 1u32
+        let tmp = next + 2u32
+        let init = codegen::ops::i32_const(value).concat(codegen::ops::local_set(count)).concat(codegen::ops::i32_const(codegen::gen_core::tag_cell(tag_base, zero_tag))).concat(codegen::ops::local_set(acc))
+        let test = codegen::ops::local_get(count).concat(codegen::ops::i32_eqz()).concat(runtime::br_if(1u32))
+        let build = codegen::ops::i32_const(8u32).concat(codegen::ops::call(codegen::emit::alloc_index())).concat(codegen::ops::local_set(tmp)).concat(codegen::ops::local_get(tmp)).concat(codegen::ops::i32_const(succ_tag)).concat(codegen::ops::i32_store(0u32)).concat(codegen::ops::local_get(tmp)).concat(codegen::ops::local_get(acc)).concat(codegen::ops::i32_store(4u32)).concat(codegen::ops::local_get(tmp)).concat(codegen::ops::local_set(acc))
+        let step = codegen::ops::local_get(count).concat(codegen::ops::i32_const(1u32)).concat(codegen::ops::i32_sub()).concat(codegen::ops::local_set(count)).concat(runtime::br(0u32))
+        let loop = runtime::block_().concat(runtime::loop_()).concat(test).concat(build).concat(step).concat(runtime::end_()).concat(runtime::end_())
+        Ok(Gen::G(codegen::literals::code_chunk(init.concat(loop).concat(codegen::ops::local_get(acc))), next + 3u32))
+      }
+    }
+  }
+}
+
 pub fn gen_tag_test(
   fuel: U32,
   args: List[core::Tm],

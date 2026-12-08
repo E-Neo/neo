@@ -165,6 +165,26 @@ pub fn quote_app(fuel: U32, level: U32, f: Val, a: Val): Result[Tm, KernelError]
   }
 }
 
+/// Build the unary `Nat` value for a compact literal. The accumulator keeps
+/// the loop tail-recursive, so the cost is the size of the result, not stack.
+pub fn nat_value_loop(fuel: U32, count: U32, acc: Val): Val {
+  match fuel == 0u32 {
+    True => acc
+    False => match count == 0u32 {
+      True => acc
+      False => nat_value_loop(
+        fuel - 1u32,
+        count - 1u32,
+        Val::VCtor("Nat", 1u32, Val::VCons(acc, Val::VNil))
+      )
+    }
+  }
+}
+
+pub fn nat_value(value: U32): Val {
+  nat_value_loop(value, value, Val::VCtor("Nat", 0u32, Val::VNil))
+}
+
 pub fn eval(fuel: U32, env: Val, tm: Tm): Result[Val, KernelError] {
   match fuel == 0u32 {
     True => Err(KernelError::OutOfFuel)
@@ -230,6 +250,7 @@ pub fn eval(fuel: U32, env: Val, tm: Tm): Result[Val, KernelError] {
         }
         Err(e) => Err(e)
       }
+      Tm::NatLit(value) => Ok(nat_value(value))
       Tm::ReflTm(value) => match eval(fuel - 1u32, env, value) {
         Ok(v) => Ok(Val::VCtor("Refl", 0u32, Val::VCons(v, Val::VNil)))
         Err(e) => Err(e)
@@ -396,6 +417,7 @@ pub fn tm_pi_arity(fuel: U32, ty: Tm): U32 {
       Tm::Eq(_, _) => 0u32
       Tm::ReflTm(_) => 0u32
       Tm::J(_, _, _, _, _, _) => 0u32
+      Tm::NatLit(_) => 0u32
     }
   }
 }
