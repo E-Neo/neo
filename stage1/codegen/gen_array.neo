@@ -1,0 +1,197 @@
+use super::super::elab
+use super::super::kernel::core
+use super::CtorEntry
+use super::FnEntry
+use super::Gen
+use super::LitEntry
+use super::LowerError
+use super::TmPair
+use super::runtime
+
+pub fn gen_vec_length_nat(
+  fuel: U32,
+  args: List[core::Tm],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match codegen::gen_prim::tm_last_one(args) {
+    None => Err(LowerError::LErCallArity)
+    Some(vec) => match codegen::gen_prim::ctor_tag(ctors, "Zero") {
+      None => Err(LowerError::LErCtorMissing)
+      Some(zero_tag) => match codegen::gen_prim::ctor_tag(ctors, "Succ") {
+        None => Err(LowerError::LErCtorMissing)
+        Some(succ_tag) => match codegen::gen_app::gen(fuel, vec, ctors, entries, lits, tag_base, env, next, False) {
+          Err(e) => Err(e)
+          Ok(compiled) => match compiled {
+            Gen::G(vec_code, next_one) => {
+              let count = next_one
+              let acc = next_one + 1u32
+              let tmp = next_one + 2u32
+              let init = codegen::ops::i32_load(4u32).concat(codegen::ops::local_set(count)).concat(codegen::ops::i32_const(codegen::gen_core::tag_cell(tag_base, zero_tag))).concat(codegen::ops::local_set(acc))
+              let test = codegen::ops::local_get(count).concat(codegen::ops::i32_eqz()).concat(runtime::br_if(1u32))
+              let build = codegen::ops::i32_const(8u32).concat(codegen::ops::call(codegen::emit::alloc_index())).concat(codegen::ops::local_set(tmp)).concat(codegen::ops::local_get(tmp)).concat(codegen::ops::i32_const(succ_tag)).concat(codegen::ops::i32_store(0u32)).concat(codegen::ops::local_get(tmp)).concat(codegen::ops::local_get(acc)).concat(codegen::ops::i32_store(4u32)).concat(codegen::ops::local_get(tmp)).concat(codegen::ops::local_set(acc))
+              let step = codegen::ops::local_get(count).concat(codegen::ops::i32_const(1u32)).concat(codegen::ops::i32_sub()).concat(codegen::ops::local_set(count)).concat(runtime::br(0u32))
+              let loop_bytes = runtime::block_().concat(runtime::loop_()).concat(test).concat(build).concat(step).concat(runtime::end_()).concat(runtime::end_())
+              let finish = codegen::ops::local_get(acc)
+              Ok(Gen::G(codegen::emit::code_append(codegen::emit::code_append(vec_code, codegen::literals::code_chunk(init)), codegen::literals::code_chunk(loop_bytes.concat(finish))), next_one + 3u32))
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn gen_vec_to_array(
+  fuel: U32,
+  args: List[core::Tm],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match codegen::gen_prim::tm_last_one(args) {
+    None => Err(LowerError::LErCallArity)
+    Some(vec) => codegen::gen_prim::gen_then(fuel, vec, b"", ctors, entries, lits, tag_base, env, next)
+  }
+}
+
+pub fn gen_vec_to_array_pair(
+  fuel: U32,
+  args: List[core::Tm],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match codegen::gen_prim::tm_last_one(args) {
+    None => Err(LowerError::LErCallArity)
+    Some(vec) => match codegen::gen_prim::ctor_tag(ctors, "APair") {
+      None => Err(LowerError::LErCtorMissing)
+      Some(pair_tag) => match codegen::gen_prim::ctor_tag(ctors, "Zero") {
+        None => Err(LowerError::LErCtorMissing)
+        Some(zero_tag) => match codegen::gen_prim::ctor_tag(ctors, "Succ") {
+          None => Err(LowerError::LErCtorMissing)
+          Some(succ_tag) => match codegen::gen_app::gen(fuel, vec, ctors, entries, lits, tag_base, env, next, False) {
+            Err(e) => Err(e)
+            Ok(compiled) => match compiled {
+              Gen::G(vec_code, vec_next) => {
+                let vec_local = vec_next
+                let count = vec_next + 1u32
+                let acc = vec_next + 2u32
+                let tmp = vec_next + 3u32
+                let test = codegen::ops::local_get(count).concat(codegen::ops::i32_eqz()).concat(runtime::br_if(1u32))
+                let build = codegen::ops::i32_const(8u32).concat(codegen::ops::call(codegen::emit::alloc_index())).concat(codegen::ops::local_set(tmp)).concat(codegen::ops::local_get(tmp)).concat(codegen::ops::i32_const(succ_tag)).concat(codegen::ops::i32_store(0u32)).concat(codegen::ops::local_get(tmp)).concat(codegen::ops::local_get(acc)).concat(codegen::ops::i32_store(4u32)).concat(codegen::ops::local_get(tmp)).concat(codegen::ops::local_set(acc))
+                let step = codegen::ops::local_get(count).concat(codegen::ops::i32_const(1u32)).concat(codegen::ops::i32_sub()).concat(codegen::ops::local_set(count)).concat(runtime::br(0u32))
+                let nat_field = codegen::ops::local_get(vec_local).concat(codegen::ops::i32_load(4u32)).concat(codegen::ops::local_set(count)).concat(codegen::ops::i32_const(codegen::gen_core::tag_cell(tag_base, zero_tag))).concat(codegen::ops::local_set(acc)).concat(runtime::block_()).concat(runtime::loop_()).concat(test).concat(build).concat(step).concat(runtime::end_()).concat(runtime::end_()).concat(codegen::ops::local_get(acc))
+                let vec_field = codegen::ops::local_get(vec_local)
+                let ctor = codegen::gen_prim::gen_ctor_codes(pair_tag, Cons(nat_field, Cons(vec_field, Nil)), vec_next + 4u32)
+                match ctor {
+                  Gen::G(ctor_code, next_end) => {
+                    let setup = codegen::emit::code_append(vec_code, codegen::literals::code_chunk(codegen::ops::local_set(vec_local)))
+                    Ok(Gen::G(codegen::emit::code_append(setup, ctor_code), next_end))
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn gen_array_get_option(
+  fuel: U32,
+  args: List[core::Tm],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match codegen::gen_prim::tm_last_two(args) {
+    None => Err(LowerError::LErCallArity)
+    Some(pair) => match pair {
+      TmPair::TPair(array, index) => match codegen::gen_prim::ctor_tag(ctors, "Some") {
+        None => Err(LowerError::LErCtorMissing)
+        Some(some_tag) => match codegen::gen_prim::ctor_tag(ctors, "None") {
+          None => Err(LowerError::LErCtorMissing)
+          Some(none_tag) => match codegen::gen_app::gen(fuel, array, ctors, entries, lits, tag_base, env, next, False) {
+            Err(e) => Err(e)
+            Ok(array_gen) => match array_gen {
+              Gen::G(array_code, n1) => match codegen::gen_app::gen(fuel, index, ctors, entries, lits, tag_base, env, n1, False) {
+                Err(e) => Err(e)
+                Ok(index_gen) => match index_gen {
+                  Gen::G(index_code, n2) => {
+                    let array_local = n2
+                    let index_local = n2 + 1u32
+                    let cell = n2 + 2u32
+                    let load_data = codegen::ops::i32_load(0u32)
+                    let scale = codegen::ops::i32_const(4u32).concat(codegen::ops::i32_mul()).concat(codegen::ops::i32_add()).concat(codegen::ops::i32_load(0u32))
+                    let element = codegen::ops::local_get(array_local).concat(load_data).concat(codegen::ops::local_get(index_local)).concat(scale)
+                    let cond = codegen::ops::local_get(index_local).concat(codegen::ops::local_get(array_local)).concat(codegen::ops::i32_load(4u32)).concat(codegen::ops::i32_lt_u())
+                    let some = codegen::ops::i32_const(8u32).concat(codegen::ops::call(codegen::emit::alloc_index())).concat(codegen::ops::local_set(cell)).concat(codegen::ops::local_get(cell)).concat(codegen::ops::i32_const(some_tag)).concat(codegen::ops::i32_store(0u32)).concat(codegen::ops::local_get(cell)).concat(element).concat(codegen::ops::i32_store(4u32)).concat(codegen::ops::local_get(cell))
+                    let none = codegen::ops::i32_const(codegen::gen_core::tag_cell(tag_base, none_tag))
+                    let choose = cond.concat(b"\x04\x7f").concat(some).concat(b"\x05").concat(none).concat(b"\x0b")
+                    let body = codegen::emit::code_append(codegen::emit::code_append(array_code, codegen::literals::code_chunk(codegen::ops::local_set(array_local))), codegen::emit::code_append(index_code, codegen::literals::code_chunk(codegen::ops::local_set(index_local))))
+                    Ok(Gen::G(codegen::emit::code_append(body, codegen::literals::code_chunk(choose)), n2 + 3u32))
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+
+pub fn is_vec_name(name: String): Bool {
+  match name == "vec_from_list" {
+    True => True
+    False => match name == "vec_length" {
+      True => True
+      False => match name == "vec_get" {
+        True => True
+        False => match name == "vec_push" {
+          True => True
+          False => match name == "vec_set" {
+            True => True
+            False => match name == "vec_truncate" {
+              True => True
+              False => match name == "vec_length_nat" {
+                True => True
+                False => match name == "vec_to_array" {
+                  True => True
+                  False => match name == "array_length" {
+                    True => True
+                    False => match name == "array_get" {
+                      True => True
+                      False => match name == "array_get_option" {
+                        True => True
+                        False => name == "vec_to_array_pair"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/// Compile `tm` and append `rest`, preserving argument order.

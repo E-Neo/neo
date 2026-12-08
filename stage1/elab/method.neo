@@ -331,11 +331,63 @@ pub fn vec_method_head(
           True => list_method_head("vec_set", type_args, ctx)
           False => match method == "truncate" {
             True => list_method_head("vec_truncate", type_args, ctx)
-            False => Ok(None)
+            False => match method == "to_array" {
+              True => list_method_head("vec_to_array_pair", type_args, ctx)
+              False => Ok(None)
+            }
           }
         }
       }
     }
+  }
+}
+
+pub fn array_method_head(
+  method: String,
+  type_args: core::Val,
+  ctx: List[core::Val]
+): Result[Option[core::Tm], ElabError] {
+  match method == "length" {
+    True => array_method_apply("array_length", type_args, ctx)
+    False => match method == "get" {
+      True => array_method_apply("array_get_option", type_args, ctx)
+      False => Ok(None)
+    }
+  }
+}
+
+pub fn array_method_apply(
+  name: String,
+  type_args: core::Val,
+  ctx: List[core::Val]
+): Result[Option[core::Tm], ElabError] {
+  match type_args {
+    core::Val::VCons(first, core::Val::VCons(second, _)) => match core::eval::quote(
+      1000u32,
+      core::apply::ctx_len(ctx),
+      first
+    ) {
+      Err(e) => Err(ElabError::Kernel(e))
+      Ok(first_tm) => match core::eval::quote(10000u32, core::apply::ctx_len(ctx), second) {
+        Err(e) => Err(ElabError::Kernel(e))
+        Ok(second_tm) => Ok(Some(core::Tm::App(
+          core::Tm::App(core::Tm::Const(name), first_tm),
+          second_tm
+        )))
+      }
+    }
+    core::Val::VCons(_, _) => Ok(None)
+    core::Val::VNil => Ok(None)
+    core::Val::VVar(_) => Ok(None)
+    core::Val::VConst(_) => Ok(None)
+    core::Val::VType(_) => Ok(None)
+    core::Val::VProp => Ok(None)
+    core::Val::VInd(_, _) => Ok(None)
+    core::Val::VCtor(_, _, _) => Ok(None)
+    core::Val::VPi(_, _, _, _) => Ok(None)
+    core::Val::VLam(_, _, _, _) => Ok(None)
+    core::Val::VApp(_, _) => Ok(None)
+    core::Val::VError(e) => Err(ElabError::Kernel(e))
   }
 }
 
@@ -405,7 +457,10 @@ pub fn method_head(
           }
           False => match type_name == "Vec" {
             True => vec_method_head(method, type_args, ctx)
-            False => user_method_head(globals, type_name, method)
+            False => match type_name == "Array" {
+              True => array_method_head(method, type_args, ctx)
+              False => user_method_head(globals, type_name, method)
+            }
           }
         }
       }

@@ -212,7 +212,7 @@ pub fn synth_of(name: String): SynthOp {
                                 True => SynthOp::SUnitNe
                                 False => match name == "bytes_to_str" {
                                   True => SynthOp::SBytesToStr
-                                  False => match is_vec_name(name) {
+                                  False => match codegen::gen_array::is_vec_name(name) {
                                     True => SynthOp::SVec
                                     False => SynthOp::SNone
                                   }
@@ -627,26 +627,6 @@ pub fn tm_last_three(args: List[core::Tm]): Option[TmTriple] {
   }
 }
 
-pub fn is_vec_name(name: String): Bool {
-  match name == "vec_from_list" {
-    True => True
-    False => match name == "vec_length" {
-      True => True
-      False => match name == "vec_get" {
-        True => True
-        False => match name == "vec_push" {
-          True => True
-          False => match name == "vec_set" {
-            True => True
-            False => name == "vec_truncate"
-          }
-        }
-      }
-    }
-  }
-}
-
-/// Compile `tm` and append `rest`, preserving argument order.
 pub fn gen_then(
   fuel: U32,
   tm: core::Tm,
@@ -711,7 +691,25 @@ pub fn gen_vec(
             True => gen_vec_set(fuel, args, ctors, entries, lits, tag_base, env, next)
             False => match name == "vec_truncate" {
               True => gen_vec_truncate(fuel, args, ctors, entries, lits, tag_base, env, next)
-              False => Err(LowerError::LErUnsupported)
+              False => match name == "vec_length_nat" {
+                True => codegen::gen_array::gen_vec_length_nat(fuel, args, ctors, entries, lits, tag_base, env, next)
+                False => match name == "vec_to_array" {
+                  True => codegen::gen_array::gen_vec_to_array(fuel, args, ctors, entries, lits, tag_base, env, next)
+                  False => match name == "array_length" {
+                    True => gen_vec_length(fuel, args, ctors, entries, lits, tag_base, env, next)
+                    False => match name == "array_get" {
+                      True => gen_vec_get(fuel, args, ctors, entries, lits, tag_base, env, next)
+                      False => match name == "array_get_option" {
+                        True => codegen::gen_array::gen_array_get_option(fuel, args, ctors, entries, lits, tag_base, env, next)
+                        False => match name == "vec_to_array_pair" {
+                          True => codegen::gen_array::gen_vec_to_array_pair(fuel, args, ctors, entries, lits, tag_base, env, next)
+                          False => Err(LowerError::LErUnsupported)
+                        }
+                      }
+                    }
+                  }
+                }
+              }
             }
           }
         }

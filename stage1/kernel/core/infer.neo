@@ -27,6 +27,8 @@ pub fn infer_sort(
       Val::VConst(_) => Err(KernelError::NotType)
       Val::VInd(name, _) => match name == "Vec" {
         True => Ok(Sort::SType(0u32))
+        False => match name == "Array" {
+        True => Ok(Sort::SType(0u32))
         False => match name == "U32" {
           True => Ok(Sort::SType(0u32))
           False => match name == "String" {
@@ -43,6 +45,7 @@ pub fn infer_sort(
               }
             }
           }
+        }
         }
       }
       Val::VCtor(_, _, _) => Err(KernelError::NotType)
@@ -722,6 +725,54 @@ pub fn infer_vec_type(
   }
 }
 
+pub fn infer_array_type(
+  fuel: U32,
+  globals: fn(String) -> Option[EnumInfo],
+  ctx: List[Val],
+  args: Tm
+): Result[Val, KernelError] {
+  match args {
+    Tm::TCons(elem, Tm::TCons(index, Tm::TNil)) => match kernel::core::eval::eval(fuel, kernel::core::apply::ctx_env(ctx), elem) {
+      Err(e) => Err(e)
+      Ok(value) => match infer_sort(fuel, globals, ctx, value) {
+        Err(e) => Err(e)
+        Ok(_) => match infer(fuel, globals, ctx, index) {
+          Err(e) => Err(e)
+          Ok(index_ty) => match kernel::core::eval::conv(
+            fuel,
+            globals,
+            kernel::core::apply::ctx_len(ctx),
+            index_ty,
+            Val::VInd("Nat", Val::VNil)
+          ) {
+            Err(e) => Err(e)
+            Ok(True) => Ok(Val::VType(0u32))
+            Ok(False) => Err(KernelError::TypeMismatch)
+          }
+        }
+      }
+    }
+    Tm::TCons(_, _) => Err(KernelError::TypeMismatch)
+    Tm::Var(_) => Err(KernelError::TypeMismatch)
+    Tm::Const(_) => Err(KernelError::TypeMismatch)
+    Tm::Ty(_) => Err(KernelError::TypeMismatch)
+    Tm::PropTy => Err(KernelError::TypeMismatch)
+    Tm::TNil => Err(KernelError::TypeMismatch)
+    Tm::Ind(_, _) => Err(KernelError::TypeMismatch)
+    Tm::Ctor(_, _, _) => Err(KernelError::TypeMismatch)
+    Tm::Pi(_, _, _) => Err(KernelError::TypeMismatch)
+    Tm::Lam(_, _, _) => Err(KernelError::TypeMismatch)
+    Tm::App(_, _) => Err(KernelError::TypeMismatch)
+    Tm::Match(_, _) => Err(KernelError::TypeMismatch)
+    Tm::TBrNil => Err(KernelError::TypeMismatch)
+    Tm::TBrCons(_, _, _, _) => Err(KernelError::TypeMismatch)
+    Tm::Eq(_, _) => Err(KernelError::TypeMismatch)
+    Tm::ReflTm(_) => Err(KernelError::TypeMismatch)
+    Tm::J(_, _, _, _, _, _) => Err(KernelError::TypeMismatch)
+    Tm::NatLit(_) => Err(KernelError::TypeMismatch)
+  }
+}
+
 pub fn infer(
   fuel: U32,
   globals: fn(String) -> Option[EnumInfo],
@@ -823,6 +874,8 @@ pub fn infer(
       Tm::TCons(_, _) => Err(KernelError::Unsupported)
       Tm::Ind(name, args) => match name == "Vec" {
         True => infer_vec_type(fuel - 1u32, globals, ctx, args)
+        False => match name == "Array" {
+        True => infer_array_type(fuel - 1u32, globals, ctx, args)
         False => match name == "U32" {
           True => Ok(Val::VType(0u32))
         False => match name == "String" {
@@ -851,6 +904,7 @@ pub fn infer(
             }
           }
         }
+      }
       }
       }
       Tm::NatLit(_) => Ok(Val::VInd("Nat", Val::VNil))
