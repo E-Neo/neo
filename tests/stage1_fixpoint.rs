@@ -4,7 +4,8 @@
 //! expanded compiler source (S2), then asks S2 to compile the same source
 //! (S3), and requires `S2 == S3`. After the fixpoint it checks that S2 and S3
 //! agree on every program in the corpus golden, and that accepted programs
-//! produce byte-identical, valid core modules.
+//! produce byte-identical, valid core modules. Finally it re-runs S2 with
+//! wasmtime's default limits, so deep recursion cannot creep back in.
 //!
 //! This is slow (around a minute) and is `#[ignore]`d by default. Run it with:
 //! `cargo test --test stage1_fixpoint -- --ignored --nocapture`.
@@ -183,6 +184,28 @@ fn stage1_fixpoint_and_corpus_differential() {
         let s3 = fs::read(dir.join("s3.wasm")).expect("read S3");
         assert_valid("S3", &dir.join("s3.wasm"));
         assert_eq!(s2, s3, "S2 and S3 are not byte-identical");
+
+        // The self-hosted compiler must run under wasmtime's default limits.
+        // S1 comes from the native compiler and may need a larger stack, but
+        // everything it emits must not, so re-run S2 with no `-W` flags.
+        let plain = Command::new("wasmtime")
+            .current_dir(&dir)
+            .arg("--dir")
+            .arg(".")
+            .arg(dir.join("s2.component.wasm"))
+            .args(["build", "self.neo", "-o", "s3.plain.wasm"])
+            .output()
+            .expect("run wasmtime");
+        assert!(
+            plain.status.success(),
+            "S2 traps under the default wasmtime stack: {}",
+            String::from_utf8_lossy(&plain.stderr)
+        );
+        let plain_s3 = fs::read(dir.join("s3.plain.wasm")).expect("read plain S3");
+        assert_eq!(
+            plain_s3, s3,
+            "S2 output differs under the default wasmtime limits"
+        );
         fs::write(dir.join("s3.component.wasm"), &s3).expect("write S3 component");
 
         // The self-hosted CLI must report a missing input as a failure.

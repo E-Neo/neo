@@ -4,14 +4,14 @@
 # Usage: scripts/neo.sh [build] <source> [-o <output>]
 #
 # The compiler defaults to target/neo-selfhosted.wasm; set COMPILER to use a
-# downloaded release artifact. The component needs a large wasm stack and a
-# preopened directory, so running wasmtime by hand requires the same flags.
+# downloaded release artifact. The released component runs under wasmtime's
+# defaults, so only the preopened directory is passed. Older artifacts can
+# still be run by setting NEO_STACK / NEO_MEMORY, which add the matching `-W`
+# flags.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 compiler="${COMPILER:-$root/target/neo-selfhosted.wasm}"
-stack="${NEO_STACK:-536870912}"
-memory="${NEO_MEMORY:-2147483648}"
 dir="${NEO_DIR:-.}"
 
 if [[ ! -f "$compiler" ]]; then
@@ -20,8 +20,16 @@ if [[ ! -f "$compiler" ]]; then
   exit 1
 fi
 
-exec wasmtime \
-  -W "max-memory-size=$memory" \
-  -W "max-wasm-stack=$stack" \
-  --dir "$dir" \
-  "$compiler" "$@"
+extra=()
+if [[ -n "${NEO_STACK:-}" ]]; then
+  extra+=(-W "max-wasm-stack=$NEO_STACK")
+fi
+if [[ -n "${NEO_MEMORY:-}" ]]; then
+  extra+=(-W "max-memory-size=$NEO_MEMORY")
+fi
+
+if [[ ${#extra[@]} -eq 0 ]]; then
+  exec wasmtime --dir "$dir" "$compiler" "$@"
+else
+  exec wasmtime "${extra[@]}" --dir "$dir" "$compiler" "$@"
+fi

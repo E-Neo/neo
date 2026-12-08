@@ -33,16 +33,23 @@ From the repository root, build the seed with the native compiler:
 cargo run -- build stage1/driver.neo -o target/seed.wasm
 ```
 
-Then run it as a component:
+Then run it as a component. The seed comes from the native backend, which does
+not emit tail calls, so give it a larger stack for the first build:
 
 ```sh
-wasmtime -W max-memory-size=2147483648 -W max-wasm-stack=536870912 \
+wasmtime -W max-wasm-stack=536870912 \
   --dir . target/seed.wasm build stage1/driver.neo -o target/s2.wasm
 ```
 
-`scripts/neo.sh` supplies those flags. To reproduce a release from a downloaded
-seed and verify the published hash, use `scripts/bootstrap.sh` (see
-[`docs/bootstrap.md`](../docs/bootstrap.md)).
+The resulting self-hosted compiler runs under wasmtime's default limits:
+
+```sh
+wasmtime --dir . target/s2.wasm build stage1/driver.neo -o target/s3.wasm
+```
+
+`scripts/neo.sh` is a thin wrapper that supplies the preopened directory. To
+reproduce a release from a downloaded seed and verify the published hash, use
+`scripts/bootstrap.sh` (see [`docs/bootstrap.md`](../docs/bootstrap.md)).
 
 ## Gates
 

@@ -3,9 +3,9 @@
 Neo has reached the self-hosting fixpoint. **Stage 0** is a Rust interpreter and
 WASI 0.2 backend; the compiler in `stage1/` (Stage 1, built by Stage 0) compiles
 itself, and `sha256(Stage 2) == sha256(Stage 3)`. Stage 0 remains the reference
-oracle. The corpus differential has no known gaps; the self-compile needs about
-1.33 GiB of resident memory, so the enforced gate is 1536 MiB rather than the
-original 1 GiB target (D13).
+oracle. The corpus differential has no known gaps; the self-compile peaks at
+about 420 MiB of resident memory, and the fixpoint harness keeps a 1536 MiB
+ceiling (D13). The self-hosted compiler runs under wasmtime's default stack.
 
 This document records the scope, the decisions that shape it, and the order of
 work. Milestones **M0–M4a** are implemented: the decision record, the
@@ -51,7 +51,7 @@ commits and design notes.
 | D10 | **Component emission.** A fixed-world emitter: the component shell is static bytes and only the core module varies. Stage 0 is migrated to this canonical form and frozen. General WIT parsing is not ported. |
 | D11 | **Dev tooling.** A separate `neo-internal` binary exposes elaborate/check/report for the test suite. The public CLI stays `neo`, `neo FILE`, `neo build FILE`; there is no `neo check`. |
 | D12 | **Parity strictness.** Acceptance, inferred types, and runtime output must match exactly. Diagnostic wording need not. |
-| D13 | **Performance budget.** Stage 1 self-compiles in under ~60 s. The original ~1 GiB memory target was raised to 1536 MiB after dependent equality and implicit-argument inference grew the stored terms; the measured peak is about 1.33 GiB and is recorded in section 7. |
+| D13 | **Performance budget.** Stage 1 self-compiles in under ~60 s. The memory projection was 1536 MiB after dependent equality and implicit-argument inference grew the stored terms; the measured peak is now about 420 MiB and is recorded in section 7. The self-hosted compiler fits wasmtime's default stack. |
 | D14 | **Determinism.** No `HashMap` iteration in emission, all name tables sorted, no clock or environment input, and CI double-builds each corpus program. |
 | D15 | **Bindings.** `let name = e` and `let name: T = e` are immutable block bindings. The earlier no-`let` rule is relaxed. A binding annotation is parsed at comparison precedence, so function and equality types in annotations are parenthesized. |
 | D16 | **Equality split.** `=` is the propositional equality type and the `let` separator. `==` and `!=` are boolean equality over `Nat`, `U32`, `Bool`, `String`, and `Unit`. |
@@ -184,20 +184,22 @@ Measured on 2026-12-08 with wasmtime 49.0.4:
 
 | Value | |
 | --- | --- |
-| Stage 2 / Stage 3 | 2,779,256 bytes, byte-identical |
-| `sha256` | `248b1f98cb9372bfeee6c1cc633d1cda85f02d85db00c1c16acf3160c6b95567` |
-| self-compile peak RSS | about 1.33 GiB |
-| enforced limits | 1536 MiB memory, 512 MiB wasm stack |
+| Stage 2 / Stage 3 | 597,089 bytes, byte-identical |
+| `sha256` | `9033f68643abc411427484bbcffea1968601bddd772daebf3b8bf1b3cf121193` |
+| self-compile peak RSS | about 420 MiB |
+| enforced limits | default wasmtime stack; 1536 MiB memory ceiling in the harness |
 
 From a released seed component, using only `wasmtime`:
 
 ```sh
 SEED=neo-selfhosted.wasm \
-EXPECT_SHA256=248b1f98cb9372bfeee6c1cc633d1cda85f02d85db00c1c16acf3160c6b95567 \
+EXPECT_SHA256=9033f68643abc411427484bbcffea1968601bddd772daebf3b8bf1b3cf121193 \
   scripts/bootstrap.sh target/neo-selfhosted.wasm
 ```
 
-`scripts/neo.sh` runs the resulting compiler with the same runtime flags. The
-native `cargo test --test stage1_fixpoint -- --ignored` gate builds the seed
-from source, checks that the file-module and expanded-source paths agree, and
-runs the corpus differential.
+`scripts/bootstrap.sh` iterates the seed until the compiler reproduces itself,
+then re-runs the result under wasmtime's default limits. `scripts/neo.sh` is a
+thin wrapper that supplies the preopened directory. The native
+`cargo test --test stage1_fixpoint -- --ignored` gate builds the seed from
+source, checks that the file-module and expanded-source paths agree, runs the
+corpus differential, and re-runs S2 with the default limits.

@@ -87,27 +87,25 @@ self-hosted component, and the fixpoint is `sha256(Stage 2) == sha256(Stage 3)`:
 the seed compiles the source tree, and the result reproduces itself.
 
 `scripts/bootstrap.sh` performs the whole check with `wasmtime` as the only
-tool. Point `SEED` at a released component and pin the published hash:
+tool. It iterates the compiler until it reproduces itself, then re-runs the
+result under wasmtime's default limits. Point `SEED` at a released component
+and pin the published hash:
 
 ```sh
 SEED=neo-selfhosted.wasm \
-EXPECT_SHA256=248b1f98cb9372bfeee6c1cc633d1cda85f02d85db00c1c16acf3160c6b95567 \
+EXPECT_SHA256=9033f68643abc411427484bbcffea1968601bddd772daebf3b8bf1b3cf121193 \
   scripts/bootstrap.sh target/neo-selfhosted.wasm
 ```
 
-The component needs a large wasm stack and a preopened directory. Run it
-through the wrapper, which supplies both:
+The component runs under wasmtime's defaults, so only a preopened directory is
+needed:
 
 ```sh
-scripts/neo.sh build examples/nat.neo -o nat.wasm
+wasmtime --dir . target/neo-selfhosted.wasm build examples/nat.neo -o nat.wasm
+wasmtime nat.wasm
 ```
 
-Invoking `wasmtime` directly requires the same flags:
-
-```sh
-wasmtime -W max-memory-size=2147483648 -W max-wasm-stack=536870912 \
-  --dir . target/neo-selfhosted.wasm build examples/nat.neo -o nat.wasm
-```
+`scripts/neo.sh` is a thin wrapper that supplies the preopened directory.
 
 ## Use
 
