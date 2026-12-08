@@ -10,6 +10,7 @@ use super::LowerError
 use super::RPrim
 use super::SynthOp
 use super::TmPair
+use super::TmTriple
 use super::runtime
 
 pub fn gen_call_args(
@@ -211,7 +212,10 @@ pub fn synth_of(name: String): SynthOp {
                                 True => SynthOp::SUnitNe
                                 False => match name == "bytes_to_str" {
                                   True => SynthOp::SBytesToStr
-                                  False => SynthOp::SNone
+                                  False => match is_array_name(name) {
+                                    True => SynthOp::SArray
+                                    False => SynthOp::SNone
+                                  }
                                 }
                               }
                             }
@@ -609,4 +613,357 @@ pub fn gen_code(g: Gen): Bytes {
 pub fn bts_ctor_code(tag: U32, field: Bytes, next: U32): Bytes {
   let g = gen_ctor_codes(tag, Cons(field, Nil), next)
   gen_code(g)
+}
+
+pub fn tm_last_three(args: List[core::Tm]): Option[TmTriple] {
+  match args {
+    Cons(a, Cons(b, Cons(c, Nil))) => Some(TmTriple::T3(a, b, c))
+    Cons(_, rest) => tm_last_three(rest)
+    Nil => None
+  }
+}
+
+pub fn is_array_name(name: String): Bool {
+  match name == "array_from_list" {
+    True => True
+    False => match name == "array_length" {
+      True => True
+      False => match name == "array_get" {
+        True => True
+        False => match name == "array_push" {
+          True => True
+          False => match name == "array_set" {
+            True => True
+            False => name == "array_truncate"
+          }
+        }
+      }
+    }
+  }
+}
+
+/// Compile `tm` and append `rest`, preserving argument order.
+pub fn gen_then(
+  fuel: U32,
+  tm: core::Tm,
+  rest: Bytes,
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match codegen::gen_app::gen(fuel, tm, ctors, entries, lits, tag_base, env, next) {
+    Err(e) => Err(e)
+    Ok(compiled) => match compiled {
+      Gen::G(code, next_one) => Ok(Gen::G(codegen::emit::code_append(code, codegen::literals::code_chunk(rest)), next_one))
+    }
+  }
+}
+
+/// Compile `tm` and store its value in `local`.
+pub fn gen_bind(
+  fuel: U32,
+  tm: core::Tm,
+  local: U32,
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  gen_then(fuel, tm, codegen::ops::local_set(local), ctors, entries, lits, tag_base, env, next)
+}
+
+pub fn unit_code(ctors: List[CtorEntry], tag_base: U32): Option[Bytes] {
+  match ctor_tag(ctors, "Unit") {
+    None => None
+    Some(tag) => Some(codegen::ops::i32_const(codegen::gen_core::tag_cell(tag_base, tag)))
+  }
+}
+
+pub fn gen_array(
+  fuel: U32,
+  name: String,
+  args: List[core::Tm],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match name == "array_from_list" {
+    True => gen_array_from_list(fuel, args, ctors, entries, lits, tag_base, env, next)
+    False => match name == "array_length" {
+      True => gen_array_length(fuel, args, ctors, entries, lits, tag_base, env, next)
+      False => match name == "array_get" {
+        True => gen_array_get(fuel, args, ctors, entries, lits, tag_base, env, next)
+        False => match name == "array_push" {
+          True => gen_array_push(fuel, args, ctors, entries, lits, tag_base, env, next)
+          False => match name == "array_set" {
+            True => gen_array_set(fuel, args, ctors, entries, lits, tag_base, env, next)
+            False => match name == "array_truncate" {
+              True => gen_array_truncate(fuel, args, ctors, entries, lits, tag_base, env, next)
+              False => Err(LowerError::LErUnsupported)
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn gen_array_length(
+  fuel: U32,
+  args: List[core::Tm],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match tm_last_one(args) {
+    None => Err(LowerError::LErCallArity)
+    Some(array) => gen_then(fuel, array, codegen::ops::i32_load(4u32), ctors, entries, lits, tag_base, env, next)
+  }
+}
+
+pub fn gen_array_get(
+  fuel: U32,
+  args: List[core::Tm],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match tm_last_two(args) {
+    None => Err(LowerError::LErCallArity)
+    Some(pair) => match pair {
+      TmPair::TPair(array, index) => match codegen::gen_app::gen(fuel, array, ctors, entries, lits, tag_base, env, next) {
+        Err(e) => Err(e)
+        Ok(compiled) => match compiled {
+          Gen::G(array_code, next_one) => match codegen::gen_app::gen(fuel, index, ctors, entries, lits, tag_base, env, next_one) {
+            Err(e) => Err(e)
+            Ok(index_compiled) => match index_compiled {
+              Gen::G(index_code, next_two) => {
+                let load_data = codegen::ops::i32_load(0u32)
+                let scale = codegen::ops::i32_const(4u32).concat(codegen::ops::i32_mul()).concat(codegen::ops::i32_add()).concat(codegen::ops::i32_load(0u32))
+                let front = codegen::emit::code_append(array_code, codegen::literals::code_chunk(load_data))
+                let middle = codegen::emit::code_append(front, index_code)
+                Ok(Gen::G(codegen::emit::code_append(middle, codegen::literals::code_chunk(scale)), next_two))
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn gen_array_truncate(
+  fuel: U32,
+  args: List[core::Tm],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match tm_last_two(args) {
+    None => Err(LowerError::LErCallArity)
+    Some(pair) => match pair {
+      TmPair::TPair(array, len) => match unit_code(ctors, tag_base) {
+        None => Err(LowerError::LErCtorMissing)
+        Some(unit) => {
+          let desc = next
+          let length = next + 1u32
+          let start = next + 2u32
+          match gen_bind(fuel, array, desc, ctors, entries, lits, tag_base, env, start) {
+            Err(e) => Err(e)
+            Ok(first) => match first {
+              Gen::G(first_code, next_one) => match gen_bind(fuel, len, length, ctors, entries, lits, tag_base, env, next_one) {
+                Err(e) => Err(e)
+                Ok(second) => match second {
+                  Gen::G(second_code, next_two) => {
+                    let condition = codegen::ops::local_get(length).concat(codegen::ops::local_get(desc)).concat(codegen::ops::i32_load(4u32)).concat(codegen::ops::i32_lt_u())
+                    let shrink = codegen::ops::local_get(desc).concat(codegen::ops::local_get(length)).concat(codegen::ops::i32_store(4u32))
+                    let guarded = condition.concat(runtime::if_empty()).concat(shrink).concat(runtime::end_()).concat(unit)
+                    let both = codegen::emit::code_append(first_code, second_code)
+                    Ok(Gen::G(codegen::emit::code_append(both, codegen::literals::code_chunk(guarded)), next_two))
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn gen_array_set(
+  fuel: U32,
+  args: List[core::Tm],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match tm_last_three(args) {
+    None => Err(LowerError::LErCallArity)
+    Some(triple) => match triple {
+      TmTriple::T3(array, index, value) => match unit_code(ctors, tag_base) {
+        None => Err(LowerError::LErCtorMissing)
+        Some(unit) => {
+          let desc = next
+          let slot = next + 1u32
+          let stored = next + 2u32
+          let start = next + 3u32
+          match gen_bind(fuel, array, desc, ctors, entries, lits, tag_base, env, start) {
+            Err(e) => Err(e)
+            Ok(first) => match first {
+              Gen::G(first_code, next_one) => match gen_bind(fuel, index, slot, ctors, entries, lits, tag_base, env, next_one) {
+                Err(e) => Err(e)
+                Ok(second) => match second {
+                  Gen::G(second_code, next_two) => match gen_bind(fuel, value, stored, ctors, entries, lits, tag_base, env, next_two) {
+                    Err(e) => Err(e)
+                    Ok(third) => match third {
+                      Gen::G(third_code, next_three) => {
+                        let write = codegen::ops::local_get(desc).concat(codegen::ops::i32_load(0u32)).concat(codegen::ops::local_get(slot)).concat(codegen::ops::i32_const(4u32)).concat(codegen::ops::i32_mul()).concat(codegen::ops::i32_add()).concat(codegen::ops::local_get(stored)).concat(codegen::ops::i32_store(0u32)).concat(unit)
+                        let prefix = codegen::emit::code_append(first_code, second_code)
+                        let body = codegen::emit::code_append(prefix, third_code)
+                        Ok(Gen::G(codegen::emit::code_append(body, codegen::literals::code_chunk(write)), next_three))
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn gen_array_push(
+  fuel: U32,
+  args: List[core::Tm],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match tm_last_two(args) {
+    None => Err(LowerError::LErCallArity)
+    Some(pair) => match pair {
+      TmPair::TPair(array, value) => match unit_code(ctors, tag_base) {
+        None => Err(LowerError::LErCtorMissing)
+        Some(unit) => {
+          let desc = next
+          let stored = next + 1u32
+          let len = next + 2u32
+          let cap = next + 3u32
+          let newcap = next + 4u32
+          let newdata = next + 5u32
+          let cursor = next + 6u32
+          let start = next + 7u32
+          match gen_bind(fuel, array, desc, ctors, entries, lits, tag_base, env, start) {
+            Err(e) => Err(e)
+            Ok(first) => match first {
+              Gen::G(first_code, next_one) => match gen_bind(fuel, value, stored, ctors, entries, lits, tag_base, env, next_one) {
+                Err(e) => Err(e)
+                Ok(second) => match second {
+                  Gen::G(second_code, next_two) => {
+                    let read_len = codegen::ops::local_get(desc).concat(codegen::ops::i32_load(4u32)).concat(codegen::ops::local_set(len))
+                    let read_cap = codegen::ops::local_get(desc).concat(codegen::ops::i32_load(8u32)).concat(codegen::ops::local_set(cap))
+                    let copy_test = codegen::ops::local_get(cursor).concat(codegen::ops::local_get(len)).concat(codegen::ops::i32_lt_u()).concat(codegen::ops::i32_eqz()).concat(runtime::br_if(1u32))
+                    let copy_store = codegen::ops::local_get(newdata).concat(codegen::ops::local_get(cursor)).concat(codegen::ops::i32_const(4u32)).concat(codegen::ops::i32_mul()).concat(codegen::ops::i32_add()).concat(codegen::ops::local_get(desc)).concat(codegen::ops::i32_load(0u32)).concat(codegen::ops::local_get(cursor)).concat(codegen::ops::i32_const(4u32)).concat(codegen::ops::i32_mul()).concat(codegen::ops::i32_add()).concat(codegen::ops::i32_load(0u32)).concat(codegen::ops::i32_store(0u32))
+                    let copy_step = codegen::ops::local_get(cursor).concat(codegen::ops::i32_const(1u32)).concat(codegen::ops::i32_add()).concat(codegen::ops::local_set(cursor)).concat(runtime::br(0u32))
+                    let copy = runtime::block_().concat(runtime::loop_()).concat(copy_test).concat(copy_store).concat(copy_step).concat(runtime::end_()).concat(runtime::end_())
+                    let bump_cap = codegen::ops::local_get(cap).concat(codegen::ops::i32_const(1u32)).concat(codegen::ops::i32_shl()).concat(codegen::ops::local_set(newcap))
+                    let cap_floor = codegen::ops::local_get(newcap).concat(codegen::ops::i32_eqz()).concat(runtime::if_empty()).concat(codegen::ops::i32_const(4u32)).concat(codegen::ops::local_set(newcap)).concat(runtime::end_())
+                    let alloc_data = codegen::ops::local_get(newcap).concat(codegen::ops::i32_const(4u32)).concat(codegen::ops::i32_mul()).concat(codegen::ops::call(codegen::emit::alloc_index())).concat(codegen::ops::local_set(newdata))
+                    let reset_cursor = codegen::ops::i32_const(0u32).concat(codegen::ops::local_set(cursor))
+                    let write_data = codegen::ops::local_get(desc).concat(codegen::ops::local_get(newdata)).concat(codegen::ops::i32_store(0u32))
+                    let write_cap = codegen::ops::local_get(desc).concat(codegen::ops::local_get(newcap)).concat(codegen::ops::i32_store(8u32))
+                    let grow_cond = codegen::ops::local_get(len).concat(codegen::ops::local_get(cap)).concat(codegen::ops::i32_eq())
+                    let grow_body = bump_cap.concat(cap_floor).concat(alloc_data).concat(reset_cursor).concat(copy).concat(write_data).concat(write_cap)
+                    let grow = grow_cond.concat(runtime::if_empty()).concat(grow_body).concat(runtime::end_())
+                    let append = codegen::ops::local_get(desc).concat(codegen::ops::i32_load(0u32)).concat(codegen::ops::local_get(len)).concat(codegen::ops::i32_const(4u32)).concat(codegen::ops::i32_mul()).concat(codegen::ops::i32_add()).concat(codegen::ops::local_get(stored)).concat(codegen::ops::i32_store(0u32))
+                    let bump_len = codegen::ops::local_get(desc).concat(codegen::ops::local_get(len)).concat(codegen::ops::i32_const(1u32)).concat(codegen::ops::i32_add()).concat(codegen::ops::i32_store(4u32))
+                    let body = read_len.concat(read_cap).concat(grow).concat(append).concat(bump_len).concat(unit)
+                    let prefix = codegen::emit::code_append(first_code, second_code)
+                    Ok(Gen::G(codegen::emit::code_append(prefix, codegen::literals::code_chunk(body)), next_two))
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn gen_array_from_list(
+  fuel: U32,
+  args: List[core::Tm],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match tm_last_one(args) {
+    None => Err(LowerError::LErCallArity)
+    Some(list) => match ctor_tag(ctors, "Cons") {
+      None => Err(LowerError::LErCtorMissing)
+      Some(cons_tag) => {
+        let list_local = next
+        let count = next + 1u32
+        let cursor = next + 2u32
+        let data = next + 3u32
+        let desc = next + 4u32
+        let index = next + 5u32
+        let start = next + 6u32
+        match gen_bind(fuel, list, list_local, ctors, entries, lits, tag_base, env, start) {
+          Err(e) => Err(e)
+          Ok(compiled) => match compiled {
+            Gen::G(code, next_one) => {
+              let count_start = codegen::ops::local_get(list_local).concat(codegen::ops::local_set(cursor)).concat(codegen::ops::i32_const(0u32)).concat(codegen::ops::local_set(count))
+              let count_test = codegen::ops::local_get(cursor).concat(codegen::ops::i32_load(0u32)).concat(codegen::ops::i32_const(cons_tag)).concat(codegen::ops::i32_ne()).concat(runtime::br_if(1u32))
+              let count_step = codegen::ops::local_get(count).concat(codegen::ops::i32_const(1u32)).concat(codegen::ops::i32_add()).concat(codegen::ops::local_set(count)).concat(codegen::ops::local_get(cursor)).concat(codegen::ops::i32_load(8u32)).concat(codegen::ops::local_set(cursor)).concat(runtime::br(0u32))
+              let count_loop = runtime::block_().concat(runtime::loop_()).concat(count_test).concat(count_step).concat(runtime::end_()).concat(runtime::end_())
+              let capacity = codegen::ops::local_get(count).concat(codegen::ops::i32_const(4u32)).concat(codegen::ops::i32_lt_u()).concat(runtime::if_i32()).concat(codegen::ops::i32_const(4u32)).concat(runtime::else_()).concat(codegen::ops::local_get(count)).concat(runtime::end_())
+              let alloc_data = capacity.concat(codegen::ops::i32_const(4u32)).concat(codegen::ops::i32_mul()).concat(codegen::ops::call(codegen::emit::alloc_index())).concat(codegen::ops::local_set(data))
+              let alloc_desc = codegen::ops::i32_const(12u32).concat(codegen::ops::call(codegen::emit::alloc_index())).concat(codegen::ops::local_set(desc))
+              let set_data = codegen::ops::local_get(desc).concat(codegen::ops::local_get(data)).concat(codegen::ops::i32_store(0u32))
+              let set_len = codegen::ops::local_get(desc).concat(codegen::ops::local_get(count)).concat(codegen::ops::i32_store(4u32))
+              let set_cap = codegen::ops::local_get(desc).concat(capacity).concat(codegen::ops::i32_store(8u32))
+              let copy_start = codegen::ops::local_get(list_local).concat(codegen::ops::local_set(cursor)).concat(codegen::ops::i32_const(0u32)).concat(codegen::ops::local_set(index))
+              let copy_test = codegen::ops::local_get(cursor).concat(codegen::ops::i32_load(0u32)).concat(codegen::ops::i32_const(cons_tag)).concat(codegen::ops::i32_ne()).concat(runtime::br_if(1u32))
+              let copy_store = codegen::ops::local_get(data).concat(codegen::ops::local_get(index)).concat(codegen::ops::i32_const(4u32)).concat(codegen::ops::i32_mul()).concat(codegen::ops::i32_add()).concat(codegen::ops::local_get(cursor)).concat(codegen::ops::i32_load(4u32)).concat(codegen::ops::i32_store(0u32))
+              let copy_step = codegen::ops::local_get(index).concat(codegen::ops::i32_const(1u32)).concat(codegen::ops::i32_add()).concat(codegen::ops::local_set(index)).concat(codegen::ops::local_get(cursor)).concat(codegen::ops::i32_load(8u32)).concat(codegen::ops::local_set(cursor)).concat(runtime::br(0u32))
+              let copy_loop = runtime::block_().concat(runtime::loop_()).concat(copy_test).concat(copy_store).concat(copy_step).concat(runtime::end_()).concat(runtime::end_())
+              let body = count_start.concat(count_loop).concat(alloc_data).concat(alloc_desc).concat(set_data).concat(set_len).concat(set_cap).concat(copy_start).concat(copy_loop).concat(codegen::ops::local_get(desc))
+              Ok(Gen::G(codegen::emit::code_append(code, codegen::literals::code_chunk(body)), next_one))
+            }
+          }
+        }
+      }
+    }
+  }
 }
