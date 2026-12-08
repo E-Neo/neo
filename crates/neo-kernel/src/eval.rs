@@ -257,7 +257,6 @@ fn list_to_vec(globals: &Globals, value: &V) -> Option<Vec<V>> {
     loop {
         match &*current {
             Val::Ctor(name, 0, args) if name == "List" && args.len() == 1 => {
-                out.reverse();
                 return Some(out);
             }
             Val::Ctor(name, 1, args) if name == "List" && args.len() == 3 => {
