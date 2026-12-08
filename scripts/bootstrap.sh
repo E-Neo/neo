@@ -7,6 +7,8 @@
 # The resulting S2 must reproduce itself byte for byte as S3.
 #
 # Usage: SEED=/path/to/seed.wasm scripts/bootstrap.sh [output.wasm]
+#
+# Set EXPECT_SHA256 to the published compiler hash to pin the result.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -14,6 +16,7 @@ seed="${SEED:-$root/target/neo-selfhosted.wasm}"
 out="${1:-$root/target/neo-selfhosted.wasm}"
 stack="${NEO_STACK:-536870912}"
 memory="${NEO_MEMORY:-2147483648}"
+expect="${EXPECT_SHA256:-}"
 
 if [[ ! -f "$seed" ]]; then
   echo "seed not found: $seed" >&2
@@ -37,6 +40,11 @@ s2="$(sha256sum "$work/s2.wasm" | cut -d' ' -f1)"
 s3="$(sha256sum "$work/s3.wasm" | cut -d' ' -f1)"
 if [[ "$s2" != "$s3" ]]; then
   echo "fixpoint failed: S2=$s2 S3=$s3" >&2
+  exit 1
+fi
+
+if [[ -n "$expect" && "$s3" != "$expect" ]]; then
+  echo "unexpected compiler hash: S3=$s3 expected=$expect" >&2
   exit 1
 fi
 
