@@ -450,7 +450,7 @@ fn stage1_tokens(globals: &Globals, src: &str) -> Result<Vec<(String, Option<Str
 fn full_lexer_matches_stage0() {
     let sources = [
         "fn f(x: U32): U32 { x }",
-        "enum Vec[A: Type, n: Nat] {\n  Vnil : Vec[A, Zero]\n  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]\n}",
+        "enum IxVec[A: Type, n: Nat] {\n  Vnil : IxVec[A, Zero]\n  Vcons(m: Nat, x: A, xs: IxVec[A, m]) : IxVec[A, Succ(m)]\n}",
         "// comment\nlet x = 1u32 + 2u32 * 3u32",
         "match x {\n  A => b\"\\x41\\x42\"\n  B => \"hi\\n\"\n}",
         "(a\n+ b)\n[c\nd]",
@@ -508,7 +508,7 @@ fn full_parser_matches_stage0_acceptance() {
     let sources = [
         "",
         "fn f(x: U32): U32 { x }",
-        "enum Vec[A: Type, n: Nat] : Type {\n  Vnil : Vec[A, Zero]\n  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]\n}",
+        "enum IxVec[A: Type, n: Nat] : Type {\n  Vnil : IxVec[A, Zero]\n  Vcons(m: Nat, x: A, xs: IxVec[A, m]) : IxVec[A, Succ(m)]\n}",
         "mod m {\n  pub fn f(): Nat { Zero }\n}\n",
         "mod m;\n",
         "use a::b::{c, d::e as f}\n",

@@ -470,7 +470,7 @@ Multiple binders are nested function types.
 ```neo
 Nat
 List[Nat]
-Vec[Nat, 2]
+IxVec[Nat, 2]
 ```
 
 Parameters of a type constructor are written in `[]`. A function may declare
@@ -653,12 +653,12 @@ later.
 Named fields and explicit result types let you write indexed types:
 
 ```neo
-enum Vec[T: Type, n: Nat] {
-  Vnil : Vec[T, Zero]
-  Vcons(m: Nat, x: T, xs: Vec[T, m]) : Vec[T, Succ(m)]
+enum IxVec[T: Type, n: Nat] {
+  Vnil : IxVec[T, Zero]
+  Vcons(m: Nat, x: T, xs: IxVec[T, m]) : IxVec[T, Succ(m)]
 }
 
-fn two(): Vec[Nat, 2] {
+fn two(): IxVec[Nat, 2] {
   Vcons(1, 4, Vcons(0, 3, Vnil))
 }
 ```
@@ -672,21 +672,21 @@ fields and ordinary context parameters that the scrutinee's indices determine.
 Constructors whose result indices cannot match become impossible branches:
 
 ```neo
-enum Vec[T: Type, n: Nat] {
-  Vnil : Vec[T, Zero]
-  Vcons(m: Nat, x: T, xs: Vec[T, m]) : Vec[T, Succ(m)]
+enum IxVec[T: Type, n: Nat] {
+  Vnil : IxVec[T, Zero]
+  Vcons(m: Nat, x: T, xs: IxVec[T, m]) : IxVec[T, Succ(m)]
 }
 
-fn tail[T: Type, n: Nat](v: Vec[T, Succ(n)]): Vec[T, n] {
+fn tail[T: Type, n: Nat](v: IxVec[T, Succ(n)]): IxVec[T, n] {
   match v {
     Vcons(m, x, xs) => xs
   }
 }
 ```
 
-The scrutinee `Vec[Nat, Succ(n)]` cannot be built by `Vnil`, so the `Vnil` arm
+The scrutinee `IxVec[Nat, Succ(n)]` cannot be built by `Vnil`, so the `Vnil` arm
 may be omitted. In the `Vcons` branch, the equation `Succ(m) = Succ(n)`
-refines the field `m` to `n`, so `xs` has type `Vec[Nat, n]`. An arm written for
+refines the field `m` to `n`, so `xs` has type `IxVec[Nat, n]`. An arm written for
 an impossible constructor is accepted but never checked, and the generated code
 omits it.
 
@@ -701,14 +701,14 @@ fn add(a: Nat, b: Nat): Nat {
   }
 }
 
-fn length[T: Type, n: Nat](v: Vec[T, n]): Nat {
+fn length[T: Type, n: Nat](v: IxVec[T, n]): Nat {
   match v {
     Vnil => Zero
     Vcons(m, x, xs) => Succ(length(xs))
   }
 }
 
-fn append[T: Type, n: Nat, m: Nat](xs: Vec[T, n], ys: Vec[T, m]): Vec[T, add(n, m)] {
+fn append[T: Type, n: Nat, m: Nat](xs: IxVec[T, n], ys: IxVec[T, m]): IxVec[T, add(n, m)] {
   match xs {
     Vnil => ys
     Vcons(k, x, tail) => Vcons(add(k, m), x, append(tail, ys))
@@ -885,7 +885,7 @@ default; the elaborator fills them with metavariables and solves them from the
 types of the supplied arguments and from the expected result type:
 
 ```neo
-fn length[T: Type, n: Nat](v: Vec[T, n]): Nat
+fn length[T: Type, n: Nat](v: IxVec[T, n]): Nat
 
 length(v)                 // T and n inferred from v
 append(xs, ys)            // T, n, and m inferred
@@ -1128,7 +1128,7 @@ fn pick(): Nat {
 
 `U32` has no constructors, so `match` cannot eliminate it directly; compare it
 to obtain a `Bool`. A `U32` may still be an enum parameter or an index, as in
-`Vec[T, n]` with `n: U32`.
+`IxVec[T, n]` with `n: U32`.
 
 `U32` and `Nat` are reserved, the internal `u32_*` names are reserved, and the
 `nat_*` prelude operators are already defined: a program cannot redeclare any
@@ -1527,7 +1527,7 @@ successfully.
 Every enum must be strictly positive. For each constructor field type, the
 enum being defined:
 
-- may occur **directly**: `T`, `List[T]`, `Vec[T, n]`;
+- may occur **directly**: `T`, `List[T]`, `IxVec[T, n]`;
 - may not occur to the left of an arrow: `fn(x: T) -> Nat`;
 - may not occur as an argument of another type constructor:
   `List[T]` inside `T`'s own definition is a nested inductive and is rejected;
@@ -2247,9 +2247,9 @@ Output: `7`. The proof is checked and erased.
 `examples/indexed_vec.neo`:
 
 ```neo
-enum Vec[T: Type, n: Nat] {
-  Vnil : Vec[T, Zero]
-  Vcons(m: Nat, x: T, xs: Vec[T, m]) : Vec[T, Succ(m)]
+enum IxVec[T: Type, n: Nat] {
+  Vnil : IxVec[T, Zero]
+  Vcons(m: Nat, x: T, xs: IxVec[T, m]) : IxVec[T, Succ(m)]
 }
 
 fn add(a: Nat, b: Nat): Nat {
@@ -2259,25 +2259,25 @@ fn add(a: Nat, b: Nat): Nat {
   }
 }
 
-fn length[T: Type, n: Nat](v: Vec[T, n]): Nat {
+fn length[T: Type, n: Nat](v: IxVec[T, n]): Nat {
   match v {
     Vnil => Zero
     Vcons(m, x, xs) => Succ(length(xs))
   }
 }
 
-fn append[T: Type, n: Nat, m: Nat](xs: Vec[T, n], ys: Vec[T, m]): Vec[T, add(n, m)] {
+fn append[T: Type, n: Nat, m: Nat](xs: IxVec[T, n], ys: IxVec[T, m]): IxVec[T, add(n, m)] {
   match xs {
     Vnil => ys
     Vcons(k, x, tail) => Vcons(add(k, m), x, append(tail, ys))
   }
 }
 
-fn two(): Vec[Nat, 2] {
+fn two(): IxVec[Nat, 2] {
   Vcons(1, 4, Vcons(0, 3, Vnil))
 }
 
-fn three(): Vec[Nat, 3] {
+fn three(): IxVec[Nat, 3] {
   append(two(), Vcons(0, 7, Vnil))
 }
 
@@ -2296,13 +2296,13 @@ which is what makes the recursive call `length(xs)` well typed. `append` learns
 `examples/indexed_match.neo` shows branch-field refinement:
 
 ```neo
-fn head[T: Type, n: Nat](v: Vec[T, Succ(n)]): T {
+fn head[T: Type, n: Nat](v: IxVec[T, Succ(n)]): T {
   match v {
     Vcons(m, x, xs) => x
   }
 }
 
-fn tail[T: Type, n: Nat](v: Vec[T, Succ(n)]): Vec[T, n] {
+fn tail[T: Type, n: Nat](v: IxVec[T, Succ(n)]): IxVec[T, n] {
   match v {
     Vcons(m, x, xs) => xs
   }
@@ -2310,7 +2310,7 @@ fn tail[T: Type, n: Nat](v: Vec[T, Succ(n)]): Vec[T, n] {
 ```
 
 The `Vnil` constructor is impossible for the scrutinee type, so it is omitted.
-The `m` field is refined to `n`, which gives `xs` the type `Vec[Nat, n]`. With
+The `m` field is refined to `n`, which gives `xs` the type `IxVec[Nat, n]`. With
 `main` returning `IO::pure(head(Vcons(1, (4 : Nat), Vcons(0, (3 : Nat), Vnil))))`,
 the output is `4`. The ascriptions are needed because `head`'s type parameters are
 inferred, so the elements have no expected type of their own.
@@ -2340,14 +2340,14 @@ subterms of `t`. Output: `4`.
 `examples/argument_elision.neo` shows inferred implicit arguments:
 
 ```neo
-fn length[T: Type, n: Nat](v: Vec[T, n]): Nat {
+fn length[T: Type, n: Nat](v: IxVec[T, n]): Nat {
   match v {
     Vnil => Zero
     Vcons(m, x, xs) => Succ(length(xs))
   }
 }
 
-fn append[T: Type, n: Nat, m: Nat](xs: Vec[T, n], ys: Vec[T, m]): Vec[T, add(n, m)] {
+fn append[T: Type, n: Nat, m: Nat](xs: IxVec[T, n], ys: IxVec[T, m]): IxVec[T, add(n, m)] {
   match xs {
     Vnil => ys
     Vcons(k, x, tail) => Vcons(add(k, m), x, append(tail, ys))

@@ -177,11 +177,11 @@ fn kernel_type_and_verdict_differential() {
                 ),
                 (
                     "dependent_enum",
-                    "enum Vec[A: Type, n: Nat] {\n  Vnil : Vec[A, Zero]\n  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]\n}",
+                    "enum IxVec[A: Type, n: Nat] {\n  Vnil : IxVec[A, Zero]\n  Vcons(m: Nat, x: A, xs: IxVec[A, m]) : IxVec[A, Succ(m)]\n}",
                 ),
                 (
                     "dependent_enum_fn",
-                    "enum Vec[A: Type, n: Nat] {\n  Vnil : Vec[A, Zero]\n  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]\n}\nfn head(v: Vec[U32, Succ(Zero)]): U32 {\n  match v {\n    Vcons(m, x, xs) => x\n  }\n}",
+                    "enum IxVec[A: Type, n: Nat] {\n  Vnil : IxVec[A, Zero]\n  Vcons(m: Nat, x: A, xs: IxVec[A, m]) : IxVec[A, Succ(m)]\n}\nfn head(v: IxVec[U32, Succ(Zero)]): U32 {\n  match v {\n    Vcons(m, x, xs) => x\n  }\n}",
                 ),
             ],
         );

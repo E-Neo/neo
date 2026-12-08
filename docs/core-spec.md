@@ -461,7 +461,7 @@ corresponding `s*`. Refinement is deliberately first-order:
   occur in an index (everything except `Prop`-typed evidence and equality
   proofs) together with the constructor's fields.
 - A flexible variable may be solved by any index term, including one that
-  mentions constructor fields. For example, matching `Vec[A, n]` against
+  mentions constructor fields. For example, matching `IxVec[A, n]` against
   `Vcons` solves the context index `n := Succ(m)`.
 - A constructor clash (`Zero` against `Succ(n)`, two different constructors, or
   two different enum names) means the branch is **impossible**.
@@ -512,9 +512,9 @@ constructor order. If a constructor is reachable and its arm is missing, the
 match is rejected as non-exhaustive.
 
 Refinement is still first-order and conservative. A context index is refined
-only when the equations determine it: matching `Vec[A, n]` works because the
+only when the equations determine it: matching `IxVec[A, n]` works because the
 branches force `n := Zero` and `n := Succ(m)`. An index whose head is stuck, for
-example `Vec[A, pred(n)]` where `pred` is an ordinary recursive function, cannot
+example `IxVec[A, pred(n)]` where `pred` is an ordinary recursive function, cannot
 be related to `Zero` or `Succ(...)`, so the match is rejected. `Prop`-typed
 evidence is never solved, because it cannot occur in an index and solving it
 would amount to proof search.

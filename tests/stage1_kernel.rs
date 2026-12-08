@@ -349,9 +349,9 @@ fn kernel_slices_pass() {
 }
 
 const VEC_PRELUDE: &str = r#"
-enum Vec[A: Type, n: Nat] {
-  Vnil : Vec[A, Zero]
-  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]
+enum IxVec[A: Type, n: Nat] {
+  Vnil : IxVec[A, Zero]
+  Vcons(m: Nat, x: A, xs: IxVec[A, m]) : IxVec[A, Succ(m)]
 }
 "#;
 
@@ -372,7 +372,7 @@ fn m9_refinement_matches_stage0() {
             "vec_nil_possible",
             format!(
                 "{vec}
-fn f[T: Type](v: Vec[T, Zero]): Nat {{
+fn f[T: Type](v: IxVec[T, Zero]): Nat {{
   match v {{
     Vnil => Zero
   }}
@@ -384,7 +384,7 @@ fn f[T: Type](v: Vec[T, Zero]): Nat {{
             "vec_cons_possible",
             format!(
                 "{vec}
-fn f[T: Type](v: Vec[T, Succ(Zero)]): T {{
+fn f[T: Type](v: IxVec[T, Succ(Zero)]): T {{
   match v {{
     Vcons(m, x, xs) => x
   }}
@@ -396,7 +396,7 @@ fn f[T: Type](v: Vec[T, Succ(Zero)]): T {{
             "vec_missing_cons",
             format!(
                 "{vec}
-fn f[T: Type](v: Vec[T, Zero]): Nat {{
+fn f[T: Type](v: IxVec[T, Zero]): Nat {{
   match v {{
     Vcons(m, x, xs) => Zero
   }}
@@ -408,7 +408,7 @@ fn f[T: Type](v: Vec[T, Zero]): Nat {{
             "vec_ignore_bad_impossible",
             format!(
                 "{vec}
-fn f[T: Type](v: Vec[T, Zero]): Nat {{
+fn f[T: Type](v: IxVec[T, Zero]): Nat {{
   match v {{
     Vnil => Zero
     Vcons(m, x, xs) => True
@@ -428,7 +428,7 @@ fn pred(n: Nat): Nat {{
   }}
 }}
 
-fn f[T: Type, n: Nat](v: Vec[T, pred(n)]): Nat {{
+fn f[T: Type, n: Nat](v: IxVec[T, pred(n)]): Nat {{
   match v {{
     Vnil => Zero
     Vcons(m, x, xs) => Zero

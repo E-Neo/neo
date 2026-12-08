@@ -320,12 +320,12 @@ fn bad(x: Nat, p: x = Zero): Zero = Succ(x) {
 fn refines_indexed_branch_fields() {
     let globals = define(
         r#"
-enum Vec[A: Type, n: Nat] {
-  Vnil : Vec[A, Zero]
-  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]
+enum IxVec[A: Type, n: Nat] {
+  Vnil : IxVec[A, Zero]
+  Vcons(m: Nat, x: A, xs: IxVec[A, m]) : IxVec[A, Succ(m)]
 }
 
-fn tail[T: Type, n: Nat](v: Vec[T, Succ(n)]): Vec[T, n] {
+fn tail[T: Type, n: Nat](v: IxVec[T, Succ(n)]): IxVec[T, n] {
   match v {
     Vcons(m, x, xs) => xs
   }
@@ -346,12 +346,12 @@ fn demo(): Nat {
 fn refines_field_from_context_index() {
     let globals = define(
         r#"
-enum Vec[A: Type, n: Nat] {
-  Vnil : Vec[A, Zero]
-  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]
+enum IxVec[A: Type, n: Nat] {
+  Vnil : IxVec[A, Zero]
+  Vcons(m: Nat, x: A, xs: IxVec[A, m]) : IxVec[A, Succ(m)]
 }
 
-fn head[T: Type, n: Nat](v: Vec[T, Succ(n)]): T {
+fn head[T: Type, n: Nat](v: IxVec[T, Succ(n)]): T {
   match v {
     Vcons(m, x, xs) => x
   }
@@ -370,9 +370,9 @@ fn demo(): Nat {
 fn refines_context_index_in_append() {
     let globals = define(
         r#"
-enum Vec[A: Type, n: Nat] {
-  Vnil : Vec[A, Zero]
-  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]
+enum IxVec[A: Type, n: Nat] {
+  Vnil : IxVec[A, Zero]
+  Vcons(m: Nat, x: A, xs: IxVec[A, m]) : IxVec[A, Succ(m)]
 }
 
 fn add(a: Nat, b: Nat): Nat {
@@ -382,21 +382,21 @@ fn add(a: Nat, b: Nat): Nat {
   }
 }
 
-fn length[T: Type, n: Nat](v: Vec[T, n]): Nat {
+fn length[T: Type, n: Nat](v: IxVec[T, n]): Nat {
   match v {
     Vnil => Zero
     Vcons(m, x, xs) => Succ(length(xs))
   }
 }
 
-fn append[T: Type, n: Nat, m: Nat](xs: Vec[T, n], ys: Vec[T, m]): Vec[T, add(n, m)] {
+fn append[T: Type, n: Nat, m: Nat](xs: IxVec[T, n], ys: IxVec[T, m]): IxVec[T, add(n, m)] {
   match xs {
     Vnil => ys
     Vcons(k, x, tail) => Vcons(add(k, m), x, append(tail, ys))
   }
 }
 
-fn two(): Vec[Nat, 2] {
+fn two(): IxVec[Nat, 2] {
   Vcons(1, 4, Vcons(0, 3, Vnil))
 }
 
@@ -413,9 +413,9 @@ fn demo(): Nat {
 fn infers_implicit_arguments() {
     let globals = define(
         r#"
-enum Vec[A: Type, n: Nat] {
-  Vnil : Vec[A, Zero]
-  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]
+enum IxVec[A: Type, n: Nat] {
+  Vnil : IxVec[A, Zero]
+  Vcons(m: Nat, x: A, xs: IxVec[A, m]) : IxVec[A, Succ(m)]
 }
 
 fn add(a: Nat, b: Nat): Nat {
@@ -425,29 +425,29 @@ fn add(a: Nat, b: Nat): Nat {
   }
 }
 
-fn length[T: Type, n: Nat](v: Vec[T, n]): Nat {
+fn length[T: Type, n: Nat](v: IxVec[T, n]): Nat {
   match v {
     Vnil => Zero
     Vcons(m, x, xs) => Succ(length(xs))
   }
 }
 
-fn append[T: Type, n: Nat, m: Nat](xs: Vec[T, n], ys: Vec[T, m]): Vec[T, add(n, m)] {
+fn append[T: Type, n: Nat, m: Nat](xs: IxVec[T, n], ys: IxVec[T, m]): IxVec[T, add(n, m)] {
   match xs {
     Vnil => ys
     Vcons(k, x, tail) => Vcons(add(k, m), x, append(tail, ys))
   }
 }
 
-fn v1(): Vec[Nat, 1] {
+fn v1(): IxVec[Nat, 1] {
   Vcons(0, 10, Vnil)
 }
 
-fn v2(): Vec[Nat, 2] {
+fn v2(): IxVec[Nat, 2] {
   Vcons(1, 20, Vcons(0, 30, Vnil))
 }
 
-fn both(): Vec[Nat, 3] {
+fn both(): IxVec[Nat, 3] {
   append(v1(), v2())
 }
 
@@ -464,18 +464,18 @@ fn main(): Nat {
 fn infers_index_under_a_constructor() {
     let globals = define(
         r#"
-enum Vec[A: Type, n: Nat] {
-  Vnil : Vec[A, Zero]
-  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]
+enum IxVec[A: Type, n: Nat] {
+  Vnil : IxVec[A, Zero]
+  Vcons(m: Nat, x: A, xs: IxVec[A, m]) : IxVec[A, Succ(m)]
 }
 
-fn head[T: Type, n: Nat](v: Vec[T, Succ(n)]): T {
+fn head[T: Type, n: Nat](v: IxVec[T, Succ(n)]): T {
   match v {
     Vcons(m, x, xs) => x
   }
 }
 
-fn v2(): Vec[Nat, 2] {
+fn v2(): IxVec[Nat, 2] {
   Vcons(1, 20, Vcons(0, 30, Vnil))
 }
 
@@ -572,19 +572,19 @@ fn main(): Nat {
 fn supplies_a_prefix_of_implicit_arguments() {
     let globals = define(
         r#"
-enum Vec[A: Type, n: Nat] {
-  Vnil : Vec[A, Zero]
-  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]
+enum IxVec[A: Type, n: Nat] {
+  Vnil : IxVec[A, Zero]
+  Vcons(m: Nat, x: A, xs: IxVec[A, m]) : IxVec[A, Succ(m)]
 }
 
-fn length[T: Type, n: Nat](v: Vec[T, n]): Nat {
+fn length[T: Type, n: Nat](v: IxVec[T, n]): Nat {
   match v {
     Vnil => Zero
     Vcons(m, x, xs) => Succ(length(xs))
   }
 }
 
-fn two(): Vec[Nat, 2] {
+fn two(): IxVec[Nat, 2] {
   Vcons(1, 20, Vcons(0, 30, Vnil))
 }
 
@@ -850,9 +850,9 @@ fn main(): Nat {
 fn nested_patterns_decompose_indexed_values() {
     let globals = define(
         r#"
-enum Vec[A: Type, n: Nat] {
-  Vnil : Vec[A, Zero]
-  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]
+enum IxVec[A: Type, n: Nat] {
+  Vnil : IxVec[A, Zero]
+  Vcons(m: Nat, x: A, xs: IxVec[A, m]) : IxVec[A, Succ(m)]
 }
 
 fn add(a: Nat, b: Nat): Nat {
@@ -862,14 +862,14 @@ fn add(a: Nat, b: Nat): Nat {
   }
 }
 
-fn two(v: Vec[Nat, 2]): Nat {
+fn two(v: IxVec[Nat, 2]): Nat {
   match v {
     Vcons(Succ(Zero), x, Vcons(Zero, y, Vnil)) => add(x, y)
     Vcons(Succ(Zero), x, Vcons(Zero, y, Vcons(k, z, zs))) => z
   }
 }
 
-fn v2(): Vec[Nat, 2] {
+fn v2(): IxVec[Nat, 2] {
   Vcons(1, 10, Vcons(0, 20, Vnil))
 }
 
@@ -886,24 +886,24 @@ fn main(): Nat {
 fn nested_patterns_infer_dependent_index() {
     let globals = define(
         r#"
-enum Vec[A: Type, n: Nat] {
-  Vnil : Vec[A, Zero]
-  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]
+enum IxVec[A: Type, n: Nat] {
+  Vnil : IxVec[A, Zero]
+  Vcons(m: Nat, x: A, xs: IxVec[A, m]) : IxVec[A, Succ(m)]
 }
 
-fn head[T: Type, n: Nat](v: Vec[T, Succ(n)]): T {
+fn head[T: Type, n: Nat](v: IxVec[T, Succ(n)]): T {
   match v {
     Vcons(m, x, xs) => x
   }
 }
 
-fn tail2[T: Type, n: Nat](v: Vec[T, Succ(Succ(n))]): Vec[T, n] {
+fn tail2[T: Type, n: Nat](v: IxVec[T, Succ(Succ(n))]): IxVec[T, n] {
   match v {
     Vcons(m, x, Vcons(k, y, ys)) => ys
   }
 }
 
-fn v3(): Vec[Nat, 3] {
+fn v3(): IxVec[Nat, 3] {
   Vcons(2, 10, Vcons(1, 20, Vcons(0, 30, Vnil)))
 }
 
@@ -957,12 +957,12 @@ fn main(): Nat {
 fn omits_impossible_indexed_branch() {
     define(
         r#"
-enum Vec[A: Type, n: Nat] {
-  Vnil : Vec[A, Zero]
-  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]
+enum IxVec[A: Type, n: Nat] {
+  Vnil : IxVec[A, Zero]
+  Vcons(m: Nat, x: A, xs: IxVec[A, m]) : IxVec[A, Succ(m)]
 }
 
-fn only_nil(v: Vec[Nat, Zero]): Nat {
+fn only_nil(v: IxVec[Nat, Zero]): Nat {
   match v {
     Vnil => 1
   }

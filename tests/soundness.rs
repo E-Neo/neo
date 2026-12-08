@@ -163,9 +163,9 @@ enum Bad[F: Type 1] : Type 1 {
 fn accepts_indexed_vec() {
     elaborate_ok(
         r#"
-enum Vec[A: Type, n: Nat] {
-  Vnil : Vec[A, Zero]
-  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]
+enum IxVec[A: Type, n: Nat] {
+  Vnil : IxVec[A, Zero]
+  Vcons(m: Nat, x: A, xs: IxVec[A, m]) : IxVec[A, Succ(m)]
 }
 "#,
     );
@@ -175,12 +175,12 @@ enum Vec[A: Type, n: Nat] {
 fn accepts_indexed_length() {
     elaborate_ok(
         r#"
-enum Vec[A: Type, n: Nat] {
-  Vnil : Vec[A, Zero]
-  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]
+enum IxVec[A: Type, n: Nat] {
+  Vnil : IxVec[A, Zero]
+  Vcons(m: Nat, x: A, xs: IxVec[A, m]) : IxVec[A, Succ(m)]
 }
 
-fn length[T: Type, n: Nat](v: Vec[T, n]): Nat {
+fn length[T: Type, n: Nat](v: IxVec[T, n]): Nat {
   match v {
     Vnil => Zero
     Vcons(m, x, xs) => Succ(length(xs))
@@ -194,9 +194,9 @@ fn length[T: Type, n: Nat](v: Vec[T, n]): Nat {
 fn accepts_indexed_append() {
     elaborate_ok(
         r#"
-enum Vec[A: Type, n: Nat] {
-  Vnil : Vec[A, Zero]
-  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]
+enum IxVec[A: Type, n: Nat] {
+  Vnil : IxVec[A, Zero]
+  Vcons(m: Nat, x: A, xs: IxVec[A, m]) : IxVec[A, Succ(m)]
 }
 
 fn add(a: Nat, b: Nat): Nat {
@@ -206,7 +206,7 @@ fn add(a: Nat, b: Nat): Nat {
   }
 }
 
-fn append[T: Type, n: Nat, m: Nat](xs: Vec[T, n], ys: Vec[T, m]): Vec[T, add(n, m)] {
+fn append[T: Type, n: Nat, m: Nat](xs: IxVec[T, n], ys: IxVec[T, m]): IxVec[T, add(n, m)] {
   match xs {
     Vnil => ys
     Vcons(k, x, tail) => Vcons(add(k, m), x, append(tail, ys))
@@ -239,12 +239,12 @@ fn fin_to_nat[n: Nat](f: Fin[n]): Nat {
 fn accepts_impossible_branch_with_unchecked_body() {
     elaborate_ok(
         r#"
-enum Vec[A: Type, n: Nat] {
-  Vnil : Vec[A, Zero]
-  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]
+enum IxVec[A: Type, n: Nat] {
+  Vnil : IxVec[A, Zero]
+  Vcons(m: Nat, x: A, xs: IxVec[A, m]) : IxVec[A, Succ(m)]
 }
 
-fn head[T: Type, n: Nat](v: Vec[T, Succ(n)]): T {
+fn head[T: Type, n: Nat](v: IxVec[T, Succ(n)]): T {
   match v {
     Vnil => False
     Vcons(m, x, xs) => x
@@ -283,19 +283,19 @@ fn heads(xs: List[Nat]): Nat {
 fn accepts_implicit_arguments() {
     elaborate_ok(
         r#"
-enum Vec[A: Type, n: Nat] {
-  Vnil : Vec[A, Zero]
-  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]
+enum IxVec[A: Type, n: Nat] {
+  Vnil : IxVec[A, Zero]
+  Vcons(m: Nat, x: A, xs: IxVec[A, m]) : IxVec[A, Succ(m)]
 }
 
-fn length[T: Type, n: Nat](v: Vec[T, n]): Nat {
+fn length[T: Type, n: Nat](v: IxVec[T, n]): Nat {
   match v {
     Vnil => Zero
     Vcons(m, x, xs) => Succ(length(xs))
   }
 }
 
-fn v2(): Vec[Nat, 2] {
+fn v2(): IxVec[Nat, 2] {
   Vcons(1, 20, Vcons(0, 30, Vnil))
 }
 
@@ -455,12 +455,12 @@ fn pred(n: Nat): Nat {
   }
 }
 
-enum Vec[A: Type, n: Nat] {
-  Vnil : Vec[A, Zero]
-  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]
+enum IxVec[A: Type, n: Nat] {
+  Vnil : IxVec[A, Zero]
+  Vcons(m: Nat, x: A, xs: IxVec[A, m]) : IxVec[A, Succ(m)]
 }
 
-fn bad[n: Nat](v: Vec[Nat, pred(n)]): Nat {
+fn bad[n: Nat](v: IxVec[Nat, pred(n)]): Nat {
   match v {
     Vnil => Zero
     Vcons(m, x, xs) => Zero
@@ -475,12 +475,12 @@ fn bad[n: Nat](v: Vec[Nat, pred(n)]): Nat {
 fn rejects_missing_reachable_indexed_constructor() {
     assert_rejected(
         r#"
-enum Vec[A: Type, n: Nat] {
-  Vnil : Vec[A, Zero]
-  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]
+enum IxVec[A: Type, n: Nat] {
+  Vnil : IxVec[A, Zero]
+  Vcons(m: Nat, x: A, xs: IxVec[A, m]) : IxVec[A, Succ(m)]
 }
 
-fn bad(v: Vec[Nat, Zero]): Nat {
+fn bad(v: IxVec[Nat, Zero]): Nat {
   match v {
     Vcons(m, x, xs) => x
   }
@@ -494,12 +494,12 @@ fn bad(v: Vec[Nat, Zero]): Nat {
 fn rejects_indexed_constructor_with_wrong_index() {
     assert_rejected(
         r#"
-enum Vec[A: Type, n: Nat] {
-  Vnil : Vec[A, Zero]
-  Vcons(m: Nat, x: A, xs: Vec[A, m]) : Vec[A, Succ(m)]
+enum IxVec[A: Type, n: Nat] {
+  Vnil : IxVec[A, Zero]
+  Vcons(m: Nat, x: A, xs: IxVec[A, m]) : IxVec[A, Succ(m)]
 }
 
-fn bad(): Vec[Nat, 1] {
+fn bad(): IxVec[Nat, 1] {
   Vnil
 }
 "#,

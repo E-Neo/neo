@@ -138,12 +138,12 @@ fn main(): Nat {
 fn u32_can_index_an_enum() {
     let globals = elaborate(
         r#"
-enum Vec[T: Type, n: U32] {
-  Vnil : Vec[T, 0u32]
-  vone(x: T) : Vec[T, 1u32]
+enum IxVec[T: Type, n: U32] {
+  Vnil : IxVec[T, 0u32]
+  vone(x: T) : IxVec[T, 1u32]
 }
 
-fn first(v: Vec[Nat, 1u32]): Nat {
+fn first(v: IxVec[Nat, 1u32]): Nat {
   match v {
     vone(x) => x
   }
