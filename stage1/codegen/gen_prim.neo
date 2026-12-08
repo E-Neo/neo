@@ -148,7 +148,7 @@ pub fn gen_rprim(
       False => Err(LowerError::LErCallArity)
     }
     RPrim::RIdent => match args {
-      Cons(arg, Nil) => codegen::gen_app::gen(fuel, arg, ctors, entries, lits, tag_base, env, next)
+      Cons(arg, Nil) => codegen::gen_app::gen(fuel, arg, ctors, entries, lits, tag_base, env, next, False)
       Nil => Err(LowerError::LErCallArity)
       Cons(_, Cons(_, _)) => Err(LowerError::LErCallArity)
     }
@@ -275,7 +275,8 @@ pub fn gen_list_reverse(
             lits,
             tag_base,
             env,
-            next
+            next,
+            False
           ) {
             Err(e) => Err(e)
             Ok(xs_gen) => match xs_gen {
@@ -287,7 +288,8 @@ pub fn gen_list_reverse(
                 lits,
                 tag_base,
                 env,
-                n1
+                n1,
+                False
               ) {
                 Err(e) => Err(e)
                 Ok(acc_gen) => match acc_gen {
@@ -365,7 +367,8 @@ pub fn gen_list_append(
             lits,
             tag_base,
             env,
-            next
+            next,
+            False
           ) {
             Err(e) => Err(e)
             Ok(xs_gen) => match xs_gen {
@@ -377,7 +380,8 @@ pub fn gen_list_append(
                 lits,
                 tag_base,
                 env,
-                n1
+                n1,
+                False
               ) {
                 Err(e) => Err(e)
                 Ok(ys_gen) => match ys_gen {
@@ -455,34 +459,6 @@ pub fn list_tags(ctors: List[CtorEntry]): Option[ListTags] {
   }
 }
 
-/// Lower a compact numeric literal to the unary `Nat` value it denotes. The
-/// chain is built at runtime so the literal costs one loop, not one node per
-/// successor in the term.
-pub fn gen_nat_lit(
-  value: U32,
-  ctors: List[CtorEntry],
-  tag_base: U32,
-  next: U32
-): Result[Gen, LowerError] {
-  match ctor_tag(ctors, "Zero") {
-    None => Err(LowerError::LErCtorMissing)
-    Some(zero_tag) => match ctor_tag(ctors, "Succ") {
-      None => Err(LowerError::LErCtorMissing)
-      Some(succ_tag) => {
-        let count = next
-        let acc = next + 1u32
-        let tmp = next + 2u32
-        let init = codegen::ops::i32_const(value).concat(codegen::ops::local_set(count)).concat(codegen::ops::i32_const(codegen::gen_core::tag_cell(tag_base, zero_tag))).concat(codegen::ops::local_set(acc))
-        let test = codegen::ops::local_get(count).concat(codegen::ops::i32_eqz()).concat(runtime::br_if(1u32))
-        let build = codegen::ops::i32_const(8u32).concat(codegen::ops::call(codegen::emit::alloc_index())).concat(codegen::ops::local_set(tmp)).concat(codegen::ops::local_get(tmp)).concat(codegen::ops::i32_const(succ_tag)).concat(codegen::ops::i32_store(0u32)).concat(codegen::ops::local_get(tmp)).concat(codegen::ops::local_get(acc)).concat(codegen::ops::i32_store(4u32)).concat(codegen::ops::local_get(tmp)).concat(codegen::ops::local_set(acc))
-        let step = codegen::ops::local_get(count).concat(codegen::ops::i32_const(1u32)).concat(codegen::ops::i32_sub()).concat(codegen::ops::local_set(count)).concat(runtime::br(0u32))
-        let loop = runtime::block_().concat(runtime::loop_()).concat(test).concat(build).concat(step).concat(runtime::end_()).concat(runtime::end_())
-        Ok(Gen::G(codegen::literals::code_chunk(init.concat(loop).concat(codegen::ops::local_get(acc))), next + 3u32))
-      }
-    }
-  }
-}
-
 pub fn gen_tag_test(
   fuel: U32,
   args: List[core::Tm],
@@ -498,7 +474,7 @@ pub fn gen_tag_test(
     None => Err(LowerError::LErCtorMissing)
     Some(index) => match tm_last_one(args) {
       None => Err(LowerError::LErCallArity)
-      Some(arg) => match codegen::gen_app::gen(fuel, arg, ctors, entries, lits, tag_base, env, next) {
+      Some(arg) => match codegen::gen_app::gen(fuel, arg, ctors, entries, lits, tag_base, env, next, False) {
         Err(e) => Err(e)
         Ok(compiled) => match compiled {
           Gen::G(code, next_one) => match codegen::gen_core::bool_from_flag(ctors, tag_base) {
@@ -533,7 +509,7 @@ pub fn gen_list_len(
     Some(tags) => match tags {
       ListTags::LT(nil_tag, succ_tag, zero_tag) => match tm_last_one(args) {
         None => Err(LowerError::LErCallArity)
-        Some(arg) => match codegen::gen_app::gen(fuel, arg, ctors, entries, lits, tag_base, env, next) {
+        Some(arg) => match codegen::gen_app::gen(fuel, arg, ctors, entries, lits, tag_base, env, next, False) {
           Err(e) => Err(e)
           Ok(compiled) => match compiled {
             Gen::G(code, next_one) => {
@@ -566,7 +542,7 @@ pub fn gen_str_empty(
 ): Result[Gen, LowerError] {
   match tm_last_one(args) {
     None => Err(LowerError::LErCallArity)
-    Some(arg) => match codegen::gen_app::gen(fuel, arg, ctors, entries, lits, tag_base, env, next) {
+    Some(arg) => match codegen::gen_app::gen(fuel, arg, ctors, entries, lits, tag_base, env, next, False) {
       Err(e) => Err(e)
       Ok(compiled) => match compiled {
         Gen::G(code, next_one) => match codegen::gen_core::bool_from_flag(ctors, tag_base) {
@@ -682,7 +658,7 @@ pub fn gen_then(
   env: List[U32],
   next: U32
 ): Result[Gen, LowerError] {
-  match codegen::gen_app::gen(fuel, tm, ctors, entries, lits, tag_base, env, next) {
+  match codegen::gen_app::gen(fuel, tm, ctors, entries, lits, tag_base, env, next, False) {
     Err(e) => Err(e)
     Ok(compiled) => match compiled {
       Gen::G(code, next_one) => Ok(Gen::G(codegen::emit::code_append(code, codegen::literals::code_chunk(rest)), next_one))
@@ -773,10 +749,10 @@ pub fn gen_array_get(
   match tm_last_two(args) {
     None => Err(LowerError::LErCallArity)
     Some(pair) => match pair {
-      TmPair::TPair(array, index) => match codegen::gen_app::gen(fuel, array, ctors, entries, lits, tag_base, env, next) {
+      TmPair::TPair(array, index) => match codegen::gen_app::gen(fuel, array, ctors, entries, lits, tag_base, env, next, False) {
         Err(e) => Err(e)
         Ok(compiled) => match compiled {
-          Gen::G(array_code, next_one) => match codegen::gen_app::gen(fuel, index, ctors, entries, lits, tag_base, env, next_one) {
+          Gen::G(array_code, next_one) => match codegen::gen_app::gen(fuel, index, ctors, entries, lits, tag_base, env, next_one, False) {
             Err(e) => Err(e)
             Ok(index_compiled) => match index_compiled {
               Gen::G(index_code, next_two) => {

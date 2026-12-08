@@ -23,7 +23,7 @@ pub fn gen_args(
     True => Err(LowerError::LErOutOfFuel)
     False => match args {
       Nil => Ok(Gen::G(codegen::literals::code_chunk(b""), next))
-      Cons(arg, rest) => match codegen::gen_app::gen(fuel - 1u32, arg, ctors, entries, lits, tag_base, env, next) {
+      Cons(arg, rest) => match codegen::gen_app::gen(fuel - 1u32, arg, ctors, entries, lits, tag_base, env, next, False) {
         Err(e) => Err(e)
         Ok(compiled) => match compiled {
           Gen::G(code, next_one) => match gen_args(fuel - 1u32, rest, ctors, entries, lits, tag_base, env, next_one) {
@@ -51,7 +51,7 @@ pub fn gen_len_app(
   next: U32
 ): Result[Gen, LowerError] {
   match args {
-    Cons(arg, Nil) => match codegen::gen_app::gen(fuel, arg, ctors, entries, lits, tag_base, env, next) {
+    Cons(arg, Nil) => match codegen::gen_app::gen(fuel, arg, ctors, entries, lits, tag_base, env, next, False) {
       Err(e) => Err(e)
       Ok(compiled) => match compiled {
         Gen::G(code, next_one) => Ok(
@@ -149,7 +149,8 @@ pub fn gen_ctor_fields(
         lits,
         tag_base,
         env,
-        next
+        next,
+        False
       ) {
         Err(e) => Err(e)
         Ok(compiled) => match compiled {
@@ -240,7 +241,8 @@ pub fn gen_branches(
   lits: List[LitEntry],
   tag_base: U32,
   env: List[U32],
-  next: U32
+  next: U32,
+  tail: Bool
 ): Result[Gen, LowerError] {
   match fuel == 0u32 {
     True => Err(LowerError::LErOutOfFuel)
@@ -258,7 +260,8 @@ pub fn gen_branches(
           lits,
           tag_base,
           env_new,
-          next_body
+          next_body,
+          tail
         ) {
           Err(e) => Err(e)
           Ok(compiled) => match compiled {
@@ -271,7 +274,8 @@ pub fn gen_branches(
               lits,
               tag_base,
               env,
-              next_after
+              next_after,
+              tail
             ) {
               Err(e) => Err(e)
               Ok(rest_compiled) => match rest_compiled {
@@ -316,11 +320,12 @@ pub fn gen_match(
   lits: List[LitEntry],
   tag_base: U32,
   env: List[U32],
-  next: U32
+  next: U32,
+  tail: Bool
 ): Result[Gen, LowerError] {
   match fuel == 0u32 {
     True => Err(LowerError::LErOutOfFuel)
-    False => match codegen::gen_app::gen(fuel - 1u32, scrut_tm, ctors, entries, lits, tag_base, env, next) {
+    False => match codegen::gen_app::gen(fuel - 1u32, scrut_tm, ctors, entries, lits, tag_base, env, next, False) {
     Err(e) => Err(e)
     Ok(compiled) => match compiled {
       Gen::G(scrut_code, next_one) => {
@@ -334,7 +339,8 @@ pub fn gen_match(
           lits,
           tag_base,
           env,
-          next_one + 1u32
+          next_one + 1u32,
+          tail
         ) {
           Err(e) => Err(e)
           Ok(rest_compiled) => match rest_compiled {

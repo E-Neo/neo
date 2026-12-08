@@ -38,7 +38,8 @@ pub fn gen_const_app(
   lits: List[LitEntry],
   tag_base: U32,
   env: List[U32],
-  next: U32
+  next: U32,
+  tail: Bool
 ): Result[Gen, LowerError] {
   match is_do_name(name) {
     True => codegen::gen_list::gen_do(fuel, name, args, ctors, entries, lits, tag_base, env, next)
@@ -134,9 +135,15 @@ pub fn gen_const_app(
                   ) {
                     Err(e) => Err(e)
                     Ok(compiled) => match compiled {
-                      Gen::G(code, next_one) => Ok(
-                        Gen::G(codegen::emit::code_append(code, codegen::literals::code_chunk(codegen::ops::call(index))), next_one)
-                      )
+                      Gen::G(code, next_one) => {
+                        let transfer = match tail {
+                          True => codegen::ops::return_call(index)
+                          False => codegen::ops::call(index)
+                        }
+                        Ok(
+                          Gen::G(codegen::emit::code_append(code, codegen::literals::code_chunk(transfer)), next_one)
+                        )
+                      }
                     }
                   }
                   False => match supplied > total {
@@ -197,7 +204,7 @@ pub fn gen_const_app(
     SynthOp::SResErr => codegen::gen_prim::gen_tag_test(fuel, args, codegen::gen_prim::ctor_tag(ctors, "Err"), ctors, entries, lits, tag_base, env, next)
     SynthOp::SStrEmpty => codegen::gen_prim::gen_str_empty(fuel, args, ctors, entries, lits, tag_base, env, next)
     SynthOp::SIdentity => match codegen::gen_prim::tm_last_one(args) {
-      Some(arg) => gen(fuel, arg, ctors, entries, lits, tag_base, env, next)
+      Some(arg) => gen(fuel, arg, ctors, entries, lits, tag_base, env, next, tail)
       None => Err(LowerError::LErCallArity)
     }
     SynthOp::SBoolEq => codegen::gen_prim::gen_bool_cmp(False, fuel, args, ctors, entries, lits, tag_base, env, next)
@@ -232,7 +239,7 @@ pub fn gen_apply_args(
     True => Err(LowerError::LErOutOfFuel)
     False => match args {
       Nil => Ok(Gen::G(codegen::emit::code_append(acc, codegen::literals::code_chunk(codegen::ops::local_get(closure))), next))
-      Cons(arg, rest) => match gen(fuel - 1u32, arg, ctors, entries, lits, tag_base, env, next) {
+      Cons(arg, rest) => match gen(fuel - 1u32, arg, ctors, entries, lits, tag_base, env, next, False) {
         Err(e) => Err(e)
         Ok(compiled) => match compiled {
           Gen::G(arg_code, next_one) => {
@@ -271,7 +278,7 @@ pub fn gen_apply_value(
 ): Result[Gen, LowerError] {
   match fuel == 0u32 {
     True => Err(LowerError::LErOutOfFuel)
-    False => match gen(fuel - 1u32, head, ctors, entries, lits, tag_base, env, next) {
+    False => match gen(fuel - 1u32, head, ctors, entries, lits, tag_base, env, next, False) {
       Err(e) => Err(e)
       Ok(compiled) => match compiled {
         Gen::G(code, next_one) => {
@@ -303,15 +310,16 @@ pub fn gen_spine(
   lits: List[LitEntry],
   tag_base: U32,
   env: List[U32],
-  next: U32
+  next: U32,
+  tail: Bool
 ): Result[Gen, LowerError] {
   match fuel == 0u32 {
     True => Err(LowerError::LErOutOfFuel)
     False => match head {
-      core::Tm::Const(name) => gen_const_app(fuel - 1u32, name, args, ctors, entries, lits, tag_base, env, next)
+      core::Tm::Const(name) => gen_const_app(fuel - 1u32, name, args, ctors, entries, lits, tag_base, env, next, tail)
       core::Tm::Lam(_, _, body) => match args {
-        Nil => gen(fuel - 1u32, body, ctors, entries, lits, tag_base, env, next)
-        Cons(value, rest) => match gen(fuel - 1u32, value, ctors, entries, lits, tag_base, env, next) {
+        Nil => gen(fuel - 1u32, body, ctors, entries, lits, tag_base, env, next, tail)
+        Cons(value, rest) => match gen(fuel - 1u32, value, ctors, entries, lits, tag_base, env, next, False) {
           Err(e) => Err(e)
           Ok(compiled) => match compiled {
             Gen::G(value_code, next_one) => {
@@ -319,7 +327,7 @@ pub fn gen_spine(
               let bound = codegen::ops::local_set(slot)
               let env_one: List[U32] = Cons(slot, env)
               let inner = match rest {
-                Nil => gen(fuel - 1u32, body, ctors, entries, lits, tag_base, env_one, next_one + 1u32)
+                Nil => gen(fuel - 1u32, body, ctors, entries, lits, tag_base, env_one, next_one + 1u32, tail)
                 Cons(_, _) => gen_spine(
                   fuel - 1u32,
                   body,
@@ -329,7 +337,8 @@ pub fn gen_spine(
                   lits,
                   tag_base,
                   env_one,
-                  next_one + 1u32
+                  next_one + 1u32,
+                  tail
                 )
               }
               match inner {
@@ -372,7 +381,8 @@ pub fn gen(
   lits: List[LitEntry],
   tag_base: U32,
   env: List[U32],
-  next: U32
+  next: U32,
+  tail: Bool
 ): Result[Gen, LowerError] {
   match fuel == 0u32 {
     True => Err(LowerError::LErOutOfFuel)
@@ -382,7 +392,7 @@ pub fn gen(
         Some(local) => Ok(Gen::G(codegen::literals::code_chunk(codegen::ops::local_get(local)), next))
       }
       core::Tm::App(f, a) => match codegen::shapes::app_spine(fuel - 1u32, f, Cons(a, Nil)) {
-        AppSpine::ASp(head, args) => gen_spine(fuel - 1u32, head, args, ctors, entries, lits, tag_base, env, next)
+        AppSpine::ASp(head, args) => gen_spine(fuel - 1u32, head, args, ctors, entries, lits, tag_base, env, next, tail)
       }
       core::Tm::Const(name) => match is_do_name(name) {
         True => codegen::gen_list::gen_do(fuel, name, Nil, ctors, entries, lits, tag_base, env, next)
@@ -415,7 +425,13 @@ pub fn gen(
             None => Err(LowerError::LErMissingName(name))
             Some(entry) => match entry {
               FnEntry::FEntry(_, index, arity, _, _, closure_addr) => match arity == 0u32 {
-                True => Ok(Gen::G(codegen::literals::code_chunk(codegen::ops::call(index)), next))
+                True => {
+                  let transfer = match tail {
+                    True => codegen::ops::return_call(index)
+                    False => codegen::ops::call(index)
+                  }
+                  Ok(Gen::G(codegen::literals::code_chunk(transfer), next))
+                }
                 False => match closure_addr == 0u32 {
                   True => Err(LowerError::LErUnsupported)
                   False => Ok(Gen::G(codegen::literals::code_chunk(codegen::ops::i32_const(closure_addr)), next))
@@ -429,7 +445,7 @@ pub fn gen(
       }
       }
       }
-      core::Tm::NatLit(value) => codegen::gen_prim::gen_nat_lit(value, ctors, tag_base, next)
+      core::Tm::NatLit(value) => codegen::gen_nat::gen_nat_lit(value, ctors, tag_base, next)
       core::Tm::Ctor(name, index, args) => match name == "U32" {
         True => Ok(Gen::G(codegen::literals::code_chunk(codegen::ops::i32_const(index)), next))
         False => match codegen::ops::ctor_by_index(ctors, name, index) {
@@ -465,7 +481,8 @@ pub fn gen(
         lits,
         tag_base,
         env,
-        next
+        next,
+        tail
       )
       core::Tm::TBrNil => Err(LowerError::LErUnsupported)
       core::Tm::TBrCons(_, _, _, _) => Err(LowerError::LErUnsupported)
@@ -479,7 +496,8 @@ pub fn gen(
         lits,
         tag_base,
         env,
-        next
+        next,
+        tail
       )
     }
   }
