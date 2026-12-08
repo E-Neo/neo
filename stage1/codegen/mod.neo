@@ -20,7 +20,7 @@ pub mod reach;
 pub mod driver;
 
 pub enum LowerError {
-  LErElabRejected
+  LErElab(elab::ElabError)
   LErOutOfFuel
   LErUnsupported
   LErUnbound
@@ -182,11 +182,25 @@ pub fn gen_bytes_to_str(
 /// core module. Every function is exported under its source name.
 pub fn compile_source(fuel: U32, bytes: Bytes): Result[Bytes, LowerError] {
   match elab::elab_program_lowered(bytes) {
-    Err(_) => Err(LErElabRejected)
+    Err(e) => Err(LErElab(e))
     Ok(program) => match region_begin() {
       Unit => match program {
         elab::ProgramElab::PElab(sig_list, _, defs, ctors) => codegen::driver::compile_defs(fuel, defs, codegen::build::build_ctors(ctors), sig_list)
       }
     }
+  }
+}
+
+/// A one-line description of a code generation failure, without a prefix.
+pub fn lower_message(e: LowerError): String {
+  match e {
+    LErElab(err) => elab::error_message(err)
+    LErOutOfFuel => "code generation ran out of fuel"
+    LErUnsupported => "unsupported construct for code generation"
+    LErUnbound => "unbound name in code generation"
+    LErCallArity => "call arity mismatch"
+    LErNoEntry => "missing `main` function"
+    LErCtorMissing => "missing constructor in code generation"
+    LErMissingName(name) => "missing name `".concat(name).concat("`")
   }
 }

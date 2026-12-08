@@ -405,7 +405,8 @@ pub fn gen_do_stream(
   lits: List[LitEntry],
   tag_base: U32,
   env: List[U32],
-  next: U32
+  next: U32,
+  stream: U32
 ): Result[Gen, LowerError] {
   match args {
     Cons(data, Nil) => match codegen::gen_app::gen(fuel - 1u32, data, ctors, entries, lits, tag_base, env, next) {
@@ -430,7 +431,7 @@ pub fn gen_do_stream(
                           .concat(codegen::ops::i32_const(codegen::gen_core::tag_cell(tag_base, unit_tag)))
                           .concat(codegen::ops::i32_const(codegen::gen_core::tag_cell(tag_base, closed_tag)))
                           .concat(codegen::ops::i32_const(codegen::gen_core::tag_cell(tag_base, failed_tag)))
-                          .concat(codegen::ops::call(io::stream_write_index()))
+                          .concat(codegen::ops::call(stream))
                       )
                     ),
                     next_one
@@ -498,9 +499,9 @@ pub fn gen_do(
         False => match name == "do:file::write" {
           True => gen_do_write(fuel, args, ctors, entries, lits, tag_base, env, next)
           False => match name == "do:stdout::write" {
-            True => gen_do_stream(fuel, args, ctors, entries, lits, tag_base, env, next)
+            True => gen_do_stream(fuel, args, ctors, entries, lits, tag_base, env, next, io::stream_write_index())
             False => match name == "do:stderr::write" {
-              True => gen_do_stream(fuel, args, ctors, entries, lits, tag_base, env, next)
+              True => gen_do_stream(fuel, args, ctors, entries, lits, tag_base, env, next, io::stream_write_err_index())
               False => Err(LowerError::LErMissingName(name))
             }
           }

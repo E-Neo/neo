@@ -3,10 +3,31 @@ mod frontend;
 mod elab;
 mod codegen;
 
+fn stop(message: String): IO[Result[U32, IoError]] {
+  IO::bind(
+    stderr::write(message.concat("\n")),
+    fn(_done: Result[Unit, IoError]) => IO::pure(Ok(1u32))
+  )
+}
+
+fn fail(message: String): IO[Result[U32, IoError]] {
+  stop("error: ".concat(message))
+}
+
 fn after_write(r: Result[Unit, IoError]): IO[Result[U32, IoError]] {
   match r {
     Ok(_) => IO::pure(Ok(0u32))
-    Err(e) => IO::pure(Err(e))
+    Err(e) => fail("could not write the output: ".concat(frontend::loader::io_message(e)))
+  }
+}
+
+fn after_spliced(
+  output: String,
+  spliced: Result[Bytes, codegen::component::SpliceError]
+): IO[Result[U32, IoError]] {
+  match spliced {
+    Err(e) => fail(codegen::component::splice_message(e))
+    Ok(component) => IO::bind(file::write(output, component), after_write)
   }
 }
 
@@ -15,14 +36,8 @@ fn after_compiled(
   compiled: Result[Bytes, codegen::LowerError]
 ): IO[Result[U32, IoError]] {
   match compiled {
-    Err(_) => IO::pure(Ok(1u32))
-    Ok(core) => match codegen::component::splice(codegen::shell::shell(), core) {
-      Ok(component) => IO::bind(
-        file::write(output, component),
-        fn(done: Result[Unit, IoError]) => after_write(done)
-      )
-      Err(_) => IO::pure(Ok(1u32))
-    }
+    Err(e) => fail(codegen::lower_message(e))
+    Ok(core) => after_spliced(output, codegen::component::splice(codegen::shell::shell(), core))
   }
 }
 
@@ -31,7 +46,7 @@ fn after_loaded(
   loaded: Result[Bytes, frontend::loader::LoadError]
 ): IO[Result[U32, IoError]] {
   match loaded {
-    Err(_) => IO::pure(Ok(1u32))
+    Err(e) => fail(frontend::loader::load_message(e))
     Ok(bytes) => after_compiled(output, codegen::compile_source(100000u32, bytes))
   }
 }
@@ -46,7 +61,12 @@ fn after_read(
       frontend::loader::load_program(source, bytes),
       fn(loaded: Result[Bytes, frontend::loader::LoadError]) => after_loaded(output, loaded)
     )
-    Err(e) => IO::pure(Err(e))
+    Err(e) => fail(
+      "could not read `"
+        .concat(source)
+        .concat("`: ")
+        .concat(frontend::loader::io_message(e))
+    )
   }
 }
 
@@ -74,25 +94,25 @@ fn build_args(source: String, rest: List[String]): IO[Result[U32, IoError]] {
     Cons(flag, tail) => match flag == "-o" {
       True => match tail {
         Cons(output, Nil) => compile_file(source, output)
-        Cons(_, _) => IO::pure(Ok(1u32))
-        Nil => IO::pure(Ok(1u32))
+        Cons(_, _) => stop("usage: neo build <source> [-o <output>]")
+        Nil => stop("usage: neo build <source> [-o <output>]")
       }
-      False => IO::pure(Ok(1u32))
+      False => stop("usage: neo build <source> [-o <output>]")
     }
   }
 }
 
 fn after_args(args: List[String]): IO[Result[U32, IoError]] {
   match args {
-    Nil => IO::pure(Ok(1u32))
+    Nil => stop("usage: neo <source>")
     Cons(first, rest) => match first == "build" {
       True => match rest {
-        Nil => IO::pure(Ok(1u32))
+        Nil => stop("usage: neo build <source> [-o <output>]")
         Cons(source, tail) => build_args(source, tail)
       }
       False => match rest {
         Nil => compile_file(first, default_output(first))
-        Cons(_, _) => IO::pure(Ok(1u32))
+        Cons(_, _) => stop("usage: neo <source>")
       }
     }
   }

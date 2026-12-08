@@ -192,6 +192,11 @@ fn stage1_fixpoint_and_corpus_differential() {
             Some(1),
             "S2 should exit 1 when the input file is missing"
         );
+        let message = String::from_utf8_lossy(&missing.stderr);
+        assert!(
+            message.contains("could not read `missing.neo`: file not found"),
+            "S2 should explain the missing input, got: {message}"
+        );
 
         // Run a program through S2 and check that it executes.
         fs::write(
