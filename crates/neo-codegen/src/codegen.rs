@@ -3213,7 +3213,7 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
         self.emit(I::I32Add);
         self.emit(I::LocalSet(count));
         self.emit(I::LocalGet(cur));
-        self.emit(I::I32Load(mem(12)));
+        self.emit(I::I32Load(mem(8)));
         self.emit(I::LocalSet(cur));
         self.emit(I::Br(0));
         self.emit(I::End);
@@ -3271,14 +3271,14 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
         self.emit(I::I32Mul);
         self.emit(I::I32Add);
         self.emit(I::LocalGet(cur));
-        self.emit(I::I32Load(mem(8)));
+        self.emit(I::I32Load(mem(4)));
         self.emit(I::I32Store(mem(0)));
         self.emit(I::LocalGet(i));
         self.emit(I::I32Const(1));
         self.emit(I::I32Add);
         self.emit(I::LocalSet(i));
         self.emit(I::LocalGet(cur));
-        self.emit(I::I32Load(mem(12)));
+        self.emit(I::I32Load(mem(8)));
         self.emit(I::LocalSet(cur));
         self.emit(I::Br(0));
         self.emit(I::End);

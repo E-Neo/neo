@@ -57,6 +57,21 @@ fn check(source: &str, name: &str) {
     }
 }
 
+/// Build a `main(): IO[U32]` component and assert its exit status, which is
+/// the value returned by `main` modulo 256.
+fn check_exit(source: &str, name: &str, expected: u32) {
+    let path = build(source, name);
+    assert!(is_component(&path), "{} is not a component", path.display());
+    if let Some((stdout, code)) = run_exit(&path) {
+        assert_eq!(stdout, "", "unexpected stdout from {name}");
+        assert_eq!(
+            (code as u32) % 256,
+            expected % 256,
+            "unexpected exit status from {name}"
+        );
+    }
+}
+
 #[test]
 fn builds_nat_main() {
     check(
@@ -260,7 +275,7 @@ fn main(): IO[U32] {
 
 #[test]
 fn builds_array_subscript_and_assignment() {
-    check(
+    check_exit(
         r#"
 fn probe(): U32 {
   let empty: List[U32] = Nil
@@ -272,7 +287,7 @@ fn probe(): U32 {
   let b = pool[1]
   let c = pool[2]
   pool[1] = 25u32
-  a + b + c + pool[1] + pool.length()
+  pool[1]
 }
 
 fn main(): IO[U32] {
@@ -280,12 +295,13 @@ fn main(): IO[U32] {
 }
 "#,
         "array-subscript",
+        25,
     );
 }
 
 #[test]
 fn builds_array_truncate() {
-    check(
+    check_exit(
         r#"
 fn probe(): U32 {
   let empty: List[U32] = Nil
@@ -296,7 +312,7 @@ fn probe(): U32 {
   let shrink = pool.truncate(1u32)
   let len = pool.length()
   let first = pool[0]
-  len + first
+  len * 100u32 + first
 }
 
 fn main(): IO[U32] {
@@ -304,6 +320,84 @@ fn main(): IO[U32] {
 }
 "#,
         "array-truncate",
+        110,
+    );
+}
+
+#[test]
+fn builds_array_from_list_preserves_order() {
+    check_exit(
+        r#"
+fn probe(): U32 {
+  let xs: List[U32] = Cons(1u32, Cons(2u32, Cons(3u32, Nil)))
+  let a = xs.to_array()
+  a.get(0u32) * 100u32 + a.get(1u32) * 10u32 + a.get(2u32)
+}
+
+fn main(): IO[U32] {
+  IO::pure(probe())
+}
+"#,
+        "array-from-list",
+        123,
+    );
+}
+
+#[test]
+fn builds_array_from_list_length() {
+    check_exit(
+        r#"
+fn probe(): U32 {
+  let xs: List[U32] = Cons(1u32, Cons(2u32, Cons(3u32, Cons(4u32, Nil))))
+  xs.to_array().length()
+}
+
+fn main(): IO[U32] {
+  IO::pure(probe())
+}
+"#,
+        "array-from-list-length",
+        4,
+    );
+}
+
+#[test]
+fn builds_array_grows_by_push() {
+    check_exit(
+        r#"
+fn probe(): U32 {
+  let empty: List[U32] = Nil
+  let mut a = empty.to_array()
+  let u0 = a.push(7u32)
+  let u1 = a.push(8u32)
+  let u2 = a.push(9u32)
+  a.length() * 10u32 + a.get(2u32)
+}
+
+fn main(): IO[U32] {
+  IO::pure(probe())
+}
+"#,
+        "array-grow",
+        39,
+    );
+}
+
+#[test]
+fn builds_empty_array() {
+    check_exit(
+        r#"
+fn probe(): U32 {
+  let empty: List[U32] = Nil
+  empty.to_array().length()
+}
+
+fn main(): IO[U32] {
+  IO::pure(probe())
+}
+"#,
+        "array-empty",
+        0,
     );
 }
 
