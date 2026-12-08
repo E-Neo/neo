@@ -212,6 +212,104 @@ pub fn expected_is_nat(value: core::Val): Bool {
   }
 }
 
+/// Checks `IO::bind` against its expected `IO` type so the continuation body
+/// sees the result type it must produce. Without this, a polymorphic
+/// constructor such as `Ok(...)` in the continuation cannot infer its type
+/// arguments.
+fn elab_bind_check(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctors: List[CtorSig],
+  ctx: List[core::Val],
+  names: List[String],
+  args: List[Surf],
+  expected: core::Val
+): Result[core::Tm, ElabError] {
+  match args {
+    Cons(m, Cons(kk, Nil)) => match elab::method::io_ty_arg(expected) {
+      Err(_) => elab_bind_fallback(fuel, globals, ctx, names, args, expected)
+      Ok(b_val) => match core::eval::quote(10000, core::apply::ctx_len(ctx), b_val) {
+        Err(e) => Err(ElabError::Kernel(e))
+        Ok(b_tm) => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, m) {
+          Err(e) => Err(e)
+          Ok(m_tm) => match core::infer::infer(10000, globals, ctx, m_tm) {
+            Err(e) => Err(ElabError::Kernel(e))
+            Ok(m_ty) => match elab::method::io_ty_arg(m_ty) {
+              Err(e) => Err(e)
+              Ok(a_val) => match core::eval::quote(10000, core::apply::ctx_len(ctx), a_val) {
+                Err(e) => Err(ElabError::Kernel(e))
+                Ok(a_tm) => match elab_check(
+                  fuel - 1u32,
+                  globals,
+                  ctors,
+                  ctx,
+                  names,
+                  kk,
+                  bind_cont_type(ctx, a_val, b_tm)
+                ) {
+                  Err(e) => Err(e)
+                  Ok(k_tm) => Ok(bind_io_term(a_tm, b_tm, m_tm, k_tm))
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    Cons(_, _) => Err(ElabError::Unsupported)
+    Nil => Err(ElabError::Unsupported)
+  }
+}
+
+fn bind_cont_type(
+  ctx: List[core::Val],
+  a_val: core::Val,
+  b_tm: core::Tm
+): core::Val {
+  core::Val::VPi(
+    "x",
+    a_val,
+    core::Tm::Ind(
+      "IO",
+      core::Tm::TCons(core::infer::tm_shift(100000u32, 1u32, 0u32, b_tm), core::Tm::TNil)
+    ),
+    core::apply::ctx_env(ctx)
+  )
+}
+
+fn bind_io_term(
+  a_tm: core::Tm,
+  b_tm: core::Tm,
+  m_tm: core::Tm,
+  k_tm: core::Tm
+): core::Tm {
+  core::Tm::Ctor(
+    "IO",
+    1u32,
+    core::Tm::TCons(
+      a_tm,
+      core::Tm::TCons(b_tm, core::Tm::TCons(m_tm, core::Tm::TCons(k_tm, core::Tm::TNil)))
+    )
+  )
+}
+
+fn elab_bind_fallback(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  args: List[Surf],
+  expected: core::Val
+): Result[core::Tm, ElabError] {
+  match elab::method::elab_io_call(fuel, globals, ctx, names, "IO::bind", args) {
+    Err(e) => Err(e)
+    Ok(io_tm) => match core::check::check(10000, globals, ctx, io_tm, expected) {
+      Err(e) => Err(ElabError::Kernel(e))
+      Ok(Unit) => Ok(io_tm)
+    }
+  }
+}
+
 pub fn elab_check(
   fuel: U32,
   globals: fn(String) -> Option[core::EnumInfo],
@@ -295,20 +393,15 @@ pub fn elab_check(
             Cons(_, _) => Err(ElabError::Unsupported)
           }
           False => match name == "IO::bind" {
-            True => match elab::method::elab_io_call(
+            True => elab_bind_check(
               fuel - 1u32,
               globals,
+              ctors,
               ctx,
               names,
-              name,
-              surface::to_list(1000, args)
-            ) {
-              Err(e) => Err(e)
-              Ok(io_tm) => match core::check::check(10000, globals, ctx, io_tm, expected) {
-                Err(e) => Err(ElabError::Kernel(e))
-                Ok(Unit) => Ok(io_tm)
-              }
-            }
+              surface::to_list(1000, args),
+              expected
+            )
             False => match elab::enums::find_ctor_sig(name, ctors) {
           Some(_) => elab::cfun::elab_ctor_check(
             fuel - 1u32,

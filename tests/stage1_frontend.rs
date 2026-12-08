@@ -114,6 +114,17 @@ fn frontend_lexes_and_parses() {
 }
 
 #[test]
+fn loader_recognises_module_declarations() {
+    with_stack(|| {
+        let globals = load("stage1/tests_main.neo");
+        assert_eq!(
+            u32_of(&globals, "tests::frontend_checks::demo_loader_lines"),
+            7
+        );
+    });
+}
+
+#[test]
 fn codegen_emits_valid_wasm() {
     with_stack(|| {
         let globals = load("stage1/tests_main.neo");
@@ -749,6 +760,16 @@ fn stage1_runs_io_programs() {
                 "io_result_err",
                 "fn main(): IO[Result[U32, IoError]] { IO::pure(Err(InvalidInput)) }",
                 "1",
+            ),
+            (
+                "io_bind_ok",
+                "fn main(): IO[Result[U32, IoError]] {\n  IO::bind(IO::pure(1u32), fn(x: U32) => IO::pure(Ok(x + 41u32)))\n}",
+                "42",
+            ),
+            (
+                "io_bind_generic",
+                "fn keep[T: Type](x: T): IO[T] {\n  IO::bind(IO::pure(x), fn(y: T) => IO::pure(y))\n}\nfn main(): IO[U32] {\n  IO::bind(keep(42u32), fn(n: U32) => IO::pure(n))\n}",
+                "42",
             ),
         ];
         let dir = std::env::temp_dir().join(format!("neo-stage1-io-{}", std::process::id()));

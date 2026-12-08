@@ -9,7 +9,7 @@ use list_reverse
 
 pub enum LoadError {
   LParse
-  LIo(IoError)
+  LIo(String, IoError)
 }
 
 pub enum ModuleSource {
@@ -18,7 +18,7 @@ pub enum ModuleSource {
 
 pub enum ModLine {
   MNone
-  MSome(Bool, String)
+  MSome(String)
 }
 
 fn parent_dir(fuel: U32, path: String, index: U32, last: U32, found: Bool): String {
@@ -37,10 +37,46 @@ fn parent_dir(fuel: U32, path: String, index: U32, last: U32, found: Bool): Stri
   }
 }
 
-fn byte_starts_with(bytes: Bytes, prefix: Bytes): Bool {
-  match bytes.length() >= prefix.length() {
+fn is_space(byte: U32): Bool {
+  match byte == 32u32 {
+    True => True
+    False => match byte == 9u32 {
+      True => True
+      False => byte == 13u32
+    }
+  }
+}
+
+fn skip_ws(fuel: U32, line: Bytes, index: U32): U32 {
+  match fuel == 0u32 {
+    True => index
+    False => match index >= line.length() {
+      True => index
+      False => match is_space(line.get(index)) {
+        True => skip_ws(fuel - 1u32, line, index + 1u32)
+        False => index
+      }
+    }
+  }
+}
+
+fn skip_ws_back(fuel: U32, line: Bytes, index: U32): U32 {
+  match fuel == 0u32 {
+    True => index
+    False => match index == 0u32 {
+      True => 0u32
+      False => match is_space(line.get(index - 1u32)) {
+        True => skip_ws_back(fuel - 1u32, line, index - 1u32)
+        False => index
+      }
+    }
+  }
+}
+
+fn starts_at(bytes: Bytes, offset: U32, prefix: Bytes): Bool {
+  match offset + prefix.length() <= bytes.length() {
     False => False
-    True => bytes.slice(0u32, prefix.length()) == prefix
+    True => bytes.slice(offset, offset + prefix.length()) == prefix
   }
 }
 
@@ -73,29 +109,35 @@ fn ident_range(fuel: U32, line: Bytes, index: U32, end: U32): Bool {
   }
 }
 
-fn parse_mod_line(line: Bytes): ModLine {
-  let len = line.length()
-  match len == 0u32 {
+fn mod_name(line: Bytes, offset: U32, end: U32): ModLine {
+  let start = skip_ws(1000u32, line, offset)
+  let stop = skip_ws_back(1000u32, line, end)
+  match start >= stop {
     True => ModLine::MNone
-    False => match line.get(len - 1u32) == 59u32 {
+    False => match ident_range(1000u32, line, start, stop) {
       False => ModLine::MNone
-      True => match byte_starts_with(line, b"pub mod ") {
-        True => match ident_range(1000u32, line, 8u32, len - 1u32) {
-          False => ModLine::MNone
-          True => match line.slice(8u32, len - 1u32).to_str() {
-            Err(_) => ModLine::MNone
-            Ok(name) => ModLine::MSome(True, name)
-          }
-        }
-        False => match byte_starts_with(line, b"mod ") {
-          True => match ident_range(1000u32, line, 4u32, len - 1u32) {
+      True => match line.slice(start, stop).to_str() {
+        Err(_) => ModLine::MNone
+        Ok(name) => ModLine::MSome(name)
+      }
+    }
+  }
+}
+
+pub fn parse_mod_line(line: Bytes): ModLine {
+  let end = skip_ws_back(100000u32, line, line.length())
+  match end == 0u32 {
+    True => ModLine::MNone
+    False => match line.get(end - 1u32) == 59u32 {
+      False => ModLine::MNone
+      True => {
+        let start = skip_ws(100000u32, line, 0u32)
+        match starts_at(line, start, b"pub mod ") {
+          True => mod_name(line, start + 8u32, end - 1u32)
+          False => match starts_at(line, start, b"mod ") {
+            True => mod_name(line, start + 4u32, end - 1u32)
             False => ModLine::MNone
-            True => match line.slice(4u32, len - 1u32).to_str() {
-              Err(_) => ModLine::MNone
-              Ok(name) => ModLine::MSome(False, name)
-            }
           }
-          False => ModLine::MNone
         }
       }
     }
@@ -179,7 +221,7 @@ fn after_nested_read(
 ): IO[Result[ModuleSource, LoadError]] {
   match r {
     Ok(bytes) => IO::pure(Ok(ModuleSource::MSrc(nested, nested_dir, bytes)))
-    Err(e) => IO::pure(Err(LoadError::LIo(e)))
+    Err(e) => IO::pure(Err(LoadError::LIo(nested, e)))
   }
 }
 
@@ -204,7 +246,7 @@ fn after_flat_read(
   match r {
     Ok(bytes) => IO::pure(Ok(ModuleSource::MSrc(flat, dir, bytes)))
     Err(IoError::NotFound) => read_nested(dir, name)
-    Err(e) => IO::pure(Err(LoadError::LIo(e)))
+    Err(e) => IO::pure(Err(LoadError::LIo(flat, e)))
   }
 }
 
@@ -225,14 +267,12 @@ fn after_module_text(
   next: U32,
   acc: List[Bytes],
   name: String,
-  is_pub: Bool,
   r: Result[Bytes, LoadError]
 ): IO[Result[Bytes, LoadError]] {
   match r {
     Err(e) => IO::pure(Err(e))
     Ok(child) => {
-      let open = b"mod "
-      let wrapped = (open
+      let wrapped = (b"mod "
         .concat(name.to_bytes())
         .concat(b" {\n")
         .concat(child)
@@ -248,7 +288,6 @@ fn after_module_read(
   next: U32,
   acc: List[Bytes],
   name: String,
-  is_pub: Bool,
   r: Result[ModuleSource, LoadError]
 ): IO[Result[Bytes, LoadError]] {
   match r {
@@ -261,7 +300,6 @@ fn after_module_read(
         next,
         acc,
         name,
-        is_pub,
         child
       )
     )
@@ -294,7 +332,7 @@ fn expand_lines(
             next,
             Cons(line.concat(b"\n"), acc)
           )
-          ModLine::MSome(is_pub, name) => IO::bind(
+          ModLine::MSome(name) => IO::bind(
             read_module(dir, name),
             fn(r: Result[ModuleSource, LoadError]) => after_module_read(
               dir,
@@ -302,7 +340,6 @@ fn expand_lines(
               next,
               acc,
               name,
-              is_pub,
               r
             )
           )
@@ -316,19 +353,26 @@ fn expand_text(fuel: U32, dir: String, bytes: Bytes): IO[Result[Bytes, LoadError
   expand_lines(fuel, dir, bytes, 0u32, Nil)
 }
 
-fn after_expand(
-  r: Result[Bytes, LoadError]
-): IO[Result[Bytes, LoadError]] {
-  match r {
-    Err(e) => IO::pure(Err(e))
-    Ok(bytes) => IO::pure(Ok(bytes))
+/// A one-line description of a host I/O failure, without a prefix.
+pub fn io_message(e: IoError): String {
+  match e {
+    IoError::Closed => "stream is closed"
+    IoError::Failed => "I/O operation failed"
+    IoError::NotFound => "file not found"
+    IoError::PermissionDenied => "permission denied"
+    IoError::InvalidInput => "invalid input"
+  }
+}
+
+/// A one-line description of a module loading failure, without a prefix.
+pub fn load_message(e: LoadError): String {
+  match e {
+    LoadError::LParse => "module expansion ran out of fuel"
+    LoadError::LIo(path, err) => "could not read `".concat(path).concat("`: ").concat(io_message(err))
   }
 }
 
 /// Expand every file module under the root file's directory.
 pub fn load_program(path: String, bytes: Bytes): IO[Result[Bytes, LoadError]] {
-  IO::bind(
-    expand_text(100000u32, parent_dir(10000u32, path, 0u32, 0u32, False), bytes),
-    fn(r: Result[Bytes, LoadError]) => after_expand(r)
-  )
+  expand_text(100000u32, parent_dir(10000u32, path, 0u32, 0u32, False), bytes)
 }
