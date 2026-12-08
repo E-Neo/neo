@@ -28,9 +28,6 @@ pub fn expand(path: &Path, dir: &Path) -> String {
             && let Some(name) = rest.strip_suffix(';')
         {
             let name = name.trim();
-            if name == "probe" {
-                continue;
-            }
             if !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') {
                 let child = module_file(dir, name);
                 let child_dir = if child.file_name().and_then(|n| n.to_str()) == Some("mod.neo") {
