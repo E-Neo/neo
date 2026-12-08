@@ -184,8 +184,8 @@ Measured on 2026-12-08 with wasmtime 49.0.4:
 
 | Value | |
 | --- | --- |
-| Stage 2 / Stage 3 | 597,051 bytes, byte-identical |
-| `sha256` | `db5aaf61c6443ad26e57b35dd301e9adbb7b0f5f859cf16fee46ec449e8ffde2` |
+| Stage 2 / Stage 3 | 609,290 bytes, byte-identical |
+| `sha256` | `2d483d7d6ccadd72489b4f47209e8946b6009f144a7d487cbe1ec6ccb09236ad` |
 | self-compile peak RSS | about 420 MiB |
 | enforced limits | default wasmtime stack; 1536 MiB memory ceiling in the harness |
 
@@ -193,7 +193,7 @@ From a released seed component, using only `wasmtime`:
 
 ```sh
 SEED=neo-selfhosted.wasm \
-EXPECT_SHA256=db5aaf61c6443ad26e57b35dd301e9adbb7b0f5f859cf16fee46ec449e8ffde2 \
+EXPECT_SHA256=2d483d7d6ccadd72489b4f47209e8946b6009f144a7d487cbe1ec6ccb09236ad \
   scripts/bootstrap.sh target/neo-selfhosted.wasm
 ```
 

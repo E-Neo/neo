@@ -10,8 +10,8 @@ component that compiles the `stage1/` source tree without the Rust compiler.
 | | |
 | --- | --- |
 | File | `neo-selfhosted.wasm` |
-| Size | 597,051 bytes |
-| `sha256` | `db5aaf61c6443ad26e57b35dd301e9adbb7b0f5f859cf16fee46ec449e8ffde2` |
+| Size | 609,290 bytes |
+| `sha256` | `2d483d7d6ccadd72489b4f47209e8946b6009f144a7d487cbe1ec6ccb09236ad` |
 | Runtime | wasmtime 49.0.4 (any WASI 0.2 runtime with component support) |
 
 The hash is both Stage 2 and Stage 3: the released component reproduces itself
@@ -41,7 +41,7 @@ From this repository, with the released component as the seed:
 
 ```sh
 SEED=neo-selfhosted.wasm \
-EXPECT_SHA256=db5aaf61c6443ad26e57b35dd301e9adbb7b0f5f859cf16fee46ec449e8ffde2 \
+EXPECT_SHA256=2d483d7d6ccadd72489b4f47209e8946b6009f144a7d487cbe1ec6ccb09236ad \
   scripts/bootstrap.sh target/neo-selfhosted.wasm
 ```
 
