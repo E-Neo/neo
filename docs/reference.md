@@ -58,8 +58,9 @@ wasmtime hello.wasm                # runs the component
 `main` produces an `IO` action. `IO::pure(v)` is an action that produces `v`;
 `IO::bind(m, k)` runs `m` and passes its result to the function `k`. Host
 operations are declared with `extern`, such as `stdout::write` and
-`stderr::write`. Neo runs `main`'s action once; the result value is discarded
-and only the program's explicit writes produce output. For example:
+`stderr::write`. Neo runs `main`'s action once; the value is never printed, a
+`U32` result becomes the exit status, and only the program's explicit writes
+produce output. For example:
 
 ```neo
 fn main(): IO[Result[Unit, IoError]] {
@@ -1780,9 +1781,9 @@ fn main(): IO[U32] {
 }
 ```
 
-`T` may be any type. The produced value is discarded; a program produces
-output only through explicit host writes such as `stdout::write` or
-`stderr::write`.
+`T` may be any type. The produced value is never printed: `U32` and
+`Result[U32, E]` set the exit status (see below), and output appears only
+through explicit host writes such as `stdout::write` or `stderr::write`.
 
 A `main` whose type is not `IO[T]` is rejected with
 `` `main` must have type `IO[T]` ``.
@@ -2286,11 +2287,11 @@ fn main(): IO[Nat] {
 ```
 
 The REPL can display `two()` as `Vcons(1, 4, Vcons(0, 3, Vnil))`. The program
-builds because `main`'s action is well typed; the result value is discarded at
-run time. `length` matches on its implicit index `n`; refinement learns `n` is
-`Zero` or `Succ(m)` in the two branches, which is what makes the recursive call
-`length(xs)` well typed. `append` learns `n := Succ(k)` in its `Vcons` branch.
-The REPL shows `3`.
+builds because `main`'s action is well typed; a non-`U32` result such as `Nat`
+is not printed at run time and exits `0`. `length` matches on its implicit
+index `n`; refinement learns `n` is `Zero` or `Succ(m)` in the two branches,
+which is what makes the recursive call `length(xs)` well typed. `append` learns
+`n := Succ(k)` in its `Vcons` branch. The REPL shows `3`.
 
 `examples/indexed_match.neo` shows branch-field refinement:
 
@@ -2382,8 +2383,8 @@ fn main(): IO[Bytes] {
 }
 ```
 
-The result is `b"neo\x00\xff"`. Like every non-`U32` result it is discarded at
-run time.
+The result is `b"neo\x00\xff"`. It is not printed when run; like every result
+that is not `U32` or `Result[U32, E]`, it exits `0`.
 
 `examples/methods.neo` declares methods on `Bool` and a user enum:
 

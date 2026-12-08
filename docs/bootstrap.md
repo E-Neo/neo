@@ -3,7 +3,9 @@
 Neo has reached the self-hosting fixpoint. **Stage 0** is a Rust interpreter and
 WASI 0.2 backend; the compiler in `stage1/` (Stage 1, built by Stage 0) compiles
 itself, and `sha256(Stage 2) == sha256(Stage 3)`. Stage 0 remains the reference
-oracle. Full corpus semantic parity and the 1 GiB memory budget are still open.
+oracle. The corpus differential has no known gaps; the self-compile needs about
+1.33 GiB of resident memory, so the enforced gate is 1536 MiB rather than the
+original 1 GiB target (D13).
 
 This document records the scope, the decisions that shape it, and the order of
 work. Milestones **M0–M4a** are implemented: the decision record, the
@@ -41,7 +43,7 @@ commits and design notes.
 | D2 | **Integers.** One primitive `U32`: unboxed `i32`, wrapping `+ - *`, total `/ %` (zero divisor yields `0`), low-five-bit shifts, comparisons to `Bool`. `Nat` remains for proofs and indices; no automatic conversion. |
 | D3 | **Text and bytes.** Primitive `String` (immutable UTF-8 with O(1) length and slicing) and `Bytes` (immutable byte sequence). Output is built as a chunk list plus one `concat`. No mutation and therefore no ownership design. |
 | D4 | **Collections.** `Option`, `Result`, and `Ordering` are prelude enums. `Map[K, V]` is written in Neo as a size-balanced tree; it is not a primitive. |
-| D5 | **I/O is an `IO` modality.** Effectful operations have type `IO[T]`, not `Result[T, IoError]`: `argv`, `stdin.read_all`, `file.read`, `file.write`, `stdout::write`, and `stderr::write` are `IO` actions that convert host errors inside the action, and `main` has type `IO[U32]`. Its value is discarded; only explicit host writes produce output. A `U32` result is the process exit status. The WIT world grows to `wasi:cli/environment`, `wasi:cli/stderr`, `wasi:cli/exit`, `wasi:filesystem/{preopens,types}`, `wasi:io/streams`. |
+| D5 | **I/O is an `IO` modality.** Effectful operations have type `IO[T]`, not `Result[T, IoError]`: `argv`, `stdin.read_all`, `file.read`, `file.write`, `stdout::write`, and `stderr::write` are `IO` actions that convert host errors inside the action, and `main` has type `IO[U32]`. A `U32` result is the process exit status; the value is never printed, so only explicit host writes produce output. The WIT world grows to `wasi:cli/environment`, `wasi:cli/stderr`, `wasi:cli/exit`, `wasi:filesystem/{preopens,types}`, `wasi:io/streams`. |
 | D6 | **Loops.** No new surface form. Structural recursion only; WASM `return_call` is emitted for tail-position self calls. The compiler is written accumulator-style. |
 | D7 | **Memory.** Per-phase arenas plus size-class free lists in the generated runtime. No GC or reference counting in v1; data is acyclic. |
 | D8 | **Kernel totality.** `eval` gets a deterministic fuel budget (constant plus term-size allowance) and reports `normalization budget exceeded`. Where Stage 0 diverges, the harness records a rejection class. |
@@ -49,7 +51,7 @@ commits and design notes.
 | D10 | **Component emission.** A fixed-world emitter: the component shell is static bytes and only the core module varies. Stage 0 is migrated to this canonical form and frozen. General WIT parsing is not ported. |
 | D11 | **Dev tooling.** A separate `neo-internal` binary exposes elaborate/check/report for the test suite. The public CLI stays `neo`, `neo FILE`, `neo build FILE`; there is no `neo check`. |
 | D12 | **Parity strictness.** Acceptance, inferred types, and runtime output must match exactly. Diagnostic wording need not. |
-| D13 | **Performance budget.** Stage 1 self-compiles in under ~60 s and under ~1 GiB under `wasmtime`. Measured at M5 and M9; adjusted only with a recorded reason. |
+| D13 | **Performance budget.** Stage 1 self-compiles in under ~60 s. The original ~1 GiB memory target was raised to 1536 MiB after dependent equality and implicit-argument inference grew the stored terms; the measured peak is about 1.33 GiB and is recorded in section 7. |
 | D14 | **Determinism.** No `HashMap` iteration in emission, all name tables sorted, no clock or environment input, and CI double-builds each corpus program. |
 | D15 | **Bindings.** `let name = e` and `let name: T = e` are immutable block bindings. The earlier no-`let` rule is relaxed. A binding annotation is parsed at comparison precedence, so function and equality types in annotations are parenthesized. |
 | D16 | **Equality split.** `=` is the propositional equality type and the `let` separator. `==` and `!=` are boolean equality over `Nat`, `U32`, `Bool`, `String`, and `Unit`. |
@@ -175,3 +177,27 @@ as a failure.
 
 Runtime parity is checked separately: corpus programs are built and run under
 `wasmtime`, with expected stdout, when the runtime is available.
+
+## 7. Reproducing the current fixpoint
+
+Measured on 2026-12-08 with wasmtime 49.0.4:
+
+| Value | |
+| --- | --- |
+| Stage 2 / Stage 3 | 2,779,256 bytes, byte-identical |
+| `sha256` | `248b1f98cb9372bfeee6c1cc633d1cda85f02d85db00c1c16acf3160c6b95567` |
+| self-compile peak RSS | about 1.33 GiB |
+| enforced limits | 1536 MiB memory, 512 MiB wasm stack |
+
+From a released seed component, using only `wasmtime`:
+
+```sh
+SEED=neo-selfhosted.wasm \
+EXPECT_SHA256=248b1f98cb9372bfeee6c1cc633d1cda85f02d85db00c1c16acf3160c6b95567 \
+  scripts/bootstrap.sh target/neo-selfhosted.wasm
+```
+
+`scripts/neo.sh` runs the resulting compiler with the same runtime flags. The
+native `cargo test --test stage1_fixpoint -- --ignored` gate builds the seed
+from source, checks that the file-module and expanded-source paths agree, and
+runs the corpus differential.

@@ -15,7 +15,8 @@ decisions, and milestones are in [`docs/bootstrap.md`](docs/bootstrap.md).
 Implemented:
 
 - a self-hosted compiler in `stage1/` that closes the S1 → S2 → S3 hash
-  fixpoint; `scripts/bootstrap.sh` verifies it and installs Stage 2;
+  fixpoint with no known corpus differential gaps; `scripts/bootstrap.sh`
+  verifies it and installs Stage 2 (see [`docs/release-notes.md`](docs/release-notes.md));
 - `enum`, `fn`, `impl`, `mod`, and `use` items, `match`, equality, and `Refl`;
 - immutable `let` bindings with optional annotations;
 - expected-type-directed numerals and `(e : T)` ascription;
@@ -79,6 +80,35 @@ cargo build --target wasm32-wasip2
 The codegen tests execute generated components with `wasmtime` when it is
 available and skip the execution assertion otherwise.
 
+## Self-hosting
+
+The compiler in `stage1/` is itself a Neo program. A release ships the
+self-hosted component, and the fixpoint is `sha256(Stage 2) == sha256(Stage 3)`:
+the seed compiles the source tree, and the result reproduces itself.
+
+`scripts/bootstrap.sh` performs the whole check with `wasmtime` as the only
+tool. Point `SEED` at a released component and pin the published hash:
+
+```sh
+SEED=neo-selfhosted.wasm \
+EXPECT_SHA256=248b1f98cb9372bfeee6c1cc633d1cda85f02d85db00c1c16acf3160c6b95567 \
+  scripts/bootstrap.sh target/neo-selfhosted.wasm
+```
+
+The component needs a large wasm stack and a preopened directory. Run it
+through the wrapper, which supplies both:
+
+```sh
+scripts/neo.sh build examples/nat.neo -o nat.wasm
+```
+
+Invoking `wasmtime` directly requires the same flags:
+
+```sh
+wasmtime -W max-memory-size=2147483648 -W max-wasm-stack=536870912 \
+  --dir . target/neo-selfhosted.wasm build examples/nat.neo -o nat.wasm
+```
+
 ## Use
 
 ```sh
@@ -99,8 +129,10 @@ fn main(): IO[Nat] {
 `main` produces an `IO` action. `IO::pure(v)` produces `v`; `IO::bind(m, k)`
 runs `m` and passes its result to `k`. Host I/O arrives through `extern`
 capabilities inside modules; the prelude provides `stdout::write` and
-`stderr::write`. The runtime runs `main`'s action once; its result is discarded,
-so output appears only where the program writes explicitly:
+`stderr::write`. The runtime runs `main`'s action once and uses its result as
+the exit status when it is `U32` (or `Ok(U32)`); other results exit `0`. The
+result is never printed, so output appears only where the program writes
+explicitly:
 
 ```neo
 fn main(): IO[Result[Unit, IoError]] {
@@ -109,7 +141,8 @@ fn main(): IO[Result[Unit, IoError]] {
 ```
 
 More examples live in [`examples/`](examples). Unless a program writes
-explicitly, its result is discarded; the table lists the value the REPL shows.
+explicitly, it produces no output; `U32` and `Ok(U32)` results set the exit
+status. The table lists the value the REPL shows.
 
 | File | Demonstrates | Result |
 | --- | --- | --- |
