@@ -407,7 +407,7 @@ fn place_expr(globals: &Globals, ctx: &Ctx, expr: &Expr) -> Option<(Place, V)> {
         Expr::Index { base, .. } => {
             let (place, ty) = place_expr(globals, ctx, base)?;
             match &*force(globals, ty) {
-                Val::Ind(name, params) if name == "Array" && params.len() == 1 => {
+                Val::Ind(name, params) if name == "Vec" && params.len() == 1 => {
                     Some((place, params[0].clone()))
                 }
                 _ => None,
@@ -944,7 +944,7 @@ fn elab_var(globals: &Globals, ctx: &Ctx, name: &str, span: Span) -> Result<(RcT
     Err(Error::at(span, format!("unknown name `{}`", name)))
 }
 
-fn elab_array_prim(
+fn elab_vec_prim(
     globals: &Globals,
     ctx: &mut Ctx,
     op: PrimOp,
@@ -952,10 +952,10 @@ fn elab_array_prim(
     span: Span,
 ) -> Result<(RcTm, V)> {
     let expected = match op {
-        PrimOp::ArrayFromList | PrimOp::ArrayLength => 1,
-        PrimOp::ArrayGet | PrimOp::ArrayPush | PrimOp::ArrayTruncate => 2,
-        PrimOp::ArraySet => 3,
-        _ => return Err(Error::at(span, "internal: not an array primitive")),
+        PrimOp::VecFromList | PrimOp::VecLength => 1,
+        PrimOp::VecGet | PrimOp::VecPush | PrimOp::VecTruncate => 2,
+        PrimOp::VecSet => 3,
+        _ => return Err(Error::at(span, "internal: not a vec primitive")),
     };
     if args.len() != expected {
         return Err(Error::at(
@@ -1302,14 +1302,14 @@ fn elab_app_with(
         }
         if matches!(
             op,
-            PrimOp::ArrayFromList
-                | PrimOp::ArrayLength
-                | PrimOp::ArrayGet
-                | PrimOp::ArrayPush
-                | PrimOp::ArraySet
-                | PrimOp::ArrayTruncate
+            PrimOp::VecFromList
+                | PrimOp::VecLength
+                | PrimOp::VecGet
+                | PrimOp::VecPush
+                | PrimOp::VecSet
+                | PrimOp::VecTruncate
         ) {
-            return elab_array_prim(globals, ctx, op, args, span);
+            return elab_vec_prim(globals, ctx, op, args, span);
         }
         let domains = op.domains();
         if args.len() != domains.len() {
@@ -1874,7 +1874,7 @@ fn collect_free_levels(tm: &RcTm, level: usize, depth: usize, out: &mut Vec<usiz
             out.push(level + depth - 1 - *i);
         }
         Tm::Var(_) | Tm::Const(_) | Tm::Type(_) | Tm::Prop | Tm::PrimTy(_) | Tm::PrimLit(_) => {}
-        Tm::ArrayLit(items) => {
+        Tm::VecLit(items) => {
             for item in items {
                 collect_free_levels(item, level, depth, out);
             }
@@ -2029,20 +2029,20 @@ fn elab_index(
 ) -> Result<(RcTm, V)> {
     let (base_tm, base_ty) = elab_infer(globals, ctx, base)?;
     let base_ty = force(globals, base_ty);
-    if !matches!(&*base_ty, Val::Ind(name, params) if name == "Array" && params.len() == 1) {
+    if !matches!(&*base_ty, Val::Ind(name, params) if name == "Vec" && params.len() == 1) {
         let shown = crate::pretty::show_val(globals, ctx.level(), &base_ty);
         return Err(Error::at(
             span,
-            format!("`[]` indexes an array, found `{}`", shown),
+            format!("`[]` indexes a vec, found `{}`", shown),
         ));
     }
     let index_tm = elab_check(globals, ctx, index, &vprimty(PrimTy::U32))?;
-    let tm = prim_op(PrimOp::ArrayGet, vec![base_tm, index_tm]);
+    let tm = prim_op(PrimOp::VecGet, vec![base_tm, index_tm]);
     let ty = check::infer(globals, ctx, &tm)?;
     Ok((tm, ty))
 }
 
-/// `place = value`, where `place` is an array projection.
+/// `place = value`, where `place` is a vec projection.
 fn elab_assign(
     globals: &Globals,
     ctx: &mut Ctx,
@@ -2072,18 +2072,18 @@ fn elab_assign(
     let (base_tm, base_ty) = elab_infer(globals, ctx, base)?;
     let base_ty = force(globals, base_ty);
     let element = match &*base_ty {
-        Val::Ind(name, params) if name == "Array" && params.len() == 1 => params[0].clone(),
+        Val::Ind(name, params) if name == "Vec" && params.len() == 1 => params[0].clone(),
         _ => {
             let shown = crate::pretty::show_val(globals, ctx.level(), &base_ty);
             return Err(Error::at(
                 span,
-                format!("`[]` indexes an array, found `{}`", shown),
+                format!("`[]` indexes a vec, found `{}`", shown),
             ));
         }
     };
     let index_tm = elab_check(globals, ctx, index, &vprimty(PrimTy::U32))?;
     let value_tm = elab_check(globals, ctx, value, &element)?;
-    let tm = prim_op(PrimOp::ArraySet, vec![base_tm, index_tm, value_tm]);
+    let tm = prim_op(PrimOp::VecSet, vec![base_tm, index_tm, value_tm]);
     Ok((tm, vind("Unit", Vec::new())))
 }
 

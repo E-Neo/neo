@@ -18,7 +18,7 @@ pub fn eval(globals: &Globals, env: &Env, tm: &RcTm) -> V {
             }) => vctor(enum_name.clone(), *index, Vec::new()),
             _ => vglob(name.clone()),
         },
-        ArrayLit(items) => Rc::new(Val::Array(Rc::new(RefCell::new(
+        VecLit(items) => Rc::new(Val::Vec(Rc::new(RefCell::new(
             items.iter().map(|t| eval(globals, env, t)).collect(),
         )))),
         Type(u) => vtype(*u),
@@ -195,14 +195,14 @@ pub fn reduce_prim(globals: &Globals, op: PrimOp, args: &[V]) -> V {
     }
     if matches!(
         op,
-        PrimOp::ArrayFromList
-            | PrimOp::ArrayLength
-            | PrimOp::ArrayGet
-            | PrimOp::ArrayPush
-            | PrimOp::ArraySet
-            | PrimOp::ArrayTruncate
+        PrimOp::VecFromList
+            | PrimOp::VecLength
+            | PrimOp::VecGet
+            | PrimOp::VecPush
+            | PrimOp::VecSet
+            | PrimOp::VecTruncate
     ) {
-        return reduce_array(globals, op, args);
+        return reduce_vec(globals, op, args);
     }
     let forced = force_all(globals, args);
     let literals: Option<Vec<PrimLit>> = forced
@@ -234,7 +234,7 @@ fn deep_clone(globals: &Globals, value: &V) -> V {
             name.clone(),
             args.iter().map(|a| deep_clone(globals, a)).collect(),
         ),
-        Val::Array(items) => Rc::new(Val::Array(Rc::new(RefCell::new(
+        Val::Vec(items) => Rc::new(Val::Vec(Rc::new(RefCell::new(
             items
                 .borrow()
                 .iter()
@@ -268,25 +268,25 @@ fn list_to_vec(globals: &Globals, value: &V) -> Option<Vec<V>> {
     }
 }
 
-fn reduce_array(globals: &Globals, op: PrimOp, args: &[V]) -> V {
+fn reduce_vec(globals: &Globals, op: PrimOp, args: &[V]) -> V {
     match op {
-        PrimOp::ArrayFromList => match args.first().and_then(|v| list_to_vec(globals, v)) {
-            Some(elements) => Rc::new(Val::Array(Rc::new(RefCell::new(elements)))),
+        PrimOp::VecFromList => match args.first().and_then(|v| list_to_vec(globals, v)) {
+            Some(elements) => Rc::new(Val::Vec(Rc::new(RefCell::new(elements)))),
             None => vprimop(op, force_all(globals, args)),
         },
-        PrimOp::ArrayLength => match args.first().map(|v| force(globals, v.clone())) {
+        PrimOp::VecLength => match args.first().map(|v| force(globals, v.clone())) {
             Some(v) => match &*v {
-                Val::Array(elements) => vprimlit(PrimLit::U32(elements.borrow().len() as u32)),
+                Val::Vec(elements) => vprimlit(PrimLit::U32(elements.borrow().len() as u32)),
                 _ => vprimop(op, force_all(globals, args)),
             },
             None => vprimop(op, force_all(globals, args)),
         },
-        PrimOp::ArrayGet => {
-            let array = args.first().map(|v| force(globals, v.clone()));
+        PrimOp::VecGet => {
+            let vec = args.first().map(|v| force(globals, v.clone()));
             let index = args.get(1).map(|v| force(globals, v.clone()));
-            match (array, index) {
-                (Some(array), Some(index)) => match (&*array, &*index) {
-                    (Val::Array(elements), Val::PrimLit(PrimLit::U32(i))) => {
+            match (vec, index) {
+                (Some(vec), Some(index)) => match (&*vec, &*index) {
+                    (Val::Vec(elements), Val::PrimLit(PrimLit::U32(i))) => {
                         match elements.borrow().get(*i as usize) {
                             Some(element) => element.clone(),
                             None => vprimop(op, force_all(globals, args)),
@@ -297,11 +297,11 @@ fn reduce_array(globals: &Globals, op: PrimOp, args: &[V]) -> V {
                 _ => vprimop(op, force_all(globals, args)),
             }
         }
-        PrimOp::ArrayPush => {
-            let array = args.first().map(|v| force(globals, v.clone()));
-            match (array, args.get(1)) {
-                (Some(array), Some(value)) => match &*array {
-                    Val::Array(elements) => {
+        PrimOp::VecPush => {
+            let vec = args.first().map(|v| force(globals, v.clone()));
+            match (vec, args.get(1)) {
+                (Some(vec), Some(value)) => match &*vec {
+                    Val::Vec(elements) => {
                         elements.borrow_mut().push(force(globals, value.clone()));
                         vctor("Unit", 0, Vec::new())
                     }
@@ -310,12 +310,12 @@ fn reduce_array(globals: &Globals, op: PrimOp, args: &[V]) -> V {
                 _ => vprimop(op, force_all(globals, args)),
             }
         }
-        PrimOp::ArrayTruncate => {
-            let array = args.first().map(|v| force(globals, v.clone()));
+        PrimOp::VecTruncate => {
+            let vec = args.first().map(|v| force(globals, v.clone()));
             let len = args.get(1).map(|v| force(globals, v.clone()));
-            match (array, len) {
-                (Some(array), Some(len)) => match (&*array, &*len) {
-                    (Val::Array(elements), Val::PrimLit(PrimLit::U32(n))) => {
+            match (vec, len) {
+                (Some(vec), Some(len)) => match (&*vec, &*len) {
+                    (Val::Vec(elements), Val::PrimLit(PrimLit::U32(n))) => {
                         let mut elements = elements.borrow_mut();
                         if (*n as usize) < elements.len() {
                             elements.truncate(*n as usize);
@@ -327,11 +327,11 @@ fn reduce_array(globals: &Globals, op: PrimOp, args: &[V]) -> V {
                 _ => vprimop(op, force_all(globals, args)),
             }
         }
-        PrimOp::ArraySet => {
-            let array = args.first().map(|v| force(globals, v.clone()));
-            match (array, args.get(1), args.get(2)) {
-                (Some(array), Some(index), Some(value)) => match (&*array, &**index) {
-                    (Val::Array(elements), Val::PrimLit(PrimLit::U32(i))) => {
+        PrimOp::VecSet => {
+            let vec = args.first().map(|v| force(globals, v.clone()));
+            match (vec, args.get(1), args.get(2)) {
+                (Some(vec), Some(index), Some(value)) => match (&*vec, &**index) {
+                    (Val::Vec(elements), Val::PrimLit(PrimLit::U32(i))) => {
                         let mut elements = elements.borrow_mut();
                         match elements.get_mut(*i as usize) {
                             Some(slot) => {

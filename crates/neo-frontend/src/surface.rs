@@ -288,7 +288,7 @@ pub enum Expr {
     Eq(Box<Expr>, Box<Expr>, Span),
     Refl(Span),
     Ascribe(Box<Expr>, Box<Expr>, Span),
-    /// `base[index]`, a projection into an array. In a borrow context this is
+    /// `base[index]`, a projection into a vec. In a borrow context this is
     /// an `inout`/`let` projection; in value position it reads the element.
     Index {
         base: Box<Expr>,

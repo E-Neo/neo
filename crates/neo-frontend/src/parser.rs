@@ -6,7 +6,7 @@ pub struct Parser {
     tokens: Vec<Token>,
     pos: usize,
     /// True while parsing a type: `T[...]` there is implicit application, not
-    /// an array subscript.
+    /// a vector subscript.
     in_type: bool,
 }
 
@@ -575,7 +575,7 @@ impl Parser {
     }
 
     /// Parse a type. Inside a type, `T[...]` is implicit application rather
-    /// than an array subscript.
+    /// than a vector subscript.
     fn parse_type_expr(&mut self) -> Result<Expr> {
         let saved = self.in_type;
         self.in_type = true;
@@ -1206,8 +1206,8 @@ fn is_place(expr: &Expr) -> bool {
     }
 }
 
-/// `&T` is a parameter marker. Because `&` is parsed as an atom, `&Array[T]`
-/// arrives as `App(Borrow(Array), [T])`; reattach the marker to the whole type.
+/// `&T` is a parameter marker. Because `&` is parsed as an atom, `&Vec[T]`
+/// arrives as `App(Borrow(Vec), [T])`; reattach the marker to the whole type.
 fn split_param_mode(ty: Expr) -> (ParamMode, Expr) {
     match ty {
         Expr::Borrow {

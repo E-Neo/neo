@@ -127,12 +127,12 @@ pub enum PrimOp {
     StrFromBytes,
     BytesUtf8Check,
     BytesFromU32,
-    ArrayFromList,
-    ArrayLength,
-    ArrayGet,
-    ArrayPush,
-    ArraySet,
-    ArrayTruncate,
+    VecFromList,
+    VecLength,
+    VecGet,
+    VecPush,
+    VecSet,
+    VecTruncate,
     RegionBegin,
     RegionPersist,
     RegionScratch,
@@ -185,12 +185,12 @@ impl PrimOp {
         PrimOp::StrFromBytes,
         PrimOp::BytesUtf8Check,
         PrimOp::BytesFromU32,
-        PrimOp::ArrayFromList,
-        PrimOp::ArrayLength,
-        PrimOp::ArrayGet,
-        PrimOp::ArrayPush,
-        PrimOp::ArraySet,
-        PrimOp::ArrayTruncate,
+        PrimOp::VecFromList,
+        PrimOp::VecLength,
+        PrimOp::VecGet,
+        PrimOp::VecPush,
+        PrimOp::VecSet,
+        PrimOp::VecTruncate,
         PrimOp::RegionBegin,
         PrimOp::RegionPersist,
         PrimOp::RegionScratch,
@@ -232,12 +232,12 @@ impl PrimOp {
             PrimOp::StrFromBytes => "str_from_bytes",
             PrimOp::BytesUtf8Check => "bytes_utf8_check",
             PrimOp::BytesFromU32 => "bytes_from_u32",
-            PrimOp::ArrayFromList => "array_from_list",
-            PrimOp::ArrayLength => "array_length",
-            PrimOp::ArrayGet => "array_get",
-            PrimOp::ArrayPush => "array_push",
-            PrimOp::ArraySet => "array_set",
-            PrimOp::ArrayTruncate => "array_truncate",
+            PrimOp::VecFromList => "vec_from_list",
+            PrimOp::VecLength => "vec_length",
+            PrimOp::VecGet => "vec_get",
+            PrimOp::VecPush => "vec_push",
+            PrimOp::VecSet => "vec_set",
+            PrimOp::VecTruncate => "vec_truncate",
             PrimOp::RegionBegin => "region_begin",
             PrimOp::RegionPersist => "region_persist",
             PrimOp::RegionScratch => "region_scratch",
@@ -400,12 +400,12 @@ impl PrimOp {
                 U32(utf8_error(arg_bytes(args, 0)).map_or(0, |i| i as u32 + 1))
             }
             PrimOp::BytesFromU32 => Bytes(Rc::from([x as u8])),
-            PrimOp::ArrayFromList
-            | PrimOp::ArrayLength
-            | PrimOp::ArrayGet
-            | PrimOp::ArrayPush
-            | PrimOp::ArraySet
-            | PrimOp::ArrayTruncate
+            PrimOp::VecFromList
+            | PrimOp::VecLength
+            | PrimOp::VecGet
+            | PrimOp::VecPush
+            | PrimOp::VecSet
+            | PrimOp::VecTruncate
             | PrimOp::RegionBegin
             | PrimOp::RegionPersist
             | PrimOp::RegionScratch
@@ -525,8 +525,8 @@ pub enum Tm {
         scrut: RcTm,
         branches: Vec<Branch>,
     },
-    /// Reified array value, produced by quoting `Val::Array`.
-    ArrayLit(Vec<RcTm>),
+    /// Reified vec value, produced by quoting `Val::Vec`.
+    VecLit(Vec<RcTm>),
     Eq(RcTm, RcTm, RcTm),
     Refl(RcTm),
     J {
@@ -648,7 +648,7 @@ pub fn shift(tm: &RcTm, delta: isize, cutoff: usize) -> RcTm {
         Tm::PrimOp(op, args) => {
             prim_op(*op, args.iter().map(|a| shift(a, delta, cutoff)).collect())
         }
-        Tm::ArrayLit(items) => rc(Tm::ArrayLit(
+        Tm::VecLit(items) => rc(Tm::VecLit(
             items.iter().map(|e| shift(e, delta, cutoff)).collect(),
         )),
         Tm::Io(t) => io(shift(t, delta, cutoff)),
@@ -748,7 +748,7 @@ fn subst_at(tm: &RcTm, index: usize, replacement: &RcTm, depth: usize) -> RcTm {
                 .map(|a| subst_at(a, index, replacement, depth))
                 .collect(),
         ),
-        Tm::ArrayLit(items) => rc(Tm::ArrayLit(
+        Tm::VecLit(items) => rc(Tm::VecLit(
             items
                 .iter()
                 .map(|e| subst_at(e, index, replacement, depth))
@@ -862,7 +862,7 @@ fn abstract_at(target: &RcTm, replacement: &RcTm, tm: &RcTm, depth: usize) -> Rc
                 .map(|a| abstract_at(target, replacement, a, depth))
                 .collect(),
         ),
-        Tm::ArrayLit(items) => rc(Tm::ArrayLit(
+        Tm::VecLit(items) => rc(Tm::VecLit(
             items
                 .iter()
                 .map(|e| abstract_at(target, replacement, e, depth))

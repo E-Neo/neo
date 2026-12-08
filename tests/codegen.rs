@@ -274,12 +274,12 @@ fn main(): IO[U32] {
 }
 
 #[test]
-fn builds_array_subscript_and_assignment() {
+fn builds_vec_subscript_and_assignment() {
     check_exit(
         r#"
 fn probe(): U32 {
   let empty: List[U32] = Nil
-  let mut pool = empty.to_array()
+  let mut pool = empty.to_vec()
   let u0 = pool.push(10u32)
   let u1 = pool.push(20u32)
   let u2 = pool.push(30u32)
@@ -294,18 +294,18 @@ fn main(): IO[U32] {
   IO::pure(probe())
 }
 "#,
-        "array-subscript",
+        "vec-subscript",
         25,
     );
 }
 
 #[test]
-fn builds_array_truncate() {
+fn builds_vec_truncate() {
     check_exit(
         r#"
 fn probe(): U32 {
   let empty: List[U32] = Nil
-  let mut pool = empty.to_array()
+  let mut pool = empty.to_vec()
   let u0 = pool.push(10u32)
   let u1 = pool.push(20u32)
   let u2 = pool.push(30u32)
@@ -319,18 +319,18 @@ fn main(): IO[U32] {
   IO::pure(probe())
 }
 "#,
-        "array-truncate",
+        "vec-truncate",
         110,
     );
 }
 
 #[test]
-fn builds_array_from_list_preserves_order() {
+fn builds_vec_from_list_preserves_order() {
     check_exit(
         r#"
 fn probe(): U32 {
   let xs: List[U32] = Cons(1u32, Cons(2u32, Cons(3u32, Nil)))
-  let a = xs.to_array()
+  let a = xs.to_vec()
   a.get(0u32) * 100u32 + a.get(1u32) * 10u32 + a.get(2u32)
 }
 
@@ -338,36 +338,36 @@ fn main(): IO[U32] {
   IO::pure(probe())
 }
 "#,
-        "array-from-list",
+        "vec-from-list",
         123,
     );
 }
 
 #[test]
-fn builds_array_from_list_length() {
+fn builds_vec_from_list_length() {
     check_exit(
         r#"
 fn probe(): U32 {
   let xs: List[U32] = Cons(1u32, Cons(2u32, Cons(3u32, Cons(4u32, Nil))))
-  xs.to_array().length()
+  xs.to_vec().length()
 }
 
 fn main(): IO[U32] {
   IO::pure(probe())
 }
 "#,
-        "array-from-list-length",
+        "vec-from-list-length",
         4,
     );
 }
 
 #[test]
-fn builds_array_grows_by_push() {
+fn builds_vec_grows_by_push() {
     check_exit(
         r#"
 fn probe(): U32 {
   let empty: List[U32] = Nil
-  let mut a = empty.to_array()
+  let mut a = empty.to_vec()
   let u0 = a.push(7u32)
   let u1 = a.push(8u32)
   let u2 = a.push(9u32)
@@ -378,25 +378,25 @@ fn main(): IO[U32] {
   IO::pure(probe())
 }
 "#,
-        "array-grow",
+        "vec-grow",
         39,
     );
 }
 
 #[test]
-fn builds_empty_array() {
+fn builds_empty_vec() {
     check_exit(
         r#"
 fn probe(): U32 {
   let empty: List[U32] = Nil
-  empty.to_array().length()
+  empty.to_vec().length()
 }
 
 fn main(): IO[U32] {
   IO::pure(probe())
 }
 "#,
-        "array-empty",
+        "vec-empty",
         0,
     );
 }

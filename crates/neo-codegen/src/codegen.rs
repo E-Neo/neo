@@ -44,7 +44,7 @@ const HEAP_START: u32 = 65_536;
 
 /// Global holding the scratch bump pointer (0 = no scratch region is live).
 const SCRATCH_TOP_GLOBAL: u32 = 0;
-/// Global holding the string-interning bucket array pointer (0 = uninitialised).
+/// Global holding the string-interning bucket vec pointer (0 = uninitialised).
 const INTERN_GLOBAL: u32 = 1;
 /// Global holding the persistent bump pointer (never reset).
 const PERSIST_TOP_GLOBAL: u32 = 2;
@@ -770,7 +770,7 @@ impl<'g> Codegen<'g> {
         let r = fc.local();
         let buf = fc.local();
 
-        // Lazily allocate the zeroed bucket array.
+        // Lazily allocate the zeroed bucket vec.
         fc.emit(I::GlobalGet(INTERN_GLOBAL));
         fc.emit(I::I32Eqz);
         fc.emit(I::If(BlockType::Empty));
@@ -1812,8 +1812,8 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
                     self.emit(I::I32Const(0));
                 }
             }
-            Tm::ArrayLit(_) => {
-                return Err(Error::new("array literal is not supported by wasm codegen"));
+            Tm::VecLit(_) => {
+                return Err(Error::new("vec literal is not supported by wasm codegen"));
             }
             Tm::Type(_) | Tm::Prop | Tm::Pi { .. } | Tm::Ind(..) | Tm::Eq(..) | Tm::Refl(_) => {
                 self.emit(I::I32Const(0));
@@ -3044,14 +3044,14 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
                 let get = defined(self.cg.get_id);
                 self.emit(I::Call(get));
             }
-            PrimOp::ArrayFromList => {
-                self.compile_array_from_list(arg(0)?)?;
+            PrimOp::VecFromList => {
+                self.compile_vec_from_list(arg(0)?)?;
             }
-            PrimOp::ArrayLength => {
+            PrimOp::VecLength => {
                 self.compile(arg(0)?)?;
                 self.emit(I::I32Load(mem(4)));
             }
-            PrimOp::ArrayGet => {
+            PrimOp::VecGet => {
                 self.compile(arg(0)?)?;
                 self.emit(I::I32Load(mem(0)));
                 self.compile(arg(1)?)?;
@@ -3060,10 +3060,10 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
                 self.emit(I::I32Add);
                 self.emit(I::I32Load(mem(0)));
             }
-            PrimOp::ArrayPush => {
-                self.compile_array_push(arg(0)?, arg(1)?)?;
+            PrimOp::VecPush => {
+                self.compile_vec_push(arg(0)?, arg(1)?)?;
             }
-            PrimOp::ArraySet => {
+            PrimOp::VecSet => {
                 let desc = self.local();
                 let index = self.local();
                 let value = self.local();
@@ -3083,7 +3083,7 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
                 self.emit(I::I32Store(mem(0)));
                 self.emit_unit_value();
             }
-            PrimOp::ArrayTruncate => {
+            PrimOp::VecTruncate => {
                 let desc = self.local();
                 let len = self.local();
                 self.compile(arg(0)?)?;
@@ -3174,16 +3174,16 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
             .cg
             .globals
             .get_enum("List")
-            .ok_or_else(|| Error::new("arrays require the prelude `List` type"))?;
+            .ok_or_else(|| Error::new("vectors require the prelude `List` type"))?;
         info.ctors
             .iter()
             .position(|c| c.name == name)
             .ok_or_else(|| Error::new(format!("the prelude `List` has no `{name}` constructor")))
     }
 
-    /// Build an array descriptor from a `List` value. The descriptor layout is
+    /// Build a vec descriptor from a `List` value. The descriptor layout is
     /// `[data, length, capacity]`; elements are one 4-byte word each.
-    fn compile_array_from_list(&mut self, list: &RcTm) -> Result<()> {
+    fn compile_vec_from_list(&mut self, list: &RcTm) -> Result<()> {
         let cons = self.list_ctor_index("Cons")?;
         let nil = self.list_ctor_index("Nil")?;
         let list_local = self.local();
@@ -3290,7 +3290,7 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
     }
 
     /// Append one element, growing the backing store by doubling when full.
-    fn compile_array_push(&mut self, array: &RcTm, value: &RcTm) -> Result<()> {
+    fn compile_vec_push(&mut self, vec: &RcTm, value: &RcTm) -> Result<()> {
         let desc = self.local();
         let value_local = self.local();
         let len = self.local();
@@ -3298,7 +3298,7 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
         let newcap = self.local();
         let newdata = self.local();
 
-        self.compile(array)?;
+        self.compile(vec)?;
         self.emit(I::LocalSet(desc));
         self.compile(value)?;
         self.emit(I::LocalSet(value_local));

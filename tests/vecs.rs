@@ -1,4 +1,4 @@
-//! Contiguous `Array[T]` primitive: type formation and O(1) length/index.
+//! Contiguous `Vec[T]` primitive: type formation and O(1) length/index.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -37,15 +37,14 @@ fn u32_value(n: u32) -> V {
 }
 
 #[test]
-fn array_length_and_get_are_o1() {
-    let globals =
-        define("fn array_probe(a: Array[U32], i: U32): U32 {\n  a.get(i) + a.length()\n}\n");
-    let array = Rc::new(Val::Array(Rc::new(RefCell::new(vec![
+fn vec_length_and_get_are_o1() {
+    let globals = define("fn vec_probe(a: Vec[U32], i: U32): U32 {\n  a.get(i) + a.length()\n}\n");
+    let vec = Rc::new(Val::Vec(Rc::new(RefCell::new(vec![
         u32_value(10),
         u32_value(20),
         u32_value(30),
     ]))));
-    let result = call(&globals, "array_probe", &[array, u32_value(1)]);
+    let result = call(&globals, "vec_probe", &[vec, u32_value(1)]);
     match &*result {
         Val::PrimLit(PrimLit::U32(n)) => assert_eq!(*n, 23),
         other => panic!("expected U32 23, got {other:?}"),
@@ -53,9 +52,9 @@ fn array_length_and_get_are_o1() {
 }
 
 #[test]
-fn array_push_and_set_mutate_in_place() {
+fn vec_push_and_set_mutate_in_place() {
     let globals = define(
-        "fn push_probe(xs: List[U32]): U32 {\n  let mut a = xs.to_array()\n  let p = a.push(40u32)\n  let s = a.set(0u32, 99u32)\n  a.get(0u32) + a.length()\n}\n",
+        "fn push_probe(xs: List[U32]): U32 {\n  let mut a = xs.to_vec()\n  let p = a.push(40u32)\n  let s = a.set(0u32, 99u32)\n  a.get(0u32) + a.length()\n}\n",
     );
     let unit = vprimty(PrimTy::U32);
     let list = vctor(
@@ -79,8 +78,8 @@ fn array_push_and_set_mutate_in_place() {
 }
 
 #[test]
-fn array_from_list_copies_all_elements() {
-    let globals = define("fn from_list_probe(xs: List[U32]): U32 {\n  xs.to_array().length()\n}\n");
+fn vec_from_list_copies_all_elements() {
+    let globals = define("fn from_list_probe(xs: List[U32]): U32 {\n  xs.to_vec().length()\n}\n");
     let unit = vprimty(PrimTy::U32);
     let list = vctor(
         "List",
@@ -105,7 +104,7 @@ fn array_from_list_copies_all_elements() {
 #[test]
 fn pool_arena_indexing() {
     let globals = define(
-        "enum Node {\n  N(U32, U32)\n}\nfn node_tag(n: Node): U32 {\n  match n {\n    N(tag, _) => tag\n  }\n}\nfn arena_probe(): Bool {\n  let empty: List[Node] = Nil\n  let mut pool = empty.to_array()\n  let a = pool.length()\n  let ua = pool.push(N(10u32, 0u32))\n  let b = pool.length()\n  let ub = pool.push(N(20u32, a))\n  let first = pool.get(a)\n  let second = pool.get(b)\n  node_tag(first) + node_tag(second) == 30u32\n}\n",
+        "enum Node {\n  N(U32, U32)\n}\nfn node_tag(n: Node): U32 {\n  match n {\n    N(tag, _) => tag\n  }\n}\nfn arena_probe(): Bool {\n  let empty: List[Node] = Nil\n  let mut pool = empty.to_vec()\n  let a = pool.length()\n  let ua = pool.push(N(10u32, 0u32))\n  let b = pool.length()\n  let ub = pool.push(N(20u32, a))\n  let first = pool.get(a)\n  let second = pool.get(b)\n  node_tag(first) + node_tag(second) == 30u32\n}\n",
     );
     let result = call(&globals, "arena_probe", &[]);
     match &*result {
@@ -118,13 +117,13 @@ fn pool_arena_indexing() {
 fn subscript_reads_and_writes() {
     let globals = define(
         r#"
-fn bump(a: &mut Array[U32], i: U32): Unit {
+fn bump(a: &mut Vec[U32], i: U32): Unit {
   a[i] = a[i] + 1u32
 }
 
 fn probe(): U32 {
   let empty: List[U32] = Nil
-  let mut pool = empty.to_array()
+  let mut pool = empty.to_vec()
   let u0 = pool.push(10u32)
   let u1 = pool.push(20u32)
   let before = pool[0]
@@ -142,9 +141,9 @@ fn probe(): U32 {
 }
 
 #[test]
-fn array_truncate_shrinks_and_reuses_capacity() {
+fn vec_truncate_shrinks_and_reuses_capacity() {
     let globals = define(
-        "fn trunc_probe(xs: List[U32]): U32 {\n  let mut a = xs.to_array()\n  let u = a.truncate(1u32)\n  let w = a.truncate(0u32)\n  a.length()\n}\n",
+        "fn trunc_probe(xs: List[U32]): U32 {\n  let mut a = xs.to_vec()\n  let u = a.truncate(1u32)\n  let w = a.truncate(0u32)\n  a.length()\n}\n",
     );
     let unit = vprimty(PrimTy::U32);
     let list = vctor(
@@ -168,9 +167,9 @@ fn array_truncate_shrinks_and_reuses_capacity() {
 }
 
 #[test]
-fn array_truncate_preserves_prefix() {
+fn vec_truncate_preserves_prefix() {
     let globals = define(
-        "fn trunc_prefix(xs: List[U32]): U32 {\n  let mut a = xs.to_array()\n  let u = a.truncate(2u32)\n  a.get(0u32) + a.get(1u32) + a.length()\n}\n",
+        "fn trunc_prefix(xs: List[U32]): U32 {\n  let mut a = xs.to_vec()\n  let u = a.truncate(2u32)\n  a.get(0u32) + a.get(1u32) + a.length()\n}\n",
     );
     let unit = vprimty(PrimTy::U32);
     let list = vctor(
@@ -194,23 +193,23 @@ fn array_truncate_preserves_prefix() {
 }
 
 #[test]
-fn allows_shared_reborrow_of_an_array() {
+fn allows_shared_reborrow_of_an_vec() {
     let globals = define(
         r#"
-fn len(a: &Array[U32]): U32 {
+fn len(a: &Vec[U32]): U32 {
   a.length()
 }
 
-fn probe(a: &Array[U32]): U32 {
+fn probe(a: &Vec[U32]): U32 {
   len(a) + len(a)
 }
 "#,
     );
-    let array = Rc::new(Val::Array(Rc::new(RefCell::new(vec![
+    let vec = Rc::new(Val::Vec(Rc::new(RefCell::new(vec![
         u32_value(10),
         u32_value(20),
     ]))));
-    let result = call(&globals, "probe", &[array]);
+    let result = call(&globals, "probe", &[vec]);
     match &*result {
         Val::PrimLit(PrimLit::U32(n)) => assert_eq!(*n, 4),
         other => panic!("expected U32 4, got {other:?}"),
@@ -221,7 +220,7 @@ fn probe(a: &Array[U32]): U32 {
 fn rejects_mutation_through_owned_receiver() {
     let err = elaborate_error(
         r#"
-fn probe(x: Array[U32]): Unit {
+fn probe(x: Vec[U32]): Unit {
   x.push(1u32)
 }
 "#,
@@ -233,7 +232,7 @@ fn probe(x: Array[U32]): Unit {
 fn rejects_mutation_through_shared_receiver() {
     let err = elaborate_error(
         r#"
-fn probe(x: &Array[U32]): Unit {
+fn probe(x: &Vec[U32]): Unit {
   x.push(1u32)
 }
 "#,
@@ -247,7 +246,7 @@ fn rejects_mutation_through_immutable_binding() {
         r#"
 fn probe(): Unit {
   let empty: List[U32] = Nil
-  let pool = empty.to_array()
+  let pool = empty.to_vec()
   pool.push(1u32)
 }
 "#,
@@ -259,7 +258,7 @@ fn probe(): Unit {
 fn rejects_borrow_escaping_as_owned_return() {
     let err = elaborate_error(
         r#"
-fn leak(x: &Array[U32]): Array[U32] {
+fn leak(x: &Vec[U32]): Vec[U32] {
   x
 }
 "#,
@@ -271,11 +270,11 @@ fn leak(x: &Array[U32]): Array[U32] {
 fn rejects_borrow_passed_to_owned_parameter() {
     let err = elaborate_error(
         r#"
-fn take(x: Array[U32]): U32 {
+fn take(x: Vec[U32]): U32 {
   x.length()
 }
 
-fn probe(x: &Array[U32]): U32 {
+fn probe(x: &Vec[U32]): U32 {
   take(x)
 }
 "#,
@@ -287,11 +286,11 @@ fn probe(x: &Array[U32]): U32 {
 fn rejects_overlapping_mutable_borrows() {
     let err = elaborate_error(
         r#"
-fn touch(a: &mut Array[U32], b: &mut Array[U32]): Unit {
+fn touch(a: &mut Vec[U32], b: &mut Vec[U32]): Unit {
   a.push(1u32)
 }
 
-fn probe(x: &mut Array[U32]): Unit {
+fn probe(x: &mut Vec[U32]): Unit {
   touch(x, x)
 }
 "#,
@@ -305,7 +304,7 @@ fn rejects_assignment_through_immutable_place() {
         r#"
 fn probe(): Unit {
   let empty: List[U32] = Nil
-  let pool = empty.to_array()
+  let pool = empty.to_vec()
   pool[0] = 1u32
   Unit
 }

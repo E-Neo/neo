@@ -1,5 +1,5 @@
-//! Stage 1 must itself elaborate the array method surface (`to_array`, `get`,
-//! `length`). This exercises the Stage 1 kernel `Array[T]` rule and the Stage 1
+//! Stage 1 must itself elaborate the vector method surface (`to_vec`, `get`,
+//! `length`). This exercises the Stage 1 kernel `Vec[T]` rule and the Stage 1
 //! method table, not the Rust prelude.
 
 #![cfg(not(target_family = "wasm"))]
@@ -45,32 +45,32 @@ fn verdict(globals: &Globals, source: &str) -> u32 {
 }
 
 #[test]
-fn stage1_elaborates_array_methods() {
+fn stage1_elaborates_vec_methods() {
     with_stack(|| {
         let globals = load("stage1/driver.neo");
         let cases: [(&str, &str); 7] = [
-            ("ann", "fn f(a: Array[U32]): U32 {\n  0u32\n}\n"),
-            ("len", "fn f(a: Array[U32]): U32 {\n  a.length()\n}\n"),
-            ("get", "fn f(a: Array[U32]): U32 {\n  a.get(0u32)\n}\n"),
+            ("ann", "fn f(a: Vec[U32]): U32 {\n  0u32\n}\n"),
+            ("len", "fn f(a: Vec[U32]): U32 {\n  a.length()\n}\n"),
+            ("get", "fn f(a: Vec[U32]): U32 {\n  a.get(0u32)\n}\n"),
             (
                 "mutate",
-                "fn f(xs: List[U32]): U32 {\n  let mut a = xs.to_array()\n  let p = a.push(40u32)\n  let s = a.set(0u32, 99u32)\n  a.get(0u32) + a.length()\n}\n",
+                "fn f(xs: List[U32]): U32 {\n  let mut a = xs.to_vec()\n  let p = a.push(40u32)\n  let s = a.set(0u32, 99u32)\n  a.get(0u32) + a.length()\n}\n",
             ),
             (
-                "to_array",
-                "fn g(xs: List[U32]): Array[U32] {\n  xs.to_array()\n}\n",
+                "to_vec",
+                "fn g(xs: List[U32]): Vec[U32] {\n  xs.to_vec()\n}\n",
             ),
             (
                 "full",
-                "fn f(xs: List[U32]): U32 {\n  let a = xs.to_array()\n  a.get(0u32) + a.length()\n}\n",
+                "fn f(xs: List[U32]): U32 {\n  let a = xs.to_vec()\n  a.get(0u32) + a.length()\n}\n",
             ),
             (
                 "truncate",
-                "fn f(xs: List[U32]): U32 {\n  let mut a = xs.to_array()\n  let t = a.truncate(1u32)\n  a.length()\n}\n",
+                "fn f(xs: List[U32]): U32 {\n  let mut a = xs.to_vec()\n  let t = a.truncate(1u32)\n  a.length()\n}\n",
             ),
         ];
         for (name, source) in cases {
-            assert_eq!(verdict(&globals, source), 0, "array case `{name}` failed");
+            assert_eq!(verdict(&globals, source), 0, "vec case `{name}` failed");
         }
     });
 }

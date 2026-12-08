@@ -83,7 +83,7 @@ pub fn check_program(globals: &Globals) -> Result<()> {
 /// well-typed term before the structural checks.
 fn inline_lets(tm: &RcTm) -> RcTm {
     match &**tm {
-        Tm::ArrayLit(items) => rc(Tm::ArrayLit(items.iter().map(inline_lets).collect())),
+        Tm::VecLit(items) => rc(Tm::VecLit(items.iter().map(inline_lets).collect())),
         Tm::App(f, a) => {
             let f = inline_lets(f);
             let a = inline_lets(a);
@@ -161,7 +161,7 @@ fn count_var(tm: &RcTm, index: usize, depth: usize) -> usize {
         Tm::Var(i) if *i == index + depth => 1,
         Tm::Var(_) | Tm::Const(_) | Tm::Type(_) | Tm::Prop | Tm::PrimTy(_) | Tm::PrimLit(_) => 0,
         Tm::PrimOp(_, args) => args.iter().map(|a| count_var(a, index, depth)).sum(),
-        Tm::ArrayLit(items) => items.iter().map(|e| count_var(e, index, depth)).sum(),
+        Tm::VecLit(items) => items.iter().map(|e| count_var(e, index, depth)).sum(),
         Tm::Pi { dom, cod, .. } => count_var(dom, index, depth) + count_var(cod, index, depth + 1),
         Tm::Lam { dom, body, .. } => {
             count_var(dom, index, depth) + count_var(body, index, depth + 1)
@@ -221,7 +221,7 @@ fn spine(tm: &RcTm) -> (&RcTm, Vec<&RcTm>) {
 
 fn check_occurrences(name: &str, arity: usize, tm: &RcTm) -> Result<()> {
     match &**tm {
-        Tm::ArrayLit(items) => {
+        Tm::VecLit(items) => {
             for item in items {
                 check_occurrences(name, arity, item)?;
             }
@@ -408,7 +408,7 @@ fn check_decreasing_tm(
     calls: &mut Vec<Vec<usize>>,
 ) -> Result<()> {
     match &**tm {
-        Tm::ArrayLit(items) => {
+        Tm::VecLit(items) => {
             for item in items {
                 check_decreasing_tm(name, arity, item, env, calls)?;
             }

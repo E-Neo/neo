@@ -212,8 +212,8 @@ pub fn synth_of(name: String): SynthOp {
                                 True => SynthOp::SUnitNe
                                 False => match name == "bytes_to_str" {
                                   True => SynthOp::SBytesToStr
-                                  False => match is_array_name(name) {
-                                    True => SynthOp::SArray
+                                  False => match is_vec_name(name) {
+                                    True => SynthOp::SVec
                                     False => SynthOp::SNone
                                   }
                                 }
@@ -627,18 +627,18 @@ pub fn tm_last_three(args: List[core::Tm]): Option[TmTriple] {
   }
 }
 
-pub fn is_array_name(name: String): Bool {
-  match name == "array_from_list" {
+pub fn is_vec_name(name: String): Bool {
+  match name == "vec_from_list" {
     True => True
-    False => match name == "array_length" {
+    False => match name == "vec_length" {
       True => True
-      False => match name == "array_get" {
+      False => match name == "vec_get" {
         True => True
-        False => match name == "array_push" {
+        False => match name == "vec_push" {
           True => True
-          False => match name == "array_set" {
+          False => match name == "vec_set" {
             True => True
-            False => name == "array_truncate"
+            False => name == "vec_truncate"
           }
         }
       }
@@ -688,7 +688,7 @@ pub fn unit_code(ctors: List[CtorEntry], tag_base: U32): Option[Bytes] {
   }
 }
 
-pub fn gen_array(
+pub fn gen_vec(
   fuel: U32,
   name: String,
   args: List[core::Tm],
@@ -699,18 +699,18 @@ pub fn gen_array(
   env: List[U32],
   next: U32
 ): Result[Gen, LowerError] {
-  match name == "array_from_list" {
-    True => gen_array_from_list(fuel, args, ctors, entries, lits, tag_base, env, next)
-    False => match name == "array_length" {
-      True => gen_array_length(fuel, args, ctors, entries, lits, tag_base, env, next)
-      False => match name == "array_get" {
-        True => gen_array_get(fuel, args, ctors, entries, lits, tag_base, env, next)
-        False => match name == "array_push" {
-          True => gen_array_push(fuel, args, ctors, entries, lits, tag_base, env, next)
-          False => match name == "array_set" {
-            True => gen_array_set(fuel, args, ctors, entries, lits, tag_base, env, next)
-            False => match name == "array_truncate" {
-              True => gen_array_truncate(fuel, args, ctors, entries, lits, tag_base, env, next)
+  match name == "vec_from_list" {
+    True => gen_vec_from_list(fuel, args, ctors, entries, lits, tag_base, env, next)
+    False => match name == "vec_length" {
+      True => gen_vec_length(fuel, args, ctors, entries, lits, tag_base, env, next)
+      False => match name == "vec_get" {
+        True => gen_vec_get(fuel, args, ctors, entries, lits, tag_base, env, next)
+        False => match name == "vec_push" {
+          True => gen_vec_push(fuel, args, ctors, entries, lits, tag_base, env, next)
+          False => match name == "vec_set" {
+            True => gen_vec_set(fuel, args, ctors, entries, lits, tag_base, env, next)
+            False => match name == "vec_truncate" {
+              True => gen_vec_truncate(fuel, args, ctors, entries, lits, tag_base, env, next)
               False => Err(LowerError::LErUnsupported)
             }
           }
@@ -720,7 +720,7 @@ pub fn gen_array(
   }
 }
 
-pub fn gen_array_length(
+pub fn gen_vec_length(
   fuel: U32,
   args: List[core::Tm],
   ctors: List[CtorEntry],
@@ -732,11 +732,11 @@ pub fn gen_array_length(
 ): Result[Gen, LowerError] {
   match tm_last_one(args) {
     None => Err(LowerError::LErCallArity)
-    Some(array) => gen_then(fuel, array, codegen::ops::i32_load(4u32), ctors, entries, lits, tag_base, env, next)
+    Some(vec) => gen_then(fuel, vec, codegen::ops::i32_load(4u32), ctors, entries, lits, tag_base, env, next)
   }
 }
 
-pub fn gen_array_get(
+pub fn gen_vec_get(
   fuel: U32,
   args: List[core::Tm],
   ctors: List[CtorEntry],
@@ -749,16 +749,16 @@ pub fn gen_array_get(
   match tm_last_two(args) {
     None => Err(LowerError::LErCallArity)
     Some(pair) => match pair {
-      TmPair::TPair(array, index) => match codegen::gen_app::gen(fuel, array, ctors, entries, lits, tag_base, env, next, False) {
+      TmPair::TPair(vec, index) => match codegen::gen_app::gen(fuel, vec, ctors, entries, lits, tag_base, env, next, False) {
         Err(e) => Err(e)
         Ok(compiled) => match compiled {
-          Gen::G(array_code, next_one) => match codegen::gen_app::gen(fuel, index, ctors, entries, lits, tag_base, env, next_one, False) {
+          Gen::G(vec_code, next_one) => match codegen::gen_app::gen(fuel, index, ctors, entries, lits, tag_base, env, next_one, False) {
             Err(e) => Err(e)
             Ok(index_compiled) => match index_compiled {
               Gen::G(index_code, next_two) => {
                 let load_data = codegen::ops::i32_load(0u32)
                 let scale = codegen::ops::i32_const(4u32).concat(codegen::ops::i32_mul()).concat(codegen::ops::i32_add()).concat(codegen::ops::i32_load(0u32))
-                let front = codegen::emit::code_append(array_code, codegen::literals::code_chunk(load_data))
+                let front = codegen::emit::code_append(vec_code, codegen::literals::code_chunk(load_data))
                 let middle = codegen::emit::code_append(front, index_code)
                 Ok(Gen::G(codegen::emit::code_append(middle, codegen::literals::code_chunk(scale)), next_two))
               }
@@ -770,7 +770,7 @@ pub fn gen_array_get(
   }
 }
 
-pub fn gen_array_truncate(
+pub fn gen_vec_truncate(
   fuel: U32,
   args: List[core::Tm],
   ctors: List[CtorEntry],
@@ -783,13 +783,13 @@ pub fn gen_array_truncate(
   match tm_last_two(args) {
     None => Err(LowerError::LErCallArity)
     Some(pair) => match pair {
-      TmPair::TPair(array, len) => match unit_code(ctors, tag_base) {
+      TmPair::TPair(vec, len) => match unit_code(ctors, tag_base) {
         None => Err(LowerError::LErCtorMissing)
         Some(unit) => {
           let desc = next
           let length = next + 1u32
           let start = next + 2u32
-          match gen_bind(fuel, array, desc, ctors, entries, lits, tag_base, env, start) {
+          match gen_bind(fuel, vec, desc, ctors, entries, lits, tag_base, env, start) {
             Err(e) => Err(e)
             Ok(first) => match first {
               Gen::G(first_code, next_one) => match gen_bind(fuel, len, length, ctors, entries, lits, tag_base, env, next_one) {
@@ -812,7 +812,7 @@ pub fn gen_array_truncate(
   }
 }
 
-pub fn gen_array_set(
+pub fn gen_vec_set(
   fuel: U32,
   args: List[core::Tm],
   ctors: List[CtorEntry],
@@ -825,14 +825,14 @@ pub fn gen_array_set(
   match tm_last_three(args) {
     None => Err(LowerError::LErCallArity)
     Some(triple) => match triple {
-      TmTriple::T3(array, index, value) => match unit_code(ctors, tag_base) {
+      TmTriple::T3(vec, index, value) => match unit_code(ctors, tag_base) {
         None => Err(LowerError::LErCtorMissing)
         Some(unit) => {
           let desc = next
           let slot = next + 1u32
           let stored = next + 2u32
           let start = next + 3u32
-          match gen_bind(fuel, array, desc, ctors, entries, lits, tag_base, env, start) {
+          match gen_bind(fuel, vec, desc, ctors, entries, lits, tag_base, env, start) {
             Err(e) => Err(e)
             Ok(first) => match first {
               Gen::G(first_code, next_one) => match gen_bind(fuel, index, slot, ctors, entries, lits, tag_base, env, next_one) {
@@ -859,7 +859,7 @@ pub fn gen_array_set(
   }
 }
 
-pub fn gen_array_push(
+pub fn gen_vec_push(
   fuel: U32,
   args: List[core::Tm],
   ctors: List[CtorEntry],
@@ -872,7 +872,7 @@ pub fn gen_array_push(
   match tm_last_two(args) {
     None => Err(LowerError::LErCallArity)
     Some(pair) => match pair {
-      TmPair::TPair(array, value) => match unit_code(ctors, tag_base) {
+      TmPair::TPair(vec, value) => match unit_code(ctors, tag_base) {
         None => Err(LowerError::LErCtorMissing)
         Some(unit) => {
           let desc = next
@@ -883,7 +883,7 @@ pub fn gen_array_push(
           let newdata = next + 5u32
           let cursor = next + 6u32
           let start = next + 7u32
-          match gen_bind(fuel, array, desc, ctors, entries, lits, tag_base, env, start) {
+          match gen_bind(fuel, vec, desc, ctors, entries, lits, tag_base, env, start) {
             Err(e) => Err(e)
             Ok(first) => match first {
               Gen::G(first_code, next_one) => match gen_bind(fuel, value, stored, ctors, entries, lits, tag_base, env, next_one) {
@@ -921,7 +921,7 @@ pub fn gen_array_push(
   }
 }
 
-pub fn gen_array_from_list(
+pub fn gen_vec_from_list(
   fuel: U32,
   args: List[core::Tm],
   ctors: List[CtorEntry],

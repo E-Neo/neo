@@ -16,7 +16,7 @@ pub fn show_term(globals: &Globals, tm: &RcTm) -> String {
 
 fn term_at(globals: &Globals, names: &mut Vec<String>, tm: &RcTm) -> String {
     match &**tm {
-        Tm::ArrayLit(items) => format!(
+        Tm::VecLit(items) => format!(
             "[{}]",
             items
                 .iter()

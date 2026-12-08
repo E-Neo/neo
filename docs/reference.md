@@ -2061,9 +2061,9 @@ The following are **not** part of Stage 0, even if they appear in the long-term
 design:
 
 - references and ownership modes: `&T`, `&mut T`, `own T`;
-- arrays and growable vectors: the planned `Array[T, n]` and `Vec[T]`. (The
-  indexed `Vec` in [section 6](#6-enums) is a user-defined demonstration, not
-  the planned growable vector.)
+- fixed-size arrays: the planned `Array[T, n]`. (The growable `Vec[T]` is a
+  prelude type; the indexed `IxVec` in [section 6](#6-enums) is a user-defined
+  demonstration, not that vector.)
 - traits or type classes. Implicit parameters are declared with `[]` and
   inferred at calls; see [implicit parameters](#implicit-parameters);
 - unqualified overloading (`concat(a, b)`), method values (`xs.length`), and

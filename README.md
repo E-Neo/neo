@@ -43,9 +43,9 @@ Implemented:
   methods;
 - primitive `String` (UTF-8) and `Bytes` with O(1) length and slicing,
   concatenation, equality, and printing, exposed as methods;
-- prelude `Option`, `Result`, `Ordering`, and `Map` types, list helpers, and
-  checked `Bytes.to_str` with a `Utf8Error` that reports the first invalid
-  byte;
+- prelude `Option`, `Result`, `Ordering`, and `Map` types, list helpers,
+  growable `Vec[T]`, and checked `Bytes.to_str` with a `Utf8Error` that
+  reports the first invalid byte;
 - host capabilities for standard output and error, arguments, environment
   variables, standard input, files, and directories (`stdout::write`,
   `stderr::write`, `env::argv`, `env::args`, `env::get`, `stdin::read_all`,
@@ -53,10 +53,9 @@ Implemented:
 - `neo` REPL, `neo FILE` interpretation, and `neo build FILE` to a WASI 0.2
   component; a `U32` result from `main` becomes the process exit status.
 
-Not implemented yet: references/ownership (`&T`, `&mut T`, `own T`), arrays
-and growable vectors (`Array[T, n]`, `Vec[T]`), package management, module
-search paths, networking, and I/O beyond arguments, stdin, and regular files.
-See the
+Not implemented yet: references/ownership (`&T`, `&mut T`, `own T`), fixed-size
+arrays (`Array[T, n]`), package management, module search paths, networking,
+and I/O beyond arguments, stdin, and regular files. See the
 [language reference](docs/reference.md#17-limitations-and-not-yet-supported)
 for the complete list.
 
@@ -93,7 +92,7 @@ and pin the published hash:
 
 ```sh
 SEED=neo-selfhosted.wasm \
-EXPECT_SHA256=9033f68643abc411427484bbcffea1968601bddd772daebf3b8bf1b3cf121193 \
+EXPECT_SHA256=db5aaf61c6443ad26e57b35dd301e9adbb7b0f5f859cf16fee46ec449e8ffde2 \
   scripts/bootstrap.sh target/neo-selfhosted.wasm
 ```
 

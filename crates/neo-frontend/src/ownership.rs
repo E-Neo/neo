@@ -197,11 +197,6 @@ fn walk(
                 walk(globals, arg, env, false, fname, report);
             }
         }
-        Tm::Const(_)
-        | Tm::Type(_)
-        | Tm::Prop
-        | Tm::PrimTy(_)
-        | Tm::PrimLit(_)
-        | Tm::ArrayLit(_) => {}
+        Tm::Const(_) | Tm::Type(_) | Tm::Prop | Tm::PrimTy(_) | Tm::PrimLit(_) | Tm::VecLit(_) => {}
     }
 }

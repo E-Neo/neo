@@ -529,7 +529,7 @@ fn full_parser_matches_stage0_acceptance() {
         "use a::\n",
         "enum E {\n  A(\n}\n",
         "fn f(): Nat { let x = Zero }\n",
-        "fn f(p: &mut Array[U32]): Unit {\n  p.push(1u32)\n  p.push(2u32)\n}\n",
+        "fn f(p: &mut Vec[U32]): Unit {\n  p.push(1u32)\n  p.push(2u32)\n}\n",
         "fn f(): Nat {\n  1u32\n  2u32\n}\n",
         "fn f(): Nat { 1u32 2u32 }\n",
     ];
