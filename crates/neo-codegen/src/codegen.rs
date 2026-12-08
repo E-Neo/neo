@@ -3101,6 +3101,25 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
                 self.emit(I::End);
                 self.emit_unit_value();
             }
+            PrimOp::VecLengthNat => {
+                self.compile_vec_length_nat(arg(0)?)?;
+            }
+            PrimOp::VecToArray => {
+                self.compile(arg(1)?)?;
+            }
+            PrimOp::ArrayLength => {
+                self.compile(arg(0)?)?;
+                self.emit(I::I32Load(mem(4)));
+            }
+            PrimOp::ArrayGet => {
+                self.compile(arg(0)?)?;
+                self.emit(I::I32Load(mem(0)));
+                self.compile(arg(1)?)?;
+                self.emit(I::I32Const(4));
+                self.emit(I::I32Mul);
+                self.emit(I::I32Add);
+                self.emit(I::I32Load(mem(0)));
+            }
             PrimOp::RegionBegin => {
                 self.emit(I::I32Const(0));
                 self.emit(I::GlobalSet(ALLOC_MODE_GLOBAL));
@@ -3167,6 +3186,58 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
     fn emit_unit_value(&mut self) {
         let ptr = self.cg.nullary_ctor(0);
         self.emit(I::I32Const(ptr));
+    }
+
+    fn nat_ctor_index(&self, name: &str) -> Result<usize> {
+        let info = self
+            .cg
+            .globals
+            .get_enum("Nat")
+            .ok_or_else(|| Error::new("the prelude `Nat` type is missing"))?;
+        info.ctors
+            .iter()
+            .position(|c| c.name == name)
+            .ok_or_else(|| Error::new(format!("`Nat` has no `{name}` constructor")))
+    }
+
+    /// Build the unary `Nat` value for a runtime length.
+    fn compile_vec_length_nat(&mut self, vec: &RcTm) -> Result<()> {
+        let zero = self.nat_ctor_index("Zero")?;
+        let succ = self.nat_ctor_index("Succ")?;
+        let count = self.local();
+        let acc = self.local();
+        let cell = self.local();
+        self.compile(vec)?;
+        self.emit(I::I32Load(mem(4)));
+        self.emit(I::LocalSet(count));
+        let zero_ptr = self.cg.nullary_ctor(zero);
+        self.emit(I::I32Const(zero_ptr));
+        self.emit(I::LocalSet(acc));
+        self.emit(I::Block(BlockType::Empty));
+        self.emit(I::Loop(BlockType::Empty));
+        self.emit(I::LocalGet(count));
+        self.emit(I::I32Eqz);
+        self.emit(I::BrIf(1));
+        self.emit(I::I32Const(8));
+        self.emit(I::Call(self.cg.alloc_fn()));
+        self.emit(I::LocalSet(cell));
+        self.emit(I::LocalGet(cell));
+        self.emit(I::I32Const(succ as i32));
+        self.emit(I::I32Store(mem(0)));
+        self.emit(I::LocalGet(cell));
+        self.emit(I::LocalGet(acc));
+        self.emit(I::I32Store(mem(4)));
+        self.emit(I::LocalGet(cell));
+        self.emit(I::LocalSet(acc));
+        self.emit(I::LocalGet(count));
+        self.emit(I::I32Const(1));
+        self.emit(I::I32Sub);
+        self.emit(I::LocalSet(count));
+        self.emit(I::Br(0));
+        self.emit(I::End);
+        self.emit(I::End);
+        self.emit(I::LocalGet(acc));
+        Ok(())
     }
 
     fn list_ctor_index(&self, name: &str) -> Result<usize> {

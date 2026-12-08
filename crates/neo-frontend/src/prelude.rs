@@ -32,8 +32,33 @@ pub fn install(globals: &mut Globals) -> Result<()> {
 pub fn new_globals() -> Result<Globals> {
     let mut globals = Globals::new();
     install_vec_builtin(&mut globals);
+    install_array_builtin(&mut globals);
     install(&mut globals)?;
     Ok(globals)
+}
+
+/// `Array[T, n]` is a fixed-length primitive: the runtime length always
+/// matches the type index `n`, so its values reuse the growable vector layout.
+fn install_array_builtin(globals: &mut Globals) {
+    use std::rc::Rc;
+
+    use crate::core::Tm;
+    use crate::env::{EnumInfo, Sort};
+
+    globals.enums.insert(
+        "Array".to_string(),
+        EnumInfo {
+            name: "Array".to_string(),
+            param_names: vec!["T".to_string(), "n".to_string()],
+            param_tys: vec![
+                Rc::new(Tm::Type(0)),
+                Rc::new(Tm::Ind("Nat".to_string(), Vec::new())),
+            ],
+            sort: Sort::Type(0),
+            ctors: Vec::new(),
+            prop_eliminable: false,
+        },
+    );
 }
 
 /// `Vec[T]` is a builtin type former backed by primitive operations; its

@@ -133,6 +133,10 @@ pub enum PrimOp {
     VecPush,
     VecSet,
     VecTruncate,
+    VecLengthNat,
+    VecToArray,
+    ArrayLength,
+    ArrayGet,
     RegionBegin,
     RegionPersist,
     RegionScratch,
@@ -151,7 +155,7 @@ const BYTES_SLICE: [PrimTy; 3] = [PrimTy::Bytes, PrimTy::U32, PrimTy::U32];
 const BYTES_GET: [PrimTy; 2] = [PrimTy::Bytes, PrimTy::U32];
 
 impl PrimOp {
-    pub const ALL: [PrimOp; 43] = [
+    pub const ALL: [PrimOp; 47] = [
         PrimOp::Add,
         PrimOp::Sub,
         PrimOp::Mul,
@@ -191,6 +195,10 @@ impl PrimOp {
         PrimOp::VecPush,
         PrimOp::VecSet,
         PrimOp::VecTruncate,
+        PrimOp::VecLengthNat,
+        PrimOp::VecToArray,
+        PrimOp::ArrayLength,
+        PrimOp::ArrayGet,
         PrimOp::RegionBegin,
         PrimOp::RegionPersist,
         PrimOp::RegionScratch,
@@ -238,6 +246,10 @@ impl PrimOp {
             PrimOp::VecPush => "vec_push",
             PrimOp::VecSet => "vec_set",
             PrimOp::VecTruncate => "vec_truncate",
+            PrimOp::VecLengthNat => "vec_length_nat",
+            PrimOp::VecToArray => "vec_to_array",
+            PrimOp::ArrayLength => "array_length",
+            PrimOp::ArrayGet => "array_get",
             PrimOp::RegionBegin => "region_begin",
             PrimOp::RegionPersist => "region_persist",
             PrimOp::RegionScratch => "region_scratch",
@@ -406,6 +418,10 @@ impl PrimOp {
             | PrimOp::VecPush
             | PrimOp::VecSet
             | PrimOp::VecTruncate
+            | PrimOp::VecLengthNat
+            | PrimOp::VecToArray
+            | PrimOp::ArrayLength
+            | PrimOp::ArrayGet
             | PrimOp::RegionBegin
             | PrimOp::RegionPersist
             | PrimOp::RegionScratch

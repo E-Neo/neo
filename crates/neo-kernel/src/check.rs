@@ -157,6 +157,10 @@ pub fn infer(globals: &Globals, ctx: &mut Ctx, tm: &RcTm) -> Result<V> {
                     | crate::core::PrimOp::VecPush
                     | crate::core::PrimOp::VecSet
                     | crate::core::PrimOp::VecTruncate
+                    | crate::core::PrimOp::VecLengthNat
+                    | crate::core::PrimOp::VecToArray
+                    | crate::core::PrimOp::ArrayLength
+                    | crate::core::PrimOp::ArrayGet
             ) {
                 return infer_vec_prim(globals, ctx, *op, args);
             }
@@ -1085,6 +1089,58 @@ fn infer_vec_prim(globals: &Globals, ctx: &mut Ctx, op: PrimOp, args: &[RcTm]) -
                     Ok(vind("Unit", Vec::new()))
                 }
                 _ => Err(Error::new("`vec_truncate` expects a vec")),
+            }
+        }
+        PrimOp::VecLengthNat => {
+            if args.len() != 1 {
+                return Err(Error::new("`vec_length_nat` expects one argument"));
+            }
+            let ty = force(globals, infer(globals, ctx, &args[0])?);
+            match &*ty {
+                Val::Ind(name, _) if name == "Vec" => Ok(vind("Nat", Vec::new())),
+                _ => Err(Error::new("`vec_length_nat` expects a vec")),
+            }
+        }
+        PrimOp::VecToArray => {
+            if args.len() != 2 {
+                return Err(Error::new("`vec_to_array` expects two arguments"));
+            }
+            let n_ty = force(globals, infer(globals, ctx, &args[0])?);
+            match &*n_ty {
+                Val::Ind(name, _) if name == "Nat" => {
+                    let vec_ty = force(globals, infer(globals, ctx, &args[1])?);
+                    match &*vec_ty {
+                        Val::Ind(name, params) if name == "Vec" && params.len() == 1 => {
+                            let n = eval(globals, &ctx.env, &args[0]);
+                            Ok(vind("Array", vec![params[0].clone(), n]))
+                        }
+                        _ => Err(Error::new("`vec_to_array` expects a vec")),
+                    }
+                }
+                _ => Err(Error::new("`vec_to_array` expects a length")),
+            }
+        }
+        PrimOp::ArrayLength => {
+            if args.len() != 1 {
+                return Err(Error::new("`array_length` expects one argument"));
+            }
+            let ty = force(globals, infer(globals, ctx, &args[0])?);
+            match &*ty {
+                Val::Ind(name, _) if name == "Array" => Ok(vprimty(PrimTy::U32)),
+                _ => Err(Error::new("`array_length` expects an array")),
+            }
+        }
+        PrimOp::ArrayGet => {
+            if args.len() != 2 {
+                return Err(Error::new("`array_get` expects two arguments"));
+            }
+            let ty = force(globals, infer(globals, ctx, &args[0])?);
+            match &*ty {
+                Val::Ind(name, params) if name == "Array" && params.len() == 2 => {
+                    check(globals, ctx, &args[1], &vprimty(PrimTy::U32))?;
+                    Ok(params[0].clone())
+                }
+                _ => Err(Error::new("`array_get` expects an array")),
             }
         }
         _ => Err(Error::new("internal: not a vec primitive")),

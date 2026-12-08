@@ -201,6 +201,10 @@ pub fn reduce_prim(globals: &Globals, op: PrimOp, args: &[V]) -> V {
             | PrimOp::VecPush
             | PrimOp::VecSet
             | PrimOp::VecTruncate
+            | PrimOp::VecLengthNat
+            | PrimOp::VecToArray
+            | PrimOp::ArrayLength
+            | PrimOp::ArrayGet
     ) {
         return reduce_vec(globals, op, args);
     }
@@ -346,8 +350,53 @@ fn reduce_vec(globals: &Globals, op: PrimOp, args: &[V]) -> V {
                 _ => vprimop(op, force_all(globals, args)),
             }
         }
+        PrimOp::VecLengthNat => match args.first().map(|v| force(globals, v.clone())) {
+            Some(v) => match &*v {
+                Val::Vec(elements) => vnat_from_usize(elements.borrow().len()),
+                _ => vprimop(op, force_all(globals, args)),
+            },
+            None => vprimop(op, force_all(globals, args)),
+        },
+        PrimOp::VecToArray => match args.get(1).map(|v| force(globals, v.clone())) {
+            Some(v) => match &*v {
+                Val::Vec(_) => v.clone(),
+                _ => vprimop(op, force_all(globals, args)),
+            },
+            None => vprimop(op, force_all(globals, args)),
+        },
+        PrimOp::ArrayLength => match args.first().map(|v| force(globals, v.clone())) {
+            Some(v) => match &*v {
+                Val::Vec(elements) => vprimlit(PrimLit::U32(elements.borrow().len() as u32)),
+                _ => vprimop(op, force_all(globals, args)),
+            },
+            None => vprimop(op, force_all(globals, args)),
+        },
+        PrimOp::ArrayGet => {
+            let array = args.first().map(|v| force(globals, v.clone()));
+            let index = args.get(1).map(|v| force(globals, v.clone()));
+            match (array, index) {
+                (Some(array), Some(index)) => match (&*array, &*index) {
+                    (Val::Vec(elements), Val::PrimLit(PrimLit::U32(i))) => {
+                        match elements.borrow().get(*i as usize) {
+                            Some(element) => element.clone(),
+                            None => vprimop(op, force_all(globals, args)),
+                        }
+                    }
+                    _ => vprimop(op, force_all(globals, args)),
+                },
+                _ => vprimop(op, force_all(globals, args)),
+            }
+        }
         _ => vprimop(op, force_all(globals, args)),
     }
+}
+
+fn vnat_from_usize(count: usize) -> V {
+    let mut value = vctor("Nat", 0, Vec::new());
+    for _ in 0..count {
+        value = vctor("Nat", 1, vec![value]);
+    }
+    value
 }
 
 fn prim_outcome(globals: &Globals, result: PrimRet, outcome: PrimOutcome) -> Option<V> {

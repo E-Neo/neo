@@ -1748,7 +1748,7 @@ fn target_sort_key(target: &NameTarget) -> (u8, String) {
 }
 
 fn builtin_name(name: &str) -> bool {
-    matches!(name, "IO" | "Vec") || PrimTy::from_name(name).is_some()
+    matches!(name, "IO" | "Vec" | "Array") || PrimTy::from_name(name).is_some()
 }
 
 fn display_segments(segments: &[String]) -> String {

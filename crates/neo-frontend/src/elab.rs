@@ -952,8 +952,12 @@ fn elab_vec_prim(
     span: Span,
 ) -> Result<(RcTm, V)> {
     let expected = match op {
-        PrimOp::VecFromList | PrimOp::VecLength => 1,
-        PrimOp::VecGet | PrimOp::VecPush | PrimOp::VecTruncate => 2,
+        PrimOp::VecFromList | PrimOp::VecLength | PrimOp::VecLengthNat | PrimOp::ArrayLength => 1,
+        PrimOp::VecGet
+        | PrimOp::VecPush
+        | PrimOp::VecTruncate
+        | PrimOp::VecToArray
+        | PrimOp::ArrayGet => 2,
         PrimOp::VecSet => 3,
         _ => return Err(Error::at(span, "internal: not a vec primitive")),
     };
@@ -1308,6 +1312,10 @@ fn elab_app_with(
                 | PrimOp::VecPush
                 | PrimOp::VecSet
                 | PrimOp::VecTruncate
+                | PrimOp::VecLengthNat
+                | PrimOp::VecToArray
+                | PrimOp::ArrayLength
+                | PrimOp::ArrayGet
         ) {
             return elab_vec_prim(globals, ctx, op, args, span);
         }
