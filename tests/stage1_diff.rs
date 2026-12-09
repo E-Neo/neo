@@ -182,6 +182,14 @@ fn kernel_type_and_verdict_differential() {
                     "struct_parameterized",
                     "struct Box[T: Type](value: T)\nfn f(b: Box[U32]): U32 {\n  match b {\n    Box(x) => x\n  }\n}",
                 ),
+                (
+                    "struct_projection",
+                    "struct Pair(x: U32, y: U32)\nfn f(p: Pair): U32 {\n  p.1\n}",
+                ),
+                (
+                    "struct_projection_sum",
+                    "struct Pair(x: U32, y: U32)\nfn f(p: Pair): U32 {\n  p.0 + p.1\n}",
+                ),
                 ("io_pure", "fn f(): IO[U32] { IO::pure(1u32) }"),
                 (
                     "io_bind",

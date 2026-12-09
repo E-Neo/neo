@@ -575,17 +575,26 @@ pub fn elab_check(
         body,
         expected
       )
-      Surf::SMethod(receiver, name, _, _, args) => elab::method::elab_method_check(
-        fuel - 1u32,
-        globals,
-        ctors,
-        ctx,
-        names,
-        receiver,
-        name,
-        surface::to_list(1000, args),
-        expected
-      )
+      Surf::SMethod(receiver, name, site, implicit, args) => match site == "@proj" {
+        True => match elab::field::elab_projection(fuel - 1u32, globals, ctx, names, receiver, implicit) {
+          Err(e) => Err(e)
+          Ok(tm) => match core::check::check(10000, globals, ctx, tm, expected) {
+            Err(e) => Err(ElabError::Kernel(e))
+            Ok(Unit) => Ok(tm)
+          }
+        }
+        False => elab::method::elab_method_check(
+          fuel - 1u32,
+          globals,
+          ctors,
+          ctx,
+          names,
+          receiver,
+          name,
+          surface::to_list(1000, args),
+          expected
+        )
+      }
       Surf::SBin(_, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
       Surf::SMatch(scrut, arms) => elab::match_expr::elab_match_check(
         fuel - 1u32,

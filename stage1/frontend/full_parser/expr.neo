@@ -370,15 +370,32 @@ pub fn parse_app_loop(
           Ok(Parsed::P(args, after)) => parse_app_loop(k, after, Surf::SApp(f, Surf::SNil, surf_of_list(k, args)))
         }
         False => match at(tokens, Tag::TDot) {
-          True => match expect_ident(advance(tokens)) {
-            Err(e) => Err(e)
-            Ok(Parsed::P(name, rest)) => match at(rest, Tag::TLBracket) {
-              True => match parse_args(k, rest, Tag::TLBracket, Tag::TRBracket, True) {
-                Err(e) => Err(e)
-                Ok(Parsed::P(implicit, after_implicit)) => parse_method_args(k, after_implicit, f, name, implicit)
+          True => match payload(peek(advance(tokens))) {
+            Payload::PNum(n) => parse_app_loop(
+              k,
+              advance(advance(tokens)),
+              Surf::SMethod(
+                f,
+                "",
+                "@proj",
+                surf_of_list(k, Cons(Surf::SNum(n), Nil)),
+                Surf::SNil
+              )
+            )
+            Payload::PIdent(_) => match expect_ident(advance(tokens)) {
+              Err(e) => Err(e)
+              Ok(Parsed::P(name, rest)) => match at(rest, Tag::TLBracket) {
+                True => match parse_args(k, rest, Tag::TLBracket, Tag::TRBracket, True) {
+                  Err(e) => Err(e)
+                  Ok(Parsed::P(implicit, after_implicit)) => parse_method_args(k, after_implicit, f, name, implicit)
+                }
+                False => parse_method_args(k, rest, f, name, Nil)
               }
-              False => parse_method_args(k, rest, f, name, Nil)
             }
+            Payload::PNumU32(_) => Err(ParseError::Unexpected)
+            Payload::PStr(_) => Err(ParseError::Unexpected)
+            Payload::PBytes(_) => Err(ParseError::Unexpected)
+            Payload::PNone => Err(ParseError::Unexpected)
           }
           False => Ok(Parsed::P(f, tokens))
         }
