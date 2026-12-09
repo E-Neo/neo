@@ -282,7 +282,7 @@ mod name { ... }
 use path::{Name, other as alias, *}
 enum Name { ... }
 struct Name { field: Ty, ... }
-struct Name(Ty, ...)
+struct Name(field: Ty, ...)
 type Name[params] = Ty
 extern fn capability(parameter, ...): IO[T] = "import"
 fn name[implicit, ...](parameter, ...): Result { ... }
@@ -501,7 +501,7 @@ A `struct` declares a nominal aggregate with one constructor:
 
 ```neo
 struct Point { x: U32, y: U32 }
-struct Pair(U32, U32)
+struct Pair(x: U32, y: U32)
 struct Box[T: Type] { value: T }
 ```
 
@@ -1094,8 +1094,9 @@ t.1          // tuple component
 
 Field access reads a field without moving the whole aggregate. Tuple
 components are projected directly. Struct fields lower to a one-constructor
-match, so a struct may also be destructured with a pattern:
-`Point { a, b }` or `Point(a, b)`.
+match, so a struct may also be destructured with a positional pattern:
+`Point(a, b)`. Record-pattern syntax such as `Point { x, y }` is not
+supported; use positions or bind the struct and project its fields.
 
 ### Value semantics: moves, borrows, and clone
 
@@ -2018,8 +2019,8 @@ enum_decl    ::= "enum" IDENT [ "[" params "]" ]
 ctor         ::= IDENT [ "(" fields ")" ] [ ":" expr ]
 
 struct_decl  ::= "struct" IDENT [ "[" params "]" ]
-                 ( "{" { NEWLINE } { [ IDENT ":" ] expr NEWLINE } "}"
-                 | "(" fields ")" )
+                 ( "{" { NEWLINE } { IDENT ":" expr NEWLINE } "}"
+                 | "(" named_fields ")" )
 type_decl    ::= "type" IDENT [ "[" params "]" ] "=" expr
 
 extern_decl  ::= "extern" "fn" IDENT [ "[" params "]" ] "(" params ")"
@@ -2034,6 +2035,8 @@ param        ::= IDENT ":" expr
 
 fields       ::= [ field { "," field } ]
 field        ::= [ IDENT ":" ] expr
+
+named_fields ::= [ IDENT ":" expr { "," IDENT ":" expr } ]
 
 block        ::= "{" { NEWLINE } { binding NEWLINE } expr { NEWLINE } "}"
 binding      ::= "let" IDENT [ ":" ann ] "=" expr
