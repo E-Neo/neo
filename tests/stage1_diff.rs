@@ -210,6 +210,10 @@ fn kernel_type_and_verdict_differential() {
                     "struct_named_read_nested",
                     "struct Inner { a: U32 }\nstruct Outer { i: Inner, b: U32 }\nfn f(o: Outer): U32 {\n  o.i.a + o.b\n}",
                 ),
+                (
+                    "struct_generic_named_read",
+                    "struct Box[T: Type] { value: T }\nfn f(b: Box[U32]): U32 {\n  b.value\n}",
+                ),
                 ("io_pure", "fn f(): IO[U32] { IO::pure(1u32) }"),
                 (
                     "io_bind",
