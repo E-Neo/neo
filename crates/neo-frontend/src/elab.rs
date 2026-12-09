@@ -669,6 +669,27 @@ fn check_owned_use(globals: &Globals, ctx: &Ctx, expr: &Expr) -> Result<()> {
     ))
 }
 
+/// Matching a struct by value from a shared or unique borrow would let a
+/// pattern binder alias a field that can later be mutated in place. Legacy
+/// enums are immutable here, so matching a borrowed enum stays allowed.
+fn check_struct_borrow_match(globals: &Globals, ctx: &Ctx, scrut: &Expr, ty: &V) -> Result<()> {
+    let Val::Ind(name, _) = &*force(globals, ty.clone()) else {
+        return Ok(());
+    };
+    if !globals.structs.contains_key(name) {
+        return Ok(());
+    }
+    if let Some((place, _)) = place_expr(globals, ctx, scrut)
+        && place.access != Access::Owned
+    {
+        return Err(Error::at(
+            scrut.span(),
+            "cannot match a borrowed struct by value; clone it first",
+        ));
+    }
+    Ok(())
+}
+
 /// Reject a borrow escaping through a function's return position.
 fn check_return_expr(globals: &Globals, ctx: &Ctx, expr: &Expr) -> Result<()> {
     match expr {
@@ -3640,6 +3661,7 @@ fn elab_match(
     let (scrut_tm, scrut_ty) = elab_infer(globals, ctx, scrut)?;
     consume_value(globals, ctx, scrut)?;
     let scrut_ty = force(globals, scrut_ty);
+    check_struct_borrow_match(globals, ctx, scrut, &scrut_ty)?;
 
     if let Val::Eq(eq_ty, eq_lhs, eq_rhs) = &*scrut_ty {
         return elab_eq_match(

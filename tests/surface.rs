@@ -541,6 +541,29 @@ fn main(): U32 {
 }
 
 #[test]
+fn a_borrowed_struct_cannot_be_matched_by_value() {
+    assert_rejected(
+        r#"
+struct Point { x: U32, y: U32 }
+struct Holder { p: Point }
+
+fn steal(h: &Holder): Point {
+  match h {
+    Holder(p) => p
+  }
+}
+
+fn main(): U32 {
+  let h = Holder { p: Point { x: 1u32, y: 2u32 } }
+  let q = steal(h)
+  q.x
+}
+"#,
+        "cannot match a borrowed struct by value",
+    );
+}
+
+#[test]
 fn a_moved_struct_cannot_be_reused() {
     assert_rejected(
         r#"
