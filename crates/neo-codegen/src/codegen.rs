@@ -11,7 +11,7 @@ use wasm_encoder::{
 /// The fixed component shell. Only its first core-module section is replaced.
 const COMPONENT_SHELL: &[u8] = include_bytes!("component_shell.wasm");
 
-use crate::core::{PrimLit, PrimOp, PrimTy, RcTm, Tm};
+use crate::core::{PrimLit, PrimOp, PrimTy, RcTm, Tm, prim_lit, refers_to_binder, subst};
 use crate::env::Globals;
 use crate::eval::{eval, force};
 use crate::value::Val;
@@ -159,6 +159,10 @@ struct Codegen<'g> {
     /// (enum name, constructor index, arguments already consumed) -> table slot.
     ctor_steps: HashMap<(String, usize, usize), u32>,
 
+    /// Quoted type -> helper function that deep-copies a value of that type.
+    /// Recursive types need a function boundary to keep codegen finite.
+    clone_fns: HashMap<String, usize>,
+
     data: Vec<u8>,
     literals: HashMap<Vec<u8>, i32>,
     /// Nullary constructor tag -> static cell address in the data segment.
@@ -192,6 +196,7 @@ impl<'g> Codegen<'g> {
             fn_zero: HashMap::new(),
             fn_direct: HashMap::new(),
             ctor_steps: HashMap::new(),
+            clone_fns: HashMap::new(),
             data: Vec::new(),
             literals: HashMap::new(),
             nullary: HashMap::new(),
@@ -2922,6 +2927,258 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
         Ok(())
     }
 
+    /// Deep-copy the value on the stack according to its concrete type. Clone
+    /// is inserted by the elaborator with the value's type as a second
+    /// argument because the backend erases types.
+    ///
+    /// Named types go through a helper function so a recursive type such as
+    /// `List[T]` compiles to a finite module.
+    fn compile_clone(&mut self, ty: &RcTm) -> Result<()> {
+        match &**ty {
+            Tm::Ind(name, _) if name != "Vec" && name != "Array" => {
+                let id = self.clone_fn(ty)?;
+                self.emit(I::Call(defined(id)));
+                Ok(())
+            }
+            _ => self.compile_clone_inline(ty),
+        }
+    }
+
+    /// Emit a deep copy helper for `ty` and return its defined function id.
+    fn clone_fn(&mut self, ty: &RcTm) -> Result<usize> {
+        let key = format!("{ty:?}");
+        if let Some(&id) = self.cg.clone_fns.get(&key) {
+            return Ok(id);
+        }
+        let id = self.cg.new_func(&[ValType::I32], &[ValType::I32]);
+        // Register before compiling the body so recursive calls resolve.
+        self.cg.clone_fns.insert(key, id);
+        let fin = {
+            let mut helper = FnCompiler::new(self.cg, 1);
+            helper.env = vec![Place {
+                local: 0,
+                offset: None,
+            }];
+            helper.emit(I::LocalGet(0));
+            helper.compile_clone_inline(ty)?;
+            helper.finish()
+        };
+        self.cg.set_body(id, fin);
+        Ok(id)
+    }
+
+    /// Structural clone, inlined at the use site. Recursive occurrences go
+    /// back through `compile_clone`, which calls a helper function.
+    fn compile_clone_inline(&mut self, ty: &RcTm) -> Result<()> {
+        match &**ty {
+            Tm::PrimTy(_) | Tm::Eq(..) | Tm::Refl(_) | Tm::Type(_) | Tm::Prop => Ok(()),
+            Tm::TupTy(items) => self.compile_tuple_clone(items),
+            Tm::Ind(name, args) => self.compile_ind_clone(name, args),
+            _ => Err(Error::new(
+                "`clone` needs a concrete type that the wasm backend can copy",
+            )),
+        }
+    }
+
+    fn compile_tuple_clone(&mut self, items: &[RcTm]) -> Result<()> {
+        let src = self.local();
+        self.emit(I::LocalSet(src));
+        if items.is_empty() {
+            self.emit(I::I32Const(0));
+            return Ok(());
+        }
+        let size = 4 * items.len() as i32;
+        self.emit(I::I32Const(size));
+        self.emit(I::Call(self.cg.alloc_fn()));
+        let dst = self.local();
+        self.emit(I::LocalSet(dst));
+        for (j, item) in items.iter().enumerate() {
+            let offset = 4 * j as u32;
+            self.emit(I::LocalGet(dst));
+            self.emit(I::LocalGet(src));
+            self.emit(I::I32Load(mem(offset)));
+            self.compile_clone(item)?;
+            self.emit(I::I32Store(mem(offset)));
+        }
+        self.emit(I::LocalGet(dst));
+        Ok(())
+    }
+
+    fn compile_ind_clone(&mut self, name: &str, args: &[RcTm]) -> Result<()> {
+        if name == "Vec" || name == "Array" {
+            let elem = args.first().ok_or_else(|| {
+                Error::new(format!("internal: `{name}` clone needs an element type"))
+            })?;
+            return self.compile_vector_clone(elem);
+        }
+        let info = self
+            .cg
+            .globals
+            .get_enum(name)
+            .cloned()
+            .ok_or_else(|| Error::new(format!("unknown type `{name}`")))?;
+        if info.ctors.is_empty() {
+            self.emit(I::Unreachable);
+            self.emit(I::I32Const(0));
+            return Ok(());
+        }
+        let src = self.local();
+        self.emit(I::LocalSet(src));
+        let count = info.ctors.len();
+        for index in 0..count {
+            if index + 1 < count {
+                self.emit(I::LocalGet(src));
+                self.emit(I::I32Load(mem(0)));
+                self.emit(I::I32Const(index as i32));
+                self.emit(I::I32Eq);
+                self.emit(I::If(BlockType::Result(ValType::I32)));
+                self.compile_ctor_clone(name, index, args, src)?;
+                self.emit(I::Else);
+            } else {
+                self.compile_ctor_clone(name, index, args, src)?;
+            }
+        }
+        for _ in 1..count {
+            self.emit(I::End);
+        }
+        Ok(())
+    }
+
+    fn compile_ctor_clone(
+        &mut self,
+        name: &str,
+        index: usize,
+        args: &[RcTm],
+        src: u32,
+    ) -> Result<()> {
+        let info = self
+            .cg
+            .globals
+            .get_ctor_info(name, index)
+            .cloned()
+            .ok_or_else(|| Error::new(format!("unknown constructor `{name}#{index}`")))?;
+        let field_tys = self.ctor_field_types(&info, args)?;
+        let size = 4 * (1 + field_tys.len() as i32);
+        self.emit(I::I32Const(size));
+        self.emit(I::Call(self.cg.alloc_fn()));
+        let dst = self.local();
+        self.emit(I::LocalSet(dst));
+        self.emit(I::LocalGet(dst));
+        self.emit(I::I32Const(index as i32));
+        self.emit(I::I32Store(mem(0)));
+        for (j, field_ty) in field_tys.iter().enumerate() {
+            let offset = 4 + 4 * j as u32;
+            self.emit(I::LocalGet(dst));
+            self.emit(I::LocalGet(src));
+            self.emit(I::I32Load(mem(offset)));
+            self.compile_clone(field_ty)?;
+            self.emit(I::I32Store(mem(offset)));
+        }
+        self.emit(I::LocalGet(dst));
+        Ok(())
+    }
+
+    /// Recover a constructor's field types by beta-reducing its telescope with
+    /// the concrete type arguments.
+    fn ctor_field_types(&self, info: &crate::env::CtorInfo, args: &[RcTm]) -> Result<Vec<RcTm>> {
+        let mut tel = info.ty.clone();
+        for arg in args.iter().take(info.num_params) {
+            let Tm::Pi { cod, .. } = &*tel else {
+                return Err(Error::new("internal: constructor parameter mismatch"));
+            };
+            tel = subst(cod, 0, arg);
+        }
+        let mut field_tys = Vec::with_capacity(info.num_fields);
+        for j in 0..info.num_fields {
+            let Tm::Pi { dom, cod, .. } = &*tel else {
+                return Err(Error::new("internal: constructor field mismatch"));
+            };
+            if refers_to_binder(dom, 0, j) {
+                return Err(Error::new(
+                    "`clone` cannot copy a constructor with dependent field types",
+                ));
+            }
+            field_tys.push(dom.clone());
+            tel = subst(cod, 0, &prim_lit(PrimLit::U32(0)));
+        }
+        Ok(field_tys)
+    }
+
+    fn compile_vector_clone(&mut self, elem: &RcTm) -> Result<()> {
+        let src = self.local();
+        self.emit(I::LocalSet(src));
+        let len = self.local();
+        self.emit(I::LocalGet(src));
+        self.emit(I::I32Load(mem(4)));
+        self.emit(I::LocalSet(len));
+
+        let cap = self.local();
+        self.emit(I::LocalGet(len));
+        self.emit(I::I32Const(4));
+        self.emit(I::I32LtU);
+        self.emit(I::If(BlockType::Result(ValType::I32)));
+        self.emit(I::I32Const(4));
+        self.emit(I::Else);
+        self.emit(I::LocalGet(len));
+        self.emit(I::End);
+        self.emit(I::LocalSet(cap));
+
+        let data = self.local();
+        self.emit(I::LocalGet(cap));
+        self.emit(I::I32Const(4));
+        self.emit(I::I32Mul);
+        self.emit(I::Call(self.cg.alloc_fn()));
+        self.emit(I::LocalSet(data));
+
+        let dst = self.local();
+        self.emit(I::I32Const(12));
+        self.emit(I::Call(self.cg.alloc_fn()));
+        self.emit(I::LocalSet(dst));
+        self.emit(I::LocalGet(dst));
+        self.emit(I::LocalGet(data));
+        self.emit(I::I32Store(mem(0)));
+        self.emit(I::LocalGet(dst));
+        self.emit(I::LocalGet(len));
+        self.emit(I::I32Store(mem(4)));
+        self.emit(I::LocalGet(dst));
+        self.emit(I::LocalGet(cap));
+        self.emit(I::I32Store(mem(8)));
+
+        let i = self.local();
+        self.emit(I::I32Const(0));
+        self.emit(I::LocalSet(i));
+        self.emit(I::Block(BlockType::Empty));
+        self.emit(I::Loop(BlockType::Empty));
+        self.emit(I::LocalGet(i));
+        self.emit(I::LocalGet(len));
+        self.emit(I::I32LtU);
+        self.emit(I::I32Eqz);
+        self.emit(I::BrIf(1));
+        self.emit(I::LocalGet(data));
+        self.emit(I::LocalGet(i));
+        self.emit(I::I32Const(4));
+        self.emit(I::I32Mul);
+        self.emit(I::I32Add);
+        self.emit(I::LocalGet(src));
+        self.emit(I::I32Load(mem(0)));
+        self.emit(I::LocalGet(i));
+        self.emit(I::I32Const(4));
+        self.emit(I::I32Mul);
+        self.emit(I::I32Add);
+        self.emit(I::I32Load(mem(0)));
+        self.compile_clone(elem)?;
+        self.emit(I::I32Store(mem(0)));
+        self.emit(I::LocalGet(i));
+        self.emit(I::I32Const(1));
+        self.emit(I::I32Add);
+        self.emit(I::LocalSet(i));
+        self.emit(I::Br(0));
+        self.emit(I::End);
+        self.emit(I::End);
+        self.emit(I::LocalGet(dst));
+        Ok(())
+    }
+
     /// Turn a 0/1 flag into a `Bool` constructor value.
     fn bool_from_flag(&mut self) -> Result<()> {
         let (_, false_index) =
@@ -3224,7 +3481,8 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
                 self.emit_unit_value();
             }
             PrimOp::Clone => {
-                return Err(Error::new("`clone` is not yet supported by wasm codegen"));
+                self.compile(arg(0)?)?;
+                self.compile_clone(arg(1)?)?;
             }
             PrimOp::BytesFromU32 => {
                 self.compile(arg(0)?)?;

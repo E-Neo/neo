@@ -1004,6 +1004,47 @@ fn main(): IO[U32] {
 }
 
 #[test]
+fn clone_copies_a_struct_deeply() {
+    check_exit(
+        r#"
+struct Point { x: U32, y: U32 }
+
+fn main(): IO[U32] {
+  let p = Point { x: 1u32, y: 2u32 }
+  let q = p.clone()
+  let mut r = q
+  r.x = 9u32
+  IO::pure(p.x * 100u32 + r.x)
+}
+"#,
+        "clone-struct",
+        109,
+    );
+}
+
+#[test]
+fn clone_copies_a_recursive_list() {
+    check_exit(
+        r#"
+fn sum(xs: List[U32]): U32 {
+  match xs {
+    Nil => 0u32
+    Cons(x, rest) => x + sum(rest)
+  }
+}
+
+fn main(): IO[U32] {
+  let a: List[U32] = Cons(1u32, Cons(2u32, Cons(3u32, Nil)))
+  let b = a.clone()
+  IO::pure(sum(a) * 10u32 + sum(b))
+}
+"#,
+        "clone-list",
+        66,
+    );
+}
+
+#[test]
 fn tuples_build_and_project() {
     check_exit(
         r#"

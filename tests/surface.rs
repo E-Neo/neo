@@ -391,6 +391,65 @@ fn main(): U32 {
 }
 
 #[test]
+fn clone_copies_a_struct_deeply() {
+    let globals = elaborate(
+        r#"
+struct Point { x: U32, y: U32 }
+
+fn main(): U32 {
+  let p = Point { x: 1u32, y: 2u32 }
+  let q = p.clone()
+  let mut r = q
+  r.x = 9u32
+  p.x * 100u32 + r.x
+}
+"#,
+    );
+    let value = main_value(&globals);
+    match &*value {
+        Val::PrimLit(PrimLit::U32(n)) => assert_eq!(*n, 109),
+        other => panic!("expected u32, got {:?}", other),
+    }
+}
+
+#[test]
+fn clone_copies_a_vector_deeply() {
+    let globals = elaborate(
+        r#"
+fn main(): U32 {
+  let xs: List[U32] = Cons(1u32, Cons(2u32, Nil))
+  let v = xs.to_vec()
+  let w = v.clone()
+  let mut m = w
+  m[0u32] = 7u32
+  v[0u32] * 10u32 + m[0u32]
+}
+"#,
+    );
+    let value = main_value(&globals);
+    match &*value {
+        Val::PrimLit(PrimLit::U32(n)) => assert_eq!(*n, 17),
+        other => panic!("expected u32, got {:?}", other),
+    }
+}
+
+#[test]
+fn clone_rejects_a_generic_type() {
+    assert_rejected(
+        r#"
+fn dup[T: Type](x: T): T {
+  x.clone()
+}
+
+fn main(): U32 {
+  dup(1u32)
+}
+"#,
+        "is not cloneable",
+    );
+}
+
+#[test]
 fn a_moved_struct_cannot_be_reused() {
     assert_rejected(
         r#"

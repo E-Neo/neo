@@ -1661,7 +1661,8 @@ fn elab_method(
             let shown = crate::pretty::show_val(globals, ctx.level(), &rec_ty);
             return Err(Error::at(span, format!("`{}` is not cloneable", shown)));
         }
-        return Ok((prim_op(PrimOp::Clone, vec![rec_tm]), rec_ty));
+        let ty_tm = quote(globals, ctx.level(), &rec_ty);
+        return Ok((prim_op(PrimOp::Clone, vec![rec_tm, ty_tm]), rec_ty));
     }
     let method = method_global_name(globals, ctx, receiver, name, site, span)?;
     let arity = globals
@@ -1695,10 +1696,36 @@ fn elab_method(
 
 fn is_cloneable(globals: &Globals, ty: &V) -> bool {
     let ty = force(globals, ty.clone());
-    match &*ty {
+    let shaped = match &*ty {
         Val::PrimTy(_) => true,
         Val::Ind(name, _) => name != "IO",
         Val::Eq(..) | Val::Refl(..) => true,
+        Val::TupTy(items) => items.iter().all(|item| is_cloneable(globals, item)),
+        _ => false,
+    };
+    shaped && !has_free_var(globals, &ty)
+}
+
+/// Whether a value mentions a local (a generic type parameter, for example).
+/// Clone is a runtime deep copy, so the backend needs a concrete type.
+fn has_free_var(globals: &Globals, value: &V) -> bool {
+    let any = |items: &[V]| items.iter().any(|item| has_free_var(globals, item));
+    match &*force(globals, value.clone()) {
+        Val::Neutral(n) => match &**n {
+            Neutral::Var(_) => true,
+            Neutral::Global(_) => false,
+            Neutral::App(f, a) => {
+                has_free_var(globals, &vneutral((**f).clone())) || has_free_var(globals, a)
+            }
+            Neutral::PrimOp(_, args) => any(args),
+            Neutral::Proj(n, _) => has_free_var(globals, &vneutral((**n).clone())),
+            Neutral::Match { .. } | Neutral::J { .. } => true,
+        },
+        Val::Ind(_, args) | Val::Ctor(_, _, args) | Val::TupTy(args) => any(args),
+        Val::Eq(a, b, c) => {
+            has_free_var(globals, a) || has_free_var(globals, b) || has_free_var(globals, c)
+        }
+        Val::Refl(v) => has_free_var(globals, v),
         _ => false,
     }
 }

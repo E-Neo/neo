@@ -677,6 +677,62 @@ pub fn eq(ty: RcTm, lhs: RcTm, rhs: RcTm) -> RcTm {
 }
 
 /// Shift free de Bruijn indices by `delta`, respecting binders.
+/// Whether a term refers to one of the `limit` innermost binders of its
+/// context, under `depth` additional binders. Used to reject dependent
+/// constructor fields and to check that a runtime type is closed.
+pub fn refers_to_binder(tm: &RcTm, depth: usize, limit: usize) -> bool {
+    let any = |items: &[RcTm]| items.iter().any(|a| refers_to_binder(a, depth, limit));
+    match &**tm {
+        Tm::Var(i) => *i >= depth && *i - depth < limit,
+        Tm::Pi { dom, cod, .. } | Tm::Lam { dom, body: cod, .. } => {
+            refers_to_binder(dom, depth, limit) || refers_to_binder(cod, depth + 1, limit)
+        }
+        Tm::App(f, a) => refers_to_binder(f, depth, limit) || refers_to_binder(a, depth, limit),
+        Tm::Eq(a, b, c) => {
+            refers_to_binder(a, depth, limit)
+                || refers_to_binder(b, depth, limit)
+                || refers_to_binder(c, depth, limit)
+        }
+        Tm::Refl(a) | Tm::Io(a) | Tm::IoPure(a) | Tm::Proj(a, _) => {
+            refers_to_binder(a, depth, limit)
+        }
+        Tm::IoBind { m, k } => {
+            refers_to_binder(m, depth, limit) || refers_to_binder(k, depth, limit)
+        }
+        Tm::Ind(_, args) | Tm::Ctor(_, _, args) | Tm::PrimOp(_, args) | Tm::Extern { args, .. } => {
+            any(args)
+        }
+        Tm::TupTy(items) | Tm::Tup(items) | Tm::VecLit(items) => any(items),
+        Tm::Match {
+            motive,
+            scrut,
+            branches,
+        } => {
+            refers_to_binder(motive, depth, limit)
+                || refers_to_binder(scrut, depth, limit)
+                || branches
+                    .iter()
+                    .any(|b| refers_to_binder(&b.body, depth + b.binders, limit))
+        }
+        Tm::J {
+            ty,
+            lhs,
+            rhs,
+            proof,
+            motive,
+            refl_case,
+        } => {
+            refers_to_binder(ty, depth, limit)
+                || refers_to_binder(lhs, depth, limit)
+                || refers_to_binder(rhs, depth, limit)
+                || refers_to_binder(proof, depth, limit)
+                || refers_to_binder(motive, depth, limit)
+                || refers_to_binder(refl_case, depth, limit)
+        }
+        Tm::Type(_) | Tm::Prop | Tm::Const(_) | Tm::PrimTy(_) | Tm::PrimLit(_) => false,
+    }
+}
+
 pub fn shift(tm: &RcTm, delta: isize, cutoff: usize) -> RcTm {
     match &**tm {
         Tm::Var(i) => {
