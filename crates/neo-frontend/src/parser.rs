@@ -93,6 +93,7 @@ impl Parser {
             Tok::Use => Ok(Item::Use(self.parse_use(is_pub)?)),
             Tok::Enum => Ok(Item::Enum(self.parse_enum(is_pub)?)),
             Tok::Struct => Ok(Item::Enum(self.parse_struct(is_pub)?)),
+            Tok::TypeAlias => Ok(Item::TypeAlias(self.parse_type_alias(is_pub)?)),
             Tok::Extern => Ok(Item::Extern(self.parse_extern(is_pub)?)),
             Tok::Fn => Ok(Item::Fn(self.parse_fn(is_pub)?)),
             Tok::Impl if !is_pub => Ok(Item::Impl(self.parse_impl()?)),
@@ -247,6 +248,28 @@ impl Parser {
             sort,
             ctors,
             form: AggregateForm::Enum,
+            span,
+        })
+    }
+
+    fn parse_type_alias(&mut self, is_pub: bool) -> Result<TypeAliasDecl> {
+        let span = self.peek().span;
+        self.expect(&Tok::TypeAlias, "expected `type`")?;
+        let name = self.expect_ident("expected a type alias name")?;
+        let params = if self.at(&Tok::LBracket) {
+            self.parse_params(Tok::LBracket, Tok::RBracket, true)?
+        } else {
+            Vec::new()
+        };
+        self.skip_newlines();
+        self.expect(&Tok::Eq, "expected `=` and a type in a type alias")?;
+        self.skip_newlines();
+        let ty = self.parse_type_expr()?;
+        Ok(TypeAliasDecl {
+            name,
+            is_pub,
+            params,
+            ty,
             span,
         })
     }

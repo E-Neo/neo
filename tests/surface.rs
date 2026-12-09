@@ -450,6 +450,82 @@ fn main(): U32 {
 }
 
 #[test]
+fn type_aliases_unfold() {
+    let globals = elaborate(
+        r#"
+type Pair[T: Type] = (T, T)
+type PairU32 = Pair[U32]
+
+fn sum(p: PairU32): U32 {
+  p.0 + p.1
+}
+
+fn main(): U32 {
+  let p: Pair[U32] = (20u32, 22u32)
+  sum(p)
+}
+"#,
+    );
+    let value = main_value(&globals);
+    match &*value {
+        Val::PrimLit(PrimLit::U32(n)) => assert_eq!(*n, 42),
+        other => panic!("expected u32, got {:?}", other),
+    }
+}
+
+#[test]
+fn type_aliases_name_structs_and_enums() {
+    let globals = elaborate(
+        r#"
+struct P { x: Alias }
+type Alias = U32
+
+fn main(): U32 {
+  let p = P { x: 4u32 }
+  let o: Choice = Some(3u32)
+  let extra = match o {
+    Some(v) => v
+    None => 0u32
+  }
+  p.x * 10u32 + extra
+}
+
+type Choice = Option[U32]
+"#,
+    );
+    let value = main_value(&globals);
+    match &*value {
+        Val::PrimLit(PrimLit::U32(n)) => assert_eq!(*n, 43),
+        other => panic!("expected u32, got {:?}", other),
+    }
+}
+
+#[test]
+fn a_recursive_type_alias_is_rejected() {
+    assert_rejected(
+        r#"
+type Loop = Loop
+fn main(): U32 { 0u32 }
+"#,
+        "unknown name `Loop`",
+    );
+}
+
+#[test]
+fn a_type_alias_cannot_be_an_impl_target() {
+    assert_rejected(
+        r#"
+type A = U32
+impl A {
+  pub fn f(self: A): U32 { 1u32 }
+}
+fn main(): U32 { 0u32 }
+"#,
+        "is not an enum or primitive type",
+    );
+}
+
+#[test]
 fn a_moved_struct_cannot_be_reused() {
     assert_rejected(
         r#"

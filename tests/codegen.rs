@@ -1045,6 +1045,23 @@ fn main(): IO[U32] {
 }
 
 #[test]
+fn type_aliases_build() {
+    check_exit(
+        r#"
+type Pair[T: Type] = (T, T)
+type PairU32 = Pair[U32]
+
+fn main(): IO[U32] {
+  let p: PairU32 = (20u32, 22u32)
+  IO::pure(p.0 + p.1)
+}
+"#,
+        "type-alias",
+        42,
+    );
+}
+
+#[test]
 fn tuples_build_and_project() {
     check_exit(
         r#"

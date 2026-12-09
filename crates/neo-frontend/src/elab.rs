@@ -39,10 +39,13 @@ pub fn elaborate_prelude(globals: &mut Globals, program: &Program) -> Result<()>
 }
 
 fn elaborate_resolved(globals: &mut Globals, program: &Program) -> Result<()> {
-    // Enums come first so every constructor and index in a signature is known.
+    // Enums and aliases come first so every constructor, index, and synonym in
+    // a signature is known. The units are already topologically ordered.
     for item in &program.items {
-        if let Item::Enum(decl) = item {
-            elab_enum(globals, decl)?;
+        match item {
+            Item::Enum(decl) => elab_enum(globals, decl)?,
+            Item::TypeAlias(decl) => elab_type_alias(globals, decl)?,
+            _ => {}
         }
     }
 
@@ -56,7 +59,7 @@ fn elaborate_resolved(globals: &mut Globals, program: &Program) -> Result<()> {
                 let info = elab_fn_signature(globals, decl)?;
                 signatures.insert(fn_global_name(decl), info);
             }
-            Item::Enum(_) => {}
+            Item::Enum(_) | Item::TypeAlias(_) => {}
             Item::Mod(_) | Item::Use(_) | Item::Impl(_) => {
                 return Err(Error::at(
                     item_span(item),
@@ -84,6 +87,7 @@ fn item_span(item: &Item) -> Span {
         Item::Mod(decl) => decl.span,
         Item::Use(decl) => decl.span,
         Item::Enum(decl) => decl.span,
+        Item::TypeAlias(decl) => decl.span,
         Item::Extern(decl) => decl.span,
         Item::Fn(decl) => decl.span,
         Item::Impl(decl) => decl.span,
@@ -118,6 +122,66 @@ fn elab_enum(globals: &mut Globals, decl: &EnumDecl) -> Result<()> {
         globals.enums.remove(&decl.name);
     }
     result
+}
+
+/// Elaborate `type Name[params] = Ty` as a transparent kernel definition: its
+/// declared type is a telescope of implicit parameters ending in the body's
+/// sort, and its body is the corresponding lambda. The kernel unfolds the
+/// definition during conversion, so aliases need no elaboration-site rewrite.
+fn elab_type_alias(globals: &mut Globals, decl: &TypeAliasDecl) -> Result<()> {
+    if globals.enums.contains_key(&decl.name)
+        || globals.defs.contains_key(&decl.name)
+        || globals.externs.contains_key(&decl.name)
+    {
+        return Err(Error::at(
+            decl.span,
+            format!("`{}` is already defined", decl.name),
+        ));
+    }
+    let mut ctx = Ctx::new();
+    let mut param_names = Vec::with_capacity(decl.params.len());
+    let mut param_tys = Vec::with_capacity(decl.params.len());
+    for param in &decl.params {
+        let dom = elab_type(globals, &mut ctx, &param.ty)?;
+        let value = eval(globals, &ctx.env, &dom);
+        param_names.push(param.name.clone());
+        param_tys.push(dom);
+        ctx.push(param.name.clone(), value);
+    }
+    let body = elab_type(globals, &mut ctx, &decl.ty)?;
+    let sort = check::infer_sort(globals, &mut ctx, &body)?;
+    let codomain = match sort {
+        Sort::Prop => rc(Tm::Prop),
+        Sort::Type(level) => rc(Tm::Type(level)),
+    };
+    let mut ty = codomain;
+    let mut lam_body = body;
+    for index in (0..param_names.len()).rev() {
+        ty = pi_with(
+            param_names[index].clone(),
+            param_tys[index].clone(),
+            ty,
+            true,
+        );
+        lam_body = lam(
+            param_names[index].clone(),
+            param_tys[index].clone(),
+            lam_body,
+        );
+    }
+    let num_params = param_names.len();
+    globals.defs.insert(
+        decl.name.clone(),
+        GlobalDef::Fn {
+            ty,
+            body: Some(lam_body),
+            num_params,
+            num_explicit: 0,
+            modes: vec![Ownership::Owned; num_params],
+            checked: true,
+        },
+    );
+    Ok(())
 }
 
 fn elab_enum_inner(globals: &mut Globals, decl: &EnumDecl) -> Result<()> {

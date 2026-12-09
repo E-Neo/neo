@@ -87,6 +87,7 @@ enum NameTarget {
 #[derive(Clone, Debug)]
 enum DeclRef {
     Enum(EnumDecl),
+    TypeAlias(TypeAliasDecl),
     Fn(FnDecl),
     Extern(ExternDecl),
     Impl(ImplDecl),
@@ -133,6 +134,7 @@ struct Deps {
 #[derive(Clone, Debug)]
 enum UnitKind {
     Enum(EnumDecl),
+    TypeAlias(TypeAliasDecl),
     Fn(FnDecl),
     Extern(ExternDecl),
 }
@@ -185,6 +187,7 @@ pub fn resolve(globals: &Globals, program: &Program, mode: Mode) -> Result<Resol
     for unit in ordered {
         items.push(match unit.kind {
             UnitKind::Enum(e) => Item::Enum(e),
+            UnitKind::TypeAlias(a) => Item::TypeAlias(a),
             UnitKind::Fn(f) => Item::Fn(f),
             UnitKind::Extern(e) => Item::Extern(e),
         });
@@ -374,6 +377,33 @@ impl Tree<'_> {
                     );
                     self.record_item(module, &simple, NameTarget::Item(key), decl.is_pub);
                     self.modules[module].decls.push(DeclRef::Enum(decl));
+                }
+                Item::TypeAlias(decl) => {
+                    let simple = decl.name.clone();
+                    let key = join_path(&self.modules[module].path, &simple);
+                    if self.modules[module].items.contains_key(&simple) {
+                        return Err(Error::at(
+                            decl.span,
+                            format!("`{}` is already defined in this module", simple),
+                        ));
+                    }
+                    if self.known_modules.contains(&key) {
+                        return Err(Error::at(
+                            decl.span,
+                            format!("`{}` is already defined as a module", key),
+                        ));
+                    }
+                    let mut decl = decl.clone();
+                    decl.name = key.clone();
+                    self.vis.insert(
+                        key.clone(),
+                        ItemVisibility {
+                            module: self.modules[module].path.clone(),
+                            public: decl.is_pub,
+                        },
+                    );
+                    self.record_item(module, &simple, NameTarget::Item(key), decl.is_pub);
+                    self.modules[module].decls.push(DeclRef::TypeAlias(decl));
                 }
                 Item::Fn(decl) => {
                     if self.modules[module].items.contains_key(&decl.name) {
@@ -727,6 +757,18 @@ impl Tree<'_> {
                         kind: UnitKind::Enum(decl),
                     });
                 }
+                DeclRef::TypeAlias(mut decl) => {
+                    let mut deps = Deps::default();
+                    self.resolve_type_alias_decl(&module_path, &mut decl, &mut deps)?;
+                    let key = decl.name.clone();
+                    units.push(Unit {
+                        key,
+                        dep_items: deps.items,
+                        dep_methods: deps.methods,
+                        is_method: false,
+                        kind: UnitKind::TypeAlias(decl),
+                    });
+                }
                 DeclRef::Fn(mut decl) => {
                     let mut deps = Deps::default();
                     self.resolve_fn_decl(&module_path, &mut decl, &mut deps, None)?;
@@ -782,6 +824,20 @@ impl Tree<'_> {
             }
         }
         Ok(())
+    }
+
+    fn resolve_type_alias_decl(
+        &self,
+        module: &str,
+        decl: &mut TypeAliasDecl,
+        deps: &mut Deps,
+    ) -> Result<()> {
+        let mut locals = HashSet::new();
+        for param in &mut decl.params {
+            self.resolve_expr(module, &mut locals, &mut param.ty, deps)?;
+            locals.insert(param.name.clone());
+        }
+        self.resolve_expr(module, &mut locals, &mut decl.ty, deps)
     }
 
     fn resolve_fn_decl(

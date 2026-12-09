@@ -13,6 +13,7 @@ pub enum Item {
     Mod(ModDecl),
     Use(UseDecl),
     Enum(EnumDecl),
+    TypeAlias(TypeAliasDecl),
     Extern(ExternDecl),
     Fn(FnDecl),
     Impl(ImplDecl),
@@ -81,6 +82,16 @@ pub struct EnumDecl {
     pub sort: Option<Expr>,
     pub ctors: Vec<CtorDecl>,
     pub form: AggregateForm,
+    pub span: Span,
+}
+
+/// `type Name[params] = Ty`: a transparent type synonym.
+#[derive(Clone, Debug)]
+pub struct TypeAliasDecl {
+    pub name: String,
+    pub is_pub: bool,
+    pub params: Vec<Param>,
+    pub ty: Expr,
     pub span: Span,
 }
 
