@@ -35,10 +35,14 @@ if [[ ! -f "$seed" ]]; then
   exit 1
 fi
 
-mkdir -p "$root/target"
-work="$(mktemp -d "$root/target/neo-bootstrap-XXXXXX")"
-trap 'rm -rf "$work"' EXIT
 cd "$root"
+mkdir -p target
+
+# Guest paths must be relative to the preopened directory: the self-hosted
+# `file.write` lowers to `descriptor.open-at`, which wasmtime resolves beneath
+# the preopen and rejects an absolute path as an escape attempt.
+work="$(mktemp -d target/neo-bootstrap-XXXXXX)"
+trap 'rm -rf "$work"' EXIT
 
 run() {
   wasmtime -W "max-memory-size=$memory" -W "max-wasm-stack=$stack" --dir "$root" "$@"
@@ -51,6 +55,7 @@ step=0
 while (( step < max_steps )); do
   step=$((step + 1))
   cur="$work/step-$step.wasm"
+  echo "bootstrap: step $step"
   run "$prev" build stage1/driver.neo -o "$cur"
   cur_sha="$(sha256sum "$cur" | cut -d' ' -f1)"
   if [[ "$cur_sha" == "$prev_sha" ]]; then

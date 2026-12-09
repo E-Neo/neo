@@ -198,8 +198,11 @@ EXPECT_SHA256=2d483d7d6ccadd72489b4f47209e8946b6009f144a7d487cbe1ec6ccb09236ad \
 ```
 
 `scripts/bootstrap.sh` iterates the seed until the compiler reproduces itself,
-then re-runs the result under wasmtime's default limits. `scripts/neo.sh` is a
-thin wrapper that supplies the preopened directory. The native
-`cargo test --test stage1_fixpoint -- --ignored` gate builds the seed from
-source, checks that the file-module and expanded-source paths agree, runs the
-corpus differential, and re-runs S2 with the default limits.
+then re-runs the result under wasmtime's default limits. Every path handed to
+the self-hosted compiler is relative to the repository root, because its
+`file.write` lowers to `descriptor.open-at`, which wasmtime resolves beneath
+the preopen and rejects absolute guest paths as an escape attempt.
+`scripts/neo.sh` is a thin wrapper that supplies the preopened directory. The
+native `cargo test --test stage1_fixpoint -- --ignored` gate builds the seed
+from source, checks that the file-module and expanded-source paths agree, runs
+the corpus differential, and re-runs S2 with the default limits.
