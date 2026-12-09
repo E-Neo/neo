@@ -338,8 +338,13 @@ fn elab_enum_inner(globals: &mut Globals, decl: &EnumDecl) -> Result<()> {
                 field_names
                     .iter()
                     .cloned()
-                    .zip(field_tms.iter().cloned())
-                    .map(|(name, ty)| StructField { name, ty })
+                    .zip(field_tms.iter().enumerate())
+                    .map(|(name, (index, ty))| StructField {
+                        name,
+                        // Drop the earlier-field binders so the stored type
+                        // lives in the struct's parameter context alone.
+                        ty: shift(ty, -(index as isize), 0),
+                    })
                     .collect(),
             );
         }
@@ -489,6 +494,57 @@ fn is_atom_ty(globals: &Globals, ty: &V) -> bool {
     }
 }
 
+/// Whether a value of this type is a linear aggregate: it moves rather than
+/// being freely reused, and `.clone()` is the only way to copy it.
+fn is_linear_ty(globals: &Globals, ty: &V) -> bool {
+    match &*force(globals, ty.clone()) {
+        Val::TupTy(_) => true,
+        Val::Ind(name, _) => globals.structs.contains_key(name),
+        _ => false,
+    }
+}
+
+/// Record that `expr` moves the local it denotes, if it is a whole linear
+/// local. Aggregate fields are places, not freely movable values.
+fn consume_value(globals: &Globals, ctx: &mut Ctx, expr: &Expr) -> Result<()> {
+    let expr = strip_parens(expr);
+    match expr {
+        Expr::Var(name, _) => {
+            let Some(index) = ctx.lookup_index(name) else {
+                return Ok(());
+            };
+            let Some(ty) = ctx.local_ty(index).cloned() else {
+                return Ok(());
+            };
+            let owned = ctx.place(index).is_some_and(|p| p.access == Access::Owned);
+            if owned && is_linear_ty(globals, &ty) {
+                ctx.mark_moved(index);
+            }
+            Ok(())
+        }
+        Expr::Field { .. } | Expr::Index { .. } => {
+            let Some((place, ty)) = place_expr(globals, ctx, expr) else {
+                return Ok(());
+            };
+            if place.access == Access::Owned && is_linear_ty(globals, &ty) {
+                return Err(Error::at(
+                    expr.span(),
+                    "cannot move an aggregate out of a place; clone it to make an owned copy",
+                ));
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+fn strip_parens(expr: &Expr) -> &Expr {
+    match expr {
+        Expr::Paren(inner, _) => strip_parens(inner),
+        _ => expr,
+    }
+}
+
 /// Resolve an expression to a place, if it denotes one.
 fn place_expr(globals: &Globals, ctx: &Ctx, expr: &Expr) -> Option<(Place, V)> {
     match expr {
@@ -503,8 +559,21 @@ fn place_expr(globals: &Globals, ctx: &Ctx, expr: &Expr) -> Option<(Place, V)> {
                 Val::Ind(name, params) if name == "Vec" && params.len() == 1 => {
                     Some((place, params[0].clone()))
                 }
+                Val::Ind(name, params) if name == "Array" && params.len() == 2 => {
+                    Some((place, params[0].clone()))
+                }
                 _ => None,
             }
+        }
+        Expr::Field { base, name, .. } => {
+            let (place, ty) = place_expr(globals, ctx, base)?;
+            let (_, field_ty, _) = struct_field(globals, &ty, Some(name), None)?;
+            Some((place, field_ty))
+        }
+        Expr::Proj { base, index, .. } => {
+            let (place, ty) = place_expr(globals, ctx, base)?;
+            let (_, field_ty, _) = struct_field(globals, &ty, None, Some(*index))?;
+            Some((place, field_ty))
         }
         _ => None,
     }
@@ -516,6 +585,8 @@ fn root_index(ctx: &Ctx, expr: &Expr) -> Option<usize> {
         Expr::Var(name, _) => ctx.lookup_index(name),
         Expr::Paren(inner, _) => root_index(ctx, inner),
         Expr::Index { base, .. } => root_index(ctx, base),
+        Expr::Field { base, .. } => root_index(ctx, base),
+        Expr::Proj { base, .. } => root_index(ctx, base),
         _ => None,
     }
 }
@@ -562,23 +633,29 @@ fn is_borrow_syntax(expr: &Expr) -> bool {
 ///
 /// Methods reach this through the synthetic application built by
 /// `elab_method`, so the receiver is checked as argument zero.
-fn check_call_modes(globals: &Globals, ctx: &Ctx, name: &str, args: &[Expr]) -> Result<()> {
+fn check_call_modes(
+    globals: &Globals,
+    ctx: &mut Ctx,
+    name: &str,
+    args: &[Expr],
+) -> Result<Vec<usize>> {
     // `&`/`&mut` are modes, not expressions. Let elaboration report the
     // dedicated diagnostic instead of a mode mismatch.
     if args.iter().any(is_borrow_syntax) {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let (Some(modes), Some(num_explicit)) = (
         globals.get_fn_modes(name),
         globals.get_fn_num_explicit(name),
     ) else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     if args.len() != num_explicit {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let explicit = &modes[modes.len().saturating_sub(num_explicit)..];
     let mut unique_roots = Vec::new();
+    let mut owned = Vec::new();
     for (index, (arg, mode)) in args.iter().zip(explicit).enumerate() {
         match mode {
             Ownership::MutBorrowed => {
@@ -598,7 +675,10 @@ fn check_call_modes(globals: &Globals, ctx: &Ctx, name: &str, args: &[Expr]) -> 
                     unique_roots.push((root, index));
                 }
             }
-            Ownership::Owned => check_owned_use(globals, ctx, arg)?,
+            Ownership::Owned => {
+                check_owned_use(globals, ctx, arg)?;
+                owned.push(index);
+            }
             Ownership::Borrowed => {}
         }
     }
@@ -615,7 +695,7 @@ fn check_call_modes(globals: &Globals, ctx: &Ctx, name: &str, args: &[Expr]) -> 
             }
         }
     }
-    Ok(())
+    Ok(owned)
 }
 
 fn check_method_decl(globals: &Globals, decl: &FnDecl, name: &str) -> Result<()> {
@@ -639,7 +719,7 @@ fn check_method_decl(globals: &Globals, decl: &FnDecl, name: &str) -> Result<()>
         ));
     };
     match surface_type_head(&first.ty) {
-        Some(head) if head == ns => Ok(()),
+        Some(head) if head.trim_start_matches(resolve::AMBIG_PREFIX) == ns => Ok(()),
         _ => Err(Error::at(
             first.span,
             format!("the first parameter of `{}` must have type `{}`", name, ns),
@@ -1001,6 +1081,12 @@ pub fn elab_infer(globals: &Globals, ctx: &mut Ctx, expr: &Expr) -> Result<(RcTm
 
 fn elab_var(globals: &Globals, ctx: &Ctx, name: &str, span: Span) -> Result<(RcTm, V)> {
     if let Some(idx) = ctx.lookup_index(name) {
+        if ctx.is_moved(idx) {
+            return Err(Error::at(
+                span,
+                format!("`{}` was moved; clone it before moving it again", name),
+            ));
+        }
         let ty = ctx
             .local_ty(idx)
             .cloned()
@@ -1089,7 +1175,7 @@ fn elab_vec_prim(
         | PrimOp::VecTruncate
         | PrimOp::VecToArray
         | PrimOp::ArrayGet => 2,
-        PrimOp::VecSet => 3,
+        PrimOp::VecSet | PrimOp::ArraySet => 3,
         _ => return Err(Error::at(span, "internal: not a vec primitive")),
     };
     if args.len() != expected {
@@ -1461,6 +1547,7 @@ fn elab_app_with(
                 | PrimOp::VecToArray
                 | PrimOp::ArrayLength
                 | PrimOp::ArrayGet
+                | PrimOp::ArraySet
         ) {
             return elab_vec_prim(globals, ctx, op, args, span);
         }
@@ -1490,10 +1577,11 @@ fn elab_app_with(
         return Ok((prim_op(op, tm_args), ty));
     }
 
+    let mut owned_args = Vec::new();
     if let Expr::Var(name, _) = f
         && ctx.lookup_index(name).is_none()
     {
-        check_call_modes(globals, ctx, name, args)?;
+        owned_args = check_call_modes(globals, ctx, name, args)?;
     }
 
     let (mut f_tm, mut f_ty) = elab_infer(globals, ctx, f)?;
@@ -1532,7 +1620,12 @@ fn elab_app_with(
         span,
     };
     match try_implicit_app(globals, ctx, &call, k) {
-        ImplicitResult::Ok(tm, ty) => Ok((tm, ty)),
+        ImplicitResult::Ok(tm, ty) => {
+            for index in owned_args {
+                consume_value(globals, ctx, &args[index])?;
+            }
+            Ok((tm, ty))
+        }
         ImplicitResult::Failed(err) => Err(err),
         ImplicitResult::NoParams => Err(Error::at(
             span,
@@ -2179,6 +2272,32 @@ fn elab_eq(globals: &Globals, ctx: &mut Ctx, lhs: &Expr, rhs: &Expr) -> Result<(
 
 /// `base[index]` reads an element. It is a projection, not a copy: the
 /// interpreter shares the element and codegen will produce a borrow.
+/// Resolve a struct field by name or position, returning its index, type, and
+/// the struct (enum) name.
+fn struct_field(
+    globals: &Globals,
+    ty: &V,
+    name: Option<&str>,
+    index: Option<usize>,
+) -> Option<(usize, V, String)> {
+    let ty = force(globals, ty.clone());
+    let Val::Ind(enum_name, params) = &*ty else {
+        return None;
+    };
+    let info = globals.structs.get(enum_name)?;
+    let field_index = match (name, index) {
+        (Some(name), _) => info.fields.iter().position(|f| f.name == name)?,
+        (None, Some(index)) => index,
+        (None, None) => return None,
+    };
+    let field = info.fields.get(field_index)?;
+    Some((
+        field_index,
+        eval(globals, params, &field.ty),
+        enum_name.clone(),
+    ))
+}
+
 /// `base.field`: read a field of a struct by lowering it to a one-constructor
 /// match. The interpreter and codegen then see only the ordinary enum.
 fn elab_field(
@@ -2202,43 +2321,16 @@ fn field_from_value(
     index: Option<usize>,
     span: Span,
 ) -> Result<(RcTm, V)> {
-    let base_ty = force(globals, base_ty);
-    let (enum_name, params) = match &*base_ty {
-        Val::Ind(name, params) => (name.clone(), params.clone()),
-        _ => {
-            let shown = crate::pretty::show_val(globals, ctx.level(), &base_ty);
-            let label = name
-                .map(|n| format!("`{}`", n))
-                .unwrap_or_else(|| format!("index `{}`", index.unwrap_or(0)));
-            return Err(Error::at(
-                span,
-                format!("no field {} on type `{}`", label, shown),
-            ));
-        }
-    };
-    let info = globals.structs.get(&enum_name).ok_or_else(|| {
-        let shown = crate::pretty::show_val(globals, ctx.level(), &base_ty);
-        let label = name
-            .map(|n| format!("`{}`", n))
-            .unwrap_or_else(|| format!("index `{}`", index.unwrap_or(0)));
-        Error::at(span, format!("no field {} on type `{}`", label, shown))
-    })?;
-    let field_index = match (name, index) {
-        (Some(name), _) => info
-            .fields
-            .iter()
-            .position(|f| f.name == name)
-            .ok_or_else(|| Error::at(span, format!("`{}` has no field `{}`", enum_name, name)))?,
-        (None, Some(index)) => index,
-        (None, None) => return Err(Error::new("internal: missing field selector")),
-    };
-    let field = info.fields.get(field_index).ok_or_else(|| {
-        Error::at(
-            span,
-            format!("field index `{}` is out of range", field_index),
-        )
-    })?;
-    let field_ty = eval(globals, &params, &field.ty);
+    let (field_index, field_ty, enum_name) = struct_field(globals, &base_ty, name, index)
+        .ok_or_else(|| {
+            let shown =
+                crate::pretty::show_val(globals, ctx.level(), &force(globals, base_ty.clone()));
+            let message = match name {
+                Some(n) => format!("`{}` has no field `{}`", shown, n),
+                None => format!("`{}` has no field at index `{}`", shown, index.unwrap_or(0)),
+            };
+            Error::at(span, message)
+        })?;
     let ctor = globals
         .get_enum(&enum_name)
         .and_then(|e| e.ctors.first())
@@ -2326,20 +2418,24 @@ fn elab_index(
 ) -> Result<(RcTm, V)> {
     let (base_tm, base_ty) = elab_infer(globals, ctx, base)?;
     let base_ty = force(globals, base_ty);
-    if !matches!(&*base_ty, Val::Ind(name, params) if name == "Vec" && params.len() == 1) {
-        let shown = crate::pretty::show_val(globals, ctx.level(), &base_ty);
-        return Err(Error::at(
-            span,
-            format!("`[]` indexes a vec, found `{}`", shown),
-        ));
-    }
+    let op = match &*base_ty {
+        Val::Ind(name, params) if name == "Vec" && params.len() == 1 => PrimOp::VecGet,
+        Val::Ind(name, params) if name == "Array" && params.len() == 2 => PrimOp::ArrayGet,
+        _ => {
+            let shown = crate::pretty::show_val(globals, ctx.level(), &base_ty);
+            return Err(Error::at(
+                span,
+                format!("`[]` indexes a vec or array, found `{}`", shown),
+            ));
+        }
+    };
     let index_tm = elab_check(globals, ctx, index, &vprimty(PrimTy::U32))?;
-    let tm = prim_op(PrimOp::VecGet, vec![base_tm, index_tm]);
+    let tm = prim_op(op, vec![base_tm, index_tm]);
     let ty = check::infer(globals, ctx, &tm)?;
     Ok((tm, ty))
 }
 
-/// `place = value`, where `place` is a vec projection.
+/// `place = value`, where `place` is a vec/array projection or a struct field.
 fn elab_assign(
     globals: &Globals,
     ctx: &mut Ctx,
@@ -2347,16 +2443,21 @@ fn elab_assign(
     value: &Expr,
     span: Span,
 ) -> Result<(RcTm, V)> {
-    let (base, index) = match place {
-        Expr::Index { base, index, .. } => (base, index),
-        Expr::Paren(inner, _) => return elab_assign(globals, ctx, inner, value, span),
-        _ => {
-            return Err(Error::at(
-                span,
-                "the left-hand side of `=` must be a mutable place such as `a[i]`",
-            ));
+    match place {
+        Expr::Index { base, index, .. } => {
+            elab_assign_index(globals, ctx, base, index, value, span)
         }
-    };
+        Expr::Field { base, name, .. } => elab_assign_field(globals, ctx, base, name, value, span),
+        Expr::Proj { base, index, .. } => elab_assign_proj(globals, ctx, base, *index, value, span),
+        Expr::Paren(inner, _) => elab_assign(globals, ctx, inner, value, span),
+        _ => Err(Error::at(
+            span,
+            "the left-hand side of `=` must be a mutable place such as `a[i]` or `p.field`",
+        )),
+    }
+}
+
+fn check_mutable_place(globals: &Globals, ctx: &Ctx, base: &Expr) -> Result<()> {
     if let Some((place, _)) = place_expr(globals, ctx, base)
         && !place.mutable
     {
@@ -2365,22 +2466,94 @@ fn elab_assign(
             "cannot assign through an immutable place; bind it with `let mut` or take a `&mut` parameter",
         ));
     }
+    Ok(())
+}
+
+fn elab_assign_index(
+    globals: &Globals,
+    ctx: &mut Ctx,
+    base: &Expr,
+    index: &Expr,
+    value: &Expr,
+    span: Span,
+) -> Result<(RcTm, V)> {
+    check_mutable_place(globals, ctx, base)?;
     check_owned_use(globals, ctx, value)?;
     let (base_tm, base_ty) = elab_infer(globals, ctx, base)?;
     let base_ty = force(globals, base_ty);
-    let element = match &*base_ty {
-        Val::Ind(name, params) if name == "Vec" && params.len() == 1 => params[0].clone(),
+    let (op, element) = match &*base_ty {
+        Val::Ind(name, params) if name == "Vec" && params.len() == 1 => {
+            (PrimOp::VecSet, params[0].clone())
+        }
+        Val::Ind(name, params) if name == "Array" && params.len() == 2 => {
+            (PrimOp::ArraySet, params[0].clone())
+        }
         _ => {
             let shown = crate::pretty::show_val(globals, ctx.level(), &base_ty);
             return Err(Error::at(
                 span,
-                format!("`[]` indexes a vec, found `{}`", shown),
+                format!("`[]` indexes a vec or array, found `{}`", shown),
             ));
         }
     };
     let index_tm = elab_check(globals, ctx, index, &vprimty(PrimTy::U32))?;
     let value_tm = elab_check(globals, ctx, value, &element)?;
-    let tm = prim_op(PrimOp::VecSet, vec![base_tm, index_tm, value_tm]);
+    consume_value(globals, ctx, value)?;
+    let tm = prim_op(op, vec![base_tm, index_tm, value_tm]);
+    Ok((tm, vind("Unit", Vec::new())))
+}
+
+fn elab_assign_field(
+    globals: &Globals,
+    ctx: &mut Ctx,
+    base: &Expr,
+    name: &str,
+    value: &Expr,
+    span: Span,
+) -> Result<(RcTm, V)> {
+    check_mutable_place(globals, ctx, base)?;
+    check_owned_use(globals, ctx, value)?;
+    let (base_tm, base_ty) = elab_infer(globals, ctx, base)?;
+    let (field_index, field_ty, _) =
+        struct_field(globals, &base_ty, Some(name), None).ok_or_else(|| {
+            let shown =
+                crate::pretty::show_val(globals, ctx.level(), &force(globals, base_ty.clone()));
+            Error::at(span, format!("no field `{}` on type `{}`", name, shown))
+        })?;
+    let index_tm = prim_lit(PrimLit::U32(field_index as u32));
+    let value_tm = elab_check(globals, ctx, value, &field_ty)?;
+    consume_value(globals, ctx, value)?;
+    let tm = prim_op(PrimOp::FieldSet, vec![base_tm, index_tm, value_tm]);
+    Ok((tm, vind("Unit", Vec::new())))
+}
+
+fn elab_assign_proj(
+    globals: &Globals,
+    ctx: &mut Ctx,
+    base: &Expr,
+    index: usize,
+    value: &Expr,
+    span: Span,
+) -> Result<(RcTm, V)> {
+    check_mutable_place(globals, ctx, base)?;
+    check_owned_use(globals, ctx, value)?;
+    let (base_tm, base_ty) = elab_infer(globals, ctx, base)?;
+    let (field_index, field_ty, _) = struct_field(globals, &base_ty, None, Some(index))
+        .ok_or_else(|| {
+            let shown =
+                crate::pretty::show_val(globals, ctx.level(), &force(globals, base_ty.clone()));
+            Error::at(
+                span,
+                format!(
+                    "`.{}` is not an assignable struct field on `{}`",
+                    index, shown
+                ),
+            )
+        })?;
+    let index_tm = prim_lit(PrimLit::U32(field_index as u32));
+    let value_tm = elab_check(globals, ctx, value, &field_ty)?;
+    consume_value(globals, ctx, value)?;
+    let tm = prim_op(PrimOp::FieldSet, vec![base_tm, index_tm, value_tm]);
     Ok((tm, vind("Unit", Vec::new())))
 }
 
@@ -2464,6 +2637,7 @@ fn elab_bindings(
                         (value_tm, value_ty, dom)
                     }
                 };
+                consume_value(globals, ctx, &b.value)?;
                 saved.push((b.name.clone(), dom, value_tm));
                 let place = if b.mutable {
                     Place::owned_mut()
@@ -2721,6 +2895,7 @@ fn elab_ctor_fields(
         check_owned_use(globals, ctx, arg)?;
         let tm = elab_check(globals, ctx, arg, &dom)?;
         let v = eval(globals, &ctx.env, &tm);
+        consume_value(globals, ctx, arg)?;
         field_ty = eval_closure(globals, &closure, v);
         field_tms.push(tm);
     }
@@ -3359,6 +3534,7 @@ fn elab_match(
     span: Span,
 ) -> Result<(RcTm, V)> {
     let (scrut_tm, scrut_ty) = elab_infer(globals, ctx, scrut)?;
+    consume_value(globals, ctx, scrut)?;
     let scrut_ty = force(globals, scrut_ty);
 
     if let Val::Eq(eq_ty, eq_lhs, eq_rhs) = &*scrut_ty {

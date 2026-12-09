@@ -137,6 +137,8 @@ pub enum PrimOp {
     VecToArray,
     ArrayLength,
     ArrayGet,
+    ArraySet,
+    FieldSet,
     RegionBegin,
     RegionPersist,
     RegionScratch,
@@ -155,7 +157,7 @@ const BYTES_SLICE: [PrimTy; 3] = [PrimTy::Bytes, PrimTy::U32, PrimTy::U32];
 const BYTES_GET: [PrimTy; 2] = [PrimTy::Bytes, PrimTy::U32];
 
 impl PrimOp {
-    pub const ALL: [PrimOp; 47] = [
+    pub const ALL: [PrimOp; 49] = [
         PrimOp::Add,
         PrimOp::Sub,
         PrimOp::Mul,
@@ -199,6 +201,8 @@ impl PrimOp {
         PrimOp::VecToArray,
         PrimOp::ArrayLength,
         PrimOp::ArrayGet,
+        PrimOp::ArraySet,
+        PrimOp::FieldSet,
         PrimOp::RegionBegin,
         PrimOp::RegionPersist,
         PrimOp::RegionScratch,
@@ -250,6 +254,8 @@ impl PrimOp {
             PrimOp::VecToArray => "vec_to_array",
             PrimOp::ArrayLength => "array_length",
             PrimOp::ArrayGet => "array_get",
+            PrimOp::ArraySet => "array_set",
+            PrimOp::FieldSet => "field_set",
             PrimOp::RegionBegin => "region_begin",
             PrimOp::RegionPersist => "region_persist",
             PrimOp::RegionScratch => "region_scratch",
@@ -422,6 +428,8 @@ impl PrimOp {
             | PrimOp::VecToArray
             | PrimOp::ArrayLength
             | PrimOp::ArrayGet
+            | PrimOp::ArraySet
+            | PrimOp::FieldSet
             | PrimOp::RegionBegin
             | PrimOp::RegionPersist
             | PrimOp::RegionScratch

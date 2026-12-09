@@ -24,6 +24,15 @@ pub enum Val {
     Neutral(Rc<Neutral>),
     Ind(String, Vec<V>),
     Ctor(String, usize, Vec<V>),
+    /// A struct value. Structs are nominal one-constructor aggregates, but the
+    /// fields live in a mutable cell so `field_set` can update them in place
+    /// (value semantics keeps the place unique in well-typed code).
+    Rec {
+        enum_name: String,
+        index: usize,
+        params: Vec<V>,
+        fields: Rc<RefCell<Vec<V>>>,
+    },
     /// An n-ary tuple type.
     TupTy(Vec<V>),
     /// An n-ary tuple value.
@@ -119,6 +128,15 @@ pub fn vind(name: impl Into<String>, args: Vec<V>) -> V {
 
 pub fn vctor(enum_name: impl Into<String>, index: usize, args: Vec<V>) -> V {
     Rc::new(Val::Ctor(enum_name.into(), index, args))
+}
+
+pub fn vrec(enum_name: impl Into<String>, index: usize, params: Vec<V>, fields: Vec<V>) -> V {
+    Rc::new(Val::Rec {
+        enum_name: enum_name.into(),
+        index,
+        params,
+        fields: Rc::new(RefCell::new(fields)),
+    })
 }
 
 pub fn vtup_ty(items: Vec<V>) -> V {

@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use crate::conv::{conv, conv_ty};
-use crate::core::{Branch, PrimOp, PrimRet, PrimTy, RcTm, Tm};
+use crate::core::{Branch, PrimLit, PrimOp, PrimRet, PrimTy, RcTm, Tm};
 use crate::env::{CtorInfo, Globals, Sort};
 use crate::eval::{apply_pi, eval, eval_closure, force, vapp};
 use crate::quote::quote;
@@ -63,6 +63,10 @@ pub struct Ctx {
     pub env: Env,
     /// Access mode of each local, parallel to `locals`.
     pub places: Vec<Place>,
+    /// Whether a local has been moved, parallel to `locals`. Only aggregate
+    /// values that are linear in this language (structs and tuples) are ever
+    /// marked; legacy enum and `Vec` reuse stays permitted.
+    pub moved: Vec<bool>,
 }
 
 impl Default for Ctx {
@@ -77,6 +81,7 @@ impl Ctx {
             locals: Vec::new(),
             env: Vec::new(),
             places: Vec::new(),
+            moved: Vec::new(),
         }
     }
 
@@ -94,6 +99,7 @@ impl Ctx {
         self.locals.push((name.into(), ty));
         self.env.push(var.clone());
         self.places.push(place);
+        self.moved.push(false);
         var
     }
 
@@ -101,12 +107,33 @@ impl Ctx {
         self.locals.pop();
         self.env.pop();
         self.places.pop();
+        self.moved.pop();
     }
 
     pub fn place(&self, index: usize) -> Option<Place> {
         self.places
             .get(self.places.len().checked_sub(1 + index)?)
             .copied()
+    }
+
+    pub fn is_moved(&self, index: usize) -> bool {
+        self.moved
+            .len()
+            .checked_sub(1 + index)
+            .and_then(|pos| self.moved.get(pos))
+            .copied()
+            .unwrap_or(false)
+    }
+
+    pub fn mark_moved(&mut self, index: usize) {
+        if let Some(slot) = self
+            .moved
+            .len()
+            .checked_sub(1 + index)
+            .and_then(|pos| self.moved.get_mut(pos))
+        {
+            *slot = true;
+        }
     }
 
     pub fn lookup_index(&self, name: &str) -> Option<usize> {
@@ -186,6 +213,8 @@ pub fn infer(globals: &Globals, ctx: &mut Ctx, tm: &RcTm) -> Result<V> {
                     | crate::core::PrimOp::VecToArray
                     | crate::core::PrimOp::ArrayLength
                     | crate::core::PrimOp::ArrayGet
+                    | crate::core::PrimOp::ArraySet
+                    | crate::core::PrimOp::FieldSet
             ) {
                 return infer_vec_prim(globals, ctx, *op, args);
             }
@@ -857,6 +886,10 @@ fn occurs(globals: &Globals, var: usize, value: &V) -> bool {
         },
         Val::Ind(_, args) => args.iter().any(|a| occurs(globals, var, a)),
         Val::Ctor(_, _, args) => args.iter().any(|a| occurs(globals, var, a)),
+        Val::Rec { params, fields, .. } => {
+            params.iter().any(|a| occurs(globals, var, a))
+                || fields.borrow().iter().any(|a| occurs(globals, var, a))
+        }
         Val::TupTy(items) | Val::Tup(items) => items.iter().any(|a| occurs(globals, var, a)),
         Val::Vec(items) => items.borrow().iter().any(|e| occurs(globals, var, e)),
         Val::Eq(a, b, c) => {
@@ -1169,6 +1202,46 @@ fn infer_vec_prim(globals: &Globals, ctx: &mut Ctx, op: PrimOp, args: &[RcTm]) -
                 }
                 _ => Err(Error::new("`array_get` expects an array")),
             }
+        }
+        PrimOp::ArraySet => {
+            if args.len() != 3 {
+                return Err(Error::new("`array_set` expects three arguments"));
+            }
+            let ty = force(globals, infer(globals, ctx, &args[0])?);
+            match &*ty {
+                Val::Ind(name, params) if name == "Array" && params.len() == 2 => {
+                    check(globals, ctx, &args[1], &vprimty(PrimTy::U32))?;
+                    check(globals, ctx, &args[2], &params[0])?;
+                    Ok(vind("Unit", Vec::new()))
+                }
+                _ => Err(Error::new("`array_set` expects an array")),
+            }
+        }
+        PrimOp::FieldSet => {
+            if args.len() != 3 {
+                return Err(Error::new("`field_set` expects three arguments"));
+            }
+            let ty = force(globals, infer(globals, ctx, &args[0])?);
+            let (name, params) = match &*ty {
+                Val::Ind(name, params) => (name.clone(), params.clone()),
+                _ => return Err(Error::new("`field_set` expects a struct value")),
+            };
+            let info = globals
+                .structs
+                .get(&name)
+                .cloned()
+                .ok_or_else(|| Error::new("`field_set` expects a struct value"))?;
+            let index = match &*args[1] {
+                Tm::PrimLit(PrimLit::U32(index)) => *index as usize,
+                _ => return Err(Error::new("`field_set` needs a literal field index")),
+            };
+            let field = info
+                .fields
+                .get(index)
+                .ok_or_else(|| Error::new("`field_set` field index is out of range"))?;
+            let field_ty = eval(globals, &params, &field.ty);
+            check(globals, ctx, &args[2], &field_ty)?;
+            Ok(vind("Unit", Vec::new()))
         }
         _ => Err(Error::new("internal: not a vec primitive")),
     }

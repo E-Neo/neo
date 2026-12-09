@@ -3150,6 +3150,50 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
                 self.emit(I::I32Add);
                 self.emit(I::I32Load(mem(0)));
             }
+            PrimOp::ArraySet => {
+                let desc = self.local();
+                let index = self.local();
+                let value = self.local();
+                self.compile(arg(0)?)?;
+                self.emit(I::LocalSet(desc));
+                self.compile(arg(1)?)?;
+                self.emit(I::LocalSet(index));
+                self.compile(arg(2)?)?;
+                self.emit(I::LocalSet(value));
+                self.emit(I::LocalGet(index));
+                self.emit(I::LocalGet(desc));
+                self.emit(I::I32Load(mem(4)));
+                self.emit(I::I32LtU);
+                self.emit(I::If(BlockType::Empty));
+                self.emit(I::LocalGet(desc));
+                self.emit(I::I32Load(mem(0)));
+                self.emit(I::LocalGet(index));
+                self.emit(I::I32Const(4));
+                self.emit(I::I32Mul);
+                self.emit(I::I32Add);
+                self.emit(I::LocalGet(value));
+                self.emit(I::I32Store(mem(0)));
+                self.emit(I::Else);
+                self.emit(I::Unreachable);
+                self.emit(I::End);
+                self.emit_unit_value();
+            }
+            PrimOp::FieldSet => {
+                let field = match &**arg(1)? {
+                    Tm::PrimLit(PrimLit::U32(field)) => *field,
+                    _ => {
+                        return Err(Error::new(
+                            "internal: `field_set` needs a literal field index",
+                        ));
+                    }
+                };
+                self.compile(arg(0)?)?;
+                self.emit(I::I32Const((4 + 4 * field) as i32));
+                self.emit(I::I32Add);
+                self.compile(arg(2)?)?;
+                self.emit(I::I32Store(mem(0)));
+                self.emit_unit_value();
+            }
             PrimOp::RegionBegin => {
                 self.emit(I::I32Const(0));
                 self.emit(I::GlobalSet(ALLOC_MODE_GLOBAL));

@@ -72,7 +72,16 @@ pub fn eval(globals: &Globals, env: &Env, tm: &RcTm) -> V {
         }
         Ctor(enum_name, index, args) => {
             let args: Vec<V> = args.iter().map(|a| eval(globals, env, a)).collect();
-            vctor(enum_name.clone(), *index, args)
+            if globals.structs.contains_key(enum_name) {
+                let num_params = globals
+                    .get_ctor_info(enum_name, *index)
+                    .map_or(0, |c| c.num_params);
+                let mut args = args;
+                let fields = args.split_off(num_params);
+                vrec(enum_name.clone(), *index, args, fields)
+            } else {
+                vctor(enum_name.clone(), *index, args)
+            }
         }
         Match {
             motive,
@@ -101,6 +110,24 @@ pub fn eval(globals: &Globals, env: &Env, tm: &RcTm) -> V {
                         env2.push(v.clone());
                     }
                     let _ = enum_name;
+                    eval(globals, &env2, &branch.body)
+                }
+                Val::Rec { index, fields, .. } => {
+                    let branch = match branches.get(*index) {
+                        Some(b) if !b.impossible => b,
+                        _ => {
+                            return vneutral(Neutral::Match {
+                                env: env.clone(),
+                                motive: motive.clone(),
+                                scrut: forced.clone(),
+                                branches: branches.clone(),
+                            });
+                        }
+                    };
+                    let fields = fields.borrow();
+                    let start = fields.len().saturating_sub(branch.binders);
+                    let mut env2 = env.clone();
+                    env2.extend(fields[start..].iter().cloned());
                     eval(globals, &env2, &branch.body)
                 }
                 _ => vneutral(Neutral::Match {
@@ -193,6 +220,9 @@ pub fn reduce_prim(globals: &Globals, op: PrimOp, args: &[V]) -> V {
             None => vprimop(op, force_all(globals, args)),
         };
     }
+    if matches!(op, PrimOp::FieldSet) {
+        return reduce_field_set(globals, op, args);
+    }
     if op.is_compiler_intrinsic() {
         return vctor("Unit", 0, Vec::new());
     }
@@ -208,6 +238,7 @@ pub fn reduce_prim(globals: &Globals, op: PrimOp, args: &[V]) -> V {
             | PrimOp::VecToArray
             | PrimOp::ArrayLength
             | PrimOp::ArrayGet
+            | PrimOp::ArraySet
     ) {
         return reduce_vec(globals, op, args);
     }
@@ -228,6 +259,27 @@ pub fn reduce_prim(globals: &Globals, op: PrimOp, args: &[V]) -> V {
     vprimop(op, forced)
 }
 
+fn reduce_field_set(globals: &Globals, op: PrimOp, args: &[V]) -> V {
+    let base = args.first().map(|v| force(globals, v.clone()));
+    let index = args.get(1).map(|v| force(globals, v.clone()));
+    match (base, index, args.get(2)) {
+        (Some(base), Some(index), Some(value)) => match (&*base, &*index) {
+            (Val::Rec { fields, .. }, Val::PrimLit(PrimLit::U32(i))) => {
+                let mut fields = fields.borrow_mut();
+                match fields.get_mut(*i as usize) {
+                    Some(slot) => {
+                        *slot = value.clone();
+                        vctor("Unit", 0, Vec::new())
+                    }
+                    None => vprimop(op, force_all(globals, args)),
+                }
+            }
+            _ => vprimop(op, force_all(globals, args)),
+        },
+        _ => vprimop(op, force_all(globals, args)),
+    }
+}
+
 fn deep_clone(globals: &Globals, value: &V) -> V {
     let v = force(globals, value.clone());
     match &*v {
@@ -236,6 +288,21 @@ fn deep_clone(globals: &Globals, value: &V) -> V {
             name.clone(),
             *index,
             args.iter().map(|a| deep_clone(globals, a)).collect(),
+        ),
+        Val::Rec {
+            enum_name,
+            index,
+            params,
+            fields,
+        } => vrec(
+            enum_name.clone(),
+            *index,
+            params.iter().map(|a| deep_clone(globals, a)).collect(),
+            fields
+                .borrow()
+                .iter()
+                .map(|a| deep_clone(globals, a))
+                .collect(),
         ),
         Val::Ind(name, args) => vind(
             name.clone(),
@@ -392,6 +459,25 @@ fn reduce_vec(globals: &Globals, op: PrimOp, args: &[V]) -> V {
                 _ => vprimop(op, force_all(globals, args)),
             }
         }
+        PrimOp::ArraySet => {
+            let array = args.first().map(|v| force(globals, v.clone()));
+            match (array, args.get(1), args.get(2)) {
+                (Some(array), Some(index), Some(value)) => match (&*array, &**index) {
+                    (Val::Vec(elements), Val::PrimLit(PrimLit::U32(i))) => {
+                        let mut elements = elements.borrow_mut();
+                        match elements.get_mut(*i as usize) {
+                            Some(slot) => {
+                                *slot = value.clone();
+                                vctor("Unit", 0, Vec::new())
+                            }
+                            None => vprimop(op, force_all(globals, args)),
+                        }
+                    }
+                    _ => vprimop(op, force_all(globals, args)),
+                },
+                _ => vprimop(op, force_all(globals, args)),
+            }
+        }
         _ => vprimop(op, force_all(globals, args)),
     }
 }
@@ -468,6 +554,18 @@ pub fn vapp(globals: &Globals, f: V, a: V) -> V {
                 f.clone()
             }
         }
+        Val::Rec {
+            enum_name,
+            index,
+            fields,
+            ..
+        } => {
+            let arity = globals.ctor_arity(enum_name, *index).unwrap_or(0);
+            if fields.borrow().len() < arity {
+                fields.borrow_mut().push(a);
+            }
+            f.clone()
+        }
         Val::Neutral(n) => vneutral(Neutral::App(n.clone(), a)),
         _ => f.clone(),
     }
@@ -513,6 +611,24 @@ pub fn reduce_match(
                 .unwrap_or(0);
             let mut env2 = env.clone();
             env2.extend(args[num_params.min(args.len())..].iter().cloned());
+            eval(globals, &env2, &branch.body)
+        }
+        Val::Rec { index, fields, .. } => {
+            let branch = match branches.get(*index) {
+                Some(b) if !b.impossible => b,
+                _ => {
+                    return vneutral(Neutral::Match {
+                        env: env.clone(),
+                        motive: motive.clone(),
+                        scrut: forced,
+                        branches: branches.to_vec(),
+                    });
+                }
+            };
+            let fields = fields.borrow();
+            let start = fields.len().saturating_sub(branch.binders);
+            let mut env2 = env.clone();
+            env2.extend(fields[start..].iter().cloned());
             eval(globals, &env2, &branch.body)
         }
         _ => vneutral(Neutral::Match {

@@ -45,6 +45,16 @@ pub fn quote(globals: &Globals, level: usize, v: &V) -> RcTm {
             *index,
             args.iter().map(|a| quote(globals, level, a)).collect(),
         )),
+        Val::Rec {
+            enum_name,
+            index,
+            params,
+            fields,
+        } => {
+            let mut args: Vec<RcTm> = params.iter().map(|a| quote(globals, level, a)).collect();
+            args.extend(fields.borrow().iter().map(|a| quote(globals, level, a)));
+            Rc::new(Tm::Ctor(enum_name.clone(), *index, args))
+        }
         Val::TupTy(items) => Rc::new(Tm::TupTy(
             items.iter().map(|a| quote(globals, level, a)).collect(),
         )),

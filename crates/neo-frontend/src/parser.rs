@@ -1389,7 +1389,7 @@ impl Parser {
 
 fn is_place(expr: &Expr) -> bool {
     match expr {
-        Expr::Index { .. } => true,
+        Expr::Index { .. } | Expr::Field { .. } | Expr::Proj { .. } => true,
         Expr::Paren(inner, _) => is_place(inner),
         _ => false,
     }

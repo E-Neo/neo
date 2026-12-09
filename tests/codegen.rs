@@ -958,6 +958,52 @@ fn main(): IO[U32] {
 }
 
 #[test]
+fn struct_fields_mutate_in_place() {
+    check_exit(
+        r#"
+struct Point { x: U32, y: U32 }
+
+impl Point {
+  pub fn bump(self: &mut Point): Unit {
+    self.x = self.x + 1u32
+  }
+}
+
+struct Pair(x: U32, y: U32)
+
+fn main(): IO[U32] {
+  let mut p = Point { x: 1u32, y: 2u32 }
+  p.x = 5u32
+  p.bump()
+  let mut q: Pair = Pair(1u32, 2u32)
+  q.1 = p.x + q.1
+  IO::pure(p.x * 10u32 + q.1)
+}
+"#,
+        "struct-mutate",
+        68,
+    );
+}
+
+#[test]
+fn nested_struct_fields_mutate_through_a_vec_element() {
+    check_exit(
+        r#"
+struct Point { x: U32, y: U32 }
+
+fn main(): IO[U32] {
+  let xs: List[Point] = Cons(Point { x: 1u32, y: 2u32 }, Nil)
+  let mut v = xs.to_vec()
+  v[0u32].x = 7u32
+  IO::pure(v[0u32].x * 10u32 + v[0u32].y)
+}
+"#,
+        "struct-vec-mutate",
+        72,
+    );
+}
+
+#[test]
 fn tuples_build_and_project() {
     check_exit(
         r#"

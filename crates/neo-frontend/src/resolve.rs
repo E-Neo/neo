@@ -829,21 +829,8 @@ impl Tree<'_> {
             locals.insert(param.name.clone());
             impl_params.push(param);
         }
-        let mut target = decl.target.clone();
-        let target_resolution =
-            self.resolve_expr(module, &mut locals, &mut target, &mut target_deps);
-        if target_resolution.is_err() {
-            // Keep the original spelling so an unknown target gets the
-            // `impl` diagnostic instead of a generic unknown-name error.
-            target = decl.target.clone();
-        }
-
-        let (type_key, impl_args) = impl_target(&target).ok_or_else(|| {
-            Error::at(
-                decl.span,
-                "an impl target must be a type name, such as `impl Shape` or `impl[T] List[T]`",
-            )
-        })?;
+        let (type_key, impl_args) =
+            self.resolve_impl_target(module, &decl.target, &mut locals, &mut target_deps)?;
         if let Some(prim) = PrimTy::from_name(&type_key) {
             let _ = prim;
             if !decl.params.is_empty() || !impl_args.is_empty() {
@@ -961,6 +948,79 @@ impl Tree<'_> {
             });
         }
         Ok(())
+    }
+
+    /// Resolve an `impl` target to its type key. Unlike ordinary expression
+    /// resolution, the head must be a type: a struct whose constructor shares
+    /// the bare name (such as `Point`) is not ambiguous here.
+    fn resolve_impl_target(
+        &self,
+        module: &str,
+        target: &Expr,
+        locals: &mut HashSet<String>,
+        deps: &mut Deps,
+    ) -> Result<(String, Vec<Expr>)> {
+        match target {
+            Expr::Var(name, span) => {
+                if PrimTy::from_name(name).is_some() {
+                    return Ok((name.clone(), Vec::new()));
+                }
+                let key = self.impl_type_key(module, std::slice::from_ref(name), *span)?;
+                Ok((key, Vec::new()))
+            }
+            Expr::Path(segments, span) => {
+                let key = self.impl_type_key(module, segments, *span)?;
+                Ok((key, Vec::new()))
+            }
+            Expr::App {
+                f,
+                implicit,
+                args,
+                span,
+            } if args.is_empty() => {
+                let (head, previous) = self.resolve_impl_target(module, f, locals, deps)?;
+                if !previous.is_empty() {
+                    return Err(Error::at(
+                        *span,
+                        "an impl target must be a type name, such as `impl Shape` or `impl[T] List[T]`",
+                    ));
+                }
+                let mut resolved = Vec::with_capacity(implicit.len());
+                for arg in implicit {
+                    let mut arg = arg.clone();
+                    self.resolve_expr(module, locals, &mut arg, deps)?;
+                    resolved.push(arg);
+                }
+                Ok((head, resolved))
+            }
+            Expr::Paren(inner, _) => self.resolve_impl_target(module, inner, locals, deps),
+            _ => Err(Error::at(
+                target.span(),
+                "an impl target must be a type name, such as `impl Shape` or `impl[T] List[T]`",
+            )),
+        }
+    }
+
+    /// Resolve the type key for an `impl` target head, allowing builtin
+    /// enumerations such as `Vec` that are installed in the globals but not
+    /// declared as source items.
+    fn impl_type_key(&self, module: &str, segments: &[String], span: Span) -> Result<String> {
+        if segments.len() == 1 {
+            let declared = self
+                .lookup(module, &segments[0])
+                .into_iter()
+                .any(|target| matches!(target, NameTarget::Item(key) if self.is_enum(&key)));
+            if !declared {
+                if self.globals.get_enum(&segments[0]).is_some() {
+                    return Ok(segments[0].clone());
+                }
+                return Err(Error::at(
+                    span,
+                    format!("`{}` is not an enum or primitive type", segments[0]),
+                ));
+            }
+        }
+        self.resolve_aggregate_type(module, segments, span)
     }
 
     fn order_units(&self, units: Vec<Unit>) -> Vec<Unit> {
@@ -1116,25 +1176,6 @@ fn fn_key(decl: &FnDecl) -> String {
         Some(ns) => format!("{}.{}", ns, decl.name),
         None if decl.module.is_empty() => decl.name.clone(),
         None => format!("{}::{}", decl.module, decl.name),
-    }
-}
-
-fn impl_target(target: &Expr) -> Option<(String, Vec<Expr>)> {
-    match target {
-        Expr::Var(name, _) => Some((name.clone(), Vec::new())),
-        Expr::Path(segments, _) => Some((segments.join("::"), Vec::new())),
-        Expr::App {
-            f, implicit, args, ..
-        } if args.is_empty() => {
-            let (head, mut previous) = impl_target(f)?;
-            if !previous.is_empty() {
-                return None;
-            }
-            previous.extend(implicit.iter().cloned());
-            Some((head, previous))
-        }
-        Expr::Paren(inner, _) => impl_target(inner),
-        _ => None,
     }
 }
 

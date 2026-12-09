@@ -64,6 +64,51 @@ pub fn conv(globals: &Globals, level: usize, a: &V, b: &V) -> bool {
                     .zip(ab.iter())
                     .all(|(x, y)| conv(globals, level, x, y))
         }
+        (
+            Val::Rec {
+                enum_name: ea,
+                index: ia,
+                params: pa,
+                fields: fa,
+            },
+            Val::Rec {
+                enum_name: eb,
+                index: ib,
+                params: pb,
+                fields: fb,
+            },
+        ) => {
+            ea == eb
+                && ia == ib
+                && conv_slices(globals, level, pa, pb)
+                && conv_slices(globals, level, &fa.borrow(), &fb.borrow())
+        }
+        (
+            Val::Rec {
+                enum_name: ea,
+                index: ia,
+                params: pa,
+                fields: fa,
+            },
+            Val::Ctor(eb, ib, ab),
+        ) if ea == eb && ia == ib && ab.len() == pa.len() + fa.borrow().len() => {
+            let num_params = pa.len();
+            conv_slices(globals, level, pa, &ab[..num_params])
+                && conv_slices(globals, level, &fa.borrow(), &ab[num_params..])
+        }
+        (
+            Val::Ctor(ea, ia, aa),
+            Val::Rec {
+                enum_name: eb,
+                index: ib,
+                params: pb,
+                fields: fb,
+            },
+        ) if ea == eb && ia == ib && aa.len() == pb.len() + fb.borrow().len() => {
+            let num_params = pb.len();
+            conv_slices(globals, level, &aa[..num_params], pb)
+                && conv_slices(globals, level, &aa[num_params..], &fb.borrow())
+        }
         (Val::TupTy(aa), Val::TupTy(ab)) | (Val::Tup(aa), Val::Tup(ab)) => {
             aa.len() == ab.len()
                 && aa
@@ -81,6 +126,13 @@ pub fn conv(globals: &Globals, level: usize, a: &V, b: &V) -> bool {
         (Val::Action(a), Val::Action(b)) => conv_action(globals, level, a, b),
         _ => false,
     }
+}
+
+fn conv_slices(globals: &Globals, level: usize, a: &[V], b: &[V]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b.iter())
+            .all(|(x, y)| conv(globals, level, x, y))
 }
 
 fn conv_action(globals: &Globals, level: usize, a: &Action, b: &Action) -> bool {

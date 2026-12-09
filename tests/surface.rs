@@ -310,3 +310,114 @@ fn main(): U32 {
         "constructor pattern requires an enum value",
     );
 }
+
+#[test]
+fn struct_fields_mutate_in_place() {
+    let globals = elaborate(
+        r#"
+struct Point { x: U32, y: U32 }
+
+fn main(): U32 {
+  let mut p = Point { x: 1u32, y: 2u32 }
+  p.x = p.x + 40u32
+  p.y = p.y * 3u32
+  p.x * 100u32 + p.y
+}
+"#,
+    );
+    let value = main_value(&globals);
+    match &*value {
+        Val::PrimLit(PrimLit::U32(n)) => assert_eq!(*n, 4106),
+        other => panic!("expected u32, got {:?}", other),
+    }
+}
+
+#[test]
+fn nested_struct_fields_mutate_in_place() {
+    let globals = elaborate(
+        r#"
+struct Inner { value: U32 }
+struct Outer { inner: Inner, tag: U32 }
+
+fn main(): U32 {
+  let mut o = Outer { inner: Inner { value: 1u32 }, tag: 2u32 }
+  o.inner.value = o.inner.value + 40u32
+  o.tag = o.inner.value + o.tag
+  o.inner.value * 100u32 + o.tag
+}
+"#,
+    );
+    let value = main_value(&globals);
+    match &*value {
+        Val::PrimLit(PrimLit::U32(n)) => assert_eq!(*n, 4143),
+        other => panic!("expected u32, got {:?}", other),
+    }
+}
+
+#[test]
+fn tuple_struct_fields_mutate_by_position() {
+    let globals = elaborate(
+        r#"
+struct Pair(x: U32, y: U32)
+
+fn main(): U32 {
+  let mut p: Pair = Pair(3u32, 4u32)
+  p.0 = p.0 * 10u32
+  p.1 = p.1 + 1u32
+  p.0 * 100u32 + p.1
+}
+"#,
+    );
+    let value = main_value(&globals);
+    match &*value {
+        Val::PrimLit(PrimLit::U32(n)) => assert_eq!(*n, 3005),
+        other => panic!("expected u32, got {:?}", other),
+    }
+}
+
+#[test]
+fn struct_field_mutation_requires_a_mutable_place() {
+    assert_rejected(
+        r#"
+struct Point { x: U32, y: U32 }
+fn main(): U32 {
+  let p = Point { x: 1u32, y: 2u32 }
+  p.x = 2u32
+  p.x
+}
+"#,
+        "cannot assign through an immutable place",
+    );
+}
+
+#[test]
+fn a_moved_struct_cannot_be_reused() {
+    assert_rejected(
+        r#"
+struct Point { x: U32, y: U32 }
+fn main(): U32 {
+  let p = Point { x: 1u32, y: 2u32 }
+  let mut q = p
+  q.x = 9u32
+  p.x
+}
+"#,
+        "`p` was moved",
+    );
+}
+
+#[test]
+fn a_struct_field_cannot_be_moved_out_of_a_place() {
+    assert_rejected(
+        r#"
+struct Point { x: U32, y: U32 }
+struct Holder { point: Point }
+fn main(): U32 {
+  let h = Holder { point: Point { x: 1u32, y: 2u32 } }
+  let p = h.point
+  p.x
+}
+"#,
+        "cannot move an aggregate out of a place",
+    );
+}
