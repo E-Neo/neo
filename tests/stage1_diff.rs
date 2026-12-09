@@ -166,6 +166,22 @@ fn kernel_type_and_verdict_differential() {
                 ("unit_eq", "fn f(a: Unit, b: Unit): Bool { a == b }"),
                 ("string_length", "fn f(): U32 { \"abc\".length() }"),
                 ("bytes_get", "fn f(): U32 { b\"abc\".get(0u32) }"),
+                (
+                    "struct_tuple",
+                    "struct Pair(x: U32, y: U32)\nfn f(p: Pair): U32 {\n  match p {\n    Pair(a, b) => a + b\n  }\n}",
+                ),
+                (
+                    "struct_record",
+                    "struct Point { x: U32, y: U32 }\nfn f(p: Point): U32 {\n  match p {\n    Point(a, b) => a + b\n  }\n}",
+                ),
+                (
+                    "struct_construct",
+                    "struct Point { x: U32, y: U32 }\nfn f(): Point {\n  Point(1u32, 2u32)\n}",
+                ),
+                (
+                    "struct_parameterized",
+                    "struct Box[T: Type](value: T)\nfn f(b: Box[U32]): U32 {\n  match b {\n    Box(x) => x\n  }\n}",
+                ),
                 ("io_pure", "fn f(): IO[U32] { IO::pure(1u32) }"),
                 (
                     "io_bind",
