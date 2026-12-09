@@ -51,6 +51,29 @@ wasmtime --dir . target/s2.wasm build stage1/driver.neo -o target/s3.wasm
 reproduce a release from a downloaded seed and verify the published hash, use
 `scripts/bootstrap.sh` (see [`docs/bootstrap.md`](../docs/bootstrap.md)).
 
+## Language coverage
+
+Stage 1 currently supports the original language plus:
+
+- `struct` declarations in record (`{ x: T }`) and tuple (`(x: T)`) form;
+- record literals with fields in any order;
+- positional and named field reads (`p.0`, `p.x`), including nested reads;
+- positional patterns for structs;
+- parameterised structs and generic field reads.
+
+A struct lowers to a one-constructor enum. Record literals are reordered before
+resolution, and field reads lower to generated per-field accessor functions, so
+the kernel and code generator need no struct-specific term forms.
+
+Still unsupported in Stage 1 (Stage 0 has them):
+
+- `type` aliases;
+- n-ary tuples;
+- mutation: `let mut`, `&mut` parameters and receivers, assignment,
+  `field_set`, and `array_set`;
+- `.clone()` and strict move/borrow checking;
+- record patterns such as `Point { x, y }` (Stage 0 also lacks these).
+
 ## Gates
 
 - `cargo test`: frontend, elaboration, codegen, loader, and style checks.
