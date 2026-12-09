@@ -2551,6 +2551,33 @@ impl Shape {
 receiver type, so `String.length`, `Bytes.length`, and a user `List.length` may
 all exist at once.
 
+### Structs, record literals, and fields
+
+`examples/structs.neo`:
+
+```neo
+struct Point { x: U32, y: U32 }
+struct Pair(head: Point, tail: Point)
+struct Meter(value: U32)
+
+fn add(a: Meter, b: Meter): Meter {
+  Meter(a.0 + b.0)
+}
+
+fn main(): IO[U32] {
+  let p = Pair {
+    tail: Point { y: 4u32, x: 3u32 },
+    head: Point { x: 1u32, y: 2u32 }
+  }
+  let total = add(Meter(p.head.x), Meter(p.tail.y))
+  IO::pure(p.tail.x * 100u32 + p.head.x * 10u32 + total.0)
+}
+```
+
+The record literals list their fields out of declaration order. The example
+combines nested named reads, a tuple struct (`Meter`), and a struct passed by
+value; it exits with `315`.
+
 ---
 
 ## 19. Coming from other languages
