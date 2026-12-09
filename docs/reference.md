@@ -281,6 +281,9 @@ A program is a sequence of items:
 mod name { ... }
 use path::{Name, other as alias, *}
 enum Name { ... }
+struct Name { field: Ty, ... }
+struct Name(Ty, ...)
+type Name[params] = Ty
 extern fn capability(parameter, ...): IO[T] = "import"
 fn name[implicit, ...](parameter, ...): Result { ... }
 impl[implicit, ...] Name[implicit, ...] { ... }
@@ -288,9 +291,10 @@ impl[implicit, ...] Name[implicit, ...] { ... }
 
 Rules:
 
-- `mod`, `use`, `enum`, `extern fn`, `fn`, and `impl` may appear at the top
-  level and inside a module. `pub` may prefix `mod`, `use`, `enum`, `extern
-  fn`, and `fn`; `impl` blocks are never public, but their methods may be.
+- `mod`, `use`, `enum`, `struct`, `type`, `extern fn`, `fn`, and `impl` may
+  appear at the top level and inside a module. `pub` may prefix `mod`, `use`,
+  `enum`, `struct`, `type`, `extern fn`, and `fn`; `impl` blocks are never
+  public, but their methods may be.
 - Modules and their items live in one namespace per module. A module may not
   redefine a name already used by an item or by a module at the same path.
 - Items are resolved before elaboration and elaborated in dependency order, so
@@ -476,6 +480,52 @@ IxVec[Nat, 2]
 Parameters of a type constructor are written in `[]`. A function may declare
 implicit parameters in `[]` and explicit parameters in `()`; calls omit the
 implicit ones by default. See [implicit parameters](#implicit-parameters).
+
+### Tuple types
+
+A tuple type lists two or more component types:
+
+```neo
+(U32, String)
+(Nat, Nat, Nat)
+```
+
+Tuples are n-ary, not nested. A tuple value is written the same way and its
+components are read with `.0`, `.1`, and so on. Tuples are linear values: a
+binding moves the tuple, and `.clone()` copies it. See
+[value semantics](#value-semantics-moves-borrows-and-clone).
+
+### Struct types
+
+A `struct` declares a nominal aggregate with one constructor:
+
+```neo
+struct Point { x: U32, y: U32 }
+struct Pair(U32, U32)
+struct Box[T: Type] { value: T }
+```
+
+Field types may mention the struct's parameters but not earlier field values.
+A struct is a type, not an alias: `Point` is distinct from any other type with
+the same fields. Structs lower to a one-constructor inductive, so pattern
+matching and recursion work as for an enum. The struct name and its constructor
+may share a bare name (`Point` builds `Point`).
+
+### Type aliases
+
+`type` declares a transparent synonym:
+
+```neo
+type Pair[T: Type] = (T, T)
+type PairU32 = Pair[U32]
+type Handler = fn(U32) -> U32
+type Choice = Option[U32]
+```
+
+An alias is unfolded by the kernel during conversion, so it is interchangeable
+with its definition everywhere a type is expected. Aliases may name tuples,
+structs, enums, primitives, and other aliases. A self-referential alias is
+rejected, and an alias cannot be the target of an `impl` block.
 
 ### Primitive types
 
@@ -1020,6 +1070,69 @@ xs.length[Nat]()
 Method declarations are checked before use: the namespace must be a type, the
 first explicit parameter must have that type, and `Type.name` cannot be
 declared twice.
+
+### Tuple and struct literals
+
+```neo
+(1u32, 2u32)                 // tuple
+Point { x: 1u32, y: 2u32 }   // record struct; field order is irrelevant
+Pair(1u32, 2u32)             // tuple struct
+```
+
+A record literal must supply every field exactly once. Fields are reordered to
+declaration order, so `Point { y: 2u32, x: 1u32 }` is the same value. A
+parameterised struct needs an expected type when the constructor arguments do
+not determine its parameters.
+
+### Field access and projection
+
+```neo
+p.x          // named field
+p.0          // positional field of a tuple struct
+t.1          // tuple component
+```
+
+Field access reads a field without moving the whole aggregate. Tuple
+components are projected directly. Struct fields lower to a one-constructor
+match, so a struct may also be destructured with a pattern:
+`Point { a, b }` or `Point(a, b)`.
+
+### Value semantics: moves, borrows, and clone
+
+Neo aggregates are values, not references:
+
+- `let q = p` **moves** `p` when `p` is a struct or tuple. Reading `p` again
+  is an error; there are no implicit copies.
+- Passing a struct or tuple to an owned parameter moves it. A moved binding
+  cannot be reused.
+- An aggregate field is a place, not a free value. `let inner = holder.point`
+  is rejected; call `.clone()` to make an owned copy.
+- `.clone()` is a deep copy. It works on primitives, tuples, structs, enums,
+  `Vec`, and `Array`. Clone needs a concrete type: cloning a value whose type
+  mentions a generic parameter is rejected because the generated code has no
+  runtime type information.
+- A `&T` parameter borrows; a `&mut T` parameter takes a unique mutable borrow.
+  Two mutable borrows of the same place cannot appear in one call.
+- Legacy enum and `Vec` values may be reused without `.clone()`. Structs and
+  tuples follow the strict move rules above.
+
+### Mutation
+
+A place can be assigned when it is rooted in a `let mut` binding or a `&mut`
+parameter:
+
+```neo
+let mut p = Point { x: 1u32, y: 2u32 }
+p.x = 2u32
+p.inner.value = 3u32          // nested field
+v[0u32].x = 4u32              // field of a vector element
+a[1u32] = 9u32                // fixed-length array element
+```
+
+Assigning through an immutable place is rejected. `Array.set` and `Vec.set`
+provide the same checked store as a method; `Array.set` returns `None` when the
+index is out of bounds. Mutation is in place: it updates the existing block
+rather than rebuilding the aggregate.
 
 ### Parentheses
 
@@ -1889,8 +2002,8 @@ A simplified EBNF. `NEWLINE` is significant outside parentheses.
 ```ebnf
 program      ::= { NEWLINE } { item { NEWLINE } }
 
-item         ::= [ "pub" ] ( mod_decl | use_decl | enum_decl
-                           | extern_decl | fn_decl )
+item         ::= [ "pub" ] ( mod_decl | use_decl | enum_decl | struct_decl
+                           | type_decl | extern_decl | fn_decl )
                | impl_decl
 mod_decl     ::= "mod" IDENT ( ";" | "{" { NEWLINE } { item NEWLINE } "}" )
 use_decl     ::= "use" use_tree
@@ -1903,6 +2016,11 @@ enum_decl    ::= "enum" IDENT [ "[" params "]" ]
                  [ ":" expr ]
                  "{" { NEWLINE } { ctor NEWLINE } "}"
 ctor         ::= IDENT [ "(" fields ")" ] [ ":" expr ]
+
+struct_decl  ::= "struct" IDENT [ "[" params "]" ]
+                 ( "{" { NEWLINE } { [ IDENT ":" ] expr NEWLINE } "}"
+                 | "(" fields ")" )
+type_decl    ::= "type" IDENT [ "[" params "]" ] "=" expr
 
 extern_decl  ::= "extern" "fn" IDENT [ "[" params "]" ] "(" params ")"
                  ":" cmp_expr "=" STRING
@@ -1939,9 +2057,10 @@ app          ::= atom { postfix }
 postfix      ::= "[" args "]"
                | "(" args ")"
                | "." IDENT [ "[" args "]" ] "(" args ")"
+               | "." NUMERAL
 args         ::= [ expr { "," expr } ]
 
-atom         ::= IDENT { "::" IDENT }
+atom         ::= path [ "{" { field "," } "}" ]
                | NUMERAL
                | STRING
                | BYTES
@@ -1980,7 +2099,14 @@ Notes:
   the parameters for all of its methods.
 - A postfix `.name(args)` is a method call. It requires the argument list,
   even when the method takes none: `s.length()`. It cannot be partially
-  applied or used as a value.
+  applied or used as a value. A postfix `.name` without an argument list reads
+  a struct field, and `.NUMERAL` reads a tuple component or a tuple-struct
+  field.
+- `=` is assignment when its left side is a place (`x`, `p.field`, `t.0`,
+  `v[i]`); otherwise it is equality. A block statement may assign a place, but
+  a statement expression must have type `Unit`.
+- A record literal `Name { field: value, ... }` is only recognized where a
+  block could not start, so a `match` scrutinee may need parentheses.
 - `IO[T]`, `IO::pure(e)`, and `IO::bind(m, k)` are built-in forms. `IO` takes one
   type in `[]`; the two operations take their arguments in `()`. Their names
   are reserved and cannot be redeclared at the top level.
@@ -2060,7 +2186,12 @@ Common messages:
 The following are **not** part of Stage 0, even if they appear in the long-term
 design:
 
-- references and ownership modes: `&T`, `&mut T`, `own T`;
+- an explicit `own T` parameter mode. `&T` and `&mut T` are supported, and
+  call sites borrow automatically; the receiver of a method may be `&T` or
+  `&mut T`;
+- using a type alias as an `impl` target or as the name of a record literal.
+  Aliases are transparent in type positions; write the underlying struct name
+  to build it;
 - proof-carrying `Array` indexing: `Array[T, n]` is available today through
   `Vec.to_array` and returns an `Option` from `get`. The indexed `IxVec` in
   [section 6](#6-enums) is a user-defined demonstration, not that array.
