@@ -570,36 +570,36 @@ fn is_linear_ty(globals: &Globals, ty: &V) -> bool {
 
 /// Record that `expr` moves the local it denotes, if it is a whole linear
 /// local. Aggregate fields are places, not freely movable values.
+/// The local that `expr` moves wholesale, if any. Only structs and tuples are
+/// linear; field and index places move their whole aggregate only when cloned.
+fn moving_local(globals: &Globals, ctx: &Ctx, expr: &Expr) -> Option<usize> {
+    let Expr::Var(name, _) = strip_parens(expr) else {
+        return None;
+    };
+    let index = ctx.lookup_index(name)?;
+    let ty = ctx.local_ty(index)?.clone();
+    let owned = ctx.place(index).is_some_and(|p| p.access == Access::Owned);
+    (owned && is_linear_ty(globals, &ty)).then_some(index)
+}
+
 fn consume_value(globals: &Globals, ctx: &mut Ctx, expr: &Expr) -> Result<()> {
-    let expr = strip_parens(expr);
-    match expr {
-        Expr::Var(name, _) => {
-            let Some(index) = ctx.lookup_index(name) else {
-                return Ok(());
-            };
-            let Some(ty) = ctx.local_ty(index).cloned() else {
-                return Ok(());
-            };
-            let owned = ctx.place(index).is_some_and(|p| p.access == Access::Owned);
-            if owned && is_linear_ty(globals, &ty) {
-                ctx.mark_moved(index);
-            }
-            Ok(())
-        }
-        Expr::Field { .. } | Expr::Index { .. } => {
-            let Some((place, ty)) = place_expr(globals, ctx, expr) else {
-                return Ok(());
-            };
-            if place.access == Access::Owned && is_linear_ty(globals, &ty) {
-                return Err(Error::at(
-                    expr.span(),
-                    "cannot move an aggregate out of a place; clone it to make an owned copy",
-                ));
-            }
-            Ok(())
-        }
-        _ => Ok(()),
+    if let Some(index) = moving_local(globals, ctx, expr) {
+        ctx.mark_moved(index);
+        return Ok(());
     }
+    let expr = strip_parens(expr);
+    if let Expr::Field { .. } | Expr::Index { .. } | Expr::Proj { .. } = expr {
+        let Some((place, ty)) = place_expr(globals, ctx, expr) else {
+            return Ok(());
+        };
+        if place.access == Access::Owned && is_linear_ty(globals, &ty) {
+            return Err(Error::at(
+                expr.span(),
+                "cannot move an aggregate out of a place; clone it to make an owned copy",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn strip_parens(expr: &Expr) -> &Expr {
@@ -755,6 +755,19 @@ fn check_call_modes(
                 return Err(Error::at(
                     arg.span(),
                     "cannot borrow a place mutably more than once in one call",
+                ));
+            }
+        }
+    }
+    for (index, arg) in args.iter().enumerate() {
+        let Some(root) = moving_local(globals, ctx, arg) else {
+            continue;
+        };
+        for (other, other_arg) in args.iter().enumerate() {
+            if other != index && root_index(ctx, other_arg) == Some(root) {
+                return Err(Error::at(
+                    arg.span(),
+                    "cannot move a place that another argument also uses in the same call",
                 ));
             }
         }

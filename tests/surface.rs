@@ -526,6 +526,21 @@ fn main(): U32 { 0u32 }
 }
 
 #[test]
+fn a_place_cannot_be_moved_twice_in_one_call() {
+    assert_rejected(
+        r#"
+struct Point { x: U32, y: U32 }
+fn add(a: Point, b: Point): U32 { a.x + b.x }
+fn main(): U32 {
+  let p = Point { x: 1u32, y: 2u32 }
+  add(p, p)
+}
+"#,
+        "cannot move a place that another argument also uses",
+    );
+}
+
+#[test]
 fn a_moved_struct_cannot_be_reused() {
     assert_rejected(
         r#"
