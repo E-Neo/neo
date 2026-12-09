@@ -474,6 +474,28 @@ fn main(): U32 {
 }
 
 #[test]
+fn a_struct_field_can_be_indexed() {
+    let globals = elaborate(
+        r#"
+struct Bag[T: Type] { items: Vec[T] }
+
+fn main(): U32 {
+  let xs: List[U32] = Cons(1u32, Cons(2u32, Nil))
+  let b: Bag[U32] = Bag { items: xs.to_vec() }
+  let mut d = b.clone()
+  d.items[0u32] = 7u32
+  b.items[0u32] * 10u32 + d.items[0u32]
+}
+"#,
+    );
+    let value = main_value(&globals);
+    match &*value {
+        Val::PrimLit(PrimLit::U32(n)) => assert_eq!(*n, 17),
+        other => panic!("expected u32, got {:?}", other),
+    }
+}
+
+#[test]
 fn type_aliases_unfold() {
     let globals = elaborate(
         r#"

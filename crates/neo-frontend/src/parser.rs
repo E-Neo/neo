@@ -1050,7 +1050,9 @@ impl Parser {
                     continue;
                 }
                 let name = self.expect_ident("expected a field or method name after `.`")?;
-                if !self.at(&Tok::LBracket) && !self.at(&Tok::LParen) {
+                let is_method = self.at(&Tok::LParen)
+                    || (self.at(&Tok::LBracket) && self.bracket_starts_call());
+                if !is_method {
                     f = Expr::Field {
                         base: Box::new(f),
                         name,

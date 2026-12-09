@@ -1066,6 +1066,25 @@ fn main(): IO[U32] {
 }
 
 #[test]
+fn a_struct_field_can_be_indexed() {
+    check_exit(
+        r#"
+struct Bag[T: Type] { items: Vec[T] }
+
+fn main(): IO[U32] {
+  let xs: List[U32] = Cons(1u32, Cons(2u32, Nil))
+  let b: Bag[U32] = Bag { items: xs.to_vec() }
+  let mut d = b.clone()
+  d.items[0u32] = 7u32
+  IO::pure(b.items[0u32] * 10u32 + d.items[0u32])
+}
+"#,
+        "field-index",
+        17,
+    );
+}
+
+#[test]
 fn type_aliases_build() {
     check_exit(
         r#"
