@@ -1045,6 +1045,27 @@ fn main(): IO[U32] {
 }
 
 #[test]
+fn clone_copies_an_array_deeply() {
+    check_exit(
+        r#"
+fn main(): IO[U32] {
+  let xs: List[U32] = Cons(1u32, Cons(2u32, Nil))
+  match xs.to_vec().to_array() {
+    APair(n, a) => {
+      let b = a.clone()
+      let mut c = b
+      c[0u32] = 7u32
+      IO::pure(a[0u32] * 10u32 + c[0u32])
+    }
+  }
+}
+"#,
+        "clone-array",
+        17,
+    );
+}
+
+#[test]
 fn type_aliases_build() {
     check_exit(
         r#"

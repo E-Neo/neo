@@ -450,6 +450,30 @@ fn main(): U32 {
 }
 
 #[test]
+fn clone_copies_an_array_deeply() {
+    let globals = elaborate(
+        r#"
+fn main(): U32 {
+  let xs: List[U32] = Cons(1u32, Cons(2u32, Nil))
+  match xs.to_vec().to_array() {
+    APair(n, a) => {
+      let b = a.clone()
+      let mut c = b
+      c[0u32] = 7u32
+      a[0u32] * 10u32 + c[0u32]
+    }
+  }
+}
+"#,
+    );
+    let value = main_value(&globals);
+    match &*value {
+        Val::PrimLit(PrimLit::U32(n)) => assert_eq!(*n, 17),
+        other => panic!("expected u32, got {:?}", other),
+    }
+}
+
+#[test]
 fn type_aliases_unfold() {
     let globals = elaborate(
         r#"

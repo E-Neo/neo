@@ -1794,14 +1794,18 @@ fn elab_method(
 
 fn is_cloneable(globals: &Globals, ty: &V) -> bool {
     let ty = force(globals, ty.clone());
-    let shaped = match &*ty {
+    match &*ty {
         Val::PrimTy(_) => true,
-        Val::Ind(name, _) => name != "IO",
         Val::Eq(..) | Val::Refl(..) => true,
+        // The length index does not affect the representation, so `Array[T, n]`
+        // is cloneable whenever `T` is, even when `n` is symbolic.
+        Val::Ind(name, args) if name == "Vec" || name == "Array" => args
+            .first()
+            .is_some_and(|elem| is_cloneable(globals, elem) && !has_free_var(globals, elem)),
+        Val::Ind(name, args) => name != "IO" && args.iter().all(|arg| !has_free_var(globals, arg)),
         Val::TupTy(items) => items.iter().all(|item| is_cloneable(globals, item)),
         _ => false,
-    };
-    shaped && !has_free_var(globals, &ty)
+    }
 }
 
 /// Whether a value mentions a local (a generic type parameter, for example).
