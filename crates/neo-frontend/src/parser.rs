@@ -899,7 +899,24 @@ impl Parser {
             if self.at(&Tok::Dot) {
                 let span = self.peek().span;
                 self.advance();
-                let name = self.expect_ident("expected a method name after `.`")?;
+                if let Tok::Numeral(n, None) = self.peek().tok {
+                    self.advance();
+                    f = Expr::Proj {
+                        base: Box::new(f),
+                        index: n as usize,
+                        span,
+                    };
+                    continue;
+                }
+                let name = self.expect_ident("expected a field or method name after `.`")?;
+                if !self.at(&Tok::LBracket) && !self.at(&Tok::LParen) {
+                    f = Expr::Field {
+                        base: Box::new(f),
+                        name,
+                        span,
+                    };
+                    continue;
+                }
                 let implicit = if self.at(&Tok::LBracket) {
                     self.parse_args(Tok::LBracket, Tok::RBracket, true)?
                 } else {
@@ -1050,16 +1067,34 @@ impl Parser {
             Tok::LParen => {
                 let span = self.peek().span;
                 self.advance();
-                let e = self.parse_expr()?;
+                self.skip_newlines();
+                let first = self.parse_expr()?;
+                if self.at(&Tok::Comma) {
+                    let mut items = vec![first];
+                    while self.at(&Tok::Comma) {
+                        self.advance();
+                        self.skip_newlines();
+                        if self.at(&Tok::RParen) {
+                            break;
+                        }
+                        items.push(self.parse_expr()?);
+                    }
+                    self.skip_newlines();
+                    self.expect(&Tok::RParen, "expected `)` after tuple")?;
+                    if items.len() < 2 {
+                        return Err(Error::at(span, "a tuple needs at least two components"));
+                    }
+                    return Ok(Expr::Tup(items, span));
+                }
                 if self.at(&Tok::Colon) {
                     self.advance();
                     self.skip_newlines();
                     let ty = self.parse_type_expr()?;
                     self.expect(&Tok::RParen, "expected `)` after ascription")?;
-                    Ok(Expr::Ascribe(Box::new(e), Box::new(ty), span))
+                    Ok(Expr::Ascribe(Box::new(first), Box::new(ty), span))
                 } else {
                     self.expect(&Tok::RParen, "expected `)`")?;
-                    Ok(Expr::Paren(Box::new(e), span))
+                    Ok(Expr::Paren(Box::new(first), span))
                 }
             }
             Tok::LBrace => {
@@ -1119,6 +1154,34 @@ impl Parser {
             Tok::Underscore => {
                 self.advance();
                 Ok(Pattern::Wild(span))
+            }
+            Tok::LParen => {
+                self.advance();
+                self.skip_newlines();
+                let mut items = vec![self.parse_pattern()?];
+                if !self.at(&Tok::Comma) {
+                    return Err(Error::at(
+                        span,
+                        "a tuple pattern needs at least two components",
+                    ));
+                }
+                while self.at(&Tok::Comma) {
+                    self.advance();
+                    self.skip_newlines();
+                    if self.at(&Tok::RParen) {
+                        break;
+                    }
+                    items.push(self.parse_pattern()?);
+                }
+                self.skip_newlines();
+                self.expect(&Tok::RParen, "expected `)` after tuple pattern")?;
+                if items.len() < 2 {
+                    return Err(Error::at(
+                        span,
+                        "a tuple pattern needs at least two components",
+                    ));
+                }
+                Ok(Pattern::Tup(items, span))
             }
             Tok::Ident(name) => {
                 self.advance();

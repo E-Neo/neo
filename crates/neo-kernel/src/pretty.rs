@@ -24,6 +24,15 @@ fn term_at(globals: &Globals, names: &mut Vec<String>, tm: &RcTm) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
+        Tm::TupTy(items) | Tm::Tup(items) => format!(
+            "({})",
+            items
+                .iter()
+                .map(|e| term_at(globals, names, e))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        Tm::Proj(scrut, i) => format!("{}.{}", term_at(globals, names, scrut), i),
         Tm::Var(i) => {
             if *i < names.len() {
                 names[names.len() - 1 - i].clone()

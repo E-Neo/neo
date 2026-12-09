@@ -186,6 +186,12 @@ fn walk(
                 walk(globals, arg, env, false, fname, report);
             }
         }
+        Tm::TupTy(items) | Tm::Tup(items) => {
+            for item in items {
+                walk(globals, item, env, false, fname, report);
+            }
+        }
+        Tm::Proj(scrut, _) => walk(globals, scrut, env, false, fname, report),
         Tm::Io(t) => walk(globals, t, env, false, fname, report),
         Tm::IoPure(v) => walk(globals, v, env, owned, fname, report),
         Tm::IoBind { m, k } => {

@@ -4,10 +4,11 @@ use crate::check::{self, Access, Ctx, Place};
 use crate::conv::{conv, conv_ty};
 use crate::core::{
     Branch, PrimLit, PrimOp, PrimTy, RcTm, Tm, abstract_term, app, const_, eq, extern_call, ind,
-    io, io_bind, io_pure, lam, pi, pi_with, prim_lit, prim_op, prim_ty, rc, shift, var,
+    io, io_bind, io_pure, lam, pi, pi_with, prim_lit, prim_op, prim_ty, proj, rc, shift, tup,
+    tup_ty, var,
 };
 use crate::env::{CtorInfo, EnumInfo, ExternInfo, GlobalDef, Globals, Ownership, Sort};
-use crate::eval::{apply_pi, eval, eval_closure, force, vapp};
+use crate::eval::{apply_pi, eval, eval_closure, force, vapp, vproj};
 use crate::quote::quote;
 use crate::resolve::{self, Mode};
 use crate::surface::*;
@@ -739,6 +740,13 @@ fn elab_fn_body(globals: &mut Globals, decl: &FnDecl, name: &str, info: &FnTypeI
 }
 
 fn elab_type(globals: &Globals, ctx: &mut Ctx, expr: &Expr) -> Result<RcTm> {
+    if let Expr::Tup(items, _) = expr {
+        let mut tms = Vec::with_capacity(items.len());
+        for item in items {
+            tms.push(elab_type(globals, ctx, item)?);
+        }
+        return Ok(tup_ty(tms));
+    }
     match expr {
         Expr::Var(name, span) if name.starts_with(resolve::AMBIG_PREFIX) => {
             let chosen = choose_ambiguous_type(globals, name, *span)?;
@@ -856,6 +864,44 @@ pub fn elab_infer(globals: &Globals, ctx: &mut Ctx, expr: &Expr) -> Result<(RcTm
             Ok((tm, v))
         }
         Expr::Block(b) => elab_block_infer(globals, ctx, b),
+        Expr::Tup(items, _) => {
+            let mut tms = Vec::with_capacity(items.len());
+            let mut tys = Vec::with_capacity(items.len());
+            for item in items {
+                let (tm, ty) = elab_infer(globals, ctx, item)?;
+                tms.push(tm);
+                tys.push(ty);
+            }
+            Ok((tup(tms), vtup_ty(tys)))
+        }
+        Expr::Proj { base, index, span } => {
+            let (base_tm, base_ty) = elab_infer(globals, ctx, base)?;
+            let base_ty = force(globals, base_ty);
+            match &*base_ty {
+                Val::TupTy(items) => match items.get(*index) {
+                    Some(ty) => Ok((proj(base_tm, *index), ty.clone())),
+                    None => Err(Error::at(
+                        *span,
+                        format!("tuple index `{}` is out of range", index),
+                    )),
+                },
+                _ => {
+                    let shown = crate::pretty::show_val(globals, ctx.level(), &base_ty);
+                    Err(Error::at(
+                        *span,
+                        format!("`.{}` expects a tuple, found `{}`", index, shown),
+                    ))
+                }
+            }
+        }
+        Expr::Field { base, name, span } => {
+            let (_base_tm, base_ty) = elab_infer(globals, ctx, base)?;
+            let shown = crate::pretty::show_val(globals, ctx.level(), &force(globals, base_ty));
+            Err(Error::at(
+                *span,
+                format!("no field `{}` on type `{}`", name, shown),
+            ))
+        }
         Expr::Index { base, index, span } => elab_index(globals, ctx, base, index, *span),
         Expr::Assign { place, value, span } => elab_assign(globals, ctx, place, value, *span),
         Expr::Borrow { span, .. } => Err(Error::at(
@@ -1887,6 +1933,12 @@ fn collect_free_levels(tm: &RcTm, level: usize, depth: usize, out: &mut Vec<usiz
                 collect_free_levels(item, level, depth, out);
             }
         }
+        Tm::TupTy(items) | Tm::Tup(items) => {
+            for item in items {
+                collect_free_levels(item, level, depth, out);
+            }
+        }
+        Tm::Proj(scrut, _) => collect_free_levels(scrut, level, depth, out),
         Tm::PrimOp(_, args) => {
             for arg in args {
                 collect_free_levels(arg, level, depth, out);
@@ -3057,6 +3109,53 @@ fn elab_match(
         );
     }
 
+    if let Val::TupTy(tys) = &*scrut_ty {
+        let arms: Vec<Arm> = arms
+            .iter()
+            .map(|arm| {
+                let mut arm = arm.clone();
+                simplify_pattern(&mut arm.pattern);
+                arm
+            })
+            .collect();
+        for arm in &arms {
+            match &arm.pattern {
+                Pattern::Tup(subpats, aspan) => {
+                    if subpats.len() != tys.len() {
+                        return Err(Error::at(
+                            *aspan,
+                            format!(
+                                "tuple pattern has {} component(s), but the value has {}",
+                                subpats.len(),
+                                tys.len()
+                            ),
+                        ));
+                    }
+                }
+                Pattern::Var(..) | Pattern::Wild(..) => {}
+                Pattern::Ctor(_, _, aspan) => {
+                    return Err(Error::at(
+                        *aspan,
+                        "match: a constructor pattern requires an enum value",
+                    ));
+                }
+            }
+        }
+        let rows: Vec<MatchRow> = arms
+            .iter()
+            .map(|arm| MatchRow {
+                pats: vec![arm.pattern.clone()],
+                arm,
+                bindings: Vec::new(),
+            })
+            .collect();
+        let columns = [MatchColumn {
+            ty: scrut_ty.clone(),
+            value: eval(globals, &ctx.env, &scrut_tm),
+        }];
+        return elab_matrix(globals, ctx, &columns, &rows, expected, span);
+    }
+
     let (enum_name, params) = match &*scrut_ty {
         Val::Ind(name, args) => (name.clone(), args.clone()),
         _ => {
@@ -3504,6 +3603,79 @@ fn elab_matrix<'a>(
         return elab_matrix(globals, ctx, &columns[1..], &dropped, expected, span);
     }
 
+    // A tuple column specializes into one column per component. Tuple
+    // patterns are irrefutable on their own; nested patterns are matched by
+    // the recursion.
+    if let Val::TupTy(tys) = &*col_ty {
+        let arity = tys.len();
+        let mut new_columns = Vec::with_capacity(arity + columns.len() - 1);
+        for (j, ty) in tys.iter().enumerate() {
+            new_columns.push(MatchColumn {
+                ty: ty.clone(),
+                value: vproj(globals, column.value.clone(), j),
+            });
+        }
+        new_columns.extend(columns[1..].iter().cloned());
+
+        let mut new_rows = Vec::new();
+        for row in rows {
+            match &row.pats[0] {
+                Pattern::Tup(subpats, pat_span) => {
+                    if subpats.len() != arity {
+                        return Err(Error::at(
+                            *pat_span,
+                            format!(
+                                "tuple pattern has {} component(s), but the value has {}",
+                                subpats.len(),
+                                arity
+                            ),
+                        ));
+                    }
+                    let mut pats = subpats.clone();
+                    pats.extend_from_slice(&row.pats[1..]);
+                    new_rows.push(MatchRow {
+                        pats,
+                        arm: row.arm,
+                        bindings: row.bindings,
+                    });
+                }
+                Pattern::Var(name, _) => {
+                    let mut pats = vec![Pattern::Wild(row.pats[0].span()); arity];
+                    pats.extend_from_slice(&row.pats[1..]);
+                    let mut bindings = row.bindings;
+                    bindings.push((name.clone(), column.ty.clone(), column.value.clone()));
+                    new_rows.push(MatchRow {
+                        pats,
+                        arm: row.arm,
+                        bindings,
+                    });
+                }
+                Pattern::Wild(_) => {
+                    let mut pats = vec![Pattern::Wild(row.pats[0].span()); arity];
+                    pats.extend_from_slice(&row.pats[1..]);
+                    new_rows.push(MatchRow {
+                        pats,
+                        arm: row.arm,
+                        bindings: row.bindings,
+                    });
+                }
+                Pattern::Ctor(_, _, pat_span) => {
+                    return Err(Error::at(
+                        *pat_span,
+                        "match: a constructor pattern requires an enum value",
+                    ));
+                }
+            }
+        }
+        if new_rows.is_empty() {
+            return Err(Error::at(
+                span,
+                "match is not exhaustive: some nested value has no matching pattern",
+            ));
+        }
+        return elab_matrix(globals, ctx, &new_columns, &new_rows, expected, span);
+    }
+
     // An index solution can make a field's value a known constructor. In that
     // case there is nothing to match: decompose the value directly and check
     // each pattern against it.
@@ -3549,6 +3721,12 @@ fn elab_matrix<'a>(
                     });
                 }
                 Pattern::Ctor(..) => {}
+                Pattern::Tup(_, pat_span) => {
+                    return Err(Error::at(
+                        *pat_span,
+                        "match: a tuple pattern requires a tuple value",
+                    ));
+                }
                 Pattern::Var(name, _) => {
                     let mut pats = vec![Pattern::Wild(row.pats[0].span()); ctor.num_fields];
                     pats.extend_from_slice(&row.pats[1..]);
@@ -3816,6 +3994,12 @@ fn specialize_ctor<'a>(
                 });
             }
             Pattern::Ctor(..) => {}
+            Pattern::Tup(_, pat_span) => {
+                return Err(Error::at(
+                    *pat_span,
+                    "match: a tuple pattern requires a tuple value",
+                ));
+            }
             Pattern::Var(name, _) => {
                 let mut pats = vec![Pattern::Wild(row.pats[0].span()); ctor.num_fields];
                 pats.extend_from_slice(&row.pats[1..]);

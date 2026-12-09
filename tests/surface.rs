@@ -205,3 +205,54 @@ fn boolean_equality_is_typed_by_the_operands() {
     assert!(bool_main("\"abc\" == \"abc\""));
     assert!(bool_main("Unit::Unit == Unit::Unit"));
 }
+
+#[test]
+fn tuples_project_bind_and_match() {
+    let globals = elaborate(
+        r#"
+fn main(): U32 {
+  let p: (U32, U32, U32) = (1u32, 2u32, 3u32)
+  let q = (p.2, p.0)
+  match q {
+    (a, b) => match (a, b) {
+      (x, y) => x * 100u32 + y
+    }
+  }
+}
+"#,
+    );
+    let value = main_value(&globals);
+    match &*value {
+        Val::PrimLit(PrimLit::U32(n)) => assert_eq!(*n, 301),
+        other => panic!("expected u32, got {:?}", other),
+    }
+}
+
+#[test]
+fn a_tuple_pattern_must_match_the_arity() {
+    assert_rejected(
+        r#"
+fn main(): U32 {
+  match (1u32, 2u32) {
+    (a, b, c) => a
+  }
+}
+"#,
+        "component(s), but the value has",
+    );
+}
+
+#[test]
+fn a_constructor_pattern_requires_an_enum() {
+    assert_rejected(
+        r#"
+fn main(): U32 {
+  match (1u32, 2u32) {
+    Some(x) => x
+    None => 0u32
+  }
+}
+"#,
+        "constructor pattern requires an enum value",
+    );
+}

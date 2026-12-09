@@ -21,6 +21,9 @@ pub fn eval(globals: &Globals, env: &Env, tm: &RcTm) -> V {
         VecLit(items) => Rc::new(Val::Vec(Rc::new(RefCell::new(
             items.iter().map(|t| eval(globals, env, t)).collect(),
         )))),
+        TupTy(items) => vtup_ty(items.iter().map(|t| eval(globals, env, t)).collect()),
+        Tup(items) => vtup(items.iter().map(|t| eval(globals, env, t)).collect()),
+        Proj(scrut, index) => vproj(globals, eval(globals, env, scrut), *index),
         Type(u) => vtype(*u),
         Prop => vprop(),
         PrimTy(t) => vprimty(*t),
@@ -245,6 +248,8 @@ fn deep_clone(globals: &Globals, value: &V) -> V {
                 .map(|a| deep_clone(globals, a))
                 .collect(),
         )))),
+        Val::Tup(items) => vtup(items.iter().map(|a| deep_clone(globals, a)).collect()),
+        Val::TupTy(items) => vtup_ty(items.iter().map(|a| deep_clone(globals, a)).collect()),
         Val::Refl(a) => vrefl(deep_clone(globals, a)),
         Val::Eq(t, l, r) => veq(
             deep_clone(globals, t),
@@ -465,6 +470,17 @@ pub fn vapp(globals: &Globals, f: V, a: V) -> V {
         }
         Val::Neutral(n) => vneutral(Neutral::App(n.clone(), a)),
         _ => f.clone(),
+    }
+}
+
+/// Project component `index` out of a tuple value, staying neutral when the
+/// tuple is not yet known.
+pub fn vproj(globals: &Globals, value: V, index: usize) -> V {
+    let value = force(globals, value);
+    match &*value {
+        Val::Tup(items) => items.get(index).cloned().unwrap_or_else(|| value.clone()),
+        Val::Neutral(n) => vneutral(Neutral::Proj(n.clone(), index)),
+        _ => value.clone(),
     }
 }
 

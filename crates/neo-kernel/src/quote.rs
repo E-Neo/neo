@@ -45,6 +45,12 @@ pub fn quote(globals: &Globals, level: usize, v: &V) -> RcTm {
             *index,
             args.iter().map(|a| quote(globals, level, a)).collect(),
         )),
+        Val::TupTy(items) => Rc::new(Tm::TupTy(
+            items.iter().map(|a| quote(globals, level, a)).collect(),
+        )),
+        Val::Tup(items) => Rc::new(Tm::Tup(
+            items.iter().map(|a| quote(globals, level, a)).collect(),
+        )),
         Val::Eq(ty, lhs, rhs) => Rc::new(Tm::Eq(
             quote(globals, level, ty),
             quote(globals, level, lhs),
@@ -96,6 +102,7 @@ fn quote_neutral(globals: &Globals, level: usize, n: &Neutral) -> RcTm {
             quote_neutral(globals, level, f),
             quote(globals, level, a),
         )),
+        Neutral::Proj(n, i) => Rc::new(Tm::Proj(quote_neutral(globals, level, n), *i)),
         Neutral::Match {
             env,
             motive,
@@ -165,6 +172,19 @@ fn close_under(globals: &Globals, level: usize, env: &Env, tm: &RcTm, extra: usi
                 .map(|e| close_under(globals, level, env, e, extra))
                 .collect(),
         )),
+        Tm::TupTy(items) => Rc::new(Tm::TupTy(
+            items
+                .iter()
+                .map(|e| close_under(globals, level, env, e, extra))
+                .collect(),
+        )),
+        Tm::Tup(items) => Rc::new(Tm::Tup(
+            items
+                .iter()
+                .map(|e| close_under(globals, level, env, e, extra))
+                .collect(),
+        )),
+        Tm::Proj(scrut, i) => Rc::new(Tm::Proj(close_under(globals, level, env, scrut, extra), *i)),
         Tm::Var(i) => {
             if *i < extra {
                 Rc::new(Tm::Var(*i))

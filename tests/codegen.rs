@@ -938,3 +938,20 @@ fn main(): IO[Nat] {
         "tail-recursion",
     );
 }
+
+#[test]
+fn tuples_build_and_project() {
+    check_exit(
+        r#"
+fn main(): IO[U32] {
+  let p = (3u32, 4u32)
+  let q = (p.0 + p.1, p.1)
+  match q {
+    (x, y) => IO::pure(x * 100u32 + y)
+  }
+}
+"#,
+        "tuple-projection",
+        704,
+    );
+}

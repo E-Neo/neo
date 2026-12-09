@@ -64,6 +64,13 @@ pub fn conv(globals: &Globals, level: usize, a: &V, b: &V) -> bool {
                     .zip(ab.iter())
                     .all(|(x, y)| conv(globals, level, x, y))
         }
+        (Val::TupTy(aa), Val::TupTy(ab)) | (Val::Tup(aa), Val::Tup(ab)) => {
+            aa.len() == ab.len()
+                && aa
+                    .iter()
+                    .zip(ab.iter())
+                    .all(|(x, y)| conv(globals, level, x, y))
+        }
         (Val::Eq(ta, la, ra), Val::Eq(tb, lb, rb)) => {
             conv(globals, level, ta, tb)
                 && conv(globals, level, la, lb)
@@ -147,6 +154,7 @@ fn conv_neutral(globals: &Globals, level: usize, a: &Neutral, b: &Neutral) -> bo
         (Neutral::App(f, x), Neutral::App(g, y)) => {
             conv_neutral(globals, level, f, g) && conv(globals, level, x, y)
         }
+        (Neutral::Proj(n, i), Neutral::Proj(m, j)) => i == j && conv_neutral(globals, level, n, m),
         (
             Neutral::Match {
                 env: ea,

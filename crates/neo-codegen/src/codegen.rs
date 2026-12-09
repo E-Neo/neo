@@ -1818,6 +1818,16 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
             Tm::Type(_) | Tm::Prop | Tm::Pi { .. } | Tm::Ind(..) | Tm::Eq(..) | Tm::Refl(_) => {
                 self.emit(I::I32Const(0));
             }
+            Tm::TupTy(_) => self.emit(I::I32Const(0)),
+            Tm::Tup(items) => self.compile_tuple(items)?,
+            Tm::Proj(scrut, index) => {
+                self.compile(scrut)?;
+                if *index > 0 {
+                    self.emit(I::I32Const(4 * *index as i32));
+                    self.emit(I::I32Add);
+                }
+                self.emit(I::I32Load(mem(0)));
+            }
             Tm::PrimTy(_) => self.emit(I::I32Const(0)),
             Tm::PrimLit(PrimLit::U32(n)) => self.emit(I::I32Const(*n as i32)),
             Tm::PrimLit(PrimLit::Str(bytes) | PrimLit::Bytes(bytes)) => {
@@ -2844,6 +2854,26 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
             FnRef::Closure(slot) => self.make_closure(slot, &[]),
             FnRef::Zero(id) => self.emit(I::Call(defined(id))),
         }
+        Ok(())
+    }
+
+    /// Build a flat tuple block: component `i` is stored at offset `4 * i`.
+    fn compile_tuple(&mut self, items: &[RcTm]) -> Result<()> {
+        if items.is_empty() {
+            self.emit(I::I32Const(0));
+            return Ok(());
+        }
+        let size = 4 * items.len() as i32;
+        self.emit(I::I32Const(size));
+        self.emit(I::Call(self.cg.alloc_fn()));
+        let ptr = self.local();
+        self.emit(I::LocalSet(ptr));
+        for (j, item) in items.iter().enumerate() {
+            self.emit(I::LocalGet(ptr));
+            self.compile(item)?;
+            self.emit(I::I32Store(mem(4 * j as u32)));
+        }
+        self.emit(I::LocalGet(ptr));
         Ok(())
     }
 

@@ -142,6 +142,31 @@ pub fn infer(globals: &Globals, ctx: &mut Ctx, tm: &RcTm) -> Result<V> {
         Prop => Ok(vtype(0)),
         PrimTy(_) => Ok(vtype(0)),
         PrimLit(lit) => Ok(vprimty(lit.ty())),
+        TupTy(items) => {
+            let mut level = 0;
+            for item in items {
+                let sort = infer_sort(globals, ctx, item)?;
+                level = level.max(sort.level());
+            }
+            Ok(vtype(level))
+        }
+        Tup(items) => {
+            let mut tys = Vec::with_capacity(items.len());
+            for item in items {
+                tys.push(infer(globals, ctx, item)?);
+            }
+            Ok(vtup_ty(tys))
+        }
+        Proj(scrut, index) => {
+            let scrut_ty = force(globals, infer(globals, ctx, scrut)?);
+            match &*scrut_ty {
+                Val::TupTy(tys) => tys
+                    .get(*index)
+                    .cloned()
+                    .ok_or_else(|| Error::new("tuple projection is out of range")),
+                _ => Err(Error::new("tuple projection expects a tuple")),
+            }
+        }
         PrimOp(op, args) => {
             if matches!(op, crate::core::PrimOp::Clone) {
                 if args.len() != 1 {
@@ -827,10 +852,12 @@ fn occurs(globals: &Globals, var: usize, value: &V) -> bool {
             }
             Neutral::Global(_) => false,
             Neutral::PrimOp(_, args) => args.iter().any(|a| occurs(globals, var, a)),
+            Neutral::Proj(n, _) => occurs(globals, var, &vneutral((**n).clone())),
             Neutral::Match { .. } | Neutral::J { .. } => true,
         },
         Val::Ind(_, args) => args.iter().any(|a| occurs(globals, var, a)),
         Val::Ctor(_, _, args) => args.iter().any(|a| occurs(globals, var, a)),
+        Val::TupTy(items) | Val::Tup(items) => items.iter().any(|a| occurs(globals, var, a)),
         Val::Vec(items) => items.borrow().iter().any(|e| occurs(globals, var, e)),
         Val::Eq(a, b, c) => {
             occurs(globals, var, a) || occurs(globals, var, b) || occurs(globals, var, c)

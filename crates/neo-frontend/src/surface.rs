@@ -295,6 +295,20 @@ pub enum Expr {
         index: Box<Expr>,
         span: Span,
     },
+    /// `(a, b, ...)`: an n-ary tuple value. Also used for tuple types.
+    Tup(Vec<Expr>, Span),
+    /// `base.field`: a struct field read.
+    Field {
+        base: Box<Expr>,
+        name: String,
+        span: Span,
+    },
+    /// `base.0`: a tuple component read.
+    Proj {
+        base: Box<Expr>,
+        index: usize,
+        span: Span,
+    },
     /// `place = value`, assigning through a mutable projection.
     Assign {
         place: Box<Expr>,
@@ -331,6 +345,9 @@ impl Expr {
             | Expr::Refl(s)
             | Expr::Ascribe(_, _, s)
             | Expr::Index { span: s, .. }
+            | Expr::Tup(_, s)
+            | Expr::Field { span: s, .. }
+            | Expr::Proj { span: s, .. }
             | Expr::Assign { span: s, .. }
             | Expr::Borrow { span: s, .. }
             | Expr::Paren(_, s) => *s,
@@ -353,12 +370,15 @@ pub enum Pattern {
     /// A constructor pattern. The name is a canonical constructor key after
     /// resolution; before resolution it may be a surface path.
     Ctor(String, Vec<Pattern>, Span),
+    /// An n-ary tuple pattern.
+    Tup(Vec<Pattern>, Span),
 }
 
 impl Pattern {
     pub fn span(&self) -> Span {
         match self {
             Pattern::Wild(s) | Pattern::Var(_, s) | Pattern::Ctor(_, _, s) => *s,
+            Pattern::Tup(_, s) => *s,
         }
     }
 }

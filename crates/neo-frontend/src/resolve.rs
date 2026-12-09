@@ -1289,6 +1289,15 @@ impl Tree<'_> {
             }
             Expr::Block(block) => self.resolve_block(module, locals, block, deps),
             Expr::Paren(inner, _) => self.resolve_expr(module, locals, inner, deps),
+            Expr::Tup(items, _) => {
+                for item in items.iter_mut() {
+                    self.resolve_expr(module, locals, item, deps)?;
+                }
+                Ok(())
+            }
+            Expr::Field { base, .. } | Expr::Proj { base, .. } => {
+                self.resolve_expr(module, locals, base, deps)
+            }
         }
     }
 
@@ -1318,6 +1327,12 @@ impl Tree<'_> {
                 *name = key;
                 for subpat in subpats.iter_mut() {
                     self.resolve_pattern(module, subpat, binders, deps)?;
+                }
+                Ok(())
+            }
+            Pattern::Tup(items, _) => {
+                for item in items.iter_mut() {
+                    self.resolve_pattern(module, item, binders, deps)?;
                 }
                 Ok(())
             }

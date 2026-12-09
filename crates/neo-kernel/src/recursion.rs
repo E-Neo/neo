@@ -1,7 +1,7 @@
 use crate::check::{self, Ctx};
 use crate::core::{
     Branch, RcTm, Tm, app, ctor, eq, extern_call, ind, io, io_bind, io_pure, lam, pi_with, prim_op,
-    rc,
+    proj, rc, tup, tup_ty,
 };
 use crate::env::Globals;
 use crate::eval::eval;
@@ -106,6 +106,9 @@ fn inline_lets(tm: &RcTm) -> RcTm {
             implicit,
         } => pi_with(name.clone(), inline_lets(dom), inline_lets(cod), *implicit),
         Tm::Ind(name, args) => ind(name.clone(), args.iter().map(inline_lets).collect()),
+        Tm::TupTy(items) => tup_ty(items.iter().map(inline_lets).collect()),
+        Tm::Tup(items) => tup(items.iter().map(inline_lets).collect()),
+        Tm::Proj(scrut, i) => proj(inline_lets(scrut), *i),
         Tm::Io(t) => io(inline_lets(t)),
         Tm::IoPure(v) => io_pure(inline_lets(v)),
         Tm::IoBind { m, k } => io_bind(inline_lets(m), inline_lets(k)),
@@ -170,6 +173,8 @@ fn count_var(tm: &RcTm, index: usize, depth: usize) -> usize {
         Tm::Ind(_, args) | Tm::Ctor(_, _, args) => {
             args.iter().map(|a| count_var(a, index, depth)).sum()
         }
+        Tm::TupTy(items) | Tm::Tup(items) => items.iter().map(|a| count_var(a, index, depth)).sum(),
+        Tm::Proj(scrut, _) => count_var(scrut, index, depth),
         Tm::Io(t) => count_var(t, index, depth),
         Tm::IoPure(v) => count_var(v, index, depth),
         Tm::IoBind { m, k } => count_var(m, index, depth) + count_var(k, index, depth),
@@ -299,6 +304,13 @@ fn check_occurrences(name: &str, arity: usize, tm: &RcTm) -> Result<()> {
             }
             Ok(())
         }
+        Tm::TupTy(items) | Tm::Tup(items) => {
+            for item in items {
+                check_occurrences(name, arity, item)?;
+            }
+            Ok(())
+        }
+        Tm::Proj(scrut, _) => check_occurrences(name, arity, scrut),
         Tm::Match {
             motive,
             scrut,
@@ -493,6 +505,13 @@ fn check_decreasing_tm(
             }
             Ok(())
         }
+        Tm::TupTy(items) | Tm::Tup(items) => {
+            for item in items {
+                check_decreasing_tm(name, arity, item, env, calls)?;
+            }
+            Ok(())
+        }
+        Tm::Proj(scrut, _) => check_decreasing_tm(name, arity, scrut, env, calls),
         Tm::Match {
             motive,
             scrut,

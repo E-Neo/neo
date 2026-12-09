@@ -543,6 +543,12 @@ pub enum Tm {
     },
     /// Reified vec value, produced by quoting `Val::Vec`.
     VecLit(Vec<RcTm>),
+    /// An n-ary (n >= 2) tuple type.
+    TupTy(Vec<RcTm>),
+    /// An n-ary (n >= 2) tuple value.
+    Tup(Vec<RcTm>),
+    /// Projection of tuple component `i`.
+    Proj(RcTm, usize),
     Eq(RcTm, RcTm, RcTm),
     Refl(RcTm),
     J {
@@ -646,6 +652,18 @@ pub fn ctor(enum_name: impl Into<String>, index: usize, args: Vec<RcTm>) -> RcTm
     rc(Tm::Ctor(enum_name.into(), index, args))
 }
 
+pub fn tup_ty(items: Vec<RcTm>) -> RcTm {
+    rc(Tm::TupTy(items))
+}
+
+pub fn tup(items: Vec<RcTm>) -> RcTm {
+    rc(Tm::Tup(items))
+}
+
+pub fn proj(scrut: RcTm, index: usize) -> RcTm {
+    rc(Tm::Proj(scrut, index))
+}
+
 pub fn eq(ty: RcTm, lhs: RcTm, rhs: RcTm) -> RcTm {
     rc(Tm::Eq(ty, lhs, rhs))
 }
@@ -667,6 +685,9 @@ pub fn shift(tm: &RcTm, delta: isize, cutoff: usize) -> RcTm {
         Tm::VecLit(items) => rc(Tm::VecLit(
             items.iter().map(|e| shift(e, delta, cutoff)).collect(),
         )),
+        Tm::TupTy(items) => tup_ty(items.iter().map(|e| shift(e, delta, cutoff)).collect()),
+        Tm::Tup(items) => tup(items.iter().map(|e| shift(e, delta, cutoff)).collect()),
+        Tm::Proj(scrut, i) => proj(shift(scrut, delta, cutoff), *i),
         Tm::Io(t) => io(shift(t, delta, cutoff)),
         Tm::IoPure(v) => io_pure(shift(v, delta, cutoff)),
         Tm::IoBind { m, k } => io_bind(shift(m, delta, cutoff), shift(k, delta, cutoff)),
@@ -770,6 +791,17 @@ fn subst_at(tm: &RcTm, index: usize, replacement: &RcTm, depth: usize) -> RcTm {
                 .map(|e| subst_at(e, index, replacement, depth))
                 .collect(),
         )),
+        Tm::TupTy(items) => tup_ty(
+            items
+                .iter()
+                .map(|e| subst_at(e, index, replacement, depth))
+                .collect(),
+        ),
+        Tm::Tup(items) => tup(items
+            .iter()
+            .map(|e| subst_at(e, index, replacement, depth))
+            .collect()),
+        Tm::Proj(scrut, i) => proj(subst_at(scrut, index, replacement, depth), *i),
         Tm::Io(t) => io(subst_at(t, index, replacement, depth)),
         Tm::IoPure(v) => io_pure(subst_at(v, index, replacement, depth)),
         Tm::IoBind { m, k } => io_bind(
@@ -884,6 +916,17 @@ fn abstract_at(target: &RcTm, replacement: &RcTm, tm: &RcTm, depth: usize) -> Rc
                 .map(|e| abstract_at(target, replacement, e, depth))
                 .collect(),
         )),
+        Tm::TupTy(items) => tup_ty(
+            items
+                .iter()
+                .map(|e| abstract_at(target, replacement, e, depth))
+                .collect(),
+        ),
+        Tm::Tup(items) => tup(items
+            .iter()
+            .map(|e| abstract_at(target, replacement, e, depth))
+            .collect()),
+        Tm::Proj(scrut, i) => proj(abstract_at(target, replacement, scrut, depth), *i),
         Tm::Io(t) => io(abstract_at(target, replacement, t, depth)),
         Tm::IoPure(v) => io_pure(abstract_at(target, replacement, v, depth)),
         Tm::IoBind { m, k } => io_bind(
@@ -1043,6 +1086,10 @@ pub fn same_tm(a: &RcTm, b: &RcTm) -> bool {
             same_tm(a1, a2) && same_tm(b1, b2) && same_tm(c1, c2)
         }
         (Tm::Refl(a1), Tm::Refl(a2)) => same_tm(a1, a2),
+        (Tm::TupTy(a1), Tm::TupTy(a2)) | (Tm::Tup(a1), Tm::Tup(a2)) => {
+            a1.len() == a2.len() && a1.iter().zip(a2).all(|(x, y)| same_tm(x, y))
+        }
+        (Tm::Proj(a1, i1), Tm::Proj(a2, i2)) => i1 == i2 && same_tm(a1, a2),
         (
             Tm::J {
                 ty: t1,

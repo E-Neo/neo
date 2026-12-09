@@ -24,6 +24,10 @@ pub enum Val {
     Neutral(Rc<Neutral>),
     Ind(String, Vec<V>),
     Ctor(String, usize, Vec<V>),
+    /// An n-ary tuple type.
+    TupTy(Vec<V>),
+    /// An n-ary tuple value.
+    Tup(Vec<V>),
     Eq(V, V, V),
     Refl(V),
     Glob(String),
@@ -58,6 +62,8 @@ pub enum Neutral {
     Global(String),
     PrimOp(PrimOp, Vec<V>),
     App(Rc<Neutral>, V),
+    /// Projection from a stuck tuple.
+    Proj(Rc<Neutral>, usize),
     Match {
         env: Env,
         motive: RcTm,
@@ -113,6 +119,14 @@ pub fn vind(name: impl Into<String>, args: Vec<V>) -> V {
 
 pub fn vctor(enum_name: impl Into<String>, index: usize, args: Vec<V>) -> V {
     Rc::new(Val::Ctor(enum_name.into(), index, args))
+}
+
+pub fn vtup_ty(items: Vec<V>) -> V {
+    Rc::new(Val::TupTy(items))
+}
+
+pub fn vtup(items: Vec<V>) -> V {
+    Rc::new(Val::Tup(items))
 }
 
 pub fn veq(ty: V, lhs: V, rhs: V) -> V {
