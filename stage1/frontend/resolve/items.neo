@@ -17,6 +17,9 @@ use super::paths::parent_path
 use super::patterns::append_list
 use super::patterns::resolve_binders
 use super::patterns::resolve_surf_list
+use super::records::collect_structs
+use super::records::struct_accessors
+use super::records::reorder_records
 
 pub fn resolve_item(
   fuel: Nat,
@@ -230,12 +233,14 @@ pub fn resolve_program(items: List[Surf]): List[Surf] {
 }
 
 pub fn resolve_program_headers(items: List[Surf]): ResolvedProgram {
-  let decls = decl_names(items, Nil)
-  let keys = ctor_keys(items, Nil)
-  let aliases = extern_aliases(items, use_aliases(items, Nil))
-  match resolve_items(decls, keys, aliases, items, Nil, True) {
-    Err(_) => ResolvedProgram::RProg(items, RContext::RCtx(decls, keys, aliases))
-    Ok(resolved) => ResolvedProgram::RProg(resolved, RContext::RCtx(decls, keys, aliases))
+  let structs = collect_structs(resolve_surf_list(1000, items))
+  let all = items.append(struct_accessors(structs, Nil))
+  let decls = decl_names(all, Nil)
+  let keys = ctor_keys(all, Nil)
+  let aliases = extern_aliases(all, use_aliases(all, Nil))
+  match resolve_items(decls, keys, aliases, all, Nil, True) {
+    Err(_) => ResolvedProgram::RProg(all, RContext::RCtx(decls, keys, aliases, structs))
+    Ok(resolved) => ResolvedProgram::RProg(resolved, RContext::RCtx(decls, keys, aliases, structs))
   }
 }
 
@@ -246,9 +251,9 @@ pub fn resolve_body(
   body: Surf
 ): Result[Surf, Unit] {
   match context {
-    RContext::RCtx(decls, keys, aliases) => match resolve_surf(1000, module, bound, decls, keys, aliases, body) {
+    RContext::RCtx(decls, keys, aliases, structs) => match resolve_surf(1000, module, bound, decls, keys, aliases, body) {
       Err(e) => Err(e)
-      Ok(Resolved::ResEntry(resolved, _)) => Ok(resolved)
+      Ok(Resolved::ResEntry(resolved, _)) => Ok(reorder_records(structs, resolved))
     }
   }
 }

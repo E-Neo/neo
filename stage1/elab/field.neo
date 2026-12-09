@@ -1,43 +1,58 @@
-// Positional field projection for struct values: `p.0`, `p.1`, ...
+// Positional and named field reads for structs.
 //
-// A projection is parsed as a marked method with the index in its implicit
-// list. It lowers to the same one-constructor match that a positional pattern
-// would use, so the elaborator's existing match machinery computes the field
-// type and checks exhaustiveness.
+// A field read lowers to a call to a synthesized accessor function such as
+// `Point.@get0` or `Point.@field:x`. Accessors are ordinary functions whose
+// bodies are checked matches, so a projection is inferable even though the
+// kernel cannot infer a bare `Tm::Match`.
 
 use super::super::frontend::surface
 use super::super::frontend::surface::Surf
 use super::super::kernel::core
-use list_reverse
 use super::ElabError
 
-fn proj_pats(
+pub fn is_projection(site: String): Bool {
+  match site == "@proj" {
+    True => True
+    False => match site == "@field" {
+      True => True
+      False => False
+    }
+  }
+}
+
+fn apply_params(
   fuel: U32,
-  count: U32,
-  index: U32,
-  pos: U32,
-  acc: List[Surf]
-): List[Surf] {
+  tm: core::Tm,
+  params: core::Val,
+  ctx: List[core::Val]
+): Result[core::Tm, ElabError] {
   match fuel == 0u32 {
-    True => list_reverse[Surf](acc, Nil)
-    False => match count == 0u32 {
-      True => list_reverse[Surf](acc, Nil)
-      False => match pos == index {
-        True => proj_pats(
+    True => Err(ElabError::Trace("field::apply_params"))
+    False => match params {
+      core::Val::VNil => Ok(tm)
+      core::Val::VCons(param, rest) => match core::eval::quote(
+        10000,
+        core::apply::ctx_len(ctx),
+        param
+      ) {
+        Err(e) => Err(ElabError::Kernel(e))
+        Ok(param_tm) => apply_params(
           fuel - 1u32,
-          count - 1u32,
-          index,
-          pos + 1u32,
-          Cons(Surf::SPatVar("@proj"), acc)
-        )
-        False => proj_pats(
-          fuel - 1u32,
-          count - 1u32,
-          index,
-          pos + 1u32,
-          Cons(Surf::SPatWild, acc)
+          core::Tm::App(tm, param_tm),
+          rest,
+          ctx
         )
       }
+      core::Val::VVar(_) => Err(ElabError::Unsupported)
+      core::Val::VConst(_) => Err(ElabError::Unsupported)
+      core::Val::VType(_) => Err(ElabError::Unsupported)
+      core::Val::VProp => Err(ElabError::Unsupported)
+      core::Val::VInd(_, _) => Err(ElabError::Unsupported)
+      core::Val::VCtor(_, _, _) => Err(ElabError::Unsupported)
+      core::Val::VPi(_, _, _, _) => Err(ElabError::Unsupported)
+      core::Val::VLam(_, _, _, _) => Err(ElabError::Unsupported)
+      core::Val::VApp(_, _) => Err(ElabError::Unsupported)
+      core::Val::VError(e) => Err(ElabError::Kernel(e))
     }
   }
 }
@@ -48,64 +63,67 @@ pub fn elab_projection(
   ctx: List[core::Val],
   names: List[String],
   receiver: Surf,
-  implicit: Surf
+  implicit: Surf,
+  site: String,
+  field: String
 ): Result[core::Tm, ElabError] {
   match fuel == 0u32 {
     True => Err(ElabError::Trace("elab_projection"))
-    False => match surface::to_list(1000, implicit) {
-      Cons(Surf::SNum(index), Nil) => match elab::app::elab_expr(
-        fuel - 1u32,
-        globals,
-        ctx,
-        names,
-        receiver
-      ) {
-        Err(e) => Err(e)
-        Ok(rec_tm) => match core::infer::infer(10000, globals, ctx, rec_tm) {
-          Err(e) => Err(ElabError::Kernel(e))
-          Ok(core::Val::VInd(enum_name, _)) => match globals(enum_name) {
-            Some(core::EnumInfo::EnumData(_, _, _, _, ctors)) => match ctors {
-              core::CtorList::CCons(core::CtorInfo::CtorData(ctor_name, _, _, _, num_fields, _), core::CtorList::CNil) => match index < num_fields {
-                True => {
-                  let pats = proj_pats(1000u32, num_fields, index, 0u32, Nil)
-                  let pattern = Surf::SPatCtor(ctor_name, elab::defs::surf_list(pats))
-                  let arm = Surf::SArm(pattern, Surf::SVar("@proj"))
-                  let arms = Surf::SCons(arm, Surf::SNil)
-                  match elab::match_expr::elab_match(
-                    fuel - 1u32,
-                    globals,
-                    ctx,
-                    names,
-                    receiver,
-                    arms
-                  ) {
-                    Ok(tm) => Ok(tm)
-                    Err(_) => Err(ElabError::Trace("proj:match"))
-                  }
-                }
-                False => Err(ElabError::Trace("proj:index"))
+    False => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, receiver) {
+      Err(e) => Err(e)
+      Ok(rec_tm) => match core::infer::infer(10000, globals, ctx, rec_tm) {
+        Err(e) => Err(ElabError::Kernel(e))
+        Ok(core::Val::VInd(enum_name, params)) => match globals(enum_name) {
+          Some(core::EnumInfo::EnumData(_, _, _, _, ctors)) => match ctors {
+            core::CtorList::CCons(core::CtorInfo::CtorData(_, _, _, _, num_fields, _), core::CtorList::CNil) => match projection_key(enum_name, implicit, site, field, num_fields) {
+              Err(e) => Err(e)
+              Ok(key) => match apply_params(fuel - 1u32, core::Tm::Const(key), params, ctx) {
+                Err(e) => Err(e)
+                Ok(head) => Ok(core::Tm::App(head, rec_tm))
               }
-              core::CtorList::CCons(_, _) => Err(ElabError::Trace("proj:ctors"))
-              core::CtorList::CNil => Err(ElabError::Trace("proj:ctors"))
             }
-            Some(core::EnumInfo::FnData(_, _)) => Err(ElabError::Trace("proj:fn"))
-            None => Err(ElabError::Trace("proj:noenum"))
+            core::CtorList::CCons(_, _) => Err(ElabError::Unsupported)
+            core::CtorList::CNil => Err(ElabError::Unsupported)
           }
-          Ok(core::Val::VNil) => Err(ElabError::Trace("proj:notind"))
-          Ok(core::Val::VCons(_, _)) => Err(ElabError::Trace("proj:notind"))
-          Ok(core::Val::VVar(_)) => Err(ElabError::Trace("proj:notind"))
-          Ok(core::Val::VConst(_)) => Err(ElabError::Trace("proj:notind"))
-          Ok(core::Val::VType(_)) => Err(ElabError::Trace("proj:notind"))
-          Ok(core::Val::VProp) => Err(ElabError::Trace("proj:notind"))
-          Ok(core::Val::VCtor(_, _, _)) => Err(ElabError::Trace("proj:notind"))
-          Ok(core::Val::VPi(_, _, _, _)) => Err(ElabError::Trace("proj:notind"))
-          Ok(core::Val::VLam(_, _, _, _)) => Err(ElabError::Trace("proj:notind"))
-          Ok(core::Val::VApp(_, _)) => Err(ElabError::Trace("proj:notind"))
-          Ok(core::Val::VError(e)) => Err(ElabError::Kernel(e))
+          Some(core::EnumInfo::FnData(_, _)) => Err(ElabError::Unsupported)
+          None => Err(ElabError::Unsupported)
         }
+        Ok(core::Val::VNil) => Err(ElabError::Unsupported)
+        Ok(core::Val::VCons(_, _)) => Err(ElabError::Unsupported)
+        Ok(core::Val::VVar(_)) => Err(ElabError::Unsupported)
+        Ok(core::Val::VConst(_)) => Err(ElabError::Unsupported)
+        Ok(core::Val::VType(_)) => Err(ElabError::Unsupported)
+        Ok(core::Val::VProp) => Err(ElabError::Unsupported)
+        Ok(core::Val::VCtor(_, _, _)) => Err(ElabError::Unsupported)
+        Ok(core::Val::VPi(_, _, _, _)) => Err(ElabError::Unsupported)
+        Ok(core::Val::VLam(_, _, _, _)) => Err(ElabError::Unsupported)
+        Ok(core::Val::VApp(_, _)) => Err(ElabError::Unsupported)
+        Ok(core::Val::VError(e)) => Err(ElabError::Kernel(e))
       }
-      Cons(_, _) => Err(ElabError::Trace("proj:implicit"))
-      Nil => Err(ElabError::Trace("proj:implicit"))
     }
+  }
+}
+
+fn projection_key(
+  enum_name: String,
+  implicit: Surf,
+  site: String,
+  field: String,
+  num_fields: U32
+): Result[String, ElabError] {
+  match site == "@proj" {
+    True => match surface::to_list(1000, implicit) {
+      Cons(Surf::SNum(index), Nil) => match index < num_fields {
+        True => Ok(
+          enum_name
+            .concat(".@get")
+            .concat(core::show::show_u32(1000, index))
+        )
+        False => Err(ElabError::Unsupported)
+      }
+      Cons(_, _) => Err(ElabError::Unsupported)
+      Nil => Err(ElabError::Unsupported)
+    }
+    False => Ok(enum_name.concat(".@field:").concat(field))
   }
 }

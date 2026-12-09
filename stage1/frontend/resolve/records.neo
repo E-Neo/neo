@@ -1,0 +1,956 @@
+// Record-literal reordering.
+//
+// The parser keeps record fields in source order and marks them with `SField`.
+// After name resolution the head is a canonical type key, so this pass can
+// replace `Point { y: b, x: a }` with the positional constructor application
+// `Point(a, b)` using the declaration's field order. The elaborator then needs
+// no knowledge of field names.
+
+use super::super::surface
+use super::super::super::kernel::core
+use super::super::surface::Surf
+use list_reverse
+use super::StructField
+use super::StructSig
+use super::paths::parent_path
+
+fn surf_list(items: List[Surf]): Surf {
+  match items {
+    Nil => Surf::SNil
+    Cons(item, rest) => Surf::SCons(item, surf_list(rest))
+  }
+}
+
+fn last_sep(fuel: Nat, bytes: Bytes, index: U32, acc: U32): U32 {
+  match fuel {
+    Zero => acc
+    Succ(k) => match index >= bytes.length() {
+      True => acc
+      False => match bytes.get(index) == 58u32 {
+        True => match index + 1u32 < bytes.length() {
+          True => match bytes.get(index + 1u32) == 58u32 {
+            True => last_sep(k, bytes, index + 2u32, index + 2u32)
+            False => last_sep(k, bytes, index + 1u32, acc)
+          }
+          False => last_sep(k, bytes, index + 1u32, acc)
+        }
+        False => last_sep(k, bytes, index + 1u32, acc)
+      }
+    }
+  }
+}
+
+pub fn path_short(value: String): String {
+  let bytes = value.to_bytes()
+  value.slice(last_sep(1000, bytes, 0u32, 0u32), bytes.length())
+}
+
+fn field_name(field: Surf): String {
+  match field {
+    Surf::SField(name, _) => name
+    Surf::SNil => ""
+    Surf::SCons(_, _) => ""
+    Surf::ONone => ""
+    Surf::OSome(_) => ""
+    Surf::SProgram(_) => ""
+    Surf::SMod(_, _, _) => ""
+    Surf::SUse(_, _) => ""
+    Surf::SUseName(_, _) => ""
+    Surf::SUseGlob(_) => ""
+    Surf::SUseGroup(_, _) => ""
+    Surf::SEnum(_, _, _, _, _) => ""
+    Surf::SCtor(_, _, _) => ""
+    Surf::SFn(_, _, _, _, _, _, _) => ""
+    Surf::SImpl(_, _, _) => ""
+    Surf::SExtern(_, _, _, _, _, _) => ""
+    Surf::SParam(_, _, _) => ""
+    Surf::SBlock(_, _) => ""
+    Surf::SBinding(_, _, _) => ""
+    Surf::SBinder(_, _, _) => ""
+    Surf::SArm(_, _) => ""
+    Surf::SPatWild => ""
+    Surf::SPatVar(_) => ""
+    Surf::SPatCtor(_, _) => ""
+    Surf::SVar(_) => ""
+    Surf::SPath(_) => ""
+    Surf::SNum(_) => ""
+    Surf::SNumU32(_) => ""
+    Surf::SStr(_) => ""
+    Surf::SBytes(_) => ""
+    Surf::SType(_) => ""
+    Surf::SProp => ""
+    Surf::SFnType(_, _) => ""
+    Surf::SFnLam(_, _) => ""
+    Surf::SApp(_, _, _) => ""
+    Surf::SMethod(_, _, _, _, _) => ""
+    Surf::SBin(_, _, _) => ""
+    Surf::SMatch(_, _) => ""
+    Surf::SEq(_, _) => ""
+    Surf::SRefl => ""
+    Surf::SAscribe(_, _) => ""
+    Surf::SParen(_) => ""
+  }
+}
+
+fn field_value(field: Surf): Surf {
+  match field {
+    Surf::SField(_, value) => value
+    Surf::SNil => Surf::SNil
+    Surf::SCons(_, _) => Surf::SNil
+    Surf::ONone => Surf::SNil
+    Surf::OSome(_) => Surf::SNil
+    Surf::SProgram(_) => Surf::SNil
+    Surf::SMod(_, _, _) => Surf::SNil
+    Surf::SUse(_, _) => Surf::SNil
+    Surf::SUseName(_, _) => Surf::SNil
+    Surf::SUseGlob(_) => Surf::SNil
+    Surf::SUseGroup(_, _) => Surf::SNil
+    Surf::SEnum(_, _, _, _, _) => Surf::SNil
+    Surf::SCtor(_, _, _) => Surf::SNil
+    Surf::SFn(_, _, _, _, _, _, _) => Surf::SNil
+    Surf::SImpl(_, _, _) => Surf::SNil
+    Surf::SExtern(_, _, _, _, _, _) => Surf::SNil
+    Surf::SParam(_, _, _) => Surf::SNil
+    Surf::SBlock(_, _) => Surf::SNil
+    Surf::SBinding(_, _, _) => Surf::SNil
+    Surf::SBinder(_, _, _) => Surf::SNil
+    Surf::SArm(_, _) => Surf::SNil
+    Surf::SPatWild => Surf::SNil
+    Surf::SPatVar(_) => Surf::SNil
+    Surf::SPatCtor(_, _) => Surf::SNil
+    Surf::SVar(_) => Surf::SNil
+    Surf::SPath(_) => Surf::SNil
+    Surf::SNum(_) => Surf::SNil
+    Surf::SNumU32(_) => Surf::SNil
+    Surf::SStr(_) => Surf::SNil
+    Surf::SBytes(_) => Surf::SNil
+    Surf::SType(_) => Surf::SNil
+    Surf::SProp => Surf::SNil
+    Surf::SFnType(_, _) => Surf::SNil
+    Surf::SFnLam(_, _) => Surf::SNil
+    Surf::SApp(_, _, _) => Surf::SNil
+    Surf::SMethod(_, _, _, _, _) => Surf::SNil
+    Surf::SBin(_, _, _) => Surf::SNil
+    Surf::SMatch(_, _) => Surf::SNil
+    Surf::SEq(_, _) => Surf::SNil
+    Surf::SRefl => Surf::SNil
+    Surf::SAscribe(_, _) => Surf::SNil
+    Surf::SParen(_) => Surf::SNil
+  }
+}
+
+fn struct_fields(fields: Surf, acc: List[StructField]): Option[List[StructField]] {
+  match fields {
+    Surf::SNil => Some(list_reverse[StructField](acc, Nil))
+    Surf::SCons(field, rest) => match field {
+      Surf::SField(name, ty) => match name == "" {
+        True => None
+        False => struct_fields(rest, Cons(StructField::FieldEntry(name, ty), acc))
+      }
+      Surf::SNil => None
+      Surf::SCons(_, _) => None
+      Surf::ONone => None
+      Surf::OSome(_) => None
+      Surf::SProgram(_) => None
+      Surf::SMod(_, _, _) => None
+      Surf::SUse(_, _) => None
+      Surf::SUseName(_, _) => None
+      Surf::SUseGlob(_) => None
+      Surf::SUseGroup(_, _) => None
+      Surf::SEnum(_, _, _, _, _) => None
+      Surf::SCtor(_, _, _) => None
+      Surf::SFn(_, _, _, _, _, _, _) => None
+      Surf::SImpl(_, _, _) => None
+      Surf::SExtern(_, _, _, _, _, _) => None
+      Surf::SParam(_, _, _) => None
+      Surf::SBlock(_, _) => None
+      Surf::SBinding(_, _, _) => None
+      Surf::SBinder(_, _, _) => None
+      Surf::SArm(_, _) => None
+      Surf::SPatWild => None
+      Surf::SPatVar(_) => None
+      Surf::SPatCtor(_, _) => None
+      Surf::SVar(_) => None
+      Surf::SPath(_) => None
+      Surf::SNum(_) => None
+      Surf::SNumU32(_) => None
+      Surf::SStr(_) => None
+      Surf::SBytes(_) => None
+      Surf::SType(_) => None
+      Surf::SProp => None
+      Surf::SFnType(_, _) => None
+      Surf::SFnLam(_, _) => None
+      Surf::SApp(_, _, _) => None
+      Surf::SMethod(_, _, _, _, _) => None
+      Surf::SBin(_, _, _) => None
+      Surf::SMatch(_, _) => None
+      Surf::SEq(_, _) => None
+      Surf::SRefl => None
+      Surf::SAscribe(_, _) => None
+      Surf::SParen(_) => None
+    }
+    Surf::ONone => None
+    Surf::OSome(_) => None
+    Surf::SProgram(_) => None
+    Surf::SMod(_, _, _) => None
+    Surf::SUse(_, _) => None
+    Surf::SUseName(_, _) => None
+    Surf::SUseGlob(_) => None
+    Surf::SUseGroup(_, _) => None
+    Surf::SEnum(_, _, _, _, _) => None
+    Surf::SCtor(_, _, _) => None
+    Surf::SField(_, _) => None
+    Surf::SFn(_, _, _, _, _, _, _) => None
+    Surf::SImpl(_, _, _) => None
+    Surf::SExtern(_, _, _, _, _, _) => None
+    Surf::SParam(_, _, _) => None
+    Surf::SBlock(_, _) => None
+    Surf::SBinding(_, _, _) => None
+    Surf::SBinder(_, _, _) => None
+    Surf::SArm(_, _) => None
+    Surf::SPatWild => None
+    Surf::SPatVar(_) => None
+    Surf::SPatCtor(_, _) => None
+    Surf::SVar(_) => None
+    Surf::SPath(_) => None
+    Surf::SNum(_) => None
+    Surf::SNumU32(_) => None
+    Surf::SStr(_) => None
+    Surf::SBytes(_) => None
+    Surf::SType(_) => None
+    Surf::SProp => None
+    Surf::SFnType(_, _) => None
+    Surf::SFnLam(_, _) => None
+    Surf::SApp(_, _, _) => None
+    Surf::SMethod(_, _, _, _, _) => None
+    Surf::SBin(_, _, _) => None
+    Surf::SMatch(_, _) => None
+    Surf::SEq(_, _) => None
+    Surf::SRefl => None
+    Surf::SAscribe(_, _) => None
+    Surf::SParen(_) => None
+  }
+}
+
+fn field_names_of(fields: List[StructField], acc: List[String]): List[String] {
+  match fields {
+    Nil => list_reverse[String](acc, Nil)
+    Cons(field, rest) => match field {
+      StructField::FieldEntry(name, _) => field_names_of(rest, Cons(name, acc))
+    }
+  }
+}
+
+fn single_ctor(ctors: Surf): Option[Surf] {
+  match ctors {
+    Surf::SCons(ctor, rest) => match rest {
+      Surf::SNil => Some(ctor)
+      Surf::SCons(_, _) => None
+      Surf::ONone => None
+      Surf::OSome(_) => None
+      Surf::SProgram(_) => None
+      Surf::SMod(_, _, _) => None
+      Surf::SUse(_, _) => None
+      Surf::SUseName(_, _) => None
+      Surf::SUseGlob(_) => None
+      Surf::SUseGroup(_, _) => None
+      Surf::SEnum(_, _, _, _, _) => None
+      Surf::SCtor(_, _, _) => None
+      Surf::SField(_, _) => None
+      Surf::SFn(_, _, _, _, _, _, _) => None
+      Surf::SImpl(_, _, _) => None
+      Surf::SExtern(_, _, _, _, _, _) => None
+      Surf::SParam(_, _, _) => None
+      Surf::SBlock(_, _) => None
+      Surf::SBinding(_, _, _) => None
+      Surf::SBinder(_, _, _) => None
+      Surf::SArm(_, _) => None
+      Surf::SPatWild => None
+      Surf::SPatVar(_) => None
+      Surf::SPatCtor(_, _) => None
+      Surf::SVar(_) => None
+      Surf::SPath(_) => None
+      Surf::SNum(_) => None
+      Surf::SNumU32(_) => None
+      Surf::SStr(_) => None
+      Surf::SBytes(_) => None
+      Surf::SType(_) => None
+      Surf::SProp => None
+      Surf::SFnType(_, _) => None
+      Surf::SFnLam(_, _) => None
+      Surf::SApp(_, _, _) => None
+      Surf::SMethod(_, _, _, _, _) => None
+      Surf::SBin(_, _, _) => None
+      Surf::SMatch(_, _) => None
+      Surf::SEq(_, _) => None
+      Surf::SRefl => None
+      Surf::SAscribe(_, _) => None
+      Surf::SParen(_) => None
+    }
+    Surf::SNil => None
+    Surf::ONone => None
+    Surf::OSome(_) => None
+    Surf::SProgram(_) => None
+    Surf::SMod(_, _, _) => None
+    Surf::SUse(_, _) => None
+    Surf::SUseName(_, _) => None
+    Surf::SUseGlob(_) => None
+    Surf::SUseGroup(_, _) => None
+    Surf::SEnum(_, _, _, _, _) => None
+    Surf::SCtor(_, _, _) => None
+    Surf::SField(_, _) => None
+    Surf::SFn(_, _, _, _, _, _, _) => None
+    Surf::SImpl(_, _, _) => None
+    Surf::SExtern(_, _, _, _, _, _) => None
+    Surf::SParam(_, _, _) => None
+    Surf::SBlock(_, _) => None
+    Surf::SBinding(_, _, _) => None
+    Surf::SBinder(_, _, _) => None
+    Surf::SArm(_, _) => None
+    Surf::SPatWild => None
+    Surf::SPatVar(_) => None
+    Surf::SPatCtor(_, _) => None
+    Surf::SVar(_) => None
+    Surf::SPath(_) => None
+    Surf::SNum(_) => None
+    Surf::SNumU32(_) => None
+    Surf::SStr(_) => None
+    Surf::SBytes(_) => None
+    Surf::SType(_) => None
+    Surf::SProp => None
+    Surf::SFnType(_, _) => None
+    Surf::SFnLam(_, _) => None
+    Surf::SApp(_, _, _) => None
+    Surf::SMethod(_, _, _, _, _) => None
+    Surf::SBin(_, _, _) => None
+    Surf::SMatch(_, _) => None
+    Surf::SEq(_, _) => None
+    Surf::SRefl => None
+    Surf::SAscribe(_, _) => None
+    Surf::SParen(_) => None
+  }
+}
+
+fn struct_sig(item: Surf): Option[StructSig] {
+  match item {
+    Surf::SEnum(name, _, params, _, ctors) => match single_ctor(ctors) {
+      Some(ctor) => match ctor {
+        Surf::SCtor(ctor_name, fields, _) => match path_short(ctor_name) == path_short(name) {
+          True => match struct_fields(fields, Nil) {
+            Some(list) => Some(StructSig::StructEntry(name, params, ctor_name, list))
+            None => None
+          }
+          False => None
+        }
+        Surf::SNil => None
+        Surf::SCons(_, _) => None
+        Surf::ONone => None
+        Surf::OSome(_) => None
+        Surf::SProgram(_) => None
+        Surf::SMod(_, _, _) => None
+        Surf::SUse(_, _) => None
+        Surf::SUseName(_, _) => None
+        Surf::SUseGlob(_) => None
+        Surf::SUseGroup(_, _) => None
+        Surf::SEnum(_, _, _, _, _) => None
+        Surf::SField(_, _) => None
+        Surf::SFn(_, _, _, _, _, _, _) => None
+        Surf::SImpl(_, _, _) => None
+        Surf::SExtern(_, _, _, _, _, _) => None
+        Surf::SParam(_, _, _) => None
+        Surf::SBlock(_, _) => None
+        Surf::SBinding(_, _, _) => None
+        Surf::SBinder(_, _, _) => None
+        Surf::SArm(_, _) => None
+        Surf::SPatWild => None
+        Surf::SPatVar(_) => None
+        Surf::SPatCtor(_, _) => None
+        Surf::SVar(_) => None
+        Surf::SPath(_) => None
+        Surf::SNum(_) => None
+        Surf::SNumU32(_) => None
+        Surf::SStr(_) => None
+        Surf::SBytes(_) => None
+        Surf::SType(_) => None
+        Surf::SProp => None
+        Surf::SFnType(_, _) => None
+        Surf::SFnLam(_, _) => None
+        Surf::SApp(_, _, _) => None
+        Surf::SMethod(_, _, _, _, _) => None
+        Surf::SBin(_, _, _) => None
+        Surf::SMatch(_, _) => None
+        Surf::SEq(_, _) => None
+        Surf::SRefl => None
+        Surf::SAscribe(_, _) => None
+        Surf::SParen(_) => None
+      }
+      None => None
+    }
+    Surf::SNil => None
+    Surf::SCons(_, _) => None
+    Surf::ONone => None
+    Surf::OSome(_) => None
+    Surf::SProgram(_) => None
+    Surf::SMod(_, _, _) => None
+    Surf::SUse(_, _) => None
+    Surf::SUseName(_, _) => None
+    Surf::SUseGlob(_) => None
+    Surf::SUseGroup(_, _) => None
+    Surf::SCtor(_, _, _) => None
+    Surf::SField(_, _) => None
+    Surf::SFn(_, _, _, _, _, _, _) => None
+    Surf::SImpl(_, _, _) => None
+    Surf::SExtern(_, _, _, _, _, _) => None
+    Surf::SParam(_, _, _) => None
+    Surf::SBlock(_, _) => None
+    Surf::SBinding(_, _, _) => None
+    Surf::SBinder(_, _, _) => None
+    Surf::SArm(_, _) => None
+    Surf::SPatWild => None
+    Surf::SPatVar(_) => None
+    Surf::SPatCtor(_, _) => None
+    Surf::SVar(_) => None
+    Surf::SPath(_) => None
+    Surf::SNum(_) => None
+    Surf::SNumU32(_) => None
+    Surf::SStr(_) => None
+    Surf::SBytes(_) => None
+    Surf::SType(_) => None
+    Surf::SProp => None
+    Surf::SFnType(_, _) => None
+    Surf::SFnLam(_, _) => None
+    Surf::SApp(_, _, _) => None
+    Surf::SMethod(_, _, _, _, _) => None
+    Surf::SBin(_, _, _) => None
+    Surf::SMatch(_, _) => None
+    Surf::SEq(_, _) => None
+    Surf::SRefl => None
+    Surf::SAscribe(_, _) => None
+    Surf::SParen(_) => None
+  }
+}
+
+fn collect_struct_surf(items: Surf, acc: List[StructSig]): List[StructSig] {
+  match items {
+    Surf::SNil => list_reverse[StructSig](acc, Nil)
+    Surf::SCons(item, rest) => match item {
+      Surf::SMod(_, _, inner) => collect_struct_surf(
+        rest,
+        collect_struct_surf(inner, acc)
+      )
+      Surf::SEnum(_, _, _, _, _) => match struct_sig(item) {
+        Some(sig) => collect_struct_surf(rest, Cons(sig, acc))
+        None => collect_struct_surf(rest, acc)
+      }
+      Surf::SNil => collect_struct_surf(rest, acc)
+      Surf::SCons(_, _) => collect_struct_surf(rest, acc)
+      Surf::ONone => collect_struct_surf(rest, acc)
+      Surf::OSome(_) => collect_struct_surf(rest, acc)
+      Surf::SProgram(_) => collect_struct_surf(rest, acc)
+      Surf::SUse(_, _) => collect_struct_surf(rest, acc)
+      Surf::SUseName(_, _) => collect_struct_surf(rest, acc)
+      Surf::SUseGlob(_) => collect_struct_surf(rest, acc)
+      Surf::SUseGroup(_, _) => collect_struct_surf(rest, acc)
+      Surf::SCtor(_, _, _) => collect_struct_surf(rest, acc)
+      Surf::SField(_, _) => collect_struct_surf(rest, acc)
+      Surf::SFn(_, _, _, _, _, _, _) => collect_struct_surf(rest, acc)
+      Surf::SImpl(_, _, _) => collect_struct_surf(rest, acc)
+      Surf::SExtern(_, _, _, _, _, _) => collect_struct_surf(rest, acc)
+      Surf::SParam(_, _, _) => collect_struct_surf(rest, acc)
+      Surf::SBlock(_, _) => collect_struct_surf(rest, acc)
+      Surf::SBinding(_, _, _) => collect_struct_surf(rest, acc)
+      Surf::SBinder(_, _, _) => collect_struct_surf(rest, acc)
+      Surf::SArm(_, _) => collect_struct_surf(rest, acc)
+      Surf::SPatWild => collect_struct_surf(rest, acc)
+      Surf::SPatVar(_) => collect_struct_surf(rest, acc)
+      Surf::SPatCtor(_, _) => collect_struct_surf(rest, acc)
+      Surf::SVar(_) => collect_struct_surf(rest, acc)
+      Surf::SPath(_) => collect_struct_surf(rest, acc)
+      Surf::SNum(_) => collect_struct_surf(rest, acc)
+      Surf::SNumU32(_) => collect_struct_surf(rest, acc)
+      Surf::SStr(_) => collect_struct_surf(rest, acc)
+      Surf::SBytes(_) => collect_struct_surf(rest, acc)
+      Surf::SType(_) => collect_struct_surf(rest, acc)
+      Surf::SProp => collect_struct_surf(rest, acc)
+      Surf::SFnType(_, _) => collect_struct_surf(rest, acc)
+      Surf::SFnLam(_, _) => collect_struct_surf(rest, acc)
+      Surf::SApp(_, _, _) => collect_struct_surf(rest, acc)
+      Surf::SMethod(_, _, _, _, _) => collect_struct_surf(rest, acc)
+      Surf::SBin(_, _, _) => collect_struct_surf(rest, acc)
+      Surf::SMatch(_, _) => collect_struct_surf(rest, acc)
+      Surf::SEq(_, _) => collect_struct_surf(rest, acc)
+      Surf::SRefl => collect_struct_surf(rest, acc)
+      Surf::SAscribe(_, _) => collect_struct_surf(rest, acc)
+      Surf::SParen(_) => collect_struct_surf(rest, acc)
+    }
+    Surf::ONone => list_reverse[StructSig](acc, Nil)
+    Surf::OSome(_) => list_reverse[StructSig](acc, Nil)
+    Surf::SProgram(_) => list_reverse[StructSig](acc, Nil)
+    Surf::SMod(_, _, _) => list_reverse[StructSig](acc, Nil)
+    Surf::SUse(_, _) => list_reverse[StructSig](acc, Nil)
+    Surf::SUseName(_, _) => list_reverse[StructSig](acc, Nil)
+    Surf::SUseGlob(_) => list_reverse[StructSig](acc, Nil)
+    Surf::SUseGroup(_, _) => list_reverse[StructSig](acc, Nil)
+    Surf::SEnum(_, _, _, _, _) => list_reverse[StructSig](acc, Nil)
+    Surf::SCtor(_, _, _) => list_reverse[StructSig](acc, Nil)
+    Surf::SField(_, _) => list_reverse[StructSig](acc, Nil)
+    Surf::SFn(_, _, _, _, _, _, _) => list_reverse[StructSig](acc, Nil)
+    Surf::SImpl(_, _, _) => list_reverse[StructSig](acc, Nil)
+    Surf::SExtern(_, _, _, _, _, _) => list_reverse[StructSig](acc, Nil)
+    Surf::SParam(_, _, _) => list_reverse[StructSig](acc, Nil)
+    Surf::SBlock(_, _) => list_reverse[StructSig](acc, Nil)
+    Surf::SBinding(_, _, _) => list_reverse[StructSig](acc, Nil)
+    Surf::SBinder(_, _, _) => list_reverse[StructSig](acc, Nil)
+    Surf::SArm(_, _) => list_reverse[StructSig](acc, Nil)
+    Surf::SPatWild => list_reverse[StructSig](acc, Nil)
+    Surf::SPatVar(_) => list_reverse[StructSig](acc, Nil)
+    Surf::SPatCtor(_, _) => list_reverse[StructSig](acc, Nil)
+    Surf::SVar(_) => list_reverse[StructSig](acc, Nil)
+    Surf::SPath(_) => list_reverse[StructSig](acc, Nil)
+    Surf::SNum(_) => list_reverse[StructSig](acc, Nil)
+    Surf::SNumU32(_) => list_reverse[StructSig](acc, Nil)
+    Surf::SStr(_) => list_reverse[StructSig](acc, Nil)
+    Surf::SBytes(_) => list_reverse[StructSig](acc, Nil)
+    Surf::SType(_) => list_reverse[StructSig](acc, Nil)
+    Surf::SProp => list_reverse[StructSig](acc, Nil)
+    Surf::SFnType(_, _) => list_reverse[StructSig](acc, Nil)
+    Surf::SFnLam(_, _) => list_reverse[StructSig](acc, Nil)
+    Surf::SApp(_, _, _) => list_reverse[StructSig](acc, Nil)
+    Surf::SMethod(_, _, _, _, _) => list_reverse[StructSig](acc, Nil)
+    Surf::SBin(_, _, _) => list_reverse[StructSig](acc, Nil)
+    Surf::SMatch(_, _) => list_reverse[StructSig](acc, Nil)
+    Surf::SEq(_, _) => list_reverse[StructSig](acc, Nil)
+    Surf::SRefl => list_reverse[StructSig](acc, Nil)
+    Surf::SAscribe(_, _) => list_reverse[StructSig](acc, Nil)
+    Surf::SParen(_) => list_reverse[StructSig](acc, Nil)
+  }
+}
+
+pub fn collect_structs(items: Surf): List[StructSig] {
+  collect_struct_surf(items, Nil)
+}
+
+fn find_struct(name: String, structs: List[StructSig]): Option[StructSig] {
+  match structs {
+    Nil => None
+    Cons(sig, rest) => match sig {
+      StructSig::StructEntry(key, params, ctor, fields) => match key == name {
+        True => Some(sig)
+        False => match parent_path(name) == key {
+          True => Some(StructSig::StructEntry(key, params, ctor, fields))
+          False => find_struct(name, rest)
+        }
+      }
+    }
+  }
+}
+
+fn head_name(head: Surf): String {
+  match head {
+    Surf::SVar(name) => name
+    Surf::SPath(name) => name
+    Surf::SParen(inner) => head_name(inner)
+    Surf::SNil => ""
+    Surf::SCons(_, _) => ""
+    Surf::ONone => ""
+    Surf::OSome(_) => ""
+    Surf::SProgram(_) => ""
+    Surf::SMod(_, _, _) => ""
+    Surf::SUse(_, _) => ""
+    Surf::SUseName(_, _) => ""
+    Surf::SUseGlob(_) => ""
+    Surf::SUseGroup(_, _) => ""
+    Surf::SEnum(_, _, _, _, _) => ""
+    Surf::SCtor(_, _, _) => ""
+    Surf::SField(_, _) => ""
+    Surf::SFn(_, _, _, _, _, _, _) => ""
+    Surf::SImpl(_, _, _) => ""
+    Surf::SExtern(_, _, _, _, _, _) => ""
+    Surf::SParam(_, _, _) => ""
+    Surf::SBlock(_, _) => ""
+    Surf::SBinding(_, _, _) => ""
+    Surf::SBinder(_, _, _) => ""
+    Surf::SArm(_, _) => ""
+    Surf::SPatWild => ""
+    Surf::SPatVar(_) => ""
+    Surf::SPatCtor(_, _) => ""
+    Surf::SNum(_) => ""
+    Surf::SNumU32(_) => ""
+    Surf::SStr(_) => ""
+    Surf::SBytes(_) => ""
+    Surf::SType(_) => ""
+    Surf::SProp => ""
+    Surf::SFnType(_, _) => ""
+    Surf::SFnLam(_, _) => ""
+    Surf::SApp(_, _, _) => ""
+    Surf::SMethod(_, _, _, _, _) => ""
+    Surf::SBin(_, _, _) => ""
+    Surf::SMatch(_, _) => ""
+    Surf::SEq(_, _) => ""
+    Surf::SRefl => ""
+    Surf::SAscribe(_, _) => ""
+  }
+}
+
+fn args_all_fields(args: Surf): Bool {
+  match args {
+    Surf::SNil => True
+    Surf::SCons(arg, rest) => match field_name(arg) == "" {
+      True => False
+      False => args_all_fields(rest)
+    }
+    Surf::ONone => False
+    Surf::OSome(_) => False
+    Surf::SProgram(_) => False
+    Surf::SMod(_, _, _) => False
+    Surf::SUse(_, _) => False
+    Surf::SUseName(_, _) => False
+    Surf::SUseGlob(_) => False
+    Surf::SUseGroup(_, _) => False
+    Surf::SEnum(_, _, _, _, _) => False
+    Surf::SCtor(_, _, _) => False
+    Surf::SField(_, _) => False
+    Surf::SFn(_, _, _, _, _, _, _) => False
+    Surf::SImpl(_, _, _) => False
+    Surf::SExtern(_, _, _, _, _, _) => False
+    Surf::SParam(_, _, _) => False
+    Surf::SBlock(_, _) => False
+    Surf::SBinding(_, _, _) => False
+    Surf::SBinder(_, _, _) => False
+    Surf::SArm(_, _) => False
+    Surf::SPatWild => False
+    Surf::SPatVar(_) => False
+    Surf::SPatCtor(_, _) => False
+    Surf::SVar(_) => False
+    Surf::SPath(_) => False
+    Surf::SNum(_) => False
+    Surf::SNumU32(_) => False
+    Surf::SStr(_) => False
+    Surf::SBytes(_) => False
+    Surf::SType(_) => False
+    Surf::SProp => False
+    Surf::SFnType(_, _) => False
+    Surf::SFnLam(_, _) => False
+    Surf::SApp(_, _, _) => False
+    Surf::SMethod(_, _, _, _, _) => False
+    Surf::SBin(_, _, _) => False
+    Surf::SMatch(_, _) => False
+    Surf::SEq(_, _) => False
+    Surf::SRefl => False
+    Surf::SAscribe(_, _) => False
+    Surf::SParen(_) => False
+  }
+}
+
+fn select_field(name: String, args: List[Surf]): Option[Surf] {
+  match args {
+    Nil => None
+    Cons(arg, rest) => match field_name(arg) == name {
+      True => Some(field_value(arg))
+      False => select_field(name, rest)
+    }
+  }
+}
+
+fn reorder_args(fields: List[String], args: List[Surf]): Option[List[Surf]] {
+  match fields {
+    Nil => Some(Nil)
+    Cons(field, rest) => match select_field(field, args) {
+      None => None
+      Some(value) => match reorder_args(rest, args) {
+        None => None
+        Some(values) => Some(Cons(value, values))
+      }
+    }
+  }
+}
+
+fn reorder_literal(structs: List[StructSig], head: Surf, args: Surf): Surf {
+  match args_all_fields(args) {
+    False => args
+    True => match find_struct(head_name(head), structs) {
+      None => args
+      Some(StructSig::StructEntry(_, _, _, fields)) => match reorder_args(
+        field_names_of(fields, Nil),
+        surface::to_list(1000, args)
+      ) {
+        None => args
+        Some(values) => surf_list(values)
+      }
+    }
+  }
+}
+
+fn param_name(param: Surf): String {
+  match param {
+    Surf::SParam(name, _, _) => name
+    Surf::SNil => ""
+    Surf::SCons(_, _) => ""
+    Surf::ONone => ""
+    Surf::OSome(_) => ""
+    Surf::SProgram(_) => ""
+    Surf::SMod(_, _, _) => ""
+    Surf::SUse(_, _) => ""
+    Surf::SUseName(_, _) => ""
+    Surf::SUseGlob(_) => ""
+    Surf::SUseGroup(_, _) => ""
+    Surf::SEnum(_, _, _, _, _) => ""
+    Surf::SCtor(_, _, _) => ""
+    Surf::SField(_, _) => ""
+    Surf::SFn(_, _, _, _, _, _, _) => ""
+    Surf::SImpl(_, _, _) => ""
+    Surf::SExtern(_, _, _, _, _, _) => ""
+    Surf::SBlock(_, _) => ""
+    Surf::SBinding(_, _, _) => ""
+    Surf::SBinder(_, _, _) => ""
+    Surf::SArm(_, _) => ""
+    Surf::SPatWild => ""
+    Surf::SPatVar(_) => ""
+    Surf::SPatCtor(_, _) => ""
+    Surf::SVar(_) => ""
+    Surf::SPath(_) => ""
+    Surf::SNum(_) => ""
+    Surf::SNumU32(_) => ""
+    Surf::SStr(_) => ""
+    Surf::SBytes(_) => ""
+    Surf::SType(_) => ""
+    Surf::SProp => ""
+    Surf::SFnType(_, _) => ""
+    Surf::SFnLam(_, _) => ""
+    Surf::SApp(_, _, _) => ""
+    Surf::SMethod(_, _, _, _, _) => ""
+    Surf::SBin(_, _, _) => ""
+    Surf::SMatch(_, _) => ""
+    Surf::SEq(_, _) => ""
+    Surf::SRefl => ""
+    Surf::SAscribe(_, _) => ""
+    Surf::SParen(_) => ""
+  }
+}
+
+fn param_args(params: List[Surf], acc: List[Surf]): List[Surf] {
+  match params {
+    Nil => list_reverse[Surf](acc, Nil)
+    Cons(param, rest) => match param_name(param) == "" {
+      True => param_args(rest, acc)
+      False => param_args(rest, Cons(Surf::SVar(param_name(param)), acc))
+    }
+  }
+}
+
+fn struct_type(short: String, params: Surf): Surf {
+  match param_args(surface::to_list(1000, params), Nil) {
+    Nil => Surf::SVar(short)
+    Cons(_, _) => Surf::SApp(
+      Surf::SVar(short),
+      surf_list(param_args(surface::to_list(1000, params), Nil)),
+      Surf::SNil
+    )
+  }
+}
+
+fn binders(
+  fuel: Nat,
+  count: U32,
+  index: U32,
+  acc: List[Surf]
+): List[Surf] {
+  match fuel {
+    Zero => list_reverse[Surf](acc, Nil)
+    Succ(k) => match index >= count {
+      True => list_reverse[Surf](acc, Nil)
+      False => binders(
+        k,
+        count,
+        index + 1u32,
+        Cons(Surf::SPatVar("@b".concat(core::show::show_u32(1000, index))), acc)
+      )
+    }
+  }
+}
+
+fn binder_ref(index: U32): Surf {
+  Surf::SVar("@b".concat(core::show::show_u32(1000, index)))
+}
+
+fn field_count(fields: List[StructField], acc: U32): U32 {
+  match fields {
+    Nil => acc
+    Cons(_, rest) => field_count(rest, acc + 1u32)
+  }
+}
+
+fn accessor(
+  name: String,
+  params: Surf,
+  ctor: String,
+  count: U32,
+  index: U32,
+  suffix: String,
+  field_ty: Surf
+): Surf {
+  let target = struct_type(path_short(name), params)
+  let receiver = Surf::SParam("self", target, False)
+  let fn_params = surface::to_list(1000, params).append(Cons(receiver, Nil))
+  let bs = binders(1000, count, 0u32, Nil)
+  let pattern = Surf::SPatCtor(ctor, surf_list(bs))
+  let arm = Surf::SArm(pattern, binder_ref(index))
+  Surf::SFn(
+    "",
+    parent_path(name),
+    name.concat(".").concat(suffix),
+    True,
+    surf_list(fn_params),
+    field_ty,
+    Surf::SBlock(Surf::SNil, Surf::SMatch(Surf::SVar("self"), surf_list(Cons(arm, Nil))))
+  )
+}
+
+fn field_accessors(
+  name: String,
+  params: Surf,
+  ctor: String,
+  count: U32,
+  index: U32,
+  fields: List[StructField],
+  acc: List[Surf]
+): List[Surf] {
+  match fields {
+    Nil => acc
+    Cons(field, rest) => match field {
+      StructField::FieldEntry(field_name, field_ty) => field_accessors(
+        name,
+        params,
+        ctor,
+        count,
+        index + 1u32,
+        rest,
+        Cons(
+          accessor(
+            name,
+            params,
+            ctor,
+            count,
+            index,
+            "@get".concat(core::show::show_u32(1000, index)),
+            field_ty
+          ),
+          Cons(
+            accessor(name, params, ctor, count, index, "@field:".concat(field_name), field_ty),
+            acc
+          )
+        )
+      )
+    }
+  }
+}
+
+pub fn struct_accessors(structs: List[StructSig], acc: List[Surf]): List[Surf] {
+  match structs {
+    Nil => list_reverse[Surf](acc, Nil)
+    Cons(sig, rest) => match sig {
+      StructSig::StructEntry(name, params, ctor, fields) => struct_accessors(
+        rest,
+        field_accessors(
+          name,
+          params,
+          ctor,
+          field_count(fields, 0u32),
+          0u32,
+          fields,
+          acc
+        )
+      )
+    }
+  }
+}
+
+pub fn reorder_records(structs: List[StructSig], surf: Surf): Surf {
+  match surf {
+    Surf::SApp(head, implicit, args) => {
+      let head2 = reorder_records(structs, head)
+      let implicit2 = reorder_records(structs, implicit)
+      let args2 = reorder_records(structs, args)
+      Surf::SApp(head2, implicit2, reorder_literal(structs, head2, args2))
+    }
+    Surf::SCons(head, rest) => Surf::SCons(
+      reorder_records(structs, head),
+      reorder_records(structs, rest)
+    )
+    Surf::OSome(inner) => Surf::OSome(reorder_records(structs, inner))
+    Surf::SField(name, value) => Surf::SField(name, reorder_records(structs, value))
+    Surf::SBlock(bindings, tail) => Surf::SBlock(
+      reorder_records(structs, bindings),
+      reorder_records(structs, tail)
+    )
+    Surf::SBinding(name, ty, value) => Surf::SBinding(
+      name,
+      reorder_records(structs, ty),
+      reorder_records(structs, value)
+    )
+    Surf::SArm(pattern, body) => Surf::SArm(
+      reorder_records(structs, pattern),
+      reorder_records(structs, body)
+    )
+    Surf::SMethod(receiver, name, site, implicit, args) => Surf::SMethod(
+      reorder_records(structs, receiver),
+      name,
+      site,
+      reorder_records(structs, implicit),
+      reorder_records(structs, args)
+    )
+    Surf::SBin(op, lhs, rhs) => Surf::SBin(
+      op,
+      reorder_records(structs, lhs),
+      reorder_records(structs, rhs)
+    )
+    Surf::SEq(lhs, rhs) => Surf::SEq(
+      reorder_records(structs, lhs),
+      reorder_records(structs, rhs)
+    )
+    Surf::SAscribe(inner, ty) => Surf::SAscribe(
+      reorder_records(structs, inner),
+      reorder_records(structs, ty)
+    )
+    Surf::SParen(inner) => Surf::SParen(reorder_records(structs, inner))
+    Surf::SFnLam(binders, body) => Surf::SFnLam(
+      reorder_records(structs, binders),
+      reorder_records(structs, body)
+    )
+    Surf::SFnType(binders, ret) => Surf::SFnType(
+      reorder_records(structs, binders),
+      reorder_records(structs, ret)
+    )
+    Surf::SMatch(scrut, arms) => Surf::SMatch(
+      reorder_records(structs, scrut),
+      reorder_records(structs, arms)
+    )
+    Surf::SNil => surf
+    Surf::ONone => surf
+    Surf::SProgram(_) => surf
+    Surf::SMod(_, _, _) => surf
+    Surf::SUse(_, _) => surf
+    Surf::SUseName(_, _) => surf
+    Surf::SUseGlob(_) => surf
+    Surf::SUseGroup(_, _) => surf
+    Surf::SEnum(_, _, _, _, _) => surf
+    Surf::SCtor(_, _, _) => surf
+    Surf::SFn(_, _, _, _, _, _, _) => surf
+    Surf::SImpl(_, _, _) => surf
+    Surf::SExtern(_, _, _, _, _, _) => surf
+    Surf::SParam(_, _, _) => surf
+    Surf::SBinder(_, _, _) => surf
+    Surf::SPatWild => surf
+    Surf::SPatVar(_) => surf
+    Surf::SPatCtor(_, _) => surf
+    Surf::SVar(_) => surf
+    Surf::SPath(_) => surf
+    Surf::SNum(_) => surf
+    Surf::SNumU32(_) => surf
+    Surf::SStr(_) => surf
+    Surf::SBytes(_) => surf
+    Surf::SType(_) => surf
+    Surf::SProp => surf
+    Surf::SRefl => surf
+  }
+}

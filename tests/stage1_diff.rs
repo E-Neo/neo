@@ -190,6 +190,26 @@ fn kernel_type_and_verdict_differential() {
                     "struct_projection_sum",
                     "struct Pair(x: U32, y: U32)\nfn f(p: Pair): U32 {\n  p.0 + p.1\n}",
                 ),
+                (
+                    "struct_record_literal",
+                    "struct Point { x: U32, y: U32 }\nfn f(): Point {\n  Point { x: 1u32, y: 2u32 }\n}",
+                ),
+                (
+                    "struct_record_literal_reordered",
+                    "struct Point { x: U32, y: U32 }\nfn f(): Point {\n  Point { y: 2u32, x: 1u32 }\n}",
+                ),
+                (
+                    "struct_record_literal_nested",
+                    "struct Inner { a: U32 }\nstruct Outer { i: Inner, b: U32 }\nfn f(): Outer {\n  Outer { b: 1u32, i: Inner { a: 2u32 } }\n}",
+                ),
+                (
+                    "struct_named_read",
+                    "struct Point { x: U32, y: U32 }\nfn f(p: Point): U32 {\n  p.x + p.y\n}",
+                ),
+                (
+                    "struct_named_read_nested",
+                    "struct Inner { a: U32 }\nstruct Outer { i: Inner, b: U32 }\nfn f(o: Outer): U32 {\n  o.i.a + o.b\n}",
+                ),
                 ("io_pure", "fn f(): IO[U32] { IO::pure(1u32) }"),
                 (
                     "io_bind",
@@ -239,6 +259,10 @@ fn kernel_type_and_verdict_differential() {
                 ("unknown_type", "fn f(x: Nope): U32 { 0u32 }"),
                 ("list_element", "fn f(): List[U32] { Cons(True, Nil) }"),
                 ("app_arity", "fn f(x: U32): U32 { x }\nfn g(): U32 { f() }"),
+                (
+                    "struct_unknown_field",
+                    "struct Point { x: U32, y: U32 }\nfn f(p: Point): U32 {\n  p.z\n}",
+                ),
             ],
         );
     });

@@ -389,7 +389,14 @@ pub fn parse_app_loop(
                   Err(e) => Err(e)
                   Ok(Parsed::P(implicit, after_implicit)) => parse_method_args(k, after_implicit, f, name, implicit)
                 }
-                False => parse_method_args(k, rest, f, name, Nil)
+                False => match at(rest, Tag::TLParen) {
+                  True => parse_method_args(k, rest, f, name, Nil)
+                  False => parse_app_loop(
+                    k,
+                    rest,
+                    Surf::SMethod(f, name, "@field", Surf::SNil, Surf::SNil)
+                  )
+                }
               }
             }
             Payload::PNumU32(_) => Err(ParseError::Unexpected)
@@ -397,7 +404,153 @@ pub fn parse_app_loop(
             Payload::PBytes(_) => Err(ParseError::Unexpected)
             Payload::PNone => Err(ParseError::Unexpected)
           }
-          False => Ok(Parsed::P(f, tokens))
+          False => match at(tokens, Tag::TLBrace) {
+            True => match brace_starts_record(tokens) {
+              True => match record_head(f) {
+                True => match parse_record_args(k, advance(tokens), Nil) {
+                  Err(e) => Err(e)
+                  Ok(Parsed::P(fields, rest)) => parse_app_loop(
+                    k,
+                    rest,
+                    Surf::SApp(f, Surf::SNil, surf_of_list(k, fields))
+                  )
+                }
+                False => Ok(Parsed::P(f, tokens))
+              }
+              False => Ok(Parsed::P(f, tokens))
+            }
+            False => Ok(Parsed::P(f, tokens))
+          }
+        }
+      }
+    }
+  }
+}
+
+fn skip_newlines_tokens(fuel: U32, tokens: List[full_lexer::Token]): List[full_lexer::Token] {
+  match fuel == 0u32 {
+    True => tokens
+    False => match at(tokens, Tag::TNewline) {
+      True => skip_newlines_tokens(fuel - 1u32, advance(tokens))
+      False => tokens
+    }
+  }
+}
+
+fn brace_starts_record(tokens: List[full_lexer::Token]): Bool {
+  let rest = skip_newlines_tokens(1000u32, advance(tokens))
+  match at(rest, Tag::TRBrace) {
+    True => True
+    False => match payload(peek(rest)) {
+      Payload::PIdent(_) => at(advance(rest), Tag::TColon)
+      Payload::PNum(_) => False
+      Payload::PNumU32(_) => False
+      Payload::PStr(_) => False
+      Payload::PBytes(_) => False
+      Payload::PNone => False
+    }
+  }
+}
+
+fn record_head(head: Surf): Bool {
+  match head {
+    Surf::SVar(_) => True
+    Surf::SPath(_) => True
+    Surf::SParen(inner) => record_head(inner)
+    Surf::SNil => False
+    Surf::SCons(_, _) => False
+    Surf::ONone => False
+    Surf::OSome(_) => False
+    Surf::SProgram(_) => False
+    Surf::SMod(_, _, _) => False
+    Surf::SUse(_, _) => False
+    Surf::SUseName(_, _) => False
+    Surf::SUseGlob(_) => False
+    Surf::SUseGroup(_, _) => False
+    Surf::SEnum(_, _, _, _, _) => False
+    Surf::SCtor(_, _, _) => False
+    Surf::SField(_, _) => False
+    Surf::SFn(_, _, _, _, _, _, _) => False
+    Surf::SImpl(_, _, _) => False
+    Surf::SExtern(_, _, _, _, _, _) => False
+    Surf::SParam(_, _, _) => False
+    Surf::SBlock(_, _) => False
+    Surf::SBinding(_, _, _) => False
+    Surf::SBinder(_, _, _) => False
+    Surf::SArm(_, _) => False
+    Surf::SPatWild => False
+    Surf::SPatVar(_) => False
+    Surf::SPatCtor(_, _) => False
+    Surf::SNum(_) => False
+    Surf::SNumU32(_) => False
+    Surf::SStr(_) => False
+    Surf::SBytes(_) => False
+    Surf::SType(_) => False
+    Surf::SProp => False
+    Surf::SFnType(_, _) => False
+    Surf::SFnLam(_, _) => False
+    Surf::SApp(_, _, _) => False
+    Surf::SMethod(_, _, _, _, _) => False
+    Surf::SBin(_, _, _) => False
+    Surf::SMatch(_, _) => False
+    Surf::SEq(_, _) => False
+    Surf::SRefl => False
+    Surf::SAscribe(_, _) => False
+  }
+}
+
+pub fn parse_record_args(
+  fuel: Nat,
+  tokens: List[full_lexer::Token],
+  acc: List[Surf]
+): Result[Parsed[List[Surf]], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match skip_newlines(k, tokens) {
+      Err(e) => Err(e)
+      Ok(after_newlines) => match at(after_newlines, Tag::TRBrace) {
+        True => Ok(Parsed::P(list_reverse[Surf](acc, Nil), advance(after_newlines)))
+        False => match expect_ident(after_newlines) {
+          Err(e) => Err(e)
+          Ok(Parsed::P(name, after_name)) => match expect(after_name, Tag::TColon) {
+            Err(e) => Err(e)
+            Ok(after_colon) => match skip_newlines(k, after_colon) {
+              Err(e) => Err(e)
+              Ok(value_tokens) => match parse_expr(k, value_tokens) {
+                Err(e) => Err(e)
+                Ok(Parsed::P(value, after_value)) => finish_record_arg(
+                  k,
+                  after_value,
+                  acc,
+                  Surf::SField(name, value)
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+fn finish_record_arg(
+  fuel: Nat,
+  tokens: List[full_lexer::Token],
+  acc: List[Surf],
+  field: Surf
+): Result[Parsed[List[Surf]], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match at(tokens, Tag::TComma) {
+      True => parse_record_args(k, advance(tokens), Cons(field, acc))
+      False => match skip_newlines(k, tokens) {
+        Err(e) => Err(e)
+        Ok(after_newlines) => match at(after_newlines, Tag::TRBrace) {
+          True => Ok(Parsed::P(
+            list_reverse[Surf](Cons(field, acc), Nil),
+            advance(after_newlines)
+          ))
+          False => Err(ParseError::Unexpected)
         }
       }
     }
