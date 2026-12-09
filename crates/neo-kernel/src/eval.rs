@@ -560,8 +560,10 @@ pub fn vapp(globals: &Globals, f: V, a: V) -> V {
             fields,
             ..
         } => {
-            let arity = globals.ctor_arity(enum_name, *index).unwrap_or(0);
-            if fields.borrow().len() < arity {
+            let max_fields = globals
+                .get_ctor_info(enum_name, *index)
+                .map_or(0, |ctor| ctor.num_fields);
+            if fields.borrow().len() < max_fields {
                 fields.borrow_mut().push(a);
             }
             f.clone()
