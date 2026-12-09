@@ -13,9 +13,19 @@ pub fn ambiguous_name(name: &str) -> String {
     format!("{AMBIG_PREFIX}{name}")
 }
 
-pub fn ambiguous_candidates<'a>(globals: &'a Globals, name: &str) -> Option<&'a [String]> {
-    let simple = name.strip_prefix(AMBIG_PREFIX)?;
-    globals.names.prelude.get(simple).map(Vec::as_slice)
+pub fn ambiguous_candidates(globals: &Globals, name: &str) -> Vec<String> {
+    let Some(simple) = name.strip_prefix(AMBIG_PREFIX) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for table in [&globals.names.prelude, &globals.names.root] {
+        if let Some(keys) = table.get(simple) {
+            out.extend(keys.iter().cloned());
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1295,6 +1305,16 @@ impl Tree<'_> {
                 }
                 Ok(())
             }
+            Expr::Record { name, fields, span } => {
+                let segments: Vec<String> = name.split("::").map(str::to_string).collect();
+                let key = self.resolve_aggregate_type(module, &segments, *span)?;
+                self.record_dep(&key, deps);
+                *name = key;
+                for (_, value) in fields.iter_mut() {
+                    self.resolve_expr(module, locals, value, deps)?;
+                }
+                Ok(())
+            }
             Expr::Field { base, .. } | Expr::Proj { base, .. } => {
                 self.resolve_expr(module, locals, base, deps)
             }
@@ -1363,17 +1383,124 @@ impl Tree<'_> {
     }
 
     fn resolve_ctor_path(&self, module: &str, segments: &[String], span: Span) -> Result<String> {
-        let target = self
-            .resolve_path_ref(module, segments)
-            .map_err(|err| Error::at(span, err.message))?;
+        let target = match self.resolve_path_ref(module, segments) {
+            Ok(target) => target,
+            Err(err) => {
+                // A type and its same-named constructor are ambiguous as a
+                // value path, but a pattern position can only mean the
+                // constructor.
+                let Some(ctor) = self.unique_ctor(module, segments) else {
+                    return Err(Error::at(span, err.message));
+                };
+                return Ok(ctor);
+            }
+        };
         match target {
             NameTarget::Item(key) if self.is_ctor(&key) => Ok(key),
             NameTarget::Item(key) => {
+                let Some(last) = segments.last() else {
+                    return Err(Error::at(span, format!("`{}` is not a constructor", key)));
+                };
+                let ctor_key = format!("{key}::{last}");
+                if self.is_ctor(&ctor_key) {
+                    return Ok(ctor_key);
+                }
                 Err(Error::at(span, format!("`{}` is not a constructor", key)))
             }
             NameTarget::Module(path) => Err(Error::at(
                 span,
                 format!("`{}` is a module, not a constructor", path),
+            )),
+        }
+    }
+
+    /// The constructor named by `segments`, ignoring a same-named type.
+    fn unique_ctor(&self, module: &str, segments: &[String]) -> Option<String> {
+        let name = segments.last()?;
+        if segments.len() != 1 {
+            return None;
+        }
+        let mut ctors: Vec<String> = self
+            .lookup(module, name)
+            .into_iter()
+            .filter_map(|target| match target {
+                NameTarget::Item(key) if self.is_ctor(&key) => Some(key),
+                _ => None,
+            })
+            .collect();
+        ctors.sort();
+        ctors.dedup();
+        (ctors.len() == 1).then(|| ctors.remove(0))
+    }
+
+    /// Resolve the type name in a record literal. Unlike a value path this
+    /// must select the aggregate type even when a constructor shares its name.
+    fn resolve_aggregate_type(
+        &self,
+        module: &str,
+        segments: &[String],
+        span: Span,
+    ) -> Result<String> {
+        if segments.is_empty() {
+            return Err(Error::new("empty path"));
+        }
+        let mut base = module.to_string();
+        let mut rest = segments;
+        loop {
+            match rest.first().map(String::as_str) {
+                Some("self") => rest = &rest[1..],
+                Some("super") => {
+                    base = self.parent_module(&base)?;
+                    rest = &rest[1..];
+                }
+                _ => break,
+            }
+        }
+        if base != module || rest.len() != segments.len() {
+            return match self.walk_module(&base, rest, module)? {
+                NameTarget::Item(key) if self.is_enum(&key) => Ok(key),
+                NameTarget::Item(key) => Err(Error::at(
+                    span,
+                    format!("`{}` is not a struct or enum type", key),
+                )),
+                NameTarget::Module(path) => Err(Error::at(
+                    span,
+                    format!("`{}` is a module, not a type", path),
+                )),
+            };
+        }
+        if segments.len() > 1 {
+            return match self.resolve_path_ref(module, segments)? {
+                NameTarget::Item(key) if self.is_enum(&key) => Ok(key),
+                NameTarget::Item(key) => Err(Error::at(
+                    span,
+                    format!("`{}` is not a struct or enum type", key),
+                )),
+                NameTarget::Module(path) => Err(Error::at(
+                    span,
+                    format!("`{}` is a module, not a type", path),
+                )),
+            };
+        }
+        let mut types: Vec<String> = self
+            .lookup(module, &segments[0])
+            .into_iter()
+            .filter_map(|target| match target {
+                NameTarget::Item(key) if self.is_enum(&key) => Some(key),
+                _ => None,
+            })
+            .collect();
+        types.sort();
+        types.dedup();
+        match types.len() {
+            0 => Err(Error::at(
+                span,
+                format!("unknown struct type `{}`", segments[0]),
+            )),
+            1 => Ok(types.remove(0)),
+            _ => Err(Error::at(
+                span,
+                format!("`{}` is ambiguous; qualify it", segments[0]),
             )),
         }
     }

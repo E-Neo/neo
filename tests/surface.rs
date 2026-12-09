@@ -229,6 +229,60 @@ fn main(): U32 {
 }
 
 #[test]
+fn structs_construct_read_and_match() {
+    let globals = elaborate(
+        r#"
+struct Point { x: U32, y: U32 }
+struct Pair(x: U32, y: U32)
+
+fn swap(p: Point): Point {
+  Point { y: p.y, x: p.x }
+}
+
+fn main(): U32 {
+  let p = Point { x: 1u32, y: 2u32 }
+  let q: Pair = Pair(3u32, 4u32)
+  let s = swap(p)
+  match s {
+    Point(a, b) => a * 1000u32 + b * 100u32 + q.0 * 10u32 + q.1
+  }
+}
+"#,
+    );
+    let value = main_value(&globals);
+    match &*value {
+        Val::PrimLit(PrimLit::U32(n)) => assert_eq!(*n, 1234),
+        other => panic!("expected u32, got {:?}", other),
+    }
+}
+
+#[test]
+fn a_record_literal_rejects_bad_fields() {
+    let decl = "struct Point { x: U32, y: U32 }\n";
+    assert_rejected(
+        &format!("{decl}fn main(): U32 {{ Point {{ z: 1u32, y: 2u32 }}.x }}"),
+        "has no field `z`",
+    );
+    assert_rejected(
+        &format!("{decl}fn main(): U32 {{ Point {{ x: 1u32, x: 2u32 }}.x }}"),
+        "is given twice",
+    );
+    assert_rejected(
+        &format!("{decl}fn main(): U32 {{ Point {{ x: 1u32 }}.x }}"),
+        "missing field `y`",
+    );
+    assert_rejected(
+        &format!("{decl}fn main(): U32 {{ Point {{ x: 1u32, y: 2u32 }}.z }}"),
+        "`Point` has no field `z`",
+    );
+}
+
+#[test]
+fn struct_field_reads_require_a_struct() {
+    assert_rejected("fn main(): U32 { (1u32, 2u32).x }", "no field `x`");
+}
+
+#[test]
 fn a_tuple_pattern_must_match_the_arity() {
     assert_rejected(
         r#"

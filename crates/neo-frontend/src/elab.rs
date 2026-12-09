@@ -7,7 +7,9 @@ use crate::core::{
     io, io_bind, io_pure, lam, pi, pi_with, prim_lit, prim_op, prim_ty, proj, rc, shift, tup,
     tup_ty, var,
 };
-use crate::env::{CtorInfo, EnumInfo, ExternInfo, GlobalDef, Globals, Ownership, Sort};
+use crate::env::{
+    CtorInfo, EnumInfo, ExternInfo, GlobalDef, Globals, Ownership, Sort, StructField, StructInfo,
+};
 use crate::eval::{apply_pi, eval, eval_closure, force, vapp, vproj};
 use crate::quote::quote;
 use crate::resolve::{self, Mode};
@@ -184,6 +186,13 @@ fn elab_enum_inner(globals: &mut Globals, decl: &EnumDecl) -> Result<()> {
 
     let mut ctor_infos: Vec<CtorInfo> = Vec::new();
     let mut ctor_singleton_ok = Vec::new();
+    let mut struct_fields: Option<Vec<StructField>> = None;
+    if decl.form != AggregateForm::Enum && decl.ctors.len() != 1 {
+        return Err(Error::at(
+            decl.span,
+            "a struct must declare exactly one constructor",
+        ));
+    }
     for (idx, c) in decl.ctors.iter().enumerate() {
         let ctor_key = format!("{}::{}", decl.name, c.name);
         if globals.defs.contains_key(&ctor_key)
@@ -316,6 +325,24 @@ fn elab_enum_inner(globals: &mut Globals, decl: &EnumDecl) -> Result<()> {
             num_fields: nf,
             ty,
         });
+        if decl.form != AggregateForm::Enum {
+            for (j, field) in field_tms.iter().enumerate() {
+                if refers_to_binder(field, 0, j) {
+                    return Err(Error::at(
+                        c.fields[j].span,
+                        "struct field types may mention the struct's parameters, but not earlier fields",
+                    ));
+                }
+            }
+            struct_fields = Some(
+                field_names
+                    .iter()
+                    .cloned()
+                    .zip(field_tms.iter().cloned())
+                    .map(|(name, ty)| StructField { name, ty })
+                    .collect(),
+            );
+        }
         ctor_singleton_ok.push(all_fields_prop);
     }
 
@@ -338,7 +365,72 @@ fn elab_enum_inner(globals: &mut Globals, decl: &EnumDecl) -> Result<()> {
             },
         );
     }
+    if let Some(fields) = struct_fields {
+        globals.structs.insert(
+            decl.name.clone(),
+            StructInfo {
+                ctor: format!("{}::{}", decl.name, decl.ctors[0].name),
+                fields,
+            },
+        );
+    }
     Ok(())
+}
+
+/// Whether a term refers to one of the `limit` innermost binders of its
+/// context, under `depth` additional binders. Used to reject dependent struct
+/// fields.
+fn refers_to_binder(tm: &RcTm, depth: usize, limit: usize) -> bool {
+    let any = |items: &[RcTm]| items.iter().any(|a| refers_to_binder(a, depth, limit));
+    match &**tm {
+        Tm::Var(i) => *i >= depth && *i - depth < limit,
+        Tm::Pi { dom, cod, .. } | Tm::Lam { dom, body: cod, .. } => {
+            refers_to_binder(dom, depth, limit) || refers_to_binder(cod, depth + 1, limit)
+        }
+        Tm::App(f, a) => refers_to_binder(f, depth, limit) || refers_to_binder(a, depth, limit),
+        Tm::Eq(a, b, c) => {
+            refers_to_binder(a, depth, limit)
+                || refers_to_binder(b, depth, limit)
+                || refers_to_binder(c, depth, limit)
+        }
+        Tm::Refl(a) | Tm::Io(a) | Tm::IoPure(a) | Tm::Proj(a, _) => {
+            refers_to_binder(a, depth, limit)
+        }
+        Tm::IoBind { m, k } => {
+            refers_to_binder(m, depth, limit) || refers_to_binder(k, depth, limit)
+        }
+        Tm::Ind(_, args) | Tm::Ctor(_, _, args) | Tm::PrimOp(_, args) | Tm::Extern { args, .. } => {
+            any(args)
+        }
+        Tm::TupTy(items) | Tm::Tup(items) | Tm::VecLit(items) => any(items),
+        Tm::Match {
+            motive,
+            scrut,
+            branches,
+        } => {
+            refers_to_binder(motive, depth, limit)
+                || refers_to_binder(scrut, depth, limit)
+                || branches
+                    .iter()
+                    .any(|b| refers_to_binder(&b.body, depth + b.binders, limit))
+        }
+        Tm::J {
+            ty,
+            lhs,
+            rhs,
+            proof,
+            motive,
+            refl_case,
+        } => {
+            refers_to_binder(ty, depth, limit)
+                || refers_to_binder(lhs, depth, limit)
+                || refers_to_binder(rhs, depth, limit)
+                || refers_to_binder(proof, depth, limit)
+                || refers_to_binder(motive, depth, limit)
+                || refers_to_binder(refl_case, depth, limit)
+        }
+        Tm::Type(_) | Tm::Prop | Tm::Const(_) | Tm::PrimTy(_) | Tm::PrimLit(_) => false,
+    }
 }
 
 struct FnTypeInfo {
@@ -782,10 +874,8 @@ fn elab_type(globals: &Globals, ctx: &mut Ctx, expr: &Expr) -> Result<RcTm> {
 fn choose_ambiguous_type(globals: &Globals, name: &str, span: Span) -> Result<String> {
     let simple = name.trim_start_matches(resolve::AMBIG_PREFIX);
     let mut types: Vec<String> = resolve::ambiguous_candidates(globals, name)
-        .unwrap_or(&[])
-        .iter()
+        .into_iter()
         .filter(|key| globals.get_enum(key).is_some())
-        .cloned()
         .collect();
     types.sort();
     types.dedup();
@@ -885,6 +975,9 @@ pub fn elab_infer(globals: &Globals, ctx: &mut Ctx, expr: &Expr) -> Result<(RcTm
                         format!("tuple index `{}` is out of range", index),
                     )),
                 },
+                Val::Ind(name, _) if globals.structs.contains_key(name) => {
+                    field_from_value(globals, ctx, base_tm, base_ty, None, Some(*index), *span)
+                }
                 _ => {
                     let shown = crate::pretty::show_val(globals, ctx.level(), &base_ty);
                     Err(Error::at(
@@ -894,14 +987,8 @@ pub fn elab_infer(globals: &Globals, ctx: &mut Ctx, expr: &Expr) -> Result<(RcTm
                 }
             }
         }
-        Expr::Field { base, name, span } => {
-            let (_base_tm, base_ty) = elab_infer(globals, ctx, base)?;
-            let shown = crate::pretty::show_val(globals, ctx.level(), &force(globals, base_ty));
-            Err(Error::at(
-                *span,
-                format!("no field `{}` on type `{}`", name, shown),
-            ))
-        }
+        Expr::Field { base, name, span } => elab_field(globals, ctx, base, Some(name), None, *span),
+        Expr::Record { name, fields, span } => elab_record(globals, ctx, name, fields, None, *span),
         Expr::Index { base, index, span } => elab_index(globals, ctx, base, index, *span),
         Expr::Assign { place, value, span } => elab_assign(globals, ctx, place, value, *span),
         Expr::Borrow { span, .. } => Err(Error::at(
@@ -931,9 +1018,7 @@ fn elab_var(globals: &Globals, ctx: &Ctx, name: &str, span: Span) -> Result<(RcT
     }
     if name.starts_with(resolve::AMBIG_PREFIX) {
         let simple = name.trim_start_matches(resolve::AMBIG_PREFIX);
-        let mut candidates = resolve::ambiguous_candidates(globals, name)
-            .map(|c| c.to_vec())
-            .unwrap_or_default();
+        let mut candidates = resolve::ambiguous_candidates(globals, name);
         candidates.sort();
         return Err(Error::at(
             span,
@@ -1313,6 +1398,20 @@ fn elab_app_with(
     if let Expr::Var(name, _) = f
         && ctx.lookup_index(name).is_none()
     {
+        if name.starts_with(resolve::AMBIG_PREFIX)
+            && !args.is_empty()
+            && let Some(ctor) = choose_app_ctor(globals, name, args.len(), span)?
+        {
+            return elab_app_with(
+                globals,
+                ctx,
+                &Expr::Var(ctor, f.span()),
+                implicit,
+                args,
+                expected,
+                span,
+            );
+        }
         match name.as_str() {
             "IO" => return elab_io_ty(globals, ctx, implicit, args, span),
             "IO::pure" => return elab_io_pure(globals, ctx, implicit, args, expected, span),
@@ -2080,6 +2179,144 @@ fn elab_eq(globals: &Globals, ctx: &mut Ctx, lhs: &Expr, rhs: &Expr) -> Result<(
 
 /// `base[index]` reads an element. It is a projection, not a copy: the
 /// interpreter shares the element and codegen will produce a borrow.
+/// `base.field`: read a field of a struct by lowering it to a one-constructor
+/// match. The interpreter and codegen then see only the ordinary enum.
+fn elab_field(
+    globals: &Globals,
+    ctx: &mut Ctx,
+    base: &Expr,
+    name: Option<&str>,
+    index: Option<usize>,
+    span: Span,
+) -> Result<(RcTm, V)> {
+    let (base_tm, base_ty) = elab_infer(globals, ctx, base)?;
+    field_from_value(globals, ctx, base_tm, base_ty, name, index, span)
+}
+
+fn field_from_value(
+    globals: &Globals,
+    ctx: &Ctx,
+    base_tm: RcTm,
+    base_ty: V,
+    name: Option<&str>,
+    index: Option<usize>,
+    span: Span,
+) -> Result<(RcTm, V)> {
+    let base_ty = force(globals, base_ty);
+    let (enum_name, params) = match &*base_ty {
+        Val::Ind(name, params) => (name.clone(), params.clone()),
+        _ => {
+            let shown = crate::pretty::show_val(globals, ctx.level(), &base_ty);
+            let label = name
+                .map(|n| format!("`{}`", n))
+                .unwrap_or_else(|| format!("index `{}`", index.unwrap_or(0)));
+            return Err(Error::at(
+                span,
+                format!("no field {} on type `{}`", label, shown),
+            ));
+        }
+    };
+    let info = globals.structs.get(&enum_name).ok_or_else(|| {
+        let shown = crate::pretty::show_val(globals, ctx.level(), &base_ty);
+        let label = name
+            .map(|n| format!("`{}`", n))
+            .unwrap_or_else(|| format!("index `{}`", index.unwrap_or(0)));
+        Error::at(span, format!("no field {} on type `{}`", label, shown))
+    })?;
+    let field_index = match (name, index) {
+        (Some(name), _) => info
+            .fields
+            .iter()
+            .position(|f| f.name == name)
+            .ok_or_else(|| Error::at(span, format!("`{}` has no field `{}`", enum_name, name)))?,
+        (None, Some(index)) => index,
+        (None, None) => return Err(Error::new("internal: missing field selector")),
+    };
+    let field = info.fields.get(field_index).ok_or_else(|| {
+        Error::at(
+            span,
+            format!("field index `{}` is out of range", field_index),
+        )
+    })?;
+    let field_ty = eval(globals, &params, &field.ty);
+    let ctor = globals
+        .get_enum(&enum_name)
+        .and_then(|e| e.ctors.first())
+        .ok_or_else(|| Error::new(format!("`{}` has no constructor", enum_name)))?;
+    let dom = quote(globals, ctx.level(), &base_ty);
+    let cod = quote(globals, ctx.level() + 1, &field_ty);
+    let motive = lam("_", dom, cod);
+    let body = var(ctor.num_fields - 1 - field_index);
+    let tm = rc(Tm::Match {
+        motive,
+        scrut: base_tm,
+        branches: vec![Branch {
+            ctor: ctor.name.clone(),
+            binders: ctor.num_fields,
+            body,
+            impossible: false,
+        }],
+    });
+    Ok((tm, field_ty))
+}
+
+fn elab_record(
+    globals: &Globals,
+    ctx: &mut Ctx,
+    name: &str,
+    fields: &[(String, Expr)],
+    expected: Option<&V>,
+    span: Span,
+) -> Result<(RcTm, V)> {
+    let info = globals.structs.get(name).cloned().ok_or_else(|| {
+        Error::at(
+            span,
+            format!(
+                "`{}` is not a struct; record literals need a struct type",
+                name
+            ),
+        )
+    })?;
+    let mut ordered: Vec<Option<Expr>> = vec![None; info.fields.len()];
+    for (field_name, value) in fields {
+        let index = info
+            .fields
+            .iter()
+            .position(|f| f.name == *field_name)
+            .ok_or_else(|| {
+                Error::at(
+                    value.span(),
+                    format!("`{}` has no field `{}`", name, field_name),
+                )
+            })?;
+        if ordered[index].replace(value.clone()).is_some() {
+            return Err(Error::at(
+                value.span(),
+                format!("field `{}` is given twice", field_name),
+            ));
+        }
+    }
+    let mut args = Vec::with_capacity(info.fields.len());
+    for (index, field) in ordered.into_iter().enumerate() {
+        match field {
+            Some(value) => args.push(value),
+            None => {
+                return Err(Error::at(
+                    span,
+                    format!("missing field `{}` in `{}`", info.fields[index].name, name),
+                ));
+            }
+        }
+    }
+    match expected {
+        Some(expected) => {
+            let tm = elab_ctor_check(globals, ctx, &info.ctor, &args, expected, span)?;
+            Ok((tm, expected.clone()))
+        }
+        None => elab_ctor_infer(globals, ctx, &info.ctor, &args, span),
+    }
+}
+
 fn elab_index(
     globals: &Globals,
     ctx: &mut Ctx,
@@ -2316,6 +2553,9 @@ pub fn elab_check(globals: &Globals, ctx: &mut Ctx, expr: &Expr, expected: &V) -
             elab_app_check(globals, ctx, f, implicit, args, expected, *span)
         }
         Expr::Method { .. } => elab_method(globals, ctx, expr, Some(expected)).map(|(tm, _)| tm),
+        Expr::Record { name, fields, span } => {
+            elab_record(globals, ctx, name, fields, Some(expected), *span).map(|(tm, _)| tm)
+        }
         Expr::BinOp { op, lhs, rhs, span } => {
             elab_binop_check(globals, ctx, *op, lhs, rhs, *span, expected)
         }
@@ -2378,6 +2618,36 @@ fn infer_and_check(globals: &Globals, ctx: &mut Ctx, expr: &Expr, expected: &V) 
     ))
 }
 
+fn choose_app_ctor(
+    globals: &Globals,
+    name: &str,
+    arity: usize,
+    span: Span,
+) -> Result<Option<String>> {
+    let simple = name.trim_start_matches(resolve::AMBIG_PREFIX);
+    let mut ctors: Vec<String> = resolve::ambiguous_candidates(globals, name)
+        .into_iter()
+        .filter(|key| {
+            globals
+                .get_ctor(key)
+                .is_some_and(|ctor| ctor.num_fields == arity)
+        })
+        .collect();
+    ctors.sort();
+    ctors.dedup();
+    match ctors.len() {
+        0 => Ok(None),
+        1 => Ok(Some(ctors.remove(0))),
+        _ => Err(Error::at(
+            span,
+            format!(
+                "`{}` names more than one constructor with {} field(s); qualify it",
+                simple, arity
+            ),
+        )),
+    }
+}
+
 fn choose_ambiguous_name(
     globals: &Globals,
     name: &str,
@@ -2385,9 +2655,7 @@ fn choose_ambiguous_name(
     span: Span,
 ) -> Result<String> {
     let simple = name.trim_start_matches(resolve::AMBIG_PREFIX);
-    let mut candidates = resolve::ambiguous_candidates(globals, name)
-        .map(|c| c.to_vec())
-        .unwrap_or_default();
+    let mut candidates = resolve::ambiguous_candidates(globals, name);
     if candidates.is_empty() {
         return Err(Error::at(span, format!("unknown name `{}`", simple)));
     }

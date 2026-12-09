@@ -52,6 +52,22 @@ pub struct EnumInfo {
     pub prop_eliminable: bool,
 }
 
+#[derive(Clone, Debug)]
+pub struct StructField {
+    pub name: String,
+    /// The declared field type, in the context of the struct's parameters.
+    pub ty: RcTm,
+}
+
+/// Surface metadata for a `struct`, which lowers to a one-constructor enum.
+/// The kernel itself never consults this: field reads elaborate to a match.
+#[derive(Clone, Debug)]
+pub struct StructInfo {
+    /// Canonical constructor key, `Type::Ctor`.
+    pub ctor: String,
+    pub fields: Vec<StructField>,
+}
+
 /// How a call argument is passed. This is calling-convention metadata used by
 /// the backend to decide ownership and destruction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,6 +178,7 @@ impl SymbolTable {
 pub struct Globals {
     pub defs: HashMap<String, GlobalDef>,
     pub enums: HashMap<String, EnumInfo>,
+    pub structs: HashMap<String, StructInfo>,
     pub externs: HashMap<String, ExternInfo>,
     pub names: SurfaceNames,
     pub symbols: Rc<RefCell<SymbolTable>>,

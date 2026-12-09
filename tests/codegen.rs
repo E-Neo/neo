@@ -940,6 +940,24 @@ fn main(): IO[Nat] {
 }
 
 #[test]
+fn structs_build_and_project() {
+    check_exit(
+        r#"
+struct Point { x: U32, y: U32 }
+struct Pair(x: U32, y: U32)
+
+fn main(): IO[U32] {
+  let p = Point { y: 4u32, x: 3u32 }
+  let q: Pair = Pair(1u32, p.x)
+  IO::pure(p.x * 1000u32 + p.y * 100u32 + q.0 * 10u32 + q.1)
+}
+"#,
+        "struct-projection",
+        3413,
+    );
+}
+
+#[test]
 fn tuples_build_and_project() {
     check_exit(
         r#"

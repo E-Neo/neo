@@ -1,6 +1,6 @@
 use crate::lexer::{Tok, Token};
 use crate::surface::*;
-use neo_common::error::{Error, Result};
+use neo_common::error::{Error, Result, Span};
 
 pub struct Parser {
     tokens: Vec<Token>,
@@ -8,6 +8,8 @@ pub struct Parser {
     /// True while parsing a type: `T[...]` there is implicit application, not
     /// a vector subscript.
     in_type: bool,
+    /// False while parsing a match scrutinee, where `{` opens the arms.
+    record_literals: bool,
 }
 
 pub fn parse_source(src: &str) -> Result<Program> {
@@ -41,6 +43,7 @@ impl Parser {
             tokens,
             pos: 0,
             in_type: false,
+            record_literals: true,
         }
     }
 
@@ -89,6 +92,7 @@ impl Parser {
             Tok::Mod => Ok(Item::Mod(self.parse_mod(is_pub)?)),
             Tok::Use => Ok(Item::Use(self.parse_use(is_pub)?)),
             Tok::Enum => Ok(Item::Enum(self.parse_enum(is_pub)?)),
+            Tok::Struct => Ok(Item::Enum(self.parse_struct(is_pub)?)),
             Tok::Extern => Ok(Item::Extern(self.parse_extern(is_pub)?)),
             Tok::Fn => Ok(Item::Fn(self.parse_fn(is_pub)?)),
             Tok::Impl if !is_pub => Ok(Item::Impl(self.parse_impl()?)),
@@ -242,8 +246,94 @@ impl Parser {
             params,
             sort,
             ctors,
+            form: AggregateForm::Enum,
             span,
         })
+    }
+
+    fn parse_struct(&mut self, is_pub: bool) -> Result<EnumDecl> {
+        let span = self.peek().span;
+        self.expect(&Tok::Struct, "expected `struct`")?;
+        let name = self.expect_ident("expected struct name")?;
+        let params = if self.at(&Tok::LBracket) {
+            self.parse_params(Tok::LBracket, Tok::RBracket, true)?
+        } else {
+            Vec::new()
+        };
+        let (fields, form) = if self.at(&Tok::LParen) {
+            (self.parse_fields()?, AggregateForm::Tuple)
+        } else if self.at(&Tok::LBrace) {
+            (self.parse_record_fields()?, AggregateForm::Record)
+        } else {
+            return Err(Error::at(
+                self.peek().span,
+                "expected `(` or `{` after the struct name",
+            ));
+        };
+        if fields.iter().any(|f| f.name.is_none()) {
+            return Err(Error::at(span, "struct fields must be named"));
+        }
+        let mut seen = Vec::new();
+        for field in &fields {
+            let name = field.name.as_deref().unwrap_or_default();
+            if seen.iter().any(|s: &String| s == name) {
+                return Err(Error::at(
+                    field.span,
+                    format!("struct field `{}` is declared twice", name),
+                ));
+            }
+            seen.push(name.to_string());
+        }
+        Ok(EnumDecl {
+            name: name.clone(),
+            is_pub,
+            params,
+            sort: None,
+            ctors: vec![CtorDecl {
+                name,
+                fields,
+                result: None,
+                span,
+            }],
+            form,
+            span,
+        })
+    }
+
+    fn parse_record_fields(&mut self) -> Result<Vec<Field>> {
+        self.expect(&Tok::LBrace, "expected `{`")?;
+        let mut fields = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.at(&Tok::RBrace) {
+                self.advance();
+                break;
+            }
+            if self.at(&Tok::Eof) {
+                return Err(Error::at(
+                    self.peek().span,
+                    "unterminated struct declaration",
+                ));
+            }
+            let span = self.peek().span;
+            let name = self.expect_ident("expected field name")?;
+            self.expect(&Tok::Colon, "expected `:` after field name")?;
+            self.skip_newlines();
+            let ty = self.parse_type_expr()?;
+            fields.push(Field {
+                name: Some(name),
+                ty,
+                span,
+            });
+            if self.at(&Tok::Comma) {
+                self.advance();
+                continue;
+            }
+            self.skip_newlines();
+            self.expect(&Tok::RBrace, "expected `}` after struct fields")?;
+            break;
+        }
+        Ok(fields)
     }
 
     fn parse_ctor(&mut self) -> Result<CtorDecl> {
@@ -489,6 +579,34 @@ impl Parser {
             break;
         }
         Ok(fields)
+    }
+
+    fn parse_record_literal(&mut self, name: String, span: Span) -> Result<Expr> {
+        self.expect(&Tok::LBrace, "expected `{`")?;
+        let mut fields = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.at(&Tok::RBrace) {
+                self.advance();
+                break;
+            }
+            if self.at(&Tok::Eof) {
+                return Err(Error::at(span, "unterminated record literal"));
+            }
+            let field = self.expect_ident("expected field name")?;
+            self.expect(&Tok::Colon, "expected `:` after field name")?;
+            self.skip_newlines();
+            let value = self.parse_expr()?;
+            fields.push((field, value));
+            self.skip_newlines();
+            if self.at(&Tok::Comma) {
+                self.advance();
+                continue;
+            }
+            self.expect(&Tok::RBrace, "expected `}` after record fields")?;
+            break;
+        }
+        Ok(Expr::Record { name, fields, span })
     }
 
     fn parse_block(&mut self) -> Result<Block> {
@@ -1017,6 +1135,10 @@ impl Parser {
                     self.advance();
                     segments.push(self.expect_ident("expected a name after `::`")?);
                 }
+                if self.record_literals && !self.in_type && self.at(&Tok::LBrace) {
+                    let path = segments.join("::");
+                    return self.parse_record_literal(path, span);
+                }
                 if segments.len() == 1 {
                     if segments[0] == "Refl" {
                         Ok(Expr::Refl(span))
@@ -1110,7 +1232,11 @@ impl Parser {
     fn parse_match(&mut self) -> Result<Expr> {
         let span = self.peek().span;
         self.expect(&Tok::Match, "expected `match`")?;
-        let scrut = self.parse_expr()?;
+        let saved_literals = self.record_literals;
+        self.record_literals = false;
+        let scrut = self.parse_expr();
+        self.record_literals = saved_literals;
+        let scrut = scrut?;
         self.skip_newlines();
         self.expect(&Tok::LBrace, "expected `{` after match scrutinee")?;
         let mut arms = Vec::new();

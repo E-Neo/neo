@@ -63,6 +63,16 @@ impl UseTree {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AggregateForm {
+    /// A plain enum with one or more constructors.
+    Enum,
+    /// A record struct: `struct P { x: T, y: T }`.
+    Record,
+    /// A tuple struct: `struct P(x: T, y: T)`.
+    Tuple,
+}
+
 #[derive(Clone, Debug)]
 pub struct EnumDecl {
     pub name: String,
@@ -70,6 +80,7 @@ pub struct EnumDecl {
     pub params: Vec<Param>,
     pub sort: Option<Expr>,
     pub ctors: Vec<CtorDecl>,
+    pub form: AggregateForm,
     pub span: Span,
 }
 
@@ -309,6 +320,13 @@ pub enum Expr {
         index: usize,
         span: Span,
     },
+    /// `Point { x: a, y: b }`: a record-struct literal. The name is resolved
+    /// to the canonical enum (type) key.
+    Record {
+        name: String,
+        fields: Vec<(String, Expr)>,
+        span: Span,
+    },
     /// `place = value`, assigning through a mutable projection.
     Assign {
         place: Box<Expr>,
@@ -348,6 +366,7 @@ impl Expr {
             | Expr::Tup(_, s)
             | Expr::Field { span: s, .. }
             | Expr::Proj { span: s, .. }
+            | Expr::Record { span: s, .. }
             | Expr::Assign { span: s, .. }
             | Expr::Borrow { span: s, .. }
             | Expr::Paren(_, s) => *s,
