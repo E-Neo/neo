@@ -15,7 +15,6 @@ use super::MatchOutcome
 pub fn ctor_field_infer(
   fuel: U32,
   globals: fn(String) -> Option[core::EnumInfo],
-  ctors: List[CtorSig],
   ctx: List[core::Val],
   names: List[String],
   ty: core::Val,
@@ -37,7 +36,6 @@ pub fn ctor_field_infer(
           Ok(next) => ctor_infer_fields(
             fuel - 1u32,
             globals,
-            ctors,
             ctx,
             names,
             next,
@@ -55,7 +53,6 @@ pub fn ctor_field_infer(
 pub fn ctor_field_check(
   fuel: U32,
   globals: fn(String) -> Option[core::EnumInfo],
-  ctors: List[CtorSig],
   ctx: List[core::Val],
   names: List[String],
   ty: core::Val,
@@ -66,7 +63,15 @@ pub fn ctor_field_check(
   solutions: List[ImpSolution],
   acc: List[core::Tm]
 ): Result[CtorBuilt, ElabError] {
-  match elab::bindings::elab_check(fuel, globals, ctors, ctx, names, arg, dom) {
+  match elab::bindings::elab_check(
+    fuel,
+    globals,
+    elab::ctors_for_domain(globals, dom),
+    ctx,
+    names,
+    arg,
+    dom
+  ) {
     Err(e) => Err(e)
     Ok(arg_tm) => match core::eval::eval(10000, core::apply::ctx_env(ctx), arg_tm) {
       Err(e) => Err(ElabError::Kernel(e))
@@ -75,7 +80,6 @@ pub fn ctor_field_check(
         Ok(next) => ctor_infer_fields(
           fuel - 1u32,
           globals,
-          ctors,
           ctx,
           names,
           next,
@@ -92,7 +96,6 @@ pub fn ctor_field_check(
 pub fn ctor_infer_fields(
   fuel: U32,
   globals: fn(String) -> Option[core::EnumInfo],
-  ctors: List[CtorSig],
   ctx: List[core::Val],
   names: List[String],
   ty: core::Val,
@@ -110,19 +113,19 @@ pub fn ctor_infer_fields(
           let rdom = elab::implicit::resolve_imp(1000, solutions, dom)
           match rdom {
             core::Val::VVar(level) => match elab::implicit::imp_member(level, flexible) {
-              True => ctor_field_infer(fuel - 1u32, globals, ctors, ctx, names, ty, arg, rest, flexible, solutions, acc, level)
-              False => ctor_field_check(fuel - 1u32, globals, ctors, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
+              True => ctor_field_infer(fuel - 1u32, globals, ctx, names, ty, arg, rest, flexible, solutions, acc, level)
+              False => ctor_field_check(fuel - 1u32, globals, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
             }
-            core::Val::VNil => ctor_field_check(fuel - 1u32, globals, ctors, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
-            core::Val::VCons(_, _) => ctor_field_check(fuel - 1u32, globals, ctors, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
-            core::Val::VConst(_) => ctor_field_check(fuel - 1u32, globals, ctors, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
-            core::Val::VType(_) => ctor_field_check(fuel - 1u32, globals, ctors, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
-            core::Val::VProp => ctor_field_check(fuel - 1u32, globals, ctors, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
-            core::Val::VInd(_, _) => ctor_field_check(fuel - 1u32, globals, ctors, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
-            core::Val::VCtor(_, _, _) => ctor_field_check(fuel - 1u32, globals, ctors, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
-            core::Val::VPi(_, _, _, _) => ctor_field_check(fuel - 1u32, globals, ctors, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
-            core::Val::VLam(_, _, _, _) => ctor_field_check(fuel - 1u32, globals, ctors, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
-            core::Val::VApp(_, _) => ctor_field_check(fuel - 1u32, globals, ctors, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
+            core::Val::VNil => ctor_field_check(fuel - 1u32, globals, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
+            core::Val::VCons(_, _) => ctor_field_check(fuel - 1u32, globals, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
+            core::Val::VConst(_) => ctor_field_check(fuel - 1u32, globals, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
+            core::Val::VType(_) => ctor_field_check(fuel - 1u32, globals, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
+            core::Val::VProp => ctor_field_check(fuel - 1u32, globals, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
+            core::Val::VInd(_, _) => ctor_field_check(fuel - 1u32, globals, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
+            core::Val::VCtor(_, _, _) => ctor_field_check(fuel - 1u32, globals, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
+            core::Val::VPi(_, _, _, _) => ctor_field_check(fuel - 1u32, globals, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
+            core::Val::VLam(_, _, _, _) => ctor_field_check(fuel - 1u32, globals, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
+            core::Val::VApp(_, _) => ctor_field_check(fuel - 1u32, globals, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
             core::Val::VError(e) => Err(ElabError::Kernel(e))
           }
         }
@@ -145,7 +148,6 @@ pub fn ctor_infer_fields(
 pub fn elab_ctor_infer(
   fuel: U32,
   globals: fn(String) -> Option[core::EnumInfo],
-  ctors: List[CtorSig],
   ctx: List[core::Val],
   names: List[String],
   enum_name: String,
@@ -167,7 +169,6 @@ pub fn elab_ctor_infer(
             let built = ctor_infer_fields(
               fuel - 1u32,
               globals,
-              ctors,
               ctx,
               names,
               field_ty,
@@ -284,7 +285,6 @@ pub fn elab_meta_arg(
             Some(CtorSig::CSig(_, enum_name, index, num_params, _, ty)) => elab_ctor_infer(
               fuel - 1u32,
               globals,
-              ctors,
               ctx,
               names,
               enum_name,
@@ -308,7 +308,6 @@ pub fn elab_meta_arg(
                 Ok(Some(ImplicitApplied::IApplied(fun_tm, fun_ty))) => elab::app::elab_app_check_args(
                   fuel - 1u32,
                   globals,
-                  ctors,
                   ctx,
                   names,
                   fun_tm,
@@ -328,7 +327,6 @@ pub fn elab_meta_arg(
           Some(CtorSig::CSig(_, enum_name, index, num_params, _, ty)) => elab_ctor_infer(
             fuel - 1u32,
             globals,
-            ctors,
             ctx,
             names,
             enum_name,
@@ -344,7 +342,6 @@ pub fn elab_meta_arg(
         Some(CtorSig::CSig(_, enum_name, index, num_params, _, ty)) => elab_ctor_infer(
           fuel - 1u32,
           globals,
-          ctors,
           ctx,
           names,
           enum_name,

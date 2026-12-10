@@ -8,7 +8,7 @@ use super::CtorSig
 use super::ElabError
 use super::ImplicitApplied
 
-pub fn elab_app_check_args_globals(
+pub fn elab_app_check_args(
   fuel: U32,
   globals: fn(String) -> Option[core::EnumInfo],
   ctx: List[core::Val],
@@ -18,7 +18,7 @@ pub fn elab_app_check_args_globals(
   args: List[Surf]
 ): Result[core::Tm, ElabError] {
   match fuel == 0u32 {
-    True => Err(ElabError::Trace("elab_app_check_args_globals"))
+    True => Err(ElabError::Trace("elab_app_check_args"))
     False => match args {
       Nil => Ok(fun_tm)
       Cons(arg, rest) => match fun_ty {
@@ -35,7 +35,7 @@ pub fn elab_app_check_args_globals(
             Err(e) => Err(ElabError::Kernel(e))
             Ok(arg_val) => match core::eval::eval(10000, core::env::env_ext(env, arg_val), cod) {
               Err(e) => Err(ElabError::Kernel(e))
-              Ok(next) => elab_app_check_args_globals(
+              Ok(next) => elab_app_check_args(
                 fuel - 1u32,
                 globals,
                 ctx,
@@ -157,7 +157,6 @@ pub fn elab_app_implicit(
     Ok(Some(ImplicitApplied::IApplied(fun_tm, fun_ty))) => elab_app_check_args(
       fuel - 1u32,
       globals,
-      elab::prelude::prelude_ctor_sigs(),
       ctx,
       names,
       fun_tm,
@@ -182,7 +181,7 @@ pub fn elab_app_direct(
       Err(e) => Err(e)
       Ok(head_tm) => match core::infer::infer(10000, globals, ctx, head_tm) {
         Err(e) => Err(ElabError::Kernel(e))
-        Ok(fun_ty) => elab_app_check_args_globals(
+        Ok(fun_ty) => elab_app_check_args(
           fuel - 1u32,
           globals,
           ctx,
@@ -377,63 +376,5 @@ pub fn elab_arg_for_domain(
     core::Val::VPi(_, _, _, _) => elab_check_domain(fuel, globals, ctx, names, arg, dom)
     core::Val::VLam(_, _, _, _) => elab_check_domain(fuel, globals, ctx, names, arg, dom)
     core::Val::VApp(_, _) => elab_check_domain(fuel, globals, ctx, names, arg, dom)
-  }
-}
-
-pub fn elab_app_check_args(
-  fuel: U32,
-  globals: fn(String) -> Option[core::EnumInfo],
-  ctors: List[CtorSig],
-  ctx: List[core::Val],
-  names: List[String],
-  fun_tm: core::Tm,
-  fun_ty: core::Val,
-  args: List[Surf]
-): Result[core::Tm, ElabError] {
-  match fuel == 0u32 {
-    True => Err(ElabError::Trace("elab_app_check_args"))
-    False => match args {
-      Nil => Ok(fun_tm)
-      Cons(arg, rest) => match fun_ty {
-        core::Val::VPi(_, dom, cod, env) => match elab::bindings::elab_check(
-          fuel - 1u32,
-          globals,
-          ctors,
-          ctx,
-          names,
-          arg,
-          dom
-        ) {
-          Err(e) => Err(e)
-          Ok(arg_tm) => match core::eval::eval(10000, core::apply::ctx_env(ctx), arg_tm) {
-            Err(e) => Err(ElabError::Kernel(e))
-            Ok(arg_val) => match core::eval::eval(10000, core::env::env_ext(env, arg_val), cod) {
-              Err(e) => Err(ElabError::Kernel(e))
-              Ok(next) => elab_app_check_args(
-                fuel - 1u32,
-                globals,
-                ctors,
-                ctx,
-                names,
-                core::Tm::App(fun_tm, arg_tm),
-                next,
-                rest
-              )
-            }
-          }
-        }
-        core::Val::VError(e) => Err(ElabError::Kernel(e))
-        core::Val::VNil => Err(ElabError::Unsupported)
-        core::Val::VCons(_, _) => Err(ElabError::Unsupported)
-        core::Val::VVar(_) => Err(ElabError::Unsupported)
-        core::Val::VConst(_) => Err(ElabError::Unsupported)
-        core::Val::VType(_) => Err(ElabError::Unsupported)
-        core::Val::VProp => Err(ElabError::Unsupported)
-        core::Val::VInd(_, _) => Err(ElabError::Unsupported)
-        core::Val::VCtor(_, _, _) => Err(ElabError::Unsupported)
-        core::Val::VLam(_, _, _, _) => Err(ElabError::Unsupported)
-        core::Val::VApp(_, _) => Err(ElabError::Unsupported)
-      }
-    }
   }
 }
