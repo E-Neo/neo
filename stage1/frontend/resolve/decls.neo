@@ -17,13 +17,26 @@ pub fn find_decl(module: String, name: String, decls: List[String]): Option[Stri
   }
 }
 
-pub fn find_alias(name: String, aliases: List[Alias]): Option[String] {
+/// An alias is visible either in its declaring module or, when its owner is
+/// the global scope marker `::`, everywhere. Extern canonicalisation uses the
+/// global scope because its key is already a fully-qualified name.
+pub fn alias_in_scope(owner: String, module: String): Bool {
+  match owner == module {
+    True => True
+    False => owner == "::"
+  }
+}
+
+pub fn find_alias(module: String, name: String, aliases: List[Alias]): Option[String] {
   match aliases {
     Nil => None
     Cons(alias, rest) => match alias {
-      Alias::AliasEntry(other, target) => match other == name {
-        True => Some(target)
-        False => find_alias(name, rest)
+      Alias::AliasEntry(owner, other, target) => match alias_in_scope(owner, module) {
+        True => match other == name {
+          True => Some(target)
+          False => find_alias(module, name, rest)
+        }
+        False => find_alias(module, name, rest)
       }
     }
   }
@@ -129,7 +142,7 @@ pub fn decl_names(items: List[Surf], acc: List[String]): List[String] {
     Nil => list_reverse[String](acc, Nil)
     Cons(item, rest) => match item {
       Surf::SFn(_, _, name, _, _, _, _) => decl_names(rest, Cons(name, acc))
-      Surf::SExtern(name, _, _, _, _, _) => decl_names(rest, Cons(name, acc))
+      Surf::SExtern(_, name, _, _, _, _) => decl_names(rest, Cons(name, acc))
       Surf::SEnum(name, _, _, _, _) => decl_names(rest, Cons(name, acc))
       Surf::SNil => decl_names(rest, acc)
       Surf::SCons(_, _) => decl_names(rest, acc)
@@ -137,7 +150,7 @@ pub fn decl_names(items: List[Surf], acc: List[String]): List[String] {
       Surf::OSome(_) => decl_names(rest, acc)
       Surf::SProgram(_) => decl_names(rest, acc)
       Surf::SMod(_, _, _) => decl_names(rest, acc)
-      Surf::SUse(_, _) => decl_names(rest, acc)
+      Surf::SUse(_, _, _) => decl_names(rest, acc)
       Surf::SUseName(_, _) => decl_names(rest, acc)
       Surf::SUseGlob(_) => decl_names(rest, acc)
       Surf::SUseGroup(_, _) => decl_names(rest, acc)
@@ -186,7 +199,7 @@ pub fn ctor_keys(items: List[Surf], acc: List[CtorKey]): List[CtorKey] {
       Surf::OSome(_) => ctor_keys(rest, acc)
       Surf::SProgram(_) => ctor_keys(rest, acc)
       Surf::SMod(_, _, _) => ctor_keys(rest, acc)
-      Surf::SUse(_, _) => ctor_keys(rest, acc)
+      Surf::SUse(_, _, _) => ctor_keys(rest, acc)
       Surf::SUseName(_, _) => ctor_keys(rest, acc)
       Surf::SUseGlob(_) => ctor_keys(rest, acc)
       Surf::SUseGroup(_, _) => ctor_keys(rest, acc)
@@ -240,7 +253,7 @@ pub fn ctor_keys_of(enum_name: String, ctors: List[Surf], acc: List[CtorKey]): L
       Surf::OSome(_) => ctor_keys_of(enum_name, rest, acc)
       Surf::SProgram(_) => ctor_keys_of(enum_name, rest, acc)
       Surf::SMod(_, _, _) => ctor_keys_of(enum_name, rest, acc)
-      Surf::SUse(_, _) => ctor_keys_of(enum_name, rest, acc)
+      Surf::SUse(_, _, _) => ctor_keys_of(enum_name, rest, acc)
       Surf::SUseName(_, _) => ctor_keys_of(enum_name, rest, acc)
       Surf::SUseGlob(_) => ctor_keys_of(enum_name, rest, acc)
       Surf::SUseGroup(_, _) => ctor_keys_of(enum_name, rest, acc)
@@ -283,7 +296,7 @@ pub fn use_aliases(items: List[Surf], acc: List[Alias]): List[Alias] {
   match items {
     Nil => list_reverse[Alias](acc, Nil)
     Cons(item, rest) => match item {
-      Surf::SUse(_, tree) => use_aliases(rest, use_tree_aliases(tree, acc))
+      Surf::SUse(module, _, tree) => use_aliases(rest, use_tree_aliases(module, tree, acc))
       Surf::SNil => use_aliases(rest, acc)
       Surf::SCons(_, _) => use_aliases(rest, acc)
       Surf::ONone => use_aliases(rest, acc)
@@ -356,7 +369,7 @@ pub fn extern_aliases(items: List[Surf], acc: List[Alias]): List[Alias] {
     Nil => list_reverse[Alias](acc, Nil)
     Cons(item, rest) => match item {
       Surf::SExtern(_, name, _, _, _, import) => match canonical_extern(import) {
-        Some(canonical) => extern_aliases(rest, Cons(Alias::AliasEntry(name, canonical), acc))
+        Some(canonical) => extern_aliases(rest, Cons(Alias::AliasEntry("::", name, canonical), acc))
         None => extern_aliases(rest, acc)
       }
       Surf::SNil => extern_aliases(rest, acc)
@@ -365,7 +378,7 @@ pub fn extern_aliases(items: List[Surf], acc: List[Alias]): List[Alias] {
       Surf::OSome(_) => extern_aliases(rest, acc)
       Surf::SProgram(_) => extern_aliases(rest, acc)
       Surf::SMod(_, _, _) => extern_aliases(rest, acc)
-      Surf::SUse(_, _) => extern_aliases(rest, acc)
+      Surf::SUse(_, _, _) => extern_aliases(rest, acc)
       Surf::SUseName(_, _) => extern_aliases(rest, acc)
       Surf::SUseGlob(_) => extern_aliases(rest, acc)
       Surf::SUseGroup(_, _) => extern_aliases(rest, acc)
@@ -404,24 +417,24 @@ pub fn extern_aliases(items: List[Surf], acc: List[Alias]): List[Alias] {
   }
 }
 
-pub fn use_tree_aliases(tree: Surf, acc: List[Alias]): List[Alias] {
+pub fn use_tree_aliases(module: String, tree: Surf, acc: List[Alias]): List[Alias] {
   match tree {
     Surf::SUseName(path, alias) => {
       let name = match alias == "" {
         True => short_name(path)
         False => alias
       }
-      Cons(Alias::AliasEntry(name, path), acc)
+      Cons(Alias::AliasEntry(module, name, path), acc)
     }
-    Surf::SUseGlob(path) => Cons(Alias::AliasEntry(short_name(path), path), acc)
-    Surf::SUseGroup(prefix, trees) => use_group_aliases(prefix, surface::to_list(1000, trees), acc)
+    Surf::SUseGlob(path) => Cons(Alias::AliasEntry(module, short_name(path), path), acc)
+    Surf::SUseGroup(prefix, trees) => use_group_aliases(module, prefix, surface::to_list(1000, trees), acc)
     Surf::SNil => acc
     Surf::SCons(_, _) => acc
     Surf::ONone => acc
     Surf::OSome(_) => acc
     Surf::SProgram(_) => acc
     Surf::SMod(_, _, _) => acc
-    Surf::SUse(_, _) => acc
+    Surf::SUse(_, _, _) => acc
     Surf::SEnum(_, _, _, _, _) => acc
     Surf::SCtor(_, _, _) => acc
     Surf::SField(_, _) => acc
@@ -457,7 +470,7 @@ pub fn use_tree_aliases(tree: Surf, acc: List[Alias]): List[Alias] {
   }
 }
 
-pub fn use_group_flat(prefix: String, trees: List[Surf], acc: List[Alias]): List[Alias] {
+pub fn use_group_flat(module: String, prefix: String, trees: List[Surf], acc: List[Alias]): List[Alias] {
   match trees {
     Nil => acc
     Cons(tree, rest) => match tree {
@@ -467,58 +480,59 @@ pub fn use_group_flat(prefix: String, trees: List[Surf], acc: List[Alias]): List
           True => short_name(path)
           False => alias
         }
-        use_group_flat(prefix, rest, Cons(Alias::AliasEntry(name, full), acc))
+        use_group_flat(module, prefix, rest, Cons(Alias::AliasEntry(module, name, full), acc))
       }
       Surf::SUseGlob(path) => use_group_flat(
+        module,
         prefix,
         rest,
-        Cons(Alias::AliasEntry(short_name(path), join_path(prefix, path)), acc)
+        Cons(Alias::AliasEntry(module, short_name(path), join_path(prefix, path)), acc)
       )
-      Surf::SNil => use_group_flat(prefix, rest, acc)
-      Surf::SCons(_, _) => use_group_flat(prefix, rest, acc)
-      Surf::ONone => use_group_flat(prefix, rest, acc)
-      Surf::OSome(_) => use_group_flat(prefix, rest, acc)
-      Surf::SProgram(_) => use_group_flat(prefix, rest, acc)
-      Surf::SMod(_, _, _) => use_group_flat(prefix, rest, acc)
-      Surf::SUse(_, _) => use_group_flat(prefix, rest, acc)
-      Surf::SUseGroup(_, _) => use_group_flat(prefix, rest, acc)
-      Surf::SEnum(_, _, _, _, _) => use_group_flat(prefix, rest, acc)
-      Surf::SCtor(_, _, _) => use_group_flat(prefix, rest, acc)
-      Surf::SField(_, _) => use_group_flat(prefix, rest, acc)
-      Surf::SFn(_, _, _, _, _, _, _) => use_group_flat(prefix, rest, acc)
-      Surf::SImpl(_, _, _) => use_group_flat(prefix, rest, acc)
-      Surf::SExtern(_, _, _, _, _, _) => use_group_flat(prefix, rest, acc)
-      Surf::SParam(_, _, _) => use_group_flat(prefix, rest, acc)
-      Surf::SBlock(_, _) => use_group_flat(prefix, rest, acc)
-      Surf::SBinding(_, _, _) => use_group_flat(prefix, rest, acc)
-      Surf::SBinder(_, _, _) => use_group_flat(prefix, rest, acc)
-      Surf::SArm(_, _) => use_group_flat(prefix, rest, acc)
-      Surf::SPatWild => use_group_flat(prefix, rest, acc)
-      Surf::SPatVar(_) => use_group_flat(prefix, rest, acc)
-      Surf::SPatCtor(_, _) => use_group_flat(prefix, rest, acc)
-      Surf::SVar(_) => use_group_flat(prefix, rest, acc)
-      Surf::SPath(_) => use_group_flat(prefix, rest, acc)
-      Surf::SNum(_) => use_group_flat(prefix, rest, acc)
-      Surf::SNumU32(_) => use_group_flat(prefix, rest, acc)
-      Surf::SStr(_) => use_group_flat(prefix, rest, acc)
-      Surf::SBytes(_) => use_group_flat(prefix, rest, acc)
-      Surf::SType(_) => use_group_flat(prefix, rest, acc)
-      Surf::SProp => use_group_flat(prefix, rest, acc)
-      Surf::SFnType(_, _) => use_group_flat(prefix, rest, acc)
-      Surf::SFnLam(_, _) => use_group_flat(prefix, rest, acc)
-      Surf::SApp(_, _, _) => use_group_flat(prefix, rest, acc)
-      Surf::SMethod(_, _, _, _, _) => use_group_flat(prefix, rest, acc)
-      Surf::SBin(_, _, _) => use_group_flat(prefix, rest, acc)
-      Surf::SMatch(_, _) => use_group_flat(prefix, rest, acc)
-      Surf::SEq(_, _) => use_group_flat(prefix, rest, acc)
-      Surf::SRefl => use_group_flat(prefix, rest, acc)
-      Surf::SAscribe(_, _) => use_group_flat(prefix, rest, acc)
-      Surf::SParen(_) => use_group_flat(prefix, rest, acc)
+      Surf::SNil => use_group_flat(module, prefix, rest, acc)
+      Surf::SCons(_, _) => use_group_flat(module, prefix, rest, acc)
+      Surf::ONone => use_group_flat(module, prefix, rest, acc)
+      Surf::OSome(_) => use_group_flat(module, prefix, rest, acc)
+      Surf::SProgram(_) => use_group_flat(module, prefix, rest, acc)
+      Surf::SMod(_, _, _) => use_group_flat(module, prefix, rest, acc)
+      Surf::SUse(_, _, _) => use_group_flat(module, prefix, rest, acc)
+      Surf::SUseGroup(_, _) => use_group_flat(module, prefix, rest, acc)
+      Surf::SEnum(_, _, _, _, _) => use_group_flat(module, prefix, rest, acc)
+      Surf::SCtor(_, _, _) => use_group_flat(module, prefix, rest, acc)
+      Surf::SField(_, _) => use_group_flat(module, prefix, rest, acc)
+      Surf::SFn(_, _, _, _, _, _, _) => use_group_flat(module, prefix, rest, acc)
+      Surf::SImpl(_, _, _) => use_group_flat(module, prefix, rest, acc)
+      Surf::SExtern(_, _, _, _, _, _) => use_group_flat(module, prefix, rest, acc)
+      Surf::SParam(_, _, _) => use_group_flat(module, prefix, rest, acc)
+      Surf::SBlock(_, _) => use_group_flat(module, prefix, rest, acc)
+      Surf::SBinding(_, _, _) => use_group_flat(module, prefix, rest, acc)
+      Surf::SBinder(_, _, _) => use_group_flat(module, prefix, rest, acc)
+      Surf::SArm(_, _) => use_group_flat(module, prefix, rest, acc)
+      Surf::SPatWild => use_group_flat(module, prefix, rest, acc)
+      Surf::SPatVar(_) => use_group_flat(module, prefix, rest, acc)
+      Surf::SPatCtor(_, _) => use_group_flat(module, prefix, rest, acc)
+      Surf::SVar(_) => use_group_flat(module, prefix, rest, acc)
+      Surf::SPath(_) => use_group_flat(module, prefix, rest, acc)
+      Surf::SNum(_) => use_group_flat(module, prefix, rest, acc)
+      Surf::SNumU32(_) => use_group_flat(module, prefix, rest, acc)
+      Surf::SStr(_) => use_group_flat(module, prefix, rest, acc)
+      Surf::SBytes(_) => use_group_flat(module, prefix, rest, acc)
+      Surf::SType(_) => use_group_flat(module, prefix, rest, acc)
+      Surf::SProp => use_group_flat(module, prefix, rest, acc)
+      Surf::SFnType(_, _) => use_group_flat(module, prefix, rest, acc)
+      Surf::SFnLam(_, _) => use_group_flat(module, prefix, rest, acc)
+      Surf::SApp(_, _, _) => use_group_flat(module, prefix, rest, acc)
+      Surf::SMethod(_, _, _, _, _) => use_group_flat(module, prefix, rest, acc)
+      Surf::SBin(_, _, _) => use_group_flat(module, prefix, rest, acc)
+      Surf::SMatch(_, _) => use_group_flat(module, prefix, rest, acc)
+      Surf::SEq(_, _) => use_group_flat(module, prefix, rest, acc)
+      Surf::SRefl => use_group_flat(module, prefix, rest, acc)
+      Surf::SAscribe(_, _) => use_group_flat(module, prefix, rest, acc)
+      Surf::SParen(_) => use_group_flat(module, prefix, rest, acc)
     }
   }
 }
 
-pub fn use_group_aliases(prefix: String, trees: List[Surf], acc: List[Alias]): List[Alias] {
+pub fn use_group_aliases(module: String, prefix: String, trees: List[Surf], acc: List[Alias]): List[Alias] {
   match trees {
     Nil => acc
     Cons(tree, rest) => match tree {
@@ -528,61 +542,64 @@ pub fn use_group_aliases(prefix: String, trees: List[Surf], acc: List[Alias]): L
           True => short_name(path)
           False => alias
         }
-        use_group_aliases(prefix, rest, Cons(Alias::AliasEntry(name, full), acc))
+        use_group_aliases(module, prefix, rest, Cons(Alias::AliasEntry(module, name, full), acc))
       }
       Surf::SUseGlob(path) => use_group_aliases(
+        module,
         prefix,
         rest,
-        Cons(Alias::AliasEntry(short_name(path), join_path(prefix, path)), acc)
+        Cons(Alias::AliasEntry(module, short_name(path), join_path(prefix, path)), acc)
       )
       Surf::SUseGroup(inner, inner_trees) => use_group_aliases(
+        module,
         prefix,
         rest,
         use_group_flat(
+          module,
           join_path(prefix, inner),
           surface::to_list(1000, inner_trees),
           acc
         )
       )
-      Surf::SNil => use_group_aliases(prefix, rest, acc)
-      Surf::SCons(_, _) => use_group_aliases(prefix, rest, acc)
-      Surf::ONone => use_group_aliases(prefix, rest, acc)
-      Surf::OSome(_) => use_group_aliases(prefix, rest, acc)
-      Surf::SProgram(_) => use_group_aliases(prefix, rest, acc)
-      Surf::SMod(_, _, _) => use_group_aliases(prefix, rest, acc)
-      Surf::SUse(_, _) => use_group_aliases(prefix, rest, acc)
-      Surf::SEnum(_, _, _, _, _) => use_group_aliases(prefix, rest, acc)
-      Surf::SCtor(_, _, _) => use_group_aliases(prefix, rest, acc)
-      Surf::SField(_, _) => use_group_aliases(prefix, rest, acc)
-      Surf::SFn(_, _, _, _, _, _, _) => use_group_aliases(prefix, rest, acc)
-      Surf::SImpl(_, _, _) => use_group_aliases(prefix, rest, acc)
-      Surf::SExtern(_, _, _, _, _, _) => use_group_aliases(prefix, rest, acc)
-      Surf::SParam(_, _, _) => use_group_aliases(prefix, rest, acc)
-      Surf::SBlock(_, _) => use_group_aliases(prefix, rest, acc)
-      Surf::SBinding(_, _, _) => use_group_aliases(prefix, rest, acc)
-      Surf::SBinder(_, _, _) => use_group_aliases(prefix, rest, acc)
-      Surf::SArm(_, _) => use_group_aliases(prefix, rest, acc)
-      Surf::SPatWild => use_group_aliases(prefix, rest, acc)
-      Surf::SPatVar(_) => use_group_aliases(prefix, rest, acc)
-      Surf::SPatCtor(_, _) => use_group_aliases(prefix, rest, acc)
-      Surf::SVar(_) => use_group_aliases(prefix, rest, acc)
-      Surf::SPath(_) => use_group_aliases(prefix, rest, acc)
-      Surf::SNum(_) => use_group_aliases(prefix, rest, acc)
-      Surf::SNumU32(_) => use_group_aliases(prefix, rest, acc)
-      Surf::SStr(_) => use_group_aliases(prefix, rest, acc)
-      Surf::SBytes(_) => use_group_aliases(prefix, rest, acc)
-      Surf::SType(_) => use_group_aliases(prefix, rest, acc)
-      Surf::SProp => use_group_aliases(prefix, rest, acc)
-      Surf::SFnType(_, _) => use_group_aliases(prefix, rest, acc)
-      Surf::SFnLam(_, _) => use_group_aliases(prefix, rest, acc)
-      Surf::SApp(_, _, _) => use_group_aliases(prefix, rest, acc)
-      Surf::SMethod(_, _, _, _, _) => use_group_aliases(prefix, rest, acc)
-      Surf::SBin(_, _, _) => use_group_aliases(prefix, rest, acc)
-      Surf::SMatch(_, _) => use_group_aliases(prefix, rest, acc)
-      Surf::SEq(_, _) => use_group_aliases(prefix, rest, acc)
-      Surf::SRefl => use_group_aliases(prefix, rest, acc)
-      Surf::SAscribe(_, _) => use_group_aliases(prefix, rest, acc)
-      Surf::SParen(_) => use_group_aliases(prefix, rest, acc)
+      Surf::SNil => use_group_aliases(module, prefix, rest, acc)
+      Surf::SCons(_, _) => use_group_aliases(module, prefix, rest, acc)
+      Surf::ONone => use_group_aliases(module, prefix, rest, acc)
+      Surf::OSome(_) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SProgram(_) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SMod(_, _, _) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SUse(_, _, _) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SEnum(_, _, _, _, _) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SCtor(_, _, _) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SField(_, _) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SFn(_, _, _, _, _, _, _) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SImpl(_, _, _) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SExtern(_, _, _, _, _, _) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SParam(_, _, _) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SBlock(_, _) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SBinding(_, _, _) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SBinder(_, _, _) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SArm(_, _) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SPatWild => use_group_aliases(module, prefix, rest, acc)
+      Surf::SPatVar(_) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SPatCtor(_, _) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SVar(_) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SPath(_) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SNum(_) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SNumU32(_) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SStr(_) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SBytes(_) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SType(_) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SProp => use_group_aliases(module, prefix, rest, acc)
+      Surf::SFnType(_, _) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SFnLam(_, _) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SApp(_, _, _) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SMethod(_, _, _, _, _) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SBin(_, _, _) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SMatch(_, _) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SEq(_, _) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SRefl => use_group_aliases(module, prefix, rest, acc)
+      Surf::SAscribe(_, _) => use_group_aliases(module, prefix, rest, acc)
+      Surf::SParen(_) => use_group_aliases(module, prefix, rest, acc)
     }
   }
 }
