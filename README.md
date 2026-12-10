@@ -51,8 +51,9 @@ Implemented:
   variables, standard input, files, and directories (`stdout::write`,
   `stderr::write`, `env::argv`, `env::args`, `env::get`, `stdin::read_all`,
   `file::read`, `file::write`, `dir::create`, `dir::list`);
-- `neo` REPL, `neo FILE` interpretation, and `neo build FILE` to a WASI 0.2
-  component; a `U32` result from `main` becomes the process exit status.
+- `neo` REPL, `neo FILE` interpretation, `neo build FILE` to a WASI 0.2
+  component, and `neo test` for Neo-native `#[test]` functions; a `U32` result
+  from `main` becomes the process exit status.
 
 Not implemented yet: references/ownership (`&T`, `&mut T`, `own T`), proof
 carrying `Array` indexing (`get_refine`), package management, module search
@@ -93,7 +94,7 @@ and pin the published hash:
 
 ```sh
 SEED=neo-selfhosted.wasm \
-EXPECT_SHA256=2d483d7d6ccadd72489b4f47209e8946b6009f144a7d487cbe1ec6ccb09236ad \
+EXPECT_SHA256=6d73a2004c36e4b632b79b5aa32afef7b96fedcd98efc91b9a1862f50db370d8 \
   scripts/bootstrap.sh target/neo-selfhosted.wasm
 ```
 

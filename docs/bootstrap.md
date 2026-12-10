@@ -49,9 +49,9 @@ commits and design notes.
 | D8 | **Kernel totality.** `eval` gets a deterministic fuel budget (constant plus term-size allowance) and reports `normalization budget exceeded`. Where Stage 0 diverges, the harness records a rejection class. |
 | D9 | **Modules.** `mod M { ... }` groups items, `mod M;` loads `M.neo` or `M/mod.neo`, `M::f(x)` reaches one by path, and `use` imports items, aliases, or constructor globs. No package manager. |
 | D10 | **Component emission.** A fixed-world emitter: the component shell is static bytes and only the core module varies. Stage 0 is migrated to this canonical form and frozen. General WIT parsing is not ported. |
-| D11 | **Dev tooling.** A separate `neo-internal` binary exposes elaborate/check/report for the test suite. The public CLI stays `neo`, `neo FILE`, `neo build FILE`; there is no `neo check`. |
+| D11 | **Dev tooling.** A separate `neo-internal` binary exposes elaborate/check/report for the test suite. The public CLI is `neo`, `neo FILE`, `neo build FILE`, and `neo test [root]`; there is no `neo check`. `neo test` compiles `#[test]` functions into one WASI component; an external runtime runs it. |
 | D12 | **Parity strictness.** Acceptance, inferred types, and runtime output must match exactly. Diagnostic wording need not. |
-| D13 | **Performance budget.** Stage 1 self-compiles in under ~60 s. The memory projection was 1536 MiB after dependent equality and implicit-argument inference grew the stored terms; the measured peak is now about 420 MiB and is recorded in section 7. The self-hosted compiler fits wasmtime's default stack. |
+| D13 | **Performance budget.** Stage 1 self-compiles in under ~60 s. The memory projection was 1536 MiB after dependent equality and implicit-argument inference grew the stored terms; the measured peak is now about 420 MiB and is recorded in section 7. The self-hosted compiler fits wasmtime's default stack; `neo test`, which also parses the test harness, is built with a 512 MiB stack. |
 | D14 | **Determinism.** No `HashMap` iteration in emission, all name tables sorted, no clock or environment input, and CI double-builds each corpus program. |
 | D15 | **Bindings.** `let name = e` and `let name: T = e` are immutable block bindings. The earlier no-`let` rule is relaxed. A binding annotation is parsed at comparison precedence, so function and equality types in annotations are parenthesized. |
 | D16 | **Equality split.** `=` is the propositional equality type and the `let` separator. `==` and `!=` are boolean equality over `Nat`, `U32`, `Bool`, `String`, and `Unit`. |
@@ -185,7 +185,7 @@ Measured on 2026-12-08 with wasmtime 49.0.4:
 | Value | |
 | --- | --- |
 | Stage 2 / Stage 3 | 609,290 bytes, byte-identical |
-| `sha256` | `2d483d7d6ccadd72489b4f47209e8946b6009f144a7d487cbe1ec6ccb09236ad` |
+| `sha256` | `6d73a2004c36e4b632b79b5aa32afef7b96fedcd98efc91b9a1862f50db370d8` |
 | self-compile peak RSS | about 420 MiB |
 | enforced limits | default wasmtime stack; 1536 MiB memory ceiling in the harness |
 
@@ -193,7 +193,7 @@ From a released seed component, using only `wasmtime`:
 
 ```sh
 SEED=neo-selfhosted.wasm \
-EXPECT_SHA256=2d483d7d6ccadd72489b4f47209e8946b6009f144a7d487cbe1ec6ccb09236ad \
+EXPECT_SHA256=6d73a2004c36e4b632b79b5aa32afef7b96fedcd98efc91b9a1862f50db370d8 \
   scripts/bootstrap.sh target/neo-selfhosted.wasm
 ```
 

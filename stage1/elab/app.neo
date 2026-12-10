@@ -128,6 +128,7 @@ pub fn elab_app_expr(
         Surf::SRefl => elab_app_direct(fuel - 1u32, globals, ctx, names, head, implicit, args)
         Surf::SAscribe(_, _) => elab_app_direct(fuel - 1u32, globals, ctx, names, head, implicit, args)
         Surf::SParen(_) => elab_app_direct(fuel - 1u32, globals, ctx, names, head, implicit, args)
+        Surf::SAssert(_, _, _) => elab_app_direct(fuel - 1u32, globals, ctx, names, head, implicit, args)
       }
     }
   }
@@ -221,6 +222,13 @@ pub fn elab_expr(
       Surf::SStr(bytes) => Ok(core::Tm::Const("String:".concat(elab::dump::string_literal(bytes))))
       Surf::SBytes(bytes) => Ok(core::Tm::Const("Bytes:".concat(elab::dump::bytes_hex(bytes))))
       Surf::SParen(inner) => elab_expr(fuel - 1u32, globals, ctx, names, inner)
+      Surf::SAssert(span, lhs, rhs) => elab_expr(
+        fuel - 1u32,
+        globals,
+        ctx,
+        names,
+        surface::assert_expr(span, lhs, rhs)
+      )
       Surf::SApp(head, implicit, args) => match elab::cfun::head_name(head) {
         Some(name) => match name == "IO::pure" {
           True => elab::method::elab_io_call(

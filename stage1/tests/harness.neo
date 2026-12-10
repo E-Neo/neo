@@ -1,0 +1,94 @@
+// Test harness prepended by `neo test`. It is not part of the compiler.
+
+pub enum TestFailure {
+  At(U32, U32, U32)
+}
+
+pub enum TestEntry {
+  E(String, fn(Unit) -> Result[Unit, TestFailure])
+}
+
+fn digit(fuel: U32, n: U32, acc: String): String {
+  match fuel == 0u32 {
+    True => acc
+    False => match n < 10u32 {
+      True => match (n + 48u32).to_byte().to_str() {
+        Ok(text) => text.concat(acc)
+        Err(_) => "?".concat(acc)
+      }
+      False => match ((n % 10u32) + 48u32).to_byte().to_str() {
+        Ok(text) => digit(fuel - 1u32, n / 10u32, text.concat(acc))
+        Err(_) => digit(fuel - 1u32, n / 10u32, "?".concat(acc))
+      }
+    }
+  }
+}
+
+fn u32_text(n: U32): String {
+  digit(20u32, n, "")
+}
+
+fn file_at(fuel: U32, id: U32, files: List[String]): String {
+  match fuel == 0u32 {
+    True => "?"
+    False => match files {
+      Nil => "?"
+      Cons(name, rest) => match id == 0u32 {
+        True => name
+        False => file_at(fuel - 1u32, id - 1u32, rest)
+      }
+    }
+  }
+}
+
+fn describe(failure: TestFailure): String {
+  match failure {
+    TestFailure::At(file, line, col) => (
+      file_at(1000u32, file, __neo_files())
+        .concat(":")
+        .concat(u32_text(line))
+        .concat(":")
+        .concat(u32_text(col))
+    )
+  }
+}
+
+fn run_one(entry: TestEntry, failures: U32): IO[U32] {
+  match entry {
+    TestEntry::E(name, body) => match body(Unit) {
+      Ok(_) => IO::bind(
+        stdout::write("test ".concat(name).concat(" ... ok\n")),
+        fn(_written: Result[Unit, IoError]) => IO::pure(failures)
+      )
+      Err(failure) => IO::bind(
+        stderr::write(
+          "test ".concat(name).concat(" ... FAILED at ").concat(describe(failure)).concat("\n")
+        ),
+        fn(_written: Result[Unit, IoError]) => IO::pure(failures + 1u32)
+      )
+    }
+  }
+}
+
+fn run_all(entries: List[TestEntry], failures: U32): IO[U32] {
+  match entries {
+    Nil => IO::pure(failures)
+    Cons(entry, rest) => IO::bind(
+      run_one(entry, failures),
+      fn(next: U32) => run_all(rest, next)
+    )
+  }
+}
+
+fn after_tests(failures: U32): IO[U32] {
+  let code = match failures == 0u32 {
+    True => 0u32
+    False => 1u32
+  }
+  IO::pure(code)
+}
+
+fn __neo_main(): IO[U32] {
+  IO::bind(run_all(__neo_tests(), 0u32), after_tests)
+}
+

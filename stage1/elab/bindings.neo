@@ -152,6 +152,7 @@ pub fn elab_bindings_check(
         Surf::SRefl => Err(ElabError::Unsupported)
         Surf::SAscribe(_, _) => Err(ElabError::Unsupported)
         Surf::SParen(_) => Err(ElabError::Unsupported)
+        Surf::SAssert(_, _, _) => Err(ElabError::Unsupported)
       }
     }
   }
@@ -503,6 +504,15 @@ pub fn elab_check(
         expected
       )
       Surf::SParen(inner) => elab_check(fuel - 1u32, globals, ctors, ctx, names, inner, expected)
+      Surf::SAssert(span, lhs, rhs) => elab_check(
+        fuel - 1u32,
+        globals,
+        ctors,
+        ctx,
+        names,
+        surface::assert_expr(span, lhs, rhs),
+        expected
+      )
       Surf::SAscribe(inner, ty) => match elab::types::elab_type(fuel - 1u32, ctx, names, ty) {
         Err(e) => Err(e)
         Ok(ty_tm) => match elab::types::elab_eval(ctx, ty_tm) {
@@ -555,7 +565,7 @@ pub fn elab_check(
       Surf::SNum(n) => match expected_is_u32(expected) {
         True => Ok(core::Tm::Ctor("U32", n, core::Tm::TNil))
         False => match expected_is_nat(expected) {
-          True => match n <= 2000u32 {
+          True => match n <= 1000000u32 {
             True => Ok(elab::types::nat_lit(n))
             False => Err(ElabError::Unsupported)
           }

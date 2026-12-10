@@ -51,17 +51,8 @@ jobs:
       - name: Clippy (WASI)
         run: cargo clippy --target wasm32-wasip2 -- -D warnings
 
-      - name: Build the compiler for WASI
-        run: cargo build --target wasm32-wasip2
-
-      - name: Compile and run with the native compiler
+      - name: Run the Neo test suite
         run: |
-          cargo run --quiet -- build examples/nat.neo -o nat.wasm
-          test "$(wasmtime nat.wasm)" = "42"
-
-      - name: Compile and run with the WASM compiler
-        run: |
-          wasmtime run --dir "$PWD" \
-            target/wasm32-wasip2/debug/neo.wasm \
-            build "$PWD/examples/nat.neo" -o "$PWD/nat-wasm.wasm"
-          test "$(wasmtime "$PWD/nat-wasm.wasm")" = "42"
+          wasmtime -W max-memory-size=2147483648 -W max-wasm-stack=536870912 \
+            --dir . target/neo-selfhosted.wasm test -o target/neo-test.wasm
+          wasmtime target/neo-test.wasm

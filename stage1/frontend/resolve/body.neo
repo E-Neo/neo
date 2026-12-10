@@ -76,6 +76,7 @@ pub fn resolve_fields(
         Surf::SRefl => resolve_fields(k, module, bound, decls, keys, aliases, rest, acc)
         Surf::SAscribe(_, _) => resolve_fields(k, module, bound, decls, keys, aliases, rest, acc)
         Surf::SParen(_) => resolve_fields(k, module, bound, decls, keys, aliases, rest, acc)
+        Surf::SAssert(_, _, _) => resolve_fields(k, module, bound, decls, keys, aliases, rest, acc)
       }
     }
   }
@@ -160,6 +161,13 @@ pub fn resolve_surf(
       Surf::SParen(inner) => match resolve_surf(k, module, bound, decls, keys, aliases, inner) {
         Err(e) => Err(e)
         Ok(Resolved::ResEntry(inner2, _)) => Ok(Resolved::ResEntry(Surf::SParen(inner2), Nil))
+      }
+      Surf::SAssert(span, lhs, rhs) => match resolve_surf(k, module, bound, decls, keys, aliases, lhs) {
+        Err(e) => Err(e)
+        Ok(Resolved::ResEntry(lhs2, _)) => match resolve_surf(k, module, bound, decls, keys, aliases, rhs) {
+          Err(e) => Err(e)
+          Ok(Resolved::ResEntry(rhs2, _)) => Ok(Resolved::ResEntry(Surf::SAssert(span, lhs2, rhs2), Nil))
+        }
       }
       Surf::SFnLam(binders, body) => match resolve_binders(
         k,
@@ -349,6 +357,7 @@ pub fn resolve_arms(
         Surf::SRefl => resolve_arms(k, module, bound, decls, keys, aliases, rest, acc)
         Surf::SAscribe(_, _) => resolve_arms(k, module, bound, decls, keys, aliases, rest, acc)
         Surf::SParen(_) => resolve_arms(k, module, bound, decls, keys, aliases, rest, acc)
+        Surf::SAssert(_, _, _) => resolve_arms(k, module, bound, decls, keys, aliases, rest, acc)
       }
     }
   }
@@ -431,6 +440,7 @@ pub fn resolve_block(
         Surf::SRefl => Err(Unit)
         Surf::SAscribe(_, _) => Err(Unit)
         Surf::SParen(_) => Err(Unit)
+        Surf::SAssert(_, _, _) => Err(Unit)
       }
     }
   }

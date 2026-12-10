@@ -267,6 +267,7 @@ fn after_module_text(
   next: U32,
   acc: List[Bytes],
   name: String,
+  path: String,
   r: Result[Bytes, LoadError]
 ): IO[Result[Bytes, LoadError]] {
   match r {
@@ -275,6 +276,7 @@ fn after_module_text(
       let wrapped = (b"mod "
         .concat(name.to_bytes())
         .concat(b" {\n")
+        .concat(file_marker(path))
         .concat(child)
         .concat(b"\n}\n"))
       expand_lines(100000u32, dir, bytes, next, Cons(wrapped, acc))
@@ -300,6 +302,7 @@ fn after_module_read(
         next,
         acc,
         name,
+        path,
         child
       )
     )
@@ -372,7 +375,15 @@ pub fn load_message(e: LoadError): String {
   }
 }
 
+fn file_marker(path: String): Bytes {
+  b"//@file ".concat(path.to_bytes()).concat(b"\n")
+}
+
 /// Expand every file module under the root file's directory.
 pub fn load_program(path: String, bytes: Bytes): IO[Result[Bytes, LoadError]] {
-  expand_text(100000u32, parent_dir(10000u32, path, 0u32, 0u32, False), bytes)
+  expand_text(
+    100000u32,
+    parent_dir(10000u32, path, 0u32, 0u32, False),
+    file_marker(path).concat(bytes)
+  )
 }

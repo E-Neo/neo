@@ -26,10 +26,11 @@ use super::tokens::peek
 use super::tokens::skip_newlines
 use super::tokens::surf_of_list
 use super::tokens::token_code
+use super::tokens::lexeme_span
 
 pub fn parse_enum(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   prefix: String,
   is_pub: Bool
 ): Result[Parsed[Surf], ParseError] {
@@ -47,7 +48,7 @@ pub fn parse_enum(
 
 pub fn parse_enum_params(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   name: String,
   is_pub: Bool
 ): Result[Parsed[Surf], ParseError] {
@@ -65,7 +66,7 @@ pub fn parse_enum_params(
 
 pub fn parse_enum_sort(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   name: String,
   is_pub: Bool,
   params: List[Surf]
@@ -87,7 +88,7 @@ pub fn parse_enum_sort(
 
 pub fn parse_enum_body(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   name: String,
   is_pub: Bool,
   params: List[Surf],
@@ -107,7 +108,7 @@ pub fn parse_enum_body(
 
 pub fn parse_struct(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   prefix: String,
   is_pub: Bool
 ): Result[Parsed[Surf], ParseError] {
@@ -132,7 +133,7 @@ pub fn parse_struct(
 
 pub fn parse_struct_params(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   name_key: String,
   name: String,
   is_pub: Bool,
@@ -159,7 +160,7 @@ pub fn parse_struct_params(
 
 pub fn parse_struct_body(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   name_key: String,
   name: String,
   is_pub: Bool,
@@ -188,7 +189,7 @@ pub fn parse_struct_body(
 
 pub fn parse_struct_fields(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   acc: List[Surf]
 ): Result[Parsed[List[Surf]], ParseError] {
   match fuel {
@@ -205,7 +206,7 @@ pub fn parse_struct_fields(
 
 pub fn parse_struct_field(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   acc: List[Surf]
 ): Result[Parsed[List[Surf]], ParseError] {
   match fuel {
@@ -228,7 +229,7 @@ pub fn parse_struct_field(
 
 pub fn finish_struct_field(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   acc: List[Surf],
   field: Surf
 ): Result[Parsed[List[Surf]], ParseError] {
@@ -246,7 +247,7 @@ pub fn finish_struct_field(
 
 pub fn parse_record_fields(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   acc: List[Surf]
 ): Result[Parsed[List[Surf]], ParseError] {
   match fuel {
@@ -275,7 +276,7 @@ pub fn parse_record_fields(
 
 pub fn finish_record_field(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   acc: List[Surf],
   field: Surf
 ): Result[Parsed[List[Surf]], ParseError] {
@@ -296,7 +297,7 @@ pub fn finish_record_field(
 
 pub fn finish_struct(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   name_key: String,
   name: String,
   is_pub: Bool,
@@ -319,7 +320,7 @@ pub fn finish_struct(
 }
 
 pub fn parse_ctors(  fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   name: String,
   is_pub: Bool,
   params: List[Surf],
@@ -349,7 +350,7 @@ pub fn parse_ctors(  fuel: Nat,
 
 pub fn parse_ctor(
   fuel: Nat,
-  tokens: List[full_lexer::Token]
+  tokens: List[full_lexer::Lexeme]
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
     Zero => Err(ParseError::OutOfFuel)
@@ -368,7 +369,7 @@ pub fn parse_ctor(
 
 pub fn parse_ctor_result(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   name: String,
   fields: List[Surf]
 ): Result[Parsed[Surf], ParseError] {
@@ -388,7 +389,7 @@ pub fn parse_ctor_result(
 }
 
 pub fn finish_ctor(
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   name: String,
   fields: List[Surf],
   result: Surf
@@ -399,11 +400,19 @@ pub fn finish_ctor(
   }
 }
 
+fn test_ns(is_test: Bool): String {
+  match is_test {
+    True => "#test"
+    False => ""
+  }
+}
+
 pub fn parse_fn(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   prefix: String,
-  is_pub: Bool
+  is_pub: Bool,
+  is_test: Bool
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
     Zero => Err(ParseError::OutOfFuel)
@@ -411,7 +420,7 @@ pub fn parse_fn(
       Err(e) => Err(e)
       Ok(after_fn) => match expect_ident(after_fn) {
         Err(e) => Err(e)
-        Ok(Parsed::P(name, rest)) => parse_fn_params(k, rest, prefix, join_module(prefix, name), is_pub, Nil)
+        Ok(Parsed::P(name, rest)) => parse_fn_params(k, rest, prefix, join_module(prefix, name), is_pub, Nil, is_test)
       }
     }
   }
@@ -419,18 +428,19 @@ pub fn parse_fn(
 
 pub fn parse_fn_params(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   module: String,
   name: String,
   is_pub: Bool,
-  acc: List[Surf]
+  acc: List[Surf],
+  is_test: Bool
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
     Zero => Err(ParseError::OutOfFuel)
     Succ(k) => match at(tokens, Tag::TLBracket) {
       True => match parse_params(k, tokens, Tag::TLBracket, Tag::TRBracket, True) {
         Err(e) => Err(e)
-        Ok(Parsed::P(params, rest)) => parse_fn_params(k, rest, module, name, is_pub, acc.append(params))
+        Ok(Parsed::P(params, rest)) => parse_fn_params(k, rest, module, name, is_pub, acc.append(params), is_test)
       }
       False => match parse_params(k, tokens, Tag::TLParen, Tag::TRParen, False) {
         Err(e) => Err(e)
@@ -445,7 +455,7 @@ pub fn parse_fn_params(
                 Ok(body_tokens) => match parse_block(k, body_tokens) {
                   Err(e) => Err(e)
                   Ok(Parsed::P(body, after_body)) => Ok(Parsed::P(
-                    Surf::SFn("", module, name, is_pub, surf_of_list(acc.append(params)), ret, body),
+                    Surf::SFn(test_ns(is_test), module, name, is_pub, surf_of_list(acc.append(params)), ret, body),
                     after_body
                   ))
                 }
@@ -460,8 +470,9 @@ pub fn parse_fn_params(
 
 pub fn parse_impl(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
-  prefix: String
+  tokens: List[full_lexer::Lexeme],
+  prefix: String,
+  test_mode: Bool
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
     Zero => Err(ParseError::OutOfFuel)
@@ -480,7 +491,7 @@ pub fn parse_impl(
 
 pub fn parse_impl_target(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   prefix: String,
   params: List[Surf]
 ): Result[Parsed[Surf], ParseError] {
@@ -501,7 +512,7 @@ pub fn parse_impl_target(
 
 pub fn parse_impl_methods(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   prefix: String,
   params: List[Surf],
   target: Surf,
@@ -517,7 +528,7 @@ pub fn parse_impl_methods(
           True => Err(ParseError::Unexpected)
           False => match parse_pub(after_newlines) {
             Parsed::P(is_pub, after_pub) => match at(after_pub, Tag::TFn) {
-              True => match parse_fn(k, after_pub, prefix, is_pub) {
+              True => match parse_fn(k, after_pub, prefix, is_pub, False) {
                 Err(e) => Err(e)
                 Ok(Parsed::P(method, rest)) => parse_impl_methods(k, rest, prefix, params, target, Cons(method, acc))
               }
@@ -532,7 +543,7 @@ pub fn parse_impl_methods(
 
 pub fn parse_extern(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   prefix: String,
   is_pub: Bool
 ): Result[Parsed[Surf], ParseError] {
@@ -553,7 +564,7 @@ pub fn parse_extern(
 
 pub fn parse_extern_params(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   name: String,
   is_pub: Bool,
   acc: List[Surf]
@@ -593,7 +604,7 @@ pub fn parse_extern_params(
 
 pub fn parse_import(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   name: String,
   is_pub: Bool,
   params: List[Surf],
@@ -617,44 +628,158 @@ pub fn parse_import(
 
 pub fn parse_item(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  test_mode: Bool,
+  mark_test: Bool,
+  tokens: List[full_lexer::Lexeme],
   prefix: String
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
     Zero => Err(ParseError::OutOfFuel)
-    Succ(k) => match parse_pub(tokens) {
-      Parsed::P(is_pub, rest) => parse_item_at(k, rest, prefix, is_pub, token_code(peek(rest)))
+    Succ(k) => match at(tokens, Tag::THash) {
+      True => parse_attr(k, tokens, prefix, test_mode)
+      False => match parse_pub(tokens) {
+        Parsed::P(is_pub, rest) => parse_item_at(
+          k,
+          test_mode,
+          mark_test,
+          rest,
+          prefix,
+          is_pub,
+          token_code(peek(rest))
+        )
+      }
+    }
+  }
+}
+
+pub fn parse_attr(
+  fuel: Nat,
+  tokens: List[full_lexer::Lexeme],
+  prefix: String,
+  test_mode: Bool
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match expect(tokens, Tag::THash) {
+      Err(e) => Err(e)
+      Ok(after_hash) => match expect(after_hash, Tag::TLBracket) {
+        Err(e) => Err(e)
+        Ok(after_open) => match expect_ident(after_open) {
+          Err(e) => Err(e)
+          Ok(Parsed::P(name, rest)) => match name == "cfg" {
+            True => parse_cfg_attr(k, rest, prefix, test_mode)
+            False => parse_attr_end(k, rest, prefix, test_mode, name)
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn parse_cfg_attr(
+  fuel: Nat,
+  tokens: List[full_lexer::Lexeme],
+  prefix: String,
+  test_mode: Bool
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match expect(tokens, Tag::TLParen) {
+      Err(e) => Err(e)
+      Ok(after_paren) => match expect_ident(after_paren) {
+        Err(e) => Err(e)
+        Ok(Parsed::P(flag, rest)) => match flag == "test" {
+          False => Err(ParseError::Unexpected)
+          True => match expect(rest, Tag::TRParen) {
+            Err(e) => Err(e)
+            Ok(after_cfg) => parse_attr_end(k, after_cfg, prefix, test_mode, "cfg(test)")
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn parse_attr_end(
+  fuel: Nat,
+  tokens: List[full_lexer::Lexeme],
+  prefix: String,
+  test_mode: Bool,
+  name: String
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match expect(tokens, Tag::TRBracket) {
+      Err(e) => Err(e)
+      Ok(after_bracket) => match skip_newlines(k, after_bracket) {
+        Err(e) => Err(e)
+        Ok(rest) => match name == "test" {
+          True => match test_mode {
+            True => parse_item(k, True, True, rest, prefix)
+            False => drop_item(k, rest, prefix)
+          }
+          False => match name == "cfg(test)" {
+            True => match test_mode {
+              True => parse_item(k, True, False, rest, prefix)
+              False => drop_item(k, rest, prefix)
+            }
+            False => Err(ParseError::Unexpected)
+          }
+        }
+      }
+    }
+  }
+}
+
+fn drop_item(
+  fuel: Nat,
+  tokens: List[full_lexer::Lexeme],
+  prefix: String
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match parse_item(k, False, False, tokens, prefix) {
+      Err(e) => Err(e)
+      Ok(Parsed::P(_, rest)) => Ok(Parsed::P(Surf::SProgram(Surf::SNil), rest))
     }
   }
 }
 
 pub fn parse_item_at(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  test_mode: Bool,
+  mark_test: Bool,
+  tokens: List[full_lexer::Lexeme],
   prefix: String,
   is_pub: Bool,
   code: U32
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
     Zero => Err(ParseError::OutOfFuel)
-    Succ(k) => match code == 12u32 {
-      True => parse_mod(k, tokens, prefix, is_pub)
-      False => match code == 16u32 {
-        True => parse_use(k, tokens, prefix, is_pub)
-        False => match code == 6u32 {
-          True => parse_enum(k, tokens, prefix, is_pub)
-          False => match code == 7u32 {
-            True => parse_extern(k, tokens, prefix, is_pub)
-            False => match code == 8u32 {
-              True => parse_fn(k, tokens, prefix, is_pub)
-              False => match code == 9u32 {
-                True => match is_pub {
-                  True => Err(ParseError::Unexpected)
-                  False => parse_impl(k, tokens, prefix)
-                }
-                False => match code == 50u32 {
-                  True => parse_struct(k, tokens, prefix, is_pub)
-                  False => Err(ParseError::Unexpected)
+    Succ(k) => match mark_test {
+      True => match code == 8u32 {
+        True => parse_fn(k, tokens, prefix, is_pub, True)
+        False => Err(ParseError::Unexpected)
+      }
+      False => match code == 12u32 {
+        True => parse_mod(k, tokens, prefix, is_pub, test_mode)
+        False => match code == 16u32 {
+          True => parse_use(k, tokens, prefix, is_pub)
+          False => match code == 6u32 {
+            True => parse_enum(k, tokens, prefix, is_pub)
+            False => match code == 7u32 {
+              True => parse_extern(k, tokens, prefix, is_pub)
+              False => match code == 8u32 {
+                True => parse_fn(k, tokens, prefix, is_pub, False)
+                False => match code == 9u32 {
+                  True => match is_pub {
+                    True => Err(ParseError::Unexpected)
+                    False => parse_impl(k, tokens, prefix, test_mode)
+                  }
+                  False => match code == 50u32 {
+                    True => parse_struct(k, tokens, prefix, is_pub)
+                    False => Err(ParseError::Unexpected)
+                  }
                 }
               }
             }
@@ -709,27 +834,32 @@ pub fn program_contents(item: Surf): Option[Surf] {
     Surf::SRefl => None
     Surf::SAscribe(_, _) => None
     Surf::SParen(_) => None
+    Surf::SAssert(_, _, _) => None
   }
 }
 
 pub fn parse_items_until_end(
-  fuel: Nat,
-  tokens: List[full_lexer::Token],
+  fuel: U32,
+  item_fuel: Nat,
+  test_mode: Bool,
+  tokens: List[full_lexer::Lexeme],
   prefix: String,
   acc: List[Surf]
 ): Result[Parsed[List[Surf]], ParseError] {
-  match fuel {
-    Zero => Err(ParseError::OutOfFuel)
-    Succ(k) => match skip_newlines(k, tokens) {
+  match fuel == 0u32 {
+    True => Err(ParseError::OutOfFuel)
+    False => match skip_newlines(item_fuel, tokens) {
       Err(e) => Err(e)
       Ok(after_newlines) => match at(after_newlines, Tag::TEof) {
         True => Ok(Parsed::P(list_reverse[Surf](acc, Nil), after_newlines))
-        False => match parse_item(k, after_newlines, prefix) {
+        False => match parse_item(item_fuel, test_mode, False, after_newlines, prefix) {
           Err(e) => Err(e)
           Ok(Parsed::P(item, rest)) => match program_contents(item) {
-            None => parse_items_until_end(k, rest, prefix, Cons(item, acc))
+            None => parse_items_until_end(fuel - 1u32, item_fuel, test_mode, rest, prefix, Cons(item, acc))
             Some(inner) => parse_items_until_end(
-              k,
+              fuel - 1u32,
+              item_fuel,
+              test_mode,
               rest,
               prefix,
               surface::to_list(1000, inner).reverse().append(acc)
@@ -742,25 +872,29 @@ pub fn parse_items_until_end(
 }
 
 pub fn parse_items_until_brace(
-  fuel: Nat,
-  tokens: List[full_lexer::Token],
+  fuel: U32,
+  item_fuel: Nat,
+  test_mode: Bool,
+  tokens: List[full_lexer::Lexeme],
   prefix: String,
   acc: List[Surf]
 ): Result[Parsed[Surf], ParseError] {
-  match fuel {
-    Zero => Err(ParseError::OutOfFuel)
-    Succ(k) => match skip_newlines(k, tokens) {
+  match fuel == 0u32 {
+    True => Err(ParseError::OutOfFuel)
+    False => match skip_newlines(item_fuel, tokens) {
       Err(e) => Err(e)
       Ok(after_newlines) => match at(after_newlines, Tag::TRBrace) {
         True => Ok(Parsed::P(surf_of_list(list_reverse[Surf](acc, Nil)), advance(after_newlines)))
         False => match at(after_newlines, Tag::TEof) {
           True => Err(ParseError::Unexpected)
-          False => match parse_item(k, after_newlines, prefix) {
+          False => match parse_item(item_fuel, test_mode, False, after_newlines, prefix) {
             Err(e) => Err(e)
             Ok(Parsed::P(item, rest)) => match program_contents(item) {
-              None => parse_items_until_brace(k, rest, prefix, Cons(item, acc))
+              None => parse_items_until_brace(fuel - 1u32, item_fuel, test_mode, rest, prefix, Cons(item, acc))
               Some(inner) => parse_items_until_brace(
-                k,
+                fuel - 1u32,
+                item_fuel,
+                test_mode,
                 rest,
                 prefix,
                 surface::to_list(1000, inner).reverse().append(acc)

@@ -1,5 +1,6 @@
 // Full Stage 1 lexer: tokens, comments, literals, and newline suppression.
 
+use super::position::Span
 use list_reverse
 
 pub enum LexError {
@@ -62,7 +63,14 @@ pub enum Token {
   TkSemicolon
   TkUnderscore
   TkNewline
+  TkHash
+  TkAssertEq
+  TkFile(String)
   TkEof
+}
+
+pub enum Lexeme {
+  Lex(Token, Span)
 }
 
 enum State {
@@ -76,12 +84,12 @@ enum State {
 }
 
 enum Step {
-  Go(U32, U32, U32, List[Token], State)
+  Go(U32, U32, U32, List[Lexeme], State)
 }
 
 enum LexOutcome {
-  LDone(List[Token])
-  LMore(U32, U32, U32, List[Token], State)
+  LDone(List[Lexeme])
+  LMore(U32, U32, U32, List[Lexeme], State)
 }
 
 fn is_space(byte: U32): Bool {
@@ -209,7 +217,10 @@ fn keyword(text: String): Token {
                             True => TkProp
                             False => match text == "struct" {
                               True => TkStruct
-                              False => TkIdent(text)
+                              False => match text == "assert_eq" {
+                                True => TkAssertEq
+                                False => TkIdent(text)
+                              }
                             }
                           }
                         }
@@ -220,6 +231,35 @@ fn keyword(text: String): Token {
               }
             }
           }
+        }
+      }
+    }
+  }
+}
+
+fn marker_end(fuel: Nat, bytes: Bytes, index: U32): U32 {
+  match fuel {
+    Zero => bytes.length()
+    Succ(k) => match index >= bytes.length() {
+      True => index
+      False => match bytes.get(index) == 10u32 {
+        True => index
+        False => marker_end(k, bytes, index + 1u32)
+      }
+    }
+  }
+}
+
+fn file_marker(bytes: Bytes, pos: U32): Option[String] {
+  match pos + 8u32 <= bytes.length() {
+    False => None
+    True => match bytes.slice(pos + 2u32, pos + 8u32).to_str() {
+      Err(_) => None
+      Ok(text) => match text == "@file " {
+        False => None
+        True => match bytes.slice(pos + 8u32, marker_end(10000, bytes, pos + 8u32)).to_str() {
+          Ok(path) => Some(path)
+          Err(_) => None
         }
       }
     }
@@ -245,12 +285,12 @@ fn finish_number(
   pos: U32,
   paren: U32,
   bracket: U32,
-  acc: List[Token],
+  acc: List[Lexeme],
   value: U32
 ): Step {
   match number_suffix(bytes, pos) {
-    True => Go(pos + 3u32, paren, bracket, Cons(TkNumU32(value), acc), Normal)
-    False => Go(pos, paren, bracket, Cons(TkNum(value), acc), Normal)
+    True => Go(pos + 3u32, paren, bracket, Cons(Lexeme::Lex(TkNumU32(value), Span::SByte(pos)), acc), Normal)
+    False => Go(pos, paren, bracket, Cons(Lexeme::Lex(TkNum(value), Span::SByte(pos)), acc), Normal)
   }
 }
 
@@ -261,7 +301,7 @@ fn append_quote(
   quote: Bytes,
   is_bytes: Bool,
   byte: U32,
-  acc: List[Token]
+  acc: List[Lexeme]
 ): Step {
   Go(
     pos + 1u32,
@@ -277,7 +317,7 @@ fn lex_punct(
   pos: U32,
   paren: U32,
   bracket: U32,
-  acc: List[Token]
+  acc: List[Lexeme]
 ): Result[Step, LexError] {
   let byte = bytes.get(pos)
   let next = match pos + 1u32 < bytes.length() {
@@ -285,77 +325,80 @@ fn lex_punct(
     False => 256u32
   }
   match byte == 40u32 {
-    True => Ok(Go(pos + 1u32, paren + 1u32, bracket, Cons(TkLParen, acc), Normal))
+    True => Ok(Go(pos + 1u32, paren + 1u32, bracket, Cons(Lexeme::Lex(TkLParen, Span::SByte(pos)), acc), Normal))
     False => match byte == 41u32 {
-      True => Ok(Go(pos + 1u32, dec(paren), bracket, Cons(TkRParen, acc), Normal))
+      True => Ok(Go(pos + 1u32, dec(paren), bracket, Cons(Lexeme::Lex(TkRParen, Span::SByte(pos)), acc), Normal))
       False => match byte == 91u32 {
-        True => Ok(Go(pos + 1u32, paren, bracket + 1u32, Cons(TkLBracket, acc), Normal))
+        True => Ok(Go(pos + 1u32, paren, bracket + 1u32, Cons(Lexeme::Lex(TkLBracket, Span::SByte(pos)), acc), Normal))
         False => match byte == 93u32 {
-          True => Ok(Go(pos + 1u32, paren, dec(bracket), Cons(TkRBracket, acc), Normal))
+          True => Ok(Go(pos + 1u32, paren, dec(bracket), Cons(Lexeme::Lex(TkRBracket, Span::SByte(pos)), acc), Normal))
           False => match byte == 123u32 {
-            True => Ok(Go(pos + 1u32, paren, bracket, Cons(TkLBrace, acc), Normal))
+            True => Ok(Go(pos + 1u32, paren, bracket, Cons(Lexeme::Lex(TkLBrace, Span::SByte(pos)), acc), Normal))
             False => match byte == 125u32 {
-              True => Ok(Go(pos + 1u32, paren, bracket, Cons(TkRBrace, acc), Normal))
+              True => Ok(Go(pos + 1u32, paren, bracket, Cons(Lexeme::Lex(TkRBrace, Span::SByte(pos)), acc), Normal))
               False => match byte == 44u32 {
-                True => Ok(Go(pos + 1u32, paren, bracket, Cons(TkComma, acc), Normal))
+                True => Ok(Go(pos + 1u32, paren, bracket, Cons(Lexeme::Lex(TkComma, Span::SByte(pos)), acc), Normal))
                 False => match byte == 46u32 {
-                  True => Ok(Go(pos + 1u32, paren, bracket, Cons(TkDot, acc), Normal))
+                  True => Ok(Go(pos + 1u32, paren, bracket, Cons(Lexeme::Lex(TkDot, Span::SByte(pos)), acc), Normal))
                   False => match byte == 59u32 {
-                    True => Ok(Go(pos + 1u32, paren, bracket, Cons(TkSemicolon, acc), Normal))
+                    True => Ok(Go(pos + 1u32, paren, bracket, Cons(Lexeme::Lex(TkSemicolon, Span::SByte(pos)), acc), Normal))
                     False => match byte == 58u32 {
                       True => match next == 58u32 {
-                        True => Ok(Go(pos + 2u32, paren, bracket, Cons(TkColonColon, acc), Normal))
-                        False => Ok(Go(pos + 1u32, paren, bracket, Cons(TkColon, acc), Normal))
+                        True => Ok(Go(pos + 2u32, paren, bracket, Cons(Lexeme::Lex(TkColonColon, Span::SByte(pos)), acc), Normal))
+                        False => Ok(Go(pos + 1u32, paren, bracket, Cons(Lexeme::Lex(TkColon, Span::SByte(pos)), acc), Normal))
                       }
                       False => match byte == 61u32 {
                         True => match next == 61u32 {
-                          True => Ok(Go(pos + 2u32, paren, bracket, Cons(TkEqEq, acc), Normal))
+                          True => Ok(Go(pos + 2u32, paren, bracket, Cons(Lexeme::Lex(TkEqEq, Span::SByte(pos)), acc), Normal))
                           False => match next == 62u32 {
-                            True => Ok(Go(pos + 2u32, paren, bracket, Cons(TkFatArrow, acc), Normal))
-                            False => Ok(Go(pos + 1u32, paren, bracket, Cons(TkEq, acc), Normal))
+                            True => Ok(Go(pos + 2u32, paren, bracket, Cons(Lexeme::Lex(TkFatArrow, Span::SByte(pos)), acc), Normal))
+                            False => Ok(Go(pos + 1u32, paren, bracket, Cons(Lexeme::Lex(TkEq, Span::SByte(pos)), acc), Normal))
                           }
                         }
                         False => match byte == 45u32 {
                           True => match next == 62u32 {
-                            True => Ok(Go(pos + 2u32, paren, bracket, Cons(TkArrow, acc), Normal))
-                            False => Ok(Go(pos + 1u32, paren, bracket, Cons(TkMinus, acc), Normal))
+                            True => Ok(Go(pos + 2u32, paren, bracket, Cons(Lexeme::Lex(TkArrow, Span::SByte(pos)), acc), Normal))
+                            False => Ok(Go(pos + 1u32, paren, bracket, Cons(Lexeme::Lex(TkMinus, Span::SByte(pos)), acc), Normal))
                           }
                           False => match byte == 43u32 {
-                            True => Ok(Go(pos + 1u32, paren, bracket, Cons(TkPlus, acc), Normal))
+                            True => Ok(Go(pos + 1u32, paren, bracket, Cons(Lexeme::Lex(TkPlus, Span::SByte(pos)), acc), Normal))
                             False => match byte == 42u32 {
-                              True => Ok(Go(pos + 1u32, paren, bracket, Cons(TkStar, acc), Normal))
+                              True => Ok(Go(pos + 1u32, paren, bracket, Cons(Lexeme::Lex(TkStar, Span::SByte(pos)), acc), Normal))
                               False => match byte == 47u32 {
-                                True => Ok(Go(pos + 1u32, paren, bracket, Cons(TkSlash, acc), Normal))
+                                True => Ok(Go(pos + 1u32, paren, bracket, Cons(Lexeme::Lex(TkSlash, Span::SByte(pos)), acc), Normal))
                                 False => match byte == 37u32 {
-                                  True => Ok(Go(pos + 1u32, paren, bracket, Cons(TkPercent, acc), Normal))
+                                  True => Ok(Go(pos + 1u32, paren, bracket, Cons(Lexeme::Lex(TkPercent, Span::SByte(pos)), acc), Normal))
                                   False => match byte == 38u32 {
-                                    True => Ok(Go(pos + 1u32, paren, bracket, Cons(TkAmp, acc), Normal))
+                                    True => Ok(Go(pos + 1u32, paren, bracket, Cons(Lexeme::Lex(TkAmp, Span::SByte(pos)), acc), Normal))
                                     False => match byte == 124u32 {
-                                      True => Ok(Go(pos + 1u32, paren, bracket, Cons(TkPipe, acc), Normal))
+                                      True => Ok(Go(pos + 1u32, paren, bracket, Cons(Lexeme::Lex(TkPipe, Span::SByte(pos)), acc), Normal))
                                       False => match byte == 94u32 {
-                                        True => Ok(Go(pos + 1u32, paren, bracket, Cons(TkCaret, acc), Normal))
+                                        True => Ok(Go(pos + 1u32, paren, bracket, Cons(Lexeme::Lex(TkCaret, Span::SByte(pos)), acc), Normal))
                                         False => match byte == 60u32 {
                                           True => match next == 60u32 {
-                                            True => Ok(Go(pos + 2u32, paren, bracket, Cons(TkShl, acc), Normal))
+                                            True => Ok(Go(pos + 2u32, paren, bracket, Cons(Lexeme::Lex(TkShl, Span::SByte(pos)), acc), Normal))
                                             False => match next == 61u32 {
-                                              True => Ok(Go(pos + 2u32, paren, bracket, Cons(TkLe, acc), Normal))
-                                              False => Ok(Go(pos + 1u32, paren, bracket, Cons(TkLt, acc), Normal))
+                                              True => Ok(Go(pos + 2u32, paren, bracket, Cons(Lexeme::Lex(TkLe, Span::SByte(pos)), acc), Normal))
+                                              False => Ok(Go(pos + 1u32, paren, bracket, Cons(Lexeme::Lex(TkLt, Span::SByte(pos)), acc), Normal))
                                             }
                                           }
                                           False => match byte == 62u32 {
                                             True => match next == 62u32 {
-                                              True => Ok(Go(pos + 2u32, paren, bracket, Cons(TkShr, acc), Normal))
+                                              True => Ok(Go(pos + 2u32, paren, bracket, Cons(Lexeme::Lex(TkShr, Span::SByte(pos)), acc), Normal))
                                               False => match next == 61u32 {
-                                                True => Ok(Go(pos + 2u32, paren, bracket, Cons(TkGe, acc), Normal))
-                                                False => Ok(Go(pos + 1u32, paren, bracket, Cons(TkGt, acc), Normal))
+                                                True => Ok(Go(pos + 2u32, paren, bracket, Cons(Lexeme::Lex(TkGe, Span::SByte(pos)), acc), Normal))
+                                                False => Ok(Go(pos + 1u32, paren, bracket, Cons(Lexeme::Lex(TkGt, Span::SByte(pos)), acc), Normal))
                                               }
                                             }
-                                            False => match byte == 33u32 {
-                                              True => match next == 61u32 {
-                                                True => Ok(Go(pos + 2u32, paren, bracket, Cons(TkNe, acc), Normal))
+                                            False => match byte == 35u32 {
+                                              True => Ok(Go(pos + 1u32, paren, bracket, Cons(Lexeme::Lex(TkHash, Span::SByte(pos)), acc), Normal))
+                                              False => match byte == 33u32 {
+                                                True => match next == 61u32 {
+                                                  True => Ok(Go(pos + 2u32, paren, bracket, Cons(Lexeme::Lex(TkNe, Span::SByte(pos)), acc), Normal))
+                                                  False => Err(Unexpected)
+                                                }
                                                 False => Err(Unexpected)
                                               }
-                                              False => Err(Unexpected)
                                             }
                                           }
                                         }
@@ -386,14 +429,14 @@ fn lex_full(
   pos: U32,
   paren: U32,
   bracket: U32,
-  acc: List[Token],
+  acc: List[Lexeme],
   state: State
 ): Result[LexOutcome, LexError] {
   match fuel {
     Zero => Ok(LMore(pos, paren, bracket, acc, state))
     Succ(k) => match state {
       Normal => match pos >= bytes.length() {
-        True => Ok(LDone(list_reverse[Token](Cons(TkEof, acc), Nil)))
+        True => Ok(LDone(list_reverse[Lexeme](Cons(Lexeme::Lex(TkEof, Span::SByte(pos)), acc), Nil)))
         False => {
           let byte = bytes.get(pos)
           match is_space(byte) {
@@ -401,7 +444,7 @@ fn lex_full(
             False => match byte == 10u32 {
               True => match paren == 0u32 {
                 True => match bracket == 0u32 {
-                  True => lex_full(k, bytes, pos + 1u32, paren, bracket, Cons(TkNewline, acc), Normal)
+                  True => lex_full(k, bytes, pos + 1u32, paren, bracket, Cons(Lexeme::Lex(TkNewline, Span::SByte(pos)), acc), Normal)
                   False => lex_full(k, bytes, pos + 1u32, paren, bracket, acc, Normal)
                 }
                 False => lex_full(k, bytes, pos + 1u32, paren, bracket, acc, Normal)
@@ -409,7 +452,10 @@ fn lex_full(
               False => match byte == 47u32 {
                 True => match pos + 1u32 < bytes.length() {
                   True => match bytes.get(pos + 1u32) == 47u32 {
-                    True => lex_full(k, bytes, pos + 2u32, paren, bracket, acc, LineComment)
+                    True => match file_marker(bytes, pos) {
+                      Some(path) => lex_full(k, bytes, marker_end(10000, bytes, pos + 8u32), paren, bracket, Cons(Lexeme::Lex(TkFile(path), Span::SByte(pos)), acc), Normal)
+                      None => lex_full(k, bytes, pos + 2u32, paren, bracket, acc, LineComment)
+                    }
                     False => match lex_punct(bytes, pos, paren, bracket, acc) {
                       Ok(Go(p, pa, br, a, s)) => lex_full(k, bytes, p, pa, br, a, s)
                       Err(e) => Err(e)
@@ -471,13 +517,13 @@ fn lex_full(
       }
       Ident(start) => match pos >= bytes.length() {
         True => match bytes.slice(start, pos).to_str() {
-          Ok(text) => lex_full(k, bytes, pos, paren, bracket, Cons(keyword(text), acc), Normal)
+          Ok(text) => lex_full(k, bytes, pos, paren, bracket, Cons(Lexeme::Lex(keyword(text), Span::SByte(start)), acc), Normal)
           Err(_) => Err(BadUtf8)
         }
         False => match is_ident_continue(bytes.get(pos)) {
           True => lex_full(k, bytes, pos + 1u32, paren, bracket, acc, Ident(start))
           False => match bytes.slice(start, pos).to_str() {
-            Ok(text) => lex_full(k, bytes, pos, paren, bracket, Cons(keyword(text), acc), Normal)
+            Ok(text) => lex_full(k, bytes, pos, paren, bracket, Cons(Lexeme::Lex(keyword(text), Span::SByte(start)), acc), Normal)
             Err(_) => Err(BadUtf8)
           }
         }
@@ -488,8 +534,8 @@ fn lex_full(
           let byte = bytes.get(pos)
           match byte == 34u32 {
             True => match is_bytes {
-              True => lex_full(k, bytes, pos + 1u32, paren, bracket, Cons(TkBytes(quote), acc), Normal)
-              False => lex_full(k, bytes, pos + 1u32, paren, bracket, Cons(TkStr(quote), acc), Normal)
+              True => lex_full(k, bytes, pos + 1u32, paren, bracket, Cons(Lexeme::Lex(TkBytes(quote), Span::SByte(pos)), acc), Normal)
+              False => lex_full(k, bytes, pos + 1u32, paren, bracket, Cons(Lexeme::Lex(TkStr(quote), Span::SByte(pos)), acc), Normal)
             }
             False => match byte == 10u32 {
               True => Err(Unterminated)
@@ -581,7 +627,7 @@ fn lex_full(
         }
       }
       LineComment => match pos >= bytes.length() {
-        True => Ok(LDone(list_reverse[Token](Cons(TkEof, acc), Nil)))
+        True => Ok(LDone(list_reverse[Lexeme](Cons(Lexeme::Lex(TkEof, Span::SByte(pos)), acc), Nil)))
         False => match bytes.get(pos) == 10u32 {
           True => lex_full(k, bytes, pos, paren, bracket, acc, Normal)
           False => lex_full(k, bytes, pos + 1u32, paren, bracket, acc, LineComment)
@@ -598,7 +644,7 @@ fn nat_to_u32(n: Nat): U32 {
   }
 }
 
-fn flatten_chunks(chunks: List[List[Token]]): List[Token] {
+fn flatten_chunks(chunks: List[List[Lexeme]]): List[Lexeme] {
   match chunks {
     Nil => Nil
     Cons(chunk, rest) => chunk.append(flatten_chunks(rest))
@@ -611,15 +657,15 @@ fn lex_all(
   pos: U32,
   paren: U32,
   bracket: U32,
-  acc: List[Token],
+  acc: List[Lexeme],
   state: State,
-  chunks: List[List[Token]]
-): Result[List[Token], LexError] {
+  chunks: List[List[Lexeme]]
+): Result[List[Lexeme], LexError] {
   match fuel {
     Zero => Err(OutOfFuel)
     Succ(k) => match lex_full(1000, bytes, pos, paren, bracket, acc, state) {
       Err(e) => Err(e)
-      Ok(LDone(tokens)) => Ok(flatten_chunks(list_reverse[List[Token]](Cons(tokens, chunks), Nil)))
+      Ok(LDone(tokens)) => Ok(flatten_chunks(list_reverse[List[Lexeme]](Cons(tokens, chunks), Nil)))
       Ok(LMore(p, pa, br, a, s)) => lex_all(
         k,
         bytes,
@@ -628,17 +674,204 @@ fn lex_all(
         br,
         Nil,
         s,
-        Cons(list_reverse[Token](a, Nil), chunks)
+        Cons(list_reverse[Lexeme](a, Nil), chunks)
       )
     }
   }
 }
 
-pub fn lex_source(bytes: Bytes): Result[List[Token], LexError] {
-  lex_source_with(1000, bytes)
+fn strip_files(tokens: List[Lexeme], acc: List[Lexeme]): List[Lexeme] {
+  match tokens {
+    Nil => list_reverse[Lexeme](acc, Nil)
+    Cons(Lexeme::Lex(TkFile(_), _), rest) => strip_files(rest, acc)
+    Cons(Lexeme::Lex(token, span), rest) => strip_files(rest, Cons(Lexeme::Lex(token, span), acc))
+  }
 }
 
-pub fn lex_source_with(fuel: Nat, bytes: Bytes): Result[List[Token], LexError] {
+fn lex_raw(fuel: Nat, bytes: Bytes): Result[List[Lexeme], LexError] {
   lex_all(fuel, bytes, 0u32, 0u32, 0u32, Nil, Normal, Nil)
 }
 
+pub fn lex_source(bytes: Bytes): Result[List[Lexeme], LexError] {
+  lex_source_with(1000, bytes)
+}
+
+pub fn lex_source_with(fuel: Nat, bytes: Bytes): Result[List[Lexeme], LexError] {
+  match lex_raw(fuel, bytes) {
+    Err(e) => Err(e)
+    Ok(tokens) => Ok(strip_files(tokens, Nil))
+  }
+}
+
+
+pub enum Annotated {
+  AAnnotated(List[Lexeme], List[String])
+}
+
+enum LineCol {
+  AtLine(U32, U32)
+}
+
+fn scan_to(fuel: U32, bytes: Bytes, from: U32, to: U32, line: U32, col: U32): LineCol {
+  match fuel == 0u32 {
+    True => LineCol::AtLine(line, col)
+    False => match from >= to {
+      True => LineCol::AtLine(line, col)
+      False => match bytes.get(from) == 10u32 {
+        True => scan_to(fuel - 1u32, bytes, from + 1u32, to, line + 1u32, 1u32)
+        False => scan_to(fuel - 1u32, bytes, from + 1u32, to, line, col + 1u32)
+      }
+    }
+  }
+}
+
+fn token_file(token: Token): Option[String] {
+  match token {
+    TkFile(path) => Some(path)
+    TkIdent(_) => None
+    TkNum(_) => None
+    TkNumU32(_) => None
+    TkStr(_) => None
+    TkBytes(_) => None
+    TkAs => None
+    TkEnum => None
+    TkExtern => None
+    TkFn => None
+    TkImpl => None
+    TkLet => None
+    TkMatch => None
+    TkMod => None
+    TkProp => None
+    TkPub => None
+    TkStruct => None
+    TkType => None
+    TkUse => None
+    TkEqEq => None
+    TkArrow => None
+    TkFatArrow => None
+    TkEq => None
+    TkPlus => None
+    TkMinus => None
+    TkStar => None
+    TkSlash => None
+    TkPercent => None
+    TkAmp => None
+    TkPipe => None
+    TkCaret => None
+    TkShl => None
+    TkShr => None
+    TkLt => None
+    TkLe => None
+    TkGt => None
+    TkGe => None
+    TkNe => None
+    TkLParen => None
+    TkRParen => None
+    TkLBracket => None
+    TkRBracket => None
+    TkLBrace => None
+    TkRBrace => None
+    TkComma => None
+    TkDot => None
+    TkColon => None
+    TkColonColon => None
+    TkSemicolon => None
+    TkUnderscore => None
+    TkNewline => None
+    TkHash => None
+    TkAssertEq => None
+    TkEof => None
+  }
+}
+
+fn token_count(tokens: List[Lexeme]): U32 {
+  match tokens {
+    Nil => 0u32
+    Cons(_, rest) => 1u32 + token_count(rest)
+  }
+}
+
+fn annotate(
+  fuel: U32,
+  bytes: Bytes,
+  tokens: List[Lexeme],
+  last: U32,
+  line: U32,
+  col: U32,
+  file: U32,
+  next_file: U32,
+  line0: U32,
+  paths: List[String],
+  acc: List[Lexeme]
+): Annotated {
+  match fuel == 0u32 {
+    True => Annotated::AAnnotated(list_reverse[Lexeme](acc, Nil), list_reverse[String](paths, Nil))
+    False => match tokens {
+      Nil => Annotated::AAnnotated(list_reverse[Lexeme](acc, Nil), list_reverse[String](paths, Nil))
+      Cons(lexeme, rest) => match lexeme {
+        Lexeme::Lex(token, Span::SByte(pos)) => match scan_to(10000u32, bytes, last, pos, line, col) {
+          LineCol::AtLine(line2, col2) => match token_file(token) {
+            Some(path) => annotate(
+              fuel - 1u32,
+              bytes,
+              rest,
+              pos,
+              line2,
+              col2,
+              next_file,
+              next_file + 1u32,
+              line2 + 1u32,
+              Cons(path, paths),
+              acc
+            )
+            None => annotate(
+              fuel - 1u32,
+              bytes,
+              rest,
+              pos,
+              line2,
+              col2,
+              file,
+              next_file,
+              line0,
+              paths,
+              Cons(Lexeme::Lex(token, Span::SAt(file, line2 - line0 + 1u32, col2)), acc)
+            )
+          }
+        }
+        Lexeme::Lex(token, other) => annotate(
+          fuel - 1u32,
+          bytes,
+          rest,
+          last,
+          line,
+          col,
+          file,
+          next_file,
+          line0,
+          paths,
+          Cons(Lexeme::Lex(token, other), acc)
+        )
+      }
+    }
+  }
+}
+
+pub fn lex_source_at(fuel: Nat, bytes: Bytes): Result[Annotated, LexError] {
+  match lex_raw(fuel, bytes) {
+    Err(e) => Err(e)
+    Ok(tokens) => Ok(annotate(
+      token_count(tokens),
+      bytes,
+      tokens,
+      0u32,
+      1u32,
+      1u32,
+      0u32,
+      0u32,
+      1u32,
+      Nil,
+      Nil
+    ))
+  }
+}

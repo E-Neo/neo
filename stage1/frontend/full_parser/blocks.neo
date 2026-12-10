@@ -1,11 +1,14 @@
 use super::super::full_lexer
 use super::super::surface
 use super::super::surface::Surf
+use super::super::position::Span
 use list_reverse
 use super::ParseError
 use super::Parsed
 use super::PathResult
 use super::Tag
+use super::Source
+use super::super::full_lexer::Annotated
 use super::expr::is_mut_token
 use super::expr::parse_annotation
 use super::expr::parse_expr
@@ -23,7 +26,7 @@ use super::tokens::token_code
 
 pub fn parse_pattern(
   fuel: Nat,
-  tokens: List[full_lexer::Token]
+  tokens: List[full_lexer::Lexeme]
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
     Zero => Err(ParseError::OutOfFuel)
@@ -55,7 +58,7 @@ pub fn parse_pattern(
 
 pub fn parse_pattern_args(
   fuel: Nat,
-  tokens: List[full_lexer::Token]
+  tokens: List[full_lexer::Lexeme]
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
     Zero => Err(ParseError::OutOfFuel)
@@ -71,7 +74,7 @@ pub fn parse_pattern_args(
 
 pub fn parse_pattern_args_loop(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   acc: List[Surf]
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
@@ -91,7 +94,7 @@ pub fn parse_pattern_args_loop(
 
 pub fn parse_block(
   fuel: Nat,
-  tokens: List[full_lexer::Token]
+  tokens: List[full_lexer::Lexeme]
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
     Zero => Err(ParseError::OutOfFuel)
@@ -104,7 +107,7 @@ pub fn parse_block(
 
 pub fn parse_block_items(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   acc: List[Surf]
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
@@ -123,7 +126,7 @@ pub fn parse_block_items(
                 True => match skip_newlines(k, rest) {
                   Err(e) => Err(e)
                   Ok(after_tail) => match at(after_tail, Tag::TRBrace) {
-                    True => Ok(Parsed::P(Surf::SBlock(surf_of_list(list_reverse[Surf](acc, Nil)), tail), advance(after_tail)))
+                    True => Ok(Parsed::P(finish_block(acc, tail), advance(after_tail)))
                     False => parse_block_items(
                       k,
                       after_tail,
@@ -136,7 +139,7 @@ pub fn parse_block_items(
                 }
                 False => match expect(rest, Tag::TRBrace) {
                   Err(e) => Err(e)
-                  Ok(after_close) => Ok(Parsed::P(Surf::SBlock(surf_of_list(list_reverse[Surf](acc, Nil)), tail), after_close))
+                  Ok(after_close) => Ok(Parsed::P(finish_block(acc, tail), after_close))
                 }
               }
             }
@@ -149,7 +152,7 @@ pub fn parse_block_items(
 
 pub fn parse_binding(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   acc: List[Surf]
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
@@ -166,7 +169,7 @@ pub fn parse_binding(
 
 pub fn parse_binding_name(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   acc: List[Surf]
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
@@ -189,7 +192,7 @@ pub fn parse_binding_name(
 
 pub fn parse_binding_value(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   name: String,
   ty: Option[Surf],
   acc: List[Surf]
@@ -215,14 +218,213 @@ pub fn parse_binding_value(
   }
 }
 
-pub fn parse_source(fuel: Nat, bytes: Bytes): Result[Surf, ParseError] {
-  match full_lexer::lex_source_with(fuel, bytes) {
-    Err(e) => Err(ParseError::Lex(e))
-    Ok(tokens) => match parse_items_until_end(fuel, tokens, "", Nil) {
-      Err(e) => Err(e)
-      Ok(Parsed::P(items, _)) => Ok(Surf::SProgram(surf_of_list(items)))
+fn finish_block(acc: List[Surf], tail: Surf): Surf {
+  chain_block(acc, Nil, tail)
+}
+
+fn wrap_pending(pending: List[Surf], result: Surf): Surf {
+  match pending {
+    Nil => result
+    Cons(_, _) => Surf::SBlock(surf_of_list(pending), result)
+  }
+}
+
+enum AssertParts {
+  AParts(Span, Surf, Surf)
+}
+
+fn assert_parts(value: Surf): Option[AssertParts] {
+  match value {
+    Surf::SNil => None
+    Surf::SCons(_, _) => None
+    Surf::ONone => None
+    Surf::OSome(_) => None
+    Surf::SProgram(_) => None
+    Surf::SMod(_, _, _) => None
+    Surf::SUse(_, _, _) => None
+    Surf::SUseName(_, _) => None
+    Surf::SUseGlob(_) => None
+    Surf::SUseGroup(_, _) => None
+    Surf::SEnum(_, _, _, _, _) => None
+    Surf::SCtor(_, _, _) => None
+    Surf::SField(_, _) => None
+    Surf::SFn(_, _, _, _, _, _, _) => None
+    Surf::SImpl(_, _, _) => None
+    Surf::SExtern(_, _, _, _, _, _) => None
+    Surf::SParam(_, _, _) => None
+    Surf::SBlock(_, _) => None
+    Surf::SBinding(_, _, _) => None
+    Surf::SBinder(_, _, _) => None
+    Surf::SArm(_, _) => None
+    Surf::SPatWild => None
+    Surf::SPatVar(_) => None
+    Surf::SPatCtor(_, _) => None
+    Surf::SVar(_) => None
+    Surf::SPath(_) => None
+    Surf::SNum(_) => None
+    Surf::SNumU32(_) => None
+    Surf::SStr(_) => None
+    Surf::SBytes(_) => None
+    Surf::SType(_) => None
+    Surf::SProp => None
+    Surf::SFnType(_, _) => None
+    Surf::SFnLam(_, _) => None
+    Surf::SApp(_, _, _) => None
+    Surf::SMethod(_, _, _, _, _) => None
+    Surf::SBin(_, _, _) => None
+    Surf::SMatch(_, _) => None
+    Surf::SEq(_, _) => None
+    Surf::SRefl => None
+    Surf::SAscribe(_, _) => None
+    Surf::SParen(_) => None
+    Surf::SAssert(span, lhs, rhs) => Some(AssertParts::AParts(span, lhs, rhs))
+  }
+}
+
+fn chain_block(statements: List[Surf], pending: List[Surf], result: Surf): Surf {
+  match statements {
+    Nil => wrap_pending(pending, result)
+    Cons(statement, rest) => match statement {
+      Surf::SBinding(name, _, value) => match name == "_" {
+        False => chain_block(rest, Cons(statement, pending), result)
+        True => match assert_parts(value) {
+          Some(AssertParts::AParts(span, lhs, rhs)) => chain_block(
+            rest,
+            Nil,
+            assert_chain(span, lhs, rhs, wrap_pending(pending, result))
+          )
+          None => chain_block(rest, Cons(statement, pending), result)
+        }
+      }
+      Surf::SNil => chain_block(rest, Cons(statement, pending), result)
+      Surf::SCons(_, _) => chain_block(rest, Cons(statement, pending), result)
+      Surf::ONone => chain_block(rest, Cons(statement, pending), result)
+      Surf::OSome(_) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SProgram(_) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SMod(_, _, _) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SUse(_, _, _) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SUseName(_, _) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SUseGlob(_) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SUseGroup(_, _) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SEnum(_, _, _, _, _) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SCtor(_, _, _) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SField(_, _) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SFn(_, _, _, _, _, _, _) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SImpl(_, _, _) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SExtern(_, _, _, _, _, _) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SParam(_, _, _) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SBlock(_, _) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SBinder(_, _, _) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SArm(_, _) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SPatWild => chain_block(rest, Cons(statement, pending), result)
+      Surf::SPatVar(_) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SPatCtor(_, _) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SVar(_) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SPath(_) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SNum(_) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SNumU32(_) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SStr(_) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SBytes(_) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SType(_) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SProp => chain_block(rest, Cons(statement, pending), result)
+      Surf::SFnType(_, _) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SFnLam(_, _) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SApp(_, _, _) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SMethod(_, _, _, _, _) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SBin(_, _, _) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SMatch(_, _) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SEq(_, _) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SRefl => chain_block(rest, Cons(statement, pending), result)
+      Surf::SAscribe(_, _) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SParen(_) => chain_block(rest, Cons(statement, pending), result)
+      Surf::SAssert(_, _, _) => chain_block(rest, Cons(statement, pending), result)
     }
   }
+}
+
+
+fn assert_type(): Surf {
+  Surf::SApp(
+    Surf::SVar("Result"),
+    Surf::SNil,
+    Surf::SCons(
+      Surf::SVar("Unit"),
+      Surf::SCons(Surf::SPath("TestFailure"), Surf::SNil)
+    )
+  )
+}
+
+fn assert_chain(span: Span, lhs: Surf, rhs: Surf, rest: Surf): Surf {
+  Surf::SBlock(
+    Surf::SCons(
+      Surf::SBinding("__assert", Surf::OSome(assert_type()), surface::assert_expr(span, lhs, rhs)),
+      Surf::SNil
+    ),
+    Surf::SMatch(
+      Surf::SVar("__assert"),
+      Surf::SCons(
+        Surf::SArm(
+          Surf::SPatCtor("Ok", Surf::SCons(Surf::SPatWild, Surf::SNil)),
+          rest
+        ),
+        Surf::SCons(
+          Surf::SArm(
+            Surf::SPatCtor("Err", Surf::SCons(Surf::SPatVar("e"), Surf::SNil)),
+            Surf::SApp(Surf::SVar("Err"), Surf::SNil, Surf::SCons(Surf::SVar("e"), Surf::SNil))
+          ),
+          Surf::SNil
+        )
+      )
+    )
+  )
+}
+
+pub fn parse_source_mode(
+  fuel: Nat,
+  test_mode: Bool,
+  bytes: Bytes
+): Result[Source, ParseError] {
+  match test_mode {
+    False => match full_lexer::lex_source_with(fuel, bytes) {
+      Err(e) => Err(ParseError::Lex(e))
+      Ok(tokens) => match parse_items_until_end(
+        1000000u32,
+        2000,
+        False,
+        tokens,
+        "",
+        Nil
+      ) {
+        Err(e) => Err(e)
+        Ok(Parsed::P(items, _)) => Ok(Source::Src(Surf::SProgram(surf_of_list(items)), Nil))
+      }
+    }
+    True => match full_lexer::lex_source_at(fuel, bytes) {
+      Err(e) => Err(ParseError::Lex(e))
+      Ok(Annotated::AAnnotated(tokens, files)) => match parse_items_until_end(
+        1000000u32,
+        2000,
+        True,
+        tokens,
+        "",
+        Nil
+      ) {
+        Err(e) => Err(e)
+        Ok(Parsed::P(items, _)) => Ok(Source::Src(Surf::SProgram(surf_of_list(items)), files))
+      }
+    }
+  }
+}
+
+pub fn parse_source(fuel: Nat, bytes: Bytes): Result[Surf, ParseError] {
+  match parse_source_mode(fuel, False, bytes) {
+    Err(e) => Err(e)
+    Ok(Source::Src(surf, _)) => Ok(surf)
+  }
+}
+
+pub fn parse_source_tests(fuel: Nat, bytes: Bytes): Result[Source, ParseError] {
+  parse_source_mode(fuel, True, bytes)
 }
 
 pub fn parse_source_default(bytes: Bytes): Result[Surf, ParseError] {

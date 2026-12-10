@@ -20,10 +20,11 @@ use super::tokens::peek
 use super::tokens::skip_newlines
 use super::tokens::surf_of_list
 use super::tokens::token_code
+use super::tokens::lexeme_span
 
 pub fn parse_expr(
   fuel: Nat,
-  tokens: List[full_lexer::Token]
+  tokens: List[full_lexer::Lexeme]
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
     Zero => Err(ParseError::OutOfFuel)
@@ -36,7 +37,7 @@ pub fn parse_expr(
 
 pub fn parse_annotation(
   fuel: Nat,
-  tokens: List[full_lexer::Token]
+  tokens: List[full_lexer::Lexeme]
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
     Zero => Err(ParseError::OutOfFuel)
@@ -49,7 +50,7 @@ pub fn parse_annotation(
 
 pub fn parse_fn_expr(
   fuel: Nat,
-  tokens: List[full_lexer::Token]
+  tokens: List[full_lexer::Lexeme]
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
     Zero => Err(ParseError::OutOfFuel)
@@ -83,7 +84,7 @@ pub fn parse_fn_expr(
 
 pub fn parse_fn_binders(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   acc: List[Surf]
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
@@ -103,7 +104,7 @@ pub fn parse_fn_binders(
 
 pub fn parse_binders(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   open: Tag,
   close: Tag,
   implicit: Bool
@@ -125,7 +126,7 @@ pub fn parse_binders(
 
 pub fn parse_binders_loop(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   close: Tag,
   implicit: Bool,
   acc: List[Surf]
@@ -156,7 +157,7 @@ pub fn parse_binders_loop(
 
 pub fn finish_binder(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   close: Tag,
   implicit: Bool,
   acc: List[Surf],
@@ -198,7 +199,7 @@ pub fn cmp_op(code: U32): U32 {
 
 pub fn parse_equality(
   fuel: Nat,
-  tokens: List[full_lexer::Token]
+  tokens: List[full_lexer::Lexeme]
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
     Zero => Err(ParseError::OutOfFuel)
@@ -223,7 +224,7 @@ pub fn parse_equality(
 
 pub fn parse_cmp(
   fuel: Nat,
-  tokens: List[full_lexer::Token]
+  tokens: List[full_lexer::Lexeme]
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
     Zero => Err(ParseError::OutOfFuel)
@@ -297,7 +298,7 @@ pub fn bin_op(level: U32, code: U32): U32 {
 
 pub fn parse_level(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   level: U32
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
@@ -314,7 +315,7 @@ pub fn parse_level(
 
 pub fn parse_bin(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   lhs: Surf,
   level: U32
 ): Result[Parsed[Surf], ParseError] {
@@ -335,7 +336,7 @@ pub fn parse_bin(
 
 pub fn parse_app(
   fuel: Nat,
-  tokens: List[full_lexer::Token]
+  tokens: List[full_lexer::Lexeme]
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
     Zero => Err(ParseError::OutOfFuel)
@@ -348,7 +349,7 @@ pub fn parse_app(
 
 pub fn parse_app_loop(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   f: Surf
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
@@ -427,7 +428,7 @@ pub fn parse_app_loop(
   }
 }
 
-fn skip_newlines_tokens(fuel: U32, tokens: List[full_lexer::Token]): List[full_lexer::Token] {
+fn skip_newlines_tokens(fuel: U32, tokens: List[full_lexer::Lexeme]): List[full_lexer::Lexeme] {
   match fuel == 0u32 {
     True => tokens
     False => match at(tokens, Tag::TNewline) {
@@ -437,7 +438,7 @@ fn skip_newlines_tokens(fuel: U32, tokens: List[full_lexer::Token]): List[full_l
   }
 }
 
-fn brace_starts_record(tokens: List[full_lexer::Token]): Bool {
+fn brace_starts_record(tokens: List[full_lexer::Lexeme]): Bool {
   let rest = skip_newlines_tokens(1000u32, advance(tokens))
   match at(rest, Tag::TRBrace) {
     True => True
@@ -457,6 +458,7 @@ fn record_head(head: Surf): Bool {
     Surf::SVar(_) => True
     Surf::SPath(_) => True
     Surf::SParen(inner) => record_head(inner)
+    Surf::SAssert(_, _, _) => False
     Surf::SNil => False
     Surf::SCons(_, _) => False
     Surf::ONone => False
@@ -501,7 +503,7 @@ fn record_head(head: Surf): Bool {
 
 pub fn parse_record_args(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   acc: List[Surf]
 ): Result[Parsed[List[Surf]], ParseError] {
   match fuel {
@@ -535,7 +537,7 @@ pub fn parse_record_args(
 
 fn finish_record_arg(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   acc: List[Surf],
   field: Surf
 ): Result[Parsed[List[Surf]], ParseError] {
@@ -559,7 +561,7 @@ fn finish_record_arg(
 
 pub fn parse_method_args(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   receiver: Surf,
   name: String,
   implicit: List[Surf]
@@ -578,7 +580,7 @@ pub fn parse_method_args(
 
 pub fn parse_args(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   open: Tag,
   close: Tag,
   implicit: Bool
@@ -600,7 +602,7 @@ pub fn parse_args(
 
 pub fn parse_args_loop(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   close: Tag,
   implicit: Bool,
   acc: List[Surf]
@@ -623,7 +625,7 @@ pub fn parse_args_loop(
   }
 }
 
-pub fn is_mut_token(tokens: List[full_lexer::Token]): Bool {
+pub fn is_mut_token(tokens: List[full_lexer::Lexeme]): Bool {
   match payload(peek(tokens)) {
     Payload::PIdent(name) => name == "mut"
     Payload::PNum(_) => False
@@ -636,11 +638,13 @@ pub fn is_mut_token(tokens: List[full_lexer::Token]): Bool {
 
 pub fn parse_atom(
   fuel: Nat,
-  tokens: List[full_lexer::Token]
+  tokens: List[full_lexer::Lexeme]
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
     Zero => Err(ParseError::OutOfFuel)
-    Succ(k) => match at(tokens, Tag::TAmp) {
+    Succ(k) => match at(tokens, Tag::TAssertEq) {
+      True => parse_assert_eq(k, tokens)
+      False => match at(tokens, Tag::TAmp) {
       True => match is_mut_token(advance(tokens)) {
         True => parse_atom(k, advance(advance(tokens)))
         False => parse_atom(k, advance(tokens))
@@ -743,11 +747,41 @@ pub fn parse_atom(
     }
   }
   }
+  }
+}
+
+pub fn parse_assert_eq(
+  fuel: Nat,
+  tokens: List[full_lexer::Lexeme]
+): Result[Parsed[Surf], ParseError] {
+  let span = lexeme_span(peek(tokens))
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match expect(tokens, Tag::TAssertEq) {
+      Err(e) => Err(e)
+      Ok(after_head) => match expect(after_head, Tag::TLParen) {
+        Err(e) => Err(e)
+        Ok(after_open) => match parse_expr(k, after_open) {
+          Err(e) => Err(e)
+          Ok(Parsed::P(lhs, rest)) => match expect(rest, Tag::TComma) {
+            Err(e) => Err(e)
+            Ok(after_comma) => match parse_expr(k, after_comma) {
+              Err(e) => Err(e)
+              Ok(Parsed::P(rhs, rest2)) => match expect(rest2, Tag::TRParen) {
+                Err(e) => Err(e)
+                Ok(after_close) => Ok(Parsed::P(Surf::SAssert(span, lhs, rhs), after_close))
+              }
+            }
+          }
+        }
+      }
+    }
+  }
 }
 
 pub fn parse_match(
   fuel: Nat,
-  tokens: List[full_lexer::Token]
+  tokens: List[full_lexer::Lexeme]
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
     Zero => Err(ParseError::OutOfFuel)
@@ -769,7 +803,7 @@ pub fn parse_match(
 
 pub fn parse_arms(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   scrut: Surf,
   acc: List[Surf]
 ): Result[Parsed[Surf], ParseError] {

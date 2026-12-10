@@ -18,9 +18,10 @@ use super::tokens::surf_of_list
 
 pub fn parse_mod(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   prefix: String,
-  is_pub: Bool
+  is_pub: Bool,
+  test_mode: Bool
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
     Zero => Err(ParseError::OutOfFuel)
@@ -32,7 +33,7 @@ pub fn parse_mod(
           True => Ok(Parsed::P(Surf::SMod(name, is_pub, Surf::ONone), advance(rest)))
           False => match expect(rest, Tag::TLBrace) {
             Err(e) => Err(e)
-            Ok(after_brace) => match parse_items_until_brace(k, after_brace, join_module(prefix, name), Nil) {
+            Ok(after_brace) => match parse_items_until_brace(1000000u32, k, test_mode, after_brace, join_module(prefix, name), Nil) {
               Err(e) => Err(e)
               Ok(Parsed::P(items, after)) => Ok(Parsed::P(Surf::SProgram(items), after))
             }
@@ -152,6 +153,7 @@ pub fn abs_use_tree(fuel: Nat, prefix: String, tree: Surf): Surf {
     Surf::SRefl => tree
     Surf::SAscribe(_, _) => tree
     Surf::SParen(_) => tree
+    Surf::SAssert(_, _, _) => tree
   }
 }
 
@@ -167,7 +169,7 @@ pub fn abs_use_trees(fuel: Nat, prefix: String, trees: List[Surf], acc: List[Sur
 
 pub fn parse_use(
   fuel: Nat,
-  tokens: List[full_lexer::Token],
+  tokens: List[full_lexer::Lexeme],
   prefix: String,
   is_pub: Bool
 ): Result[Parsed[Surf], ParseError] {

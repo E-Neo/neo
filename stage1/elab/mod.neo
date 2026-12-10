@@ -237,6 +237,7 @@ pub fn merge_programs(
         Surf::SRefl => merge_programs(fuel - 1u32, rest, acc)
         Surf::SAscribe(_, _) => merge_programs(fuel - 1u32, rest, acc)
         Surf::SParen(_) => merge_programs(fuel - 1u32, rest, acc)
+        Surf::SAssert(_, _, _) => merge_programs(fuel - 1u32, rest, acc)
       }
     }
   }
@@ -275,6 +276,32 @@ pub fn elab_program(bytes: Bytes): Result[ProgramElab, ElabError] {
             Ok(combined) => {
               let begun_again = region_begin()
               elab_surf(combined)
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn elab_program_lowered_tests(bytes: Bytes): Result[ProgramElab, ElabError] {
+  let begun = region_begin()
+  match entry::parse_source_tests_surf(bytes) {
+    Err(_) => Err(Unsupported)
+    Ok(surf) => match elab_surf_lowered(surf) {
+      Err(e) => Err(e)
+      Ok(first) => match first {
+        PElab(_, _, defs, _) => match elab::program::nat_closure(
+          100u32,
+          elab::program::scan_nat_defs(defs, Nil),
+          Nil
+        ) {
+          Nil => Ok(first)
+          Cons(name, rest) => match elab::program::nat_combined_surf(Cons(name, rest), surf) {
+            Err(e) => Err(e)
+            Ok(combined) => {
+              let begun_again = region_begin()
+              elab_surf_lowered(combined)
             }
           }
         }

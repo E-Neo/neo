@@ -23,7 +23,7 @@ fn with_stack(f: impl FnOnce() + Send + 'static) {
 }
 
 fn globals() -> Globals {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stage1/tests_main.neo");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stage1/tests_native.neo");
     let program = neo::load::parse_file(path).expect("load Stage 1 kernel");
     let mut globals = new_globals().expect("prelude");
     elaborate_program(&mut globals, &program).expect("elaborate Stage 1 kernel");

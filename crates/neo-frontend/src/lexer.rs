@@ -53,6 +53,7 @@ pub enum Tok {
     ColonColon,
     Semicolon,
     Underscore,
+    Hash,
     Newline,
     Eof,
 }
@@ -403,6 +404,13 @@ pub fn lex_in_file(src: &str, file: u32) -> Result<Vec<Token>> {
                     advance(&mut i, &mut line, &mut col);
                     out.push(Token { tok: Tok::Gt, span });
                 }
+            }
+            '#' => {
+                advance(&mut i, &mut line, &mut col);
+                out.push(Token {
+                    tok: Tok::Hash,
+                    span,
+                });
             }
             '!' => {
                 if i + 1 < chars.len() && chars[i + 1] == '=' {

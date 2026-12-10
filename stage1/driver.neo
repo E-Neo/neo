@@ -3,6 +3,8 @@ mod frontend;
 mod elab;
 mod codegen;
 
+use list_reverse
+
 fn stop(message: String): IO[Result[U32, IoError]] {
   IO::bind(
     stderr::write(message.concat("\n")),
@@ -102,6 +104,239 @@ fn build_args(source: String, rest: List[String]): IO[Result[U32, IoError]] {
   }
 }
 
+fn test_path(root: String, tail: String): String {
+  match root == "" {
+    True => tail
+    False => root.concat("/").concat(tail)
+  }
+}
+
+fn test_usage(): IO[Result[U32, IoError]] {
+  stop("usage: neo test [root] [-o <output>]")
+}
+
+fn quote(text: String): String {
+  "\"".concat(text).concat("\"")
+}
+
+fn test_list(tests: List[String]): String {
+  match tests {
+    Nil => "Nil"
+    Cons(name, rest) => (
+      "Cons(TestEntry::E("
+        .concat(quote(name))
+        .concat(", fn(_u: Unit) => ")
+        .concat(name)
+        .concat("()), ")
+        .concat(test_list(rest))
+        .concat(")")
+    )
+  }
+}
+
+fn file_list(files: List[String]): String {
+  match files {
+    Nil => "Nil"
+    Cons(name, rest) => (
+      "Cons(".concat(quote(name)).concat(", ").concat(file_list(rest)).concat(")")
+    )
+  }
+}
+
+fn take_names(fuel: U32, count: U32, names: List[String], acc: List[String]): List[String] {
+  match fuel == 0u32 {
+    True => list_reverse[String](acc, Nil)
+    False => match count == 0u32 {
+      True => list_reverse[String](acc, Nil)
+      False => match names {
+        Nil => list_reverse[String](acc, Nil)
+        Cons(name, rest) => take_names(fuel - 1u32, count - 1u32, rest, Cons(name, acc))
+      }
+    }
+  }
+}
+
+fn drop_names(fuel: U32, count: U32, names: List[String]): List[String] {
+  match fuel == 0u32 {
+    True => names
+    False => match count == 0u32 {
+      True => names
+      False => match names {
+        Nil => Nil
+        Cons(_, rest) => drop_names(fuel - 1u32, count - 1u32, rest)
+      }
+    }
+  }
+}
+
+fn chunk_decls(fuel: U32, tests: List[String], index: U32, acc: String): String {
+  match fuel == 0u32 {
+    True => acc
+    False => match tests {
+      Nil => acc
+      Cons(_, _) => {
+        let chunk = take_names(1000u32, 40u32, tests, Nil)
+        chunk_decls(
+          fuel - 1u32,
+          drop_names(1000u32, 40u32, tests),
+          index + 1u32,
+          acc
+            .concat("fn __neo_chunk")
+            .concat(kernel::core::show::show_u32(20u32, index))
+            .concat("(): List[TestEntry] {\n  ")
+            .concat(test_list(chunk))
+            .concat("\n}\n\n")
+        )
+      }
+    }
+  }
+}
+
+fn chunk_calls(fuel: U32, tests: List[String], index: U32): String {
+  match fuel == 0u32 {
+    True => "Nil"
+    False => match tests {
+      Nil => "Nil"
+      Cons(_, _) => (
+        "__neo_chunk"
+          .concat(kernel::core::show::show_u32(20u32, index))
+          .concat("().append(")
+          .concat(chunk_calls(fuel - 1u32, drop_names(1000u32, 40u32, tests), index + 1u32))
+          .concat(")")
+      )
+    }
+  }
+}
+
+fn test_registry(tests: List[String], files: List[String]): String {
+  (
+    "\nfn __neo_files(): List[String] {\n  "
+      .concat(file_list(files))
+      .concat("\n}\n\n")
+      .concat(chunk_decls(1000u32, tests, 0u32, ""))
+      .concat("fn __neo_tests(): List[TestEntry] {\n  ")
+      .concat(chunk_calls(1000u32, tests, 0u32))
+      .concat("\n}\n\nfn main(): IO[U32] {\n  __neo_main()\n}\n")
+  )
+}
+
+fn after_test_harness(
+  output: String,
+  expanded: Bytes,
+  tests: List[String],
+  files: List[String],
+  r: Result[Bytes, IoError]
+): IO[Result[U32, IoError]] {
+  match r {
+    Err(e) => fail("could not read the test harness: ".concat(frontend::loader::io_message(e)))
+    Ok(harness) => {
+      let combined = (harness
+        .concat(b"\n")
+        .concat(expanded)
+        .concat(test_registry(tests, files).to_bytes()))
+      after_compiled_tests(output, codegen::compile_source_tests(100000u32, combined))
+    }
+  }
+}
+
+fn after_test_parse(
+  root: String,
+  output: String,
+  expanded: Bytes,
+  r: Result[frontend::full_parser::Source, frontend::full_parser::ParseError]
+): IO[Result[U32, IoError]] {
+  match r {
+    Err(_) => fail("could not parse the test source")
+    Ok(frontend::full_parser::Source::Src(surf, files)) => {
+      let tests = frontend::testplan::collect_tests(frontend::surface::program_items(surf), Nil)
+      let harness = test_path(root, "stage1/tests/harness.neo")
+      IO::bind(
+        file::read(harness),
+        fn(read_result: Result[Bytes, IoError]) => after_test_harness(
+          output,
+          expanded,
+          tests,
+          files,
+          read_result
+        )
+      )
+    }
+  }
+}
+
+fn after_test_load(
+  root: String,
+  output: String,
+  expanded: Result[Bytes, frontend::loader::LoadError]
+): IO[Result[U32, IoError]] {
+  match expanded {
+    Err(e) => fail(frontend::loader::load_message(e))
+    Ok(bytes) => after_test_parse(root, output, bytes, frontend::entry::parse_source_tests(bytes))
+  }
+}
+
+fn after_test_read(
+  root: String,
+  source: String,
+  output: String,
+  r: Result[Bytes, IoError]
+): IO[Result[U32, IoError]] {
+  match r {
+    Err(e) => fail(
+      "could not read `"
+        .concat(source)
+        .concat("`: ")
+        .concat(frontend::loader::io_message(e))
+    )
+    Ok(bytes) => IO::bind(
+      frontend::loader::load_program(source, bytes),
+      fn(loaded: Result[Bytes, frontend::loader::LoadError]) => after_test_load(root, output, loaded)
+    )
+  }
+}
+
+fn test_run(root: String, output: String): IO[Result[U32, IoError]] {
+  let source = test_path(root, "stage1/tests_main.neo")
+  IO::bind(
+    file::read(source),
+    fn(r: Result[Bytes, IoError]) => after_test_read(root, source, output, r)
+  )
+}
+
+fn after_test_args(rest: List[String]): IO[Result[U32, IoError]] {
+  match rest {
+    Nil => test_run("", "test.wasm")
+    Cons(first, tail) => match first == "-o" {
+      True => match tail {
+        Cons(output, Nil) => test_run("", output)
+        Cons(_, _) => test_usage()
+        Nil => test_usage()
+      }
+      False => match tail {
+        Nil => test_run(first, "test.wasm")
+        Cons(flag, out_tail) => match flag == "-o" {
+          True => match out_tail {
+            Cons(output, Nil) => test_run(first, output)
+            Cons(_, _) => test_usage()
+            Nil => test_usage()
+          }
+          False => test_usage()
+        }
+      }
+    }
+  }
+}
+
+fn after_compiled_tests(
+  output: String,
+  compiled: Result[Bytes, codegen::LowerError]
+): IO[Result[U32, IoError]] {
+  match compiled {
+    Err(e) => fail(codegen::lower_message(e))
+    Ok(core) => after_spliced(output, codegen::component::splice(codegen::shell::shell(), core))
+  }
+}
+
 fn after_args(args: List[String]): IO[Result[U32, IoError]] {
   match args {
     Nil => stop("usage: neo <source>")
@@ -110,9 +345,12 @@ fn after_args(args: List[String]): IO[Result[U32, IoError]] {
         Nil => stop("usage: neo build <source> [-o <output>]")
         Cons(source, tail) => build_args(source, tail)
       }
-      False => match rest {
-        Nil => compile_file(first, default_output(first))
-        Cons(_, _) => stop("usage: neo <source>")
+      False => match first == "test" {
+        True => after_test_args(rest)
+        False => match rest {
+          Nil => compile_file(first, default_output(first))
+          Cons(_, _) => stop("usage: neo <source>")
+        }
       }
     }
   }

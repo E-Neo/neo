@@ -1,4 +1,5 @@
 use super::super::full_lexer
+use super::super::position::Span
 use super::super::surface
 use super::super::surface::Surf
 use list_reverse
@@ -7,7 +8,19 @@ use super::Parsed
 use super::Payload
 use super::Tag
 
-pub fn token_code(token: full_lexer::Token): U32 {
+pub fn lexeme_span(lexeme: full_lexer::Lexeme): Span {
+  match lexeme {
+    full_lexer::Lexeme::Lex(_, span) => span
+  }
+}
+
+pub fn token_code(lexeme: full_lexer::Lexeme): U32 {
+  match lexeme {
+    full_lexer::Lexeme::Lex(token, _) => kind_code(token)
+  }
+}
+
+fn kind_code(token: full_lexer::Token): U32 {
   match token {
     full_lexer::Token::TkIdent(_) => 0u32
     full_lexer::Token::TkNum(_) => 1u32
@@ -60,6 +73,9 @@ pub fn token_code(token: full_lexer::Token): U32 {
     full_lexer::Token::TkUnderscore => 47u32
     full_lexer::Token::TkNewline => 48u32
     full_lexer::Token::TkEof => 49u32
+    full_lexer::Token::TkHash => 51u32
+    full_lexer::Token::TkAssertEq => 52u32
+    full_lexer::Token::TkFile(_) => 53u32
   }
 }
 
@@ -111,10 +127,18 @@ pub fn tag_code(tag: Tag): U32 {
     Tag::TType => 15u32
     Tag::TProp => 13u32
     Tag::TStruct => 50u32
+    Tag::THash => 51u32
+    Tag::TAssertEq => 52u32
   }
 }
 
-pub fn payload(token: full_lexer::Token): Payload {
+pub fn payload(lexeme: full_lexer::Lexeme): Payload {
+  match lexeme {
+    full_lexer::Lexeme::Lex(token, _) => kind_payload(token)
+  }
+}
+
+fn kind_payload(token: full_lexer::Token): Payload {
   match token {
     full_lexer::Token::TkIdent(name) => Payload::PIdent(name)
     full_lexer::Token::TkNum(n) => Payload::PNum(n)
@@ -167,42 +191,45 @@ pub fn payload(token: full_lexer::Token): Payload {
     full_lexer::Token::TkUnderscore => Payload::PNone
     full_lexer::Token::TkNewline => Payload::PNone
     full_lexer::Token::TkEof => Payload::PNone
+    full_lexer::Token::TkHash => Payload::PNone
+    full_lexer::Token::TkAssertEq => Payload::PNone
+    full_lexer::Token::TkFile(path) => Payload::PIdent(path)
   }
 }
 
-pub fn peek(tokens: List[full_lexer::Token]): full_lexer::Token {
+pub fn peek(tokens: List[full_lexer::Lexeme]): full_lexer::Lexeme {
   match tokens {
-    Nil => full_lexer::Token::TkEof
+    Nil => full_lexer::Lexeme::Lex(full_lexer::Token::TkEof, Span::SNone)
     Cons(token, _) => token
   }
 }
 
-pub fn peek2(tokens: List[full_lexer::Token]): full_lexer::Token {
+pub fn peek2(tokens: List[full_lexer::Lexeme]): full_lexer::Lexeme {
   match tokens {
-    Nil => full_lexer::Token::TkEof
+    Nil => full_lexer::Lexeme::Lex(full_lexer::Token::TkEof, Span::SNone)
     Cons(_, rest) => peek(rest)
   }
 }
 
-pub fn advance(tokens: List[full_lexer::Token]): List[full_lexer::Token] {
+pub fn advance(tokens: List[full_lexer::Lexeme]): List[full_lexer::Lexeme] {
   match tokens {
     Nil => Nil
     Cons(_, rest) => rest
   }
 }
 
-pub fn at(tokens: List[full_lexer::Token], tag: Tag): Bool {
+pub fn at(tokens: List[full_lexer::Lexeme], tag: Tag): Bool {
   token_code(peek(tokens)) == tag_code(tag)
 }
 
-pub fn expect(tokens: List[full_lexer::Token], tag: Tag): Result[List[full_lexer::Token], ParseError] {
+pub fn expect(tokens: List[full_lexer::Lexeme], tag: Tag): Result[List[full_lexer::Lexeme], ParseError] {
   match at(tokens, tag) {
     True => Ok(advance(tokens))
     False => Err(ParseError::Unexpected)
   }
 }
 
-pub fn expect_ident(tokens: List[full_lexer::Token]): Result[Parsed[String], ParseError] {
+pub fn expect_ident(tokens: List[full_lexer::Lexeme]): Result[Parsed[String], ParseError] {
   match payload(peek(tokens)) {
     Payload::PIdent(name) => Ok(Parsed::P(name, advance(tokens)))
     Payload::PNum(_) => Err(ParseError::Unexpected)
@@ -215,8 +242,8 @@ pub fn expect_ident(tokens: List[full_lexer::Token]): Result[Parsed[String], Par
 
 pub fn skip_newlines(
   fuel: Nat,
-  tokens: List[full_lexer::Token]
-): Result[List[full_lexer::Token], ParseError] {
+  tokens: List[full_lexer::Lexeme]
+): Result[List[full_lexer::Lexeme], ParseError] {
   match fuel {
     Zero => Err(ParseError::OutOfFuel)
     Succ(k) => match at(tokens, Tag::TNewline) {
@@ -226,14 +253,14 @@ pub fn skip_newlines(
   }
 }
 
-pub fn named_field(tokens: List[full_lexer::Token]): Bool {
+pub fn named_field(tokens: List[full_lexer::Lexeme]): Bool {
   match token_code(peek(tokens)) == 0u32 {
     True => token_code(peek2(tokens)) == tag_code(Tag::TColon)
     False => False
   }
 }
 
-pub fn at_terminator(tokens: List[full_lexer::Token]): Bool {
+pub fn at_terminator(tokens: List[full_lexer::Lexeme]): Bool {
   match at(tokens, Tag::TNewline) {
     True => True
     False => match at(tokens, Tag::TRBrace) {
@@ -271,7 +298,7 @@ pub fn join_module(prefix: String, name: String): String {
   }
 }
 
-pub fn parse_pub(tokens: List[full_lexer::Token]): Parsed[Bool] {
+pub fn parse_pub(tokens: List[full_lexer::Lexeme]): Parsed[Bool] {
   match at(tokens, Tag::TPub) {
     True => Parsed::P(True, advance(tokens))
     False => Parsed::P(False, tokens)

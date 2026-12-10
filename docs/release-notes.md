@@ -10,8 +10,8 @@ component that compiles the `stage1/` source tree without the Rust compiler.
 | | |
 | --- | --- |
 | File | `neo-selfhosted.wasm` |
-| Size | 609,290 bytes |
-| `sha256` | `2d483d7d6ccadd72489b4f47209e8946b6009f144a7d487cbe1ec6ccb09236ad` |
+| Size | 682389 bytes |
+| `sha256` | `6d73a2004c36e4b632b79b5aa32afef7b96fedcd98efc91b9a1862f50db370d8` |
 | Runtime | wasmtime 49.0.4 (any WASI 0.2 runtime with component support) |
 
 The hash is both Stage 2 and Stage 3: the released component reproduces itself
@@ -30,7 +30,9 @@ wasmtime nat.wasm
 `scripts/neo.sh` is a thin wrapper that supplies the preopened directory.
 
 The CLI is `neo build <source> [-o <output>]` (the output defaults to the input
-name with `.wasm`). `neo <source>` is shorthand when no output is needed.
+name with `.wasm`), `neo <source>` when no output is needed, and `neo test
+[root] [-o <output>]` to build the `#[test]` suite into one component.
+`assert_eq` reports the failing test and source location; all tests still run.
 Failures print `error: ...` or `usage: ...` to stderr and exit 1. A `U32` or
 `Ok(U32)` result from `main` becomes the exit status; the result is never
 printed.
@@ -41,7 +43,7 @@ From this repository, with the released component as the seed:
 
 ```sh
 SEED=neo-selfhosted.wasm \
-EXPECT_SHA256=2d483d7d6ccadd72489b4f47209e8946b6009f144a7d487cbe1ec6ccb09236ad \
+EXPECT_SHA256=6d73a2004c36e4b632b79b5aa32afef7b96fedcd98efc91b9a1862f50db370d8 \
   scripts/bootstrap.sh target/neo-selfhosted.wasm
 ```
 

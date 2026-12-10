@@ -3,7 +3,9 @@
 // Every AST node lives in one enum. Lists use SNil/SCons and options use
 // ONone/OSome because nested inductives such as List[Surf] are rejected by the
 // positivity checker. Empty strings stand for absent aliases, field names,
-// binder names, and namespaces. Spans are deferred.
+// binder names, and namespaces.
+
+use super::position::Span
 
 pub enum Surf {
   SNil
@@ -55,6 +57,7 @@ pub enum Surf {
   SRefl
   SAscribe(Surf, Surf)
   SParen(Surf)
+  SAssert(Span, Surf, Surf)
 }
 
 pub fn scons(head: Surf, tail: Surf): Surf {
@@ -107,6 +110,7 @@ pub fn sreverse(fuel: Nat, values: Surf, acc: Surf): Surf {
       SRefl => acc
       SAscribe(_, _) => acc
       SParen(_) => acc
+      SAssert(_, _, _) => acc
     }
   }
 }
@@ -157,6 +161,7 @@ pub fn slen(fuel: Nat, values: Surf): U32 {
       SRefl => 1u32
       SAscribe(_, _) => 1u32
       SParen(_) => 1u32
+      SAssert(_, _, _) => 1u32
     }
   }
 }
@@ -207,6 +212,7 @@ pub fn to_list(fuel: Nat, values: Surf): List[Surf] {
       SRefl => Nil
       SAscribe(_, _) => Nil
       SParen(_) => Nil
+      SAssert(_, _, _) => Nil
     }
   }
 }
@@ -255,6 +261,7 @@ fn surf_list(values: Surf): List[Surf] {
     SRefl => Nil
     SAscribe(_, _) => Nil
     SParen(_) => Nil
+    SAssert(_, _, _) => Nil
   }
 }
 
@@ -302,6 +309,47 @@ pub fn program_items(values: Surf): List[Surf] {
     SRefl => Nil
     SAscribe(_, _) => Nil
     SParen(_) => Nil
+    SAssert(_, _, _) => Nil
   }
 }
 
+
+fn span_parts(span: Span): List[U32] {
+  match span {
+    Span::SNone => Cons(0u32, Cons(0u32, Cons(0u32, Nil)))
+    Span::SByte(_) => Cons(0u32, Cons(0u32, Cons(0u32, Nil)))
+    Span::SAt(file, line, col) => Cons(file, Cons(line, Cons(col, Nil)))
+  }
+}
+
+fn span_args(parts: List[U32]): Surf {
+  match parts {
+    Nil => Surf::SNil
+    Cons(part, rest) => Surf::SCons(Surf::SNumU32(part), span_args(rest))
+  }
+}
+
+/// `match lhs == rhs { True => Ok(Unit), False => Err(TestFailure::At(...)) }`.
+pub fn assert_expr(span: Span, lhs: Surf, rhs: Surf): Surf {
+  let fail = Surf::SApp(
+    Surf::SVar("Err"),
+    Surf::SNil,
+    Surf::SCons(
+      Surf::SApp(Surf::SPath("TestFailure::At"), Surf::SNil, span_args(span_parts(span))),
+      Surf::SNil
+    )
+  )
+  Surf::SMatch(
+    Surf::SBin(14u32, lhs, rhs),
+    Surf::SCons(
+      Surf::SArm(
+        Surf::SPatCtor("True", Surf::SNil),
+        Surf::SApp(Surf::SVar("Ok"), Surf::SNil, Surf::SCons(Surf::SVar("Unit"), Surf::SNil))
+      ),
+      Surf::SCons(
+        Surf::SArm(Surf::SPatCtor("False", Surf::SNil), fail),
+        Surf::SNil
+      )
+    )
+  )
+}

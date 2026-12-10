@@ -42,7 +42,7 @@ fn u32_of(globals: &Globals, name: &str) -> u32 {
 #[test]
 fn elaborator_slice_passes() {
     with_stack(|| {
-        let globals = load("stage1/tests_main.neo");
+        let globals = load("stage1/tests_native.neo");
         assert_eq!(
             u32_of(&globals, "tests::elab_checks::demo_elab_identity"),
             1

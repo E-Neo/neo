@@ -76,6 +76,7 @@ fn main(): IO[Result[Unit, IoError]] {
 neo                                  start the REPL
 neo <file.neo>                       interpret a file
 neo build <file.neo> [-o out.wasm]   compile to a WASI 0.2 component
+neo test [root] [-o out.wasm]         build a test component for `#[test]` functions
 neo -h | --help                      show help
 neo -V | --version                   show the version
 ```
@@ -86,6 +87,8 @@ neo -V | --version                   show the version
 | `neo FILE` | Parses, checks, evaluates `main`, and exits with its `U32` status (or `0`). |
 | `neo build FILE` | Compiles `main` and everything reachable from it into a component. |
 | `neo build FILE -o PATH` | Same, with an explicit output path. `--output PATH` is also accepted. |
+| `neo test [ROOT]` | Builds `ROOT/stage1/tests_main.neo` and its `#[test]` functions into one WASI test component (default output `test.wasm`). |
+| `neo test [ROOT] -o PATH` | Same, with an explicit output path. |
 | `neo run` / `neo check` | Reserved and rejected with an error. |
 
 Details:
@@ -98,6 +101,11 @@ Details:
   other result types exit `0`.
 - `neo build` exits with status 0. Any error is written to stderr and exits
   with status 1.
+- `neo test` compiles the harness and every `#[test]` function in one component.
+  Each test runs in source order; the first failed assertion aborts that test,
+  the remaining tests still run, and the component exits 1 if any test failed.
+  An assertion failure prints the test name and the source location of the
+  failed `assert_eq`.
 - Errors in a file include the path, for example:
   `error: 3:7: examples/nat.neo: type mismatch: expected ...`.
 - An unknown first argument is treated as a file path, not as a subcommand.
@@ -854,6 +862,28 @@ fn replicate[T: Type](n: Nat, x: T): List[T] {
 
 Here `T` is implicit and inferred from `x`; `n` and `x` are explicit
 arguments.
+
+### Test functions
+
+`neo test` builds the project's `#[test]` functions into one WASI component.
+The harness prepended by the command defines `TestFailure`; a test returns
+`Result[Unit, TestFailure]`:
+
+```neo
+#[test]
+fn addition(): Result[Unit, TestFailure] {
+  assert_eq(1u32 + 1u32, 2u32)
+  assert_eq(2u32 + 2u32, 4u32)
+}
+```
+
+`assert_eq(a, b)` uses the same `==` supported for `Nat`, `U32`, `Bool`,
+`String`, and `Unit`; it evaluates to `Ok(Unit)` or
+`Err(TestFailure::At(file, line, col))` tagged with the call site. In statement
+position the compiler chains those results, so the first failed assertion ends
+that test. The harness runs every test in source order and exits `1` if any
+failed. `#[cfg(test)]` items are retained by `neo test` and dropped by
+`neo build`; plain `neo build` also drops `#[test]` functions.
 
 ### Blocks and bindings
 

@@ -56,7 +56,7 @@ fn read(relative: &str) -> Vec<u8> {
 #[test]
 fn source_chunking_matches_byte_length() {
     with_stack(|| {
-        let globals = load("stage1/tests_main.neo");
+        let globals = load("stage1/tests_native.neo");
         let bytes = vec![b'a'; 2500];
         let value = apply_bytes(&globals, "frontend::source::bytes_len_via_list", &bytes);
         let Val::PrimLit(PrimLit::U32(length)) = &*value else {
@@ -73,7 +73,7 @@ fn source_chunking_matches_byte_length() {
 #[test]
 fn entry_parses_small_stage1_source() {
     with_stack(|| {
-        let globals = load("stage1/tests_main.neo");
+        let globals = load("stage1/tests_native.neo");
         assert_eq!(
             u32_of(&globals, "tests::frontend_checks::demo_entry_parse"),
             1
@@ -101,7 +101,7 @@ fn neo_files(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
 #[test]
 fn every_stage1_source_parses() {
     with_stack(|| {
-        let globals = load("stage1/tests_main.neo");
+        let globals = load("stage1/tests_native.neo");
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stage1");
         let mut paths = Vec::new();
         neo_files(&root, &mut paths);
