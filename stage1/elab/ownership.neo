@@ -317,6 +317,165 @@ fn stripped_index(names: List[String], surf: Surf): Option[U32] {
   }
 }
 
+fn root_level(
+  ctx: List[core::Val],
+  names: List[String],
+  surf: Surf
+): Option[U32] {
+  match surf {
+    Surf::SNil => None
+    Surf::SCons(_, _) => None
+    Surf::ONone => None
+    Surf::OSome(_) => None
+    Surf::SProgram(_) => None
+    Surf::SMod(_, _, _, _) => None
+    Surf::SUse(_, _, _, _) => None
+    Surf::SUseName(_, _, _) => None
+    Surf::SUseGlob(_, _) => None
+    Surf::SUseGroup(_, _, _) => None
+    Surf::SEnum(_, _, _, _, _, _) => None
+    Surf::SCtor(_, _, _, _) => None
+    Surf::SField(_, _, _) => None
+    Surf::SFn(_, _, _, _, _, _, _, _) => None
+    Surf::SImpl(_, _, _, _) => None
+    Surf::SExtern(_, _, _, _, _, _, _) => None
+    Surf::SParam(_, _, _, _, _) => None
+    Surf::SBlock(_, _, _) => None
+    Surf::SBinding(_, _, _, _, _) => None
+    Surf::SBinder(_, _, _, _) => None
+    Surf::SArm(_, _, _) => None
+    Surf::SPatWild(_) => None
+    Surf::SPatVar(_, _) => None
+    Surf::SPatCtor(_, _, _) => None
+    Surf::SVar(_, name) => match elab::types::lookup(name, names) {
+      Some(index) => Some(level_of(ctx, index))
+      None => None
+    }
+    Surf::SPath(_, _) => None
+    Surf::SNum(_, _) => None
+    Surf::SNumU32(_, _) => None
+    Surf::SStr(_, _) => None
+    Surf::SBytes(_, _) => None
+    Surf::SType(_, _) => None
+    Surf::SProp(_) => None
+    Surf::SFnType(_, _, _) => None
+    Surf::SFnLam(_, _, _) => None
+    Surf::SApp(_, _, _, _) => None
+    Surf::SMethod(_, receiver, _, _, _, _) => root_level(ctx, names, receiver)
+    Surf::SBin(_, _, _, _) => None
+    Surf::SMatch(_, _, _) => None
+    Surf::SEq(_, _, _) => None
+    Surf::SRefl(_) => None
+    Surf::SAscribe(_, _, _) => None
+    Surf::SParen(_, inner) => root_level(ctx, names, inner)
+    Surf::SAssert(_, _, _) => None
+  }
+}
+
+
+fn moving_root(
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  surf: Surf
+): Option[U32] {
+  match stripped_index(names, surf) {
+    None => None
+    Some(index) => match type_at(ctx, index) {
+      Err(_) => None
+      Ok(ty) => match is_linear(globals, ty) {
+        False => None
+        True => match is_owned(own, level_of(ctx, index)) {
+          True => Some(level_of(ctx, index))
+          False => None
+        }
+      }
+    }
+  }
+}
+
+fn root_conflict(
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  root: U32,
+  pos: U32,
+  skip: U32,
+  args: List[Surf]
+): Bool {
+  match args {
+    Nil => False
+    Cons(arg, rest) => match pos == skip {
+      True => root_conflict(ctx, names, own, root, pos + 1u32, skip, rest)
+      False => match root_level(ctx, names, arg) {
+        Some(other) => match other == root {
+          True => True
+          False => root_conflict(ctx, names, own, root, pos + 1u32, skip, rest)
+        }
+        None => root_conflict(ctx, names, own, root, pos + 1u32, skip, rest)
+      }
+    }
+  }
+}
+
+fn overlap_error(unique: Bool): ElabError {
+  match unique {
+    True => ElabError::Message(
+      "cannot borrow a place mutably more than once in one call"
+    )
+    False => ElabError::Message(
+      "cannot move a place that another argument also uses in the same call"
+    )
+  }
+}
+
+fn check_overlap_args(
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  pos: U32,
+  args: List[Surf],
+  modes: List[U32],
+  full: List[Surf]
+): Result[Unit, ElabError] {
+  match args {
+    Nil => Ok(Unit)
+    Cons(arg, rest) => {
+      let mode = arg_mode(modes)
+      let unique = mode == 2u32
+      let root = match unique {
+        True => root_level(ctx, names, arg)
+        False => moving_root(globals, ctx, names, own, arg)
+      }
+      match root {
+        None => check_overlap_args(globals, ctx, names, own, pos + 1u32, rest, tail_modes(modes), full)
+        Some(value) => match root_conflict(ctx, names, own, value, 0u32, pos, full) {
+          True => Err(overlap_error(unique))
+          False => check_overlap_args(globals, ctx, names, own, pos + 1u32, rest, tail_modes(modes), full)
+        }
+      }
+    }
+  }
+}
+
+/// Reject two arguments that touch the same place when one of them is a
+/// unique borrow or an owned linear move.
+pub fn check_overlap(
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  args: List[Surf],
+  modes: List[U32]
+): Result[Unit, ElabError] {
+  match aligned(modes, args) {
+    True => check_overlap_args(globals, ctx, names, own, 0u32, args, modes, args)
+    False => Ok(Unit)
+  }
+}
+
 /// A local variable is linear when it is a whole struct value.
 pub fn is_linear(
   globals: fn(String) -> Option[core::EnumInfo],

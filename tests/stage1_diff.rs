@@ -343,6 +343,14 @@ fn ownership_verdict_differential() {
                     "fn g(x: &mut U32): U32 {\n  x\n}\nfn f(): U32 {\n  let mut n = 1u32\n  g(n)\n}",
                 ),
                 (
+                    "overlap_distinct",
+                    "fn g(a: &mut U32, b: U32): U32 {\n  a + b\n}\nfn f(): U32 {\n  let mut n = 1u32\n  let m = 2u32\n  g(n, m)\n}",
+                ),
+                (
+                    "overlap_atoms",
+                    "fn g(a: U32, b: U32): U32 {\n  a + b\n}\nfn f(): U32 {\n  let n = 1u32\n  g(n, n)\n}",
+                ),
+                (
                     "mutable_push",
                     "fn f(): U32 {\n  let xs: List[U32] = Cons(1u32, Nil)\n  let mut a = xs.to_vec()\n  let u = a.push(2u32)\n  a.length()\n}",
                 ),
@@ -376,6 +384,18 @@ fn ownership_verdict_differential() {
                 (
                     "immutable_inout_arg",
                     "struct P { x: U32 }\nfn g(p: &mut P): U32 {\n  p.x\n}\nfn f(p: P): U32 {\n  g(p)\n}",
+                ),
+                (
+                    "overlap_unique_owned",
+                    "fn g(a: &mut U32, b: U32): U32 {\n  a + b\n}\nfn f(): U32 {\n  let mut n = 1u32\n  g(n, n)\n}",
+                ),
+                (
+                    "overlap_unique_unique",
+                    "fn g(a: &mut U32, b: &mut U32): U32 {\n  a + b\n}\nfn f(): U32 {\n  let mut n = 1u32\n  g(n, n)\n}",
+                ),
+                (
+                    "overlap_shared_unique",
+                    "fn g(a: &U32, b: &mut U32): U32 {\n  a + b\n}\nfn f(): U32 {\n  let mut n = 1u32\n  g(n, n)\n}",
                 ),
                 (
                     "immutable_push",
