@@ -247,6 +247,45 @@ pub fn elab_app_direct(
   }
 }
 
+fn unknown_name_error(name: String): ElabError {
+  let parent = elab::enums::path_parent(name)
+  match parent == "" {
+    True => ElabError::Message("unknown name `".concat(name).concat("`"))
+    False => ElabError::Message(
+      "unknown name `".concat(parent).concat("` in path `").concat(name).concat("`")
+    )
+  }
+}
+
+fn prim_type_tm(name: String): Option[core::Tm] {
+  match name == "U32" {
+    True => Some(core::Tm::Ind(name, core::Tm::TNil))
+    False => match name == "String" {
+      True => Some(core::Tm::Ind(name, core::Tm::TNil))
+      False => match name == "Bytes" {
+        True => Some(core::Tm::Ind(name, core::Tm::TNil))
+        False => None
+      }
+    }
+  }
+}
+
+fn free_name_tm(
+  globals: fn(String) -> Option[core::EnumInfo],
+  name: String
+): Result[core::Tm, ElabError] {
+  match globals(name) {
+    Some(_) => Ok(core::Tm::Const(name))
+    None => match core::env::prim_domains(name) {
+      Some(_) => Ok(core::Tm::Const(name))
+      None => match prim_type_tm(name) {
+        Some(tm) => Ok(tm)
+        None => Err(unknown_name_error(name))
+      }
+    }
+  }
+}
+
 pub fn elab_expr(
   fuel: U32,
   globals: fn(String) -> Option[core::EnumInfo],
@@ -282,18 +321,12 @@ fn elab_expr_inner(
         }
         None => match elab::types::is_internal_op(name) {
           True => Err(ElabError::Unsupported)
-          False => match globals(name) {
-            Some(_) => Ok(core::Tm::Const(name))
-            None => match core::env::prim_domains(name) {
-              Some(_) => Ok(core::Tm::Const(name))
-              None => Err(ElabError::Message("unknown name `".concat(name).concat("`")))
-            }
-          }
+          False => free_name_tm(globals, name)
         }
       }
       Surf::SPath(_, name) => match elab::types::is_internal_op(name) {
         True => Err(ElabError::Unsupported)
-        False => Ok(core::Tm::Const(name))
+        False => free_name_tm(globals, name)
       }
       Surf::SNumU32(_, n) => Ok(core::Tm::Ctor("U32", n, core::Tm::TNil))
       Surf::SNum(_, n) => Ok(elab::types::nat_lit(n))
