@@ -282,7 +282,13 @@ fn elab_expr_inner(
         }
         None => match elab::types::is_internal_op(name) {
           True => Err(ElabError::Unsupported)
-          False => Ok(core::Tm::Const(name))
+          False => match globals(name) {
+            Some(_) => Ok(core::Tm::Const(name))
+            None => match core::env::prim_domains(name) {
+              Some(_) => Ok(core::Tm::Const(name))
+              None => Err(ElabError::Message("unknown name `".concat(name).concat("`")))
+            }
+          }
         }
       }
       Surf::SPath(_, name) => match elab::types::is_internal_op(name) {
