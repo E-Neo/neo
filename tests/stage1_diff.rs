@@ -386,6 +386,14 @@ fn ownership_verdict_differential() {
                     "struct P { x: U32 }\nfn g(p: &mut P): U32 {\n  p.x\n}\nfn f(p: P): U32 {\n  g(p)\n}",
                 ),
                 (
+                    "borrow_expression",
+                    "struct P { x: U32 }\nfn f(p: P): U32 {\n  let r = &p\n  r.x\n}",
+                ),
+                (
+                    "borrow_call_arg",
+                    "fn g(x: &U32): U32 {\n  x\n}\nfn f(): U32 {\n  let n = 1u32\n  g(&n)\n}",
+                ),
+                (
                     "overlap_unique_owned",
                     "fn g(a: &mut U32, b: U32): U32 {\n  a + b\n}\nfn f(): U32 {\n  let mut n = 1u32\n  g(n, n)\n}",
                 ),
