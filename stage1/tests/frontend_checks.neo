@@ -4,6 +4,10 @@ use frontend::entry
 use frontend::loader
 use frontend::source
 use frontend::source::bytes_len_via_list
+use frontend::resolve::CtorKey
+use frontend::resolve::decls::find_ctor_bare
+use frontend::resolve::decls::find_ctor_suffix
+use frontend::resolve::decls::find_local_ctor
 use tests::probe::arith_parser
 
 pub fn demo_entry_parse(): U32 {
@@ -49,4 +53,46 @@ pub fn demo_loader_lines(): U32 {
     + same_text(loader_line("modm;"), "")
     + same_text(loader_line("mod m {"), "")
     + same_text(loader_line("fn f(): U32 { 1u32 }"), ""))
+}
+
+fn ctor_key(full: String, short: String, owner: String): CtorKey {
+  CtorKey::CtorEntry(full, short, owner)
+}
+
+fn same_enum_keys(): List[CtorKey] {
+  Cons(
+    ctor_key("a::E::X", "X", "a"),
+    Cons(ctor_key("b::E::X", "X", "b"), Cons(ctor_key("c::E::X", "X", "c"), Nil))
+  )
+}
+
+fn same_owner_keys(): List[CtorKey] {
+  Cons(
+    ctor_key("a::E::X", "X", "a"),
+    Cons(ctor_key("a::F::X", "X", "a"), Cons(ctor_key("a::G::X", "X", "a"), Nil))
+  )
+}
+
+fn unique_keys(): List[CtorKey] {
+  Cons(ctor_key("a::E::X", "X", "a"), Nil)
+}
+
+pub fn demo_ambiguous_ctor(): U32 {
+  let bare = find_ctor_bare("X", same_enum_keys())
+  let suffix = find_ctor_suffix("E::X", same_enum_keys())
+  let local = find_local_ctor("a", "X", same_owner_keys())
+  let unique = find_ctor_bare("X", unique_keys())
+  match bare {
+    Some(_) => 0u32
+    None => match suffix {
+      Some(_) => 0u32
+      None => match local {
+        Some(_) => 0u32
+        None => match unique {
+          Some(_) => 1u32
+          None => 0u32
+        }
+      }
+    }
+  }
 }
