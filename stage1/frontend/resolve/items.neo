@@ -3,6 +3,7 @@ use super::super::surface::Surf
 use list_reverse
 use super::Alias
 use super::CtorKey
+use super::ImplMethods
 use super::RContext
 use super::Resolved
 use super::ResolvedProgram
@@ -284,6 +285,62 @@ pub fn prepend_items(items: List[Surf], acc: List[Surf]): List[Surf] {
   }
 }
 
+fn surf_list(values: List[Surf]): Surf {
+  match values {
+    Nil => Surf::SNil
+    Cons(value, rest) => Surf::SCons(value, surf_list(rest))
+  }
+}
+
+fn impl_module(methods: Surf): String {
+  match methods {
+    Surf::SCons(Surf::SFn(_, _, module, _, _, _, _, _), _) => module
+    Surf::SCons(_, rest) => impl_module(rest)
+    Surf::SNil => ""
+    Surf::ONone => ""
+    Surf::OSome(_) => ""
+    Surf::SProgram(_) => ""
+    Surf::SMod(_, _, _, _) => ""
+    Surf::SUse(_, _, _, _) => ""
+    Surf::SUseName(_, _, _) => ""
+    Surf::SUseGlob(_, _) => ""
+    Surf::SUseGroup(_, _, _) => ""
+    Surf::SEnum(_, _, _, _, _, _) => ""
+    Surf::SCtor(_, _, _, _) => ""
+    Surf::SField(_, _, _) => ""
+    Surf::SFn(_, _, _, _, _, _, _, _) => ""
+    Surf::SImpl(_, _, _, _) => ""
+    Surf::SExtern(_, _, _, _, _, _, _) => ""
+    Surf::SParam(_, _, _, _, _) => ""
+    Surf::SBlock(_, _, _) => ""
+    Surf::SBinding(_, _, _, _, _) => ""
+    Surf::SBinder(_, _, _, _) => ""
+    Surf::SArm(_, _, _) => ""
+    Surf::SPatWild(_) => ""
+    Surf::SPatVar(_, _) => ""
+    Surf::SPatCtor(_, _, _) => ""
+    Surf::SVar(_, _) => ""
+    Surf::SPath(_, _) => ""
+    Surf::SNum(_, _) => ""
+    Surf::SNumU32(_, _) => ""
+    Surf::SStr(_, _) => ""
+    Surf::SBytes(_, _) => ""
+    Surf::SType(_, _) => ""
+    Surf::SProp(_) => ""
+    Surf::SFnType(_, _, _) => ""
+    Surf::SFnLam(_, _, _) => ""
+    Surf::SApp(_, _, _, _) => ""
+    Surf::SMethod(_, _, _, _, _, _) => ""
+    Surf::SBin(_, _, _, _) => ""
+    Surf::SMatch(_, _, _) => ""
+    Surf::SEq(_, _, _) => ""
+    Surf::SRefl(_) => ""
+    Surf::SAscribe(_, _, _) => ""
+    Surf::SParen(_, _) => ""
+    Surf::SAssert(_, _, _) => ""
+  }
+}
+
 pub fn resolve_items(
   decls: List[String],
   keys: List[CtorKey],
@@ -295,35 +352,39 @@ pub fn resolve_items(
   match items {
     Nil => Ok(list_reverse[Surf](acc, Nil))
     Cons(item, rest) => match item {
-      Surf::SImpl(_, _, target, methods) => match resolve_item(
+      Surf::SImpl(span, params, target, methods) => match resolve_surf(
         1000,
-        name_module(item),
+        impl_module(methods),
+        Nil,
         decls,
         keys,
         aliases,
-        item,
-        headers_only
+        target
       ) {
         Err(e) => Err(e)
-        Ok(item2) => match flatten_impl_methods(
+        Ok(Resolved::ResEntry(target2, _)) => match flatten_impl_methods(
           1000,
-          target,
+          target2,
           surface::to_list(1000, methods),
           decls,
           keys,
           aliases,
           headers_only,
+          Nil,
           Nil
         ) {
           Err(e) => Err(e)
-          Ok(flats) => resolve_items(
-            decls,
-            keys,
-            aliases,
-            rest,
-            prepend_items(flats, Cons(item2, acc)),
-            headers_only
-          )
+          Ok(ImplMethods::IMPairs(flats, resolved)) => {
+            let item2 = Surf::SImpl(span, params, target2, surf_list(resolved))
+            resolve_items(
+              decls,
+              keys,
+              aliases,
+              rest,
+              prepend_items(flats, Cons(item2, acc)),
+              headers_only
+            )
+          }
         }
       }
       Surf::SNil => resolve_plain_item(decls, keys, aliases, item, rest, acc, headers_only)
