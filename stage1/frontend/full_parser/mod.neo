@@ -1,4 +1,5 @@
 use super::full_lexer
+use super::position::Span
 use super::surface
 use super::surface::Surf
 use list_reverse
@@ -19,6 +20,66 @@ pub enum ParseError {
   OutOfFuel
   Unexpected
   Lex(full_lexer::LexError)
+  At(Span, ParseError)
+  InFiles(List[String], ParseError)
+}
+
+/// Wrap a parse failure with the position of the token being parsed.
+/// The innermost position wins when several layers wrap the same failure,
+/// so `parse_span` searches for the deepest `At`.
+pub fn located(span: Span, e: ParseError): ParseError {
+  match e {
+    At(_, _) => e
+    InFiles(_, _) => e
+    OutOfFuel => ParseError::At(span, e)
+    Unexpected => ParseError::At(span, e)
+    Lex(_) => ParseError::At(span, e)
+  }
+}
+
+pub fn parse_span(e: ParseError): Option[Span] {
+  match e {
+    At(span, inner) => match parse_span(inner) {
+      Some(found) => Some(found)
+      None => Some(span)
+    }
+    InFiles(_, inner) => parse_span(inner)
+    OutOfFuel => None
+    Unexpected => None
+    Lex(_) => None
+  }
+}
+
+/// A one-line description of a parse failure, without a prefix or position.
+pub fn parse_message(e: ParseError): String {
+  match e {
+    OutOfFuel => "parser ran out of fuel"
+    Unexpected => "unexpected token"
+    At(_, inner) => parse_message(inner)
+    InFiles(_, inner) => parse_message(inner)
+    Lex(err) => lex_message(err)
+  }
+}
+
+pub fn parse_files(e: ParseError): List[String] {
+  match e {
+    InFiles(files, _) => files
+    At(_, inner) => parse_files(inner)
+    OutOfFuel => Nil
+    Unexpected => Nil
+    Lex(_) => Nil
+  }
+}
+
+fn lex_message(e: full_lexer::LexError): String {
+  match e {
+    full_lexer::LexError::OutOfFuel => "lexer ran out of fuel"
+    full_lexer::LexError::Unexpected => "unexpected character"
+    full_lexer::LexError::BadUtf8 => "invalid UTF-8 in a string"
+    full_lexer::LexError::BadNumber => "invalid numeric literal"
+    full_lexer::LexError::Unterminated => "unterminated literal or comment"
+    full_lexer::LexError::BadEscape => "invalid escape sequence"
+  }
 }
 
 pub enum Parsed[A: Type] {

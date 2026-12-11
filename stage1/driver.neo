@@ -225,15 +225,22 @@ fn after_test_harness(
   expanded: Bytes,
   tests: List[String],
   files: List[String],
+  harness_path: String,
   r: Result[Bytes, IoError]
 ): IO[Result[U32, IoError]] {
   match r {
     Err(e) => fail("could not read the test harness: ".concat(frontend::loader::io_message(e)))
     Ok(harness) => {
-      let combined = (harness
+      // The harness is prepended outside the loader, so mark its origin here;
+      // otherwise its lines are attributed to the first loaded module.
+      let harness_source = (b"//@file "
+        .concat(harness_path.to_bytes())
+        .concat(b"\n")
+        .concat(harness))
+      let combined = (harness_source
         .concat(b"\n")
         .concat(expanded)
-        .concat(test_registry(tests, files).to_bytes()))
+        .concat(test_registry(tests, Cons(harness_path, files)).to_bytes()))
       after_compiled_tests(output, codegen::compile_source_tests(100000u32, combined))
     }
   }
@@ -246,7 +253,7 @@ fn after_test_parse(
   r: Result[frontend::full_parser::Source, frontend::full_parser::ParseError]
 ): IO[Result[U32, IoError]] {
   match r {
-    Err(_) => fail("could not parse the test source")
+    Err(e) => fail(elab::error_report(elab::ElabError::Parse(e)))
     Ok(frontend::full_parser::Source::Src(surf, files)) => {
       let tests = frontend::testplan::collect_tests(frontend::surface::program_items(surf), Nil)
       let harness = test_path(root, "stage1/tests/harness.neo")
@@ -257,6 +264,7 @@ fn after_test_parse(
           expanded,
           tests,
           files,
+          harness,
           read_result
         )
       )

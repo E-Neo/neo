@@ -430,34 +430,18 @@ pub fn parse_source_mode(
   // The AST outlives the scratch regions elaboration uses, so parse into
   // persistent memory even when a failed compilation left scratch active.
   let begun = region_begin()
-  match test_mode {
-    False => match full_lexer::lex_source_with(fuel, bytes) {
-      Err(e) => Err(ParseError::Lex(e))
-      Ok(tokens) => match parse_items_until_end(
-        1000000u32,
-        2000,
-        False,
-        tokens,
-        "",
-        Nil
-      ) {
-        Err(e) => Err(e)
-        Ok(Parsed::P(items, _)) => Ok(Source::Src(Surf::SProgram(surf_of_list(items)), Nil))
-      }
-    }
-    True => match full_lexer::lex_source_at(fuel, bytes) {
-      Err(e) => Err(ParseError::Lex(e))
-      Ok(Annotated::AAnnotated(tokens, files)) => match parse_items_until_end(
-        1000000u32,
-        2000,
-        True,
-        tokens,
-        "",
-        Nil
-      ) {
-        Err(e) => Err(e)
-        Ok(Parsed::P(items, _)) => Ok(Source::Src(Surf::SProgram(surf_of_list(items)), files))
-      }
+  match full_lexer::lex_source_at(fuel, bytes) {
+    Err(e) => Err(ParseError::Lex(e))
+    Ok(Annotated::AAnnotated(tokens, files)) => match parse_items_until_end(
+      1000000u32,
+      2000,
+      test_mode,
+      tokens,
+      "",
+      Nil
+    ) {
+      Err(e) => Err(ParseError::InFiles(files, e))
+      Ok(Parsed::P(items, _)) => Ok(Source::Src(Surf::SProgram(surf_of_list(items)), files))
     }
   }
 }
