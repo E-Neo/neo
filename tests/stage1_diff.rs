@@ -339,6 +339,18 @@ fn ownership_verdict_differential() {
                     "enum E {\n  A\n  B\n}\nfn f(e: E): E {\n  let x = e\n  x\n}",
                 ),
                 (
+                    "prelude_bool_not",
+                    "use bool_not\nfn f(): Bool {\n  bool_not(True)\n}",
+                ),
+                (
+                    "prelude_nat_cmp",
+                    "use nat_cmp\nfn f(): Ordering {\n  nat_cmp(1, 2)\n}",
+                ),
+                (
+                    "prelude_nat_max",
+                    "use nat_max\nfn f(): Nat {\n  nat_max(1, 2)\n}",
+                ),
+                (
                     "mut_receiver",
                     "fn g(x: &mut U32): U32 {\n  x\n}\nfn f(): U32 {\n  let mut n = 1u32\n  g(n)\n}",
                 ),
