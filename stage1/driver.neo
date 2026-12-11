@@ -16,6 +16,31 @@ fn fail(message: String): IO[Result[U32, IoError]] {
   stop("error: ".concat(message))
 }
 
+fn say(message: String): IO[Result[U32, IoError]] {
+  IO::bind(
+    stdout::write(message),
+    fn(_done: Result[Unit, IoError]) => IO::pure(Ok(0u32))
+  )
+}
+
+fn help_text(): String {
+  "neo 0.1.0 - a dependently typed language for WASI 0.2\n\nUsage:\n  neo <file.neo>\n  neo build <file.neo> [-o out.wasm]\n  neo test [root] [-o out.wasm]\n\nOptions:\n  -h, --help     show this help\n  -V, --version  show the version\n"
+}
+
+fn help_flag(first: String): Bool {
+  match first == "-h" {
+    True => True
+    False => first == "--help"
+  }
+}
+
+fn version_flag(first: String): Bool {
+  match first == "-V" {
+    True => True
+    False => first == "--version"
+  }
+}
+
 fn after_write(r: Result[Unit, IoError]): IO[Result[U32, IoError]] {
   match r {
     Ok(_) => IO::pure(Ok(0u32))
@@ -348,16 +373,22 @@ fn after_compiled_tests(
 fn after_args(args: List[String]): IO[Result[U32, IoError]] {
   match args {
     Nil => stop("usage: neo <source>")
-    Cons(first, rest) => match first == "build" {
-      True => match rest {
-        Nil => stop("usage: neo build <source> [-o <output>]")
-        Cons(source, tail) => build_args(source, tail)
-      }
-      False => match first == "test" {
-        True => after_test_args(rest)
-        False => match rest {
-          Nil => compile_file(first, default_output(first))
-          Cons(_, _) => stop("usage: neo <source>")
+    Cons(first, rest) => match help_flag(first) {
+      True => say(help_text())
+      False => match version_flag(first) {
+        True => say("neo 0.1.0\n")
+        False => match first == "build" {
+          True => match rest {
+            Nil => stop("usage: neo build <source> [-o <output>]")
+            Cons(source, tail) => build_args(source, tail)
+          }
+          False => match first == "test" {
+            True => after_test_args(rest)
+            False => match rest {
+              Nil => compile_file(first, default_output(first))
+              Cons(_, _) => stop("usage: neo <source>")
+            }
+          }
         }
       }
     }
