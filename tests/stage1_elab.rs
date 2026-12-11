@@ -379,19 +379,31 @@ fn elaborator_slice_passes() {
             1
         );
         assert_eq!(
-            u32_of(&globals, "tests::elab_checks::demo_elab_option_is_some"),
+            u32_of(
+                &globals,
+                "tests::elab_checks::demo_elab_rejects_option_is_some"
+            ),
             1
         );
         assert_eq!(
-            u32_of(&globals, "tests::elab_checks::demo_elab_option_is_none"),
+            u32_of(
+                &globals,
+                "tests::elab_checks::demo_elab_rejects_option_is_none"
+            ),
             1
         );
         assert_eq!(
-            u32_of(&globals, "tests::elab_checks::demo_elab_result_is_ok"),
+            u32_of(
+                &globals,
+                "tests::elab_checks::demo_elab_rejects_result_is_ok"
+            ),
             1
         );
         assert_eq!(
-            u32_of(&globals, "tests::elab_checks::demo_elab_result_is_err"),
+            u32_of(
+                &globals,
+                "tests::elab_checks::demo_elab_rejects_result_is_err"
+            ),
             1
         );
         assert_eq!(
