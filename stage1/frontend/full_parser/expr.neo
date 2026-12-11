@@ -1,4 +1,5 @@
 use super::super::full_lexer
+use super::super::position::Span
 use super::super::surface
 use super::super::surface::Surf
 use list_reverse
@@ -52,6 +53,7 @@ pub fn parse_fn_expr(
   fuel: Nat,
   tokens: List[full_lexer::Lexeme]
 ): Result[Parsed[Surf], ParseError] {
+  let span = lexeme_span(peek(tokens))
   match fuel {
     Zero => Err(ParseError::OutOfFuel)
     Succ(k) => match expect(tokens, Tag::TFn) {
@@ -63,7 +65,7 @@ pub fn parse_fn_expr(
             Err(e) => Err(e)
             Ok(body_tokens) => match parse_expr(k, body_tokens) {
               Err(e) => Err(e)
-              Ok(Parsed::P(body, after_body)) => Ok(Parsed::P(Surf::SFnType(binders, body), after_body))
+              Ok(Parsed::P(body, after_body)) => Ok(Parsed::P(Surf::SFnType(span, binders, body), after_body))
             }
           }
           False => match at(rest, Tag::TFatArrow) {
@@ -71,7 +73,7 @@ pub fn parse_fn_expr(
               Err(e) => Err(e)
               Ok(body_tokens) => match parse_expr(k, body_tokens) {
                 Err(e) => Err(e)
-                Ok(Parsed::P(body, after_body)) => Ok(Parsed::P(Surf::SFnLam(binders, body), after_body))
+                Ok(Parsed::P(body, after_body)) => Ok(Parsed::P(Surf::SFnLam(span, binders, body), after_body))
               }
             }
             False => Err(ParseError::Unexpected)
@@ -142,14 +144,28 @@ pub fn parse_binders_loop(
             Err(e) => Err(e)
             Ok(ty_tokens) => match parse_expr(k, ty_tokens) {
               Err(e) => Err(e)
-              Ok(Parsed::P(ty, rest)) => finish_binder(k, rest, close, implicit, acc, Surf::SBinder(name, ty, implicit))
+              Ok(Parsed::P(ty, rest)) => finish_binder(
+                k,
+                rest,
+                close,
+                implicit,
+                acc,
+                Surf::SBinder(lexeme_span(peek(tokens)), name, ty, implicit)
+              )
             }
           }
         }
       }
       False => match parse_expr(k, tokens) {
         Err(e) => Err(e)
-        Ok(Parsed::P(ty, rest)) => finish_binder(k, rest, close, implicit, acc, Surf::SBinder("", ty, implicit))
+        Ok(Parsed::P(ty, rest)) => finish_binder(
+          k,
+          rest,
+          close,
+          implicit,
+          acc,
+          Surf::SBinder(lexeme_span(peek(tokens)), "", ty, implicit)
+        )
       }
     }
   }
@@ -212,7 +228,7 @@ pub fn parse_equality(
             Err(e) => Err(e)
             Ok(Parsed::P(rhs, after_rhs)) => match at(after_rhs, Tag::TEq) {
               True => Err(ParseError::Unexpected)
-              False => Ok(Parsed::P(Surf::SEq(lhs, rhs), after_rhs))
+              False => Ok(Parsed::P(Surf::SEq(surface::span_of(lhs), lhs, rhs), after_rhs))
             }
           }
         }
@@ -237,7 +253,7 @@ pub fn parse_cmp(
           Ok(rhs_tokens) => match parse_level(k, rhs_tokens, 0u32) {
             Err(e) => Err(e)
             Ok(Parsed::P(rhs, after_rhs)) => match cmp_op(token_code(peek(after_rhs))) == 99u32 {
-              True => Ok(Parsed::P(Surf::SBin(cmp_op(token_code(peek(rest))), lhs, rhs), after_rhs))
+              True => Ok(Parsed::P(Surf::SBin(surface::span_of(lhs), cmp_op(token_code(peek(rest))), lhs, rhs), after_rhs))
               False => Err(ParseError::Unexpected)
             }
           }
@@ -327,7 +343,12 @@ pub fn parse_bin(
         Err(e) => Err(e)
         Ok(rhs_tokens) => match parse_level(k, rhs_tokens, level + 1u32) {
           Err(e) => Err(e)
-          Ok(Parsed::P(rhs, rest)) => parse_bin(k, rest, Surf::SBin(bin_op(level, token_code(peek(tokens))), lhs, rhs), level)
+          Ok(Parsed::P(rhs, rest)) => parse_bin(
+            k,
+            rest,
+            Surf::SBin(surface::span_of(lhs), bin_op(level, token_code(peek(tokens))), lhs, rhs),
+            level
+          )
         }
       }
     }
@@ -360,26 +381,34 @@ pub fn parse_app_loop(
         Ok(Parsed::P(implicit, rest)) => match at(rest, Tag::TLParen) {
           True => match parse_args(k, rest, Tag::TLParen, Tag::TRParen, False) {
             Err(e) => Err(e)
-            Ok(Parsed::P(args, after)) => parse_app_loop(k, after, Surf::SApp(f, surf_of_list(implicit), surf_of_list(args)))
+            Ok(Parsed::P(args, after)) => parse_app_loop(
+              k,
+              after,
+              Surf::SApp(surface::span_of(f), f, surf_of_list(implicit), surf_of_list(args))
+            )
           }
-          False => parse_app_loop(k, rest, Surf::SApp(f, surf_of_list(implicit), Surf::SNil))
+          False => parse_app_loop(k, rest, Surf::SApp(surface::span_of(f), f, surf_of_list(implicit), Surf::SNil))
         }
       }
       False => match at(tokens, Tag::TLParen) {
         True => match parse_args(k, tokens, Tag::TLParen, Tag::TRParen, False) {
           Err(e) => Err(e)
-          Ok(Parsed::P(args, after)) => parse_app_loop(k, after, Surf::SApp(f, Surf::SNil, surf_of_list(args)))
+          Ok(Parsed::P(args, after)) => parse_app_loop(
+            k,
+            after,
+            Surf::SApp(surface::span_of(f), f, Surf::SNil, surf_of_list(args))
+          )
         }
         False => match at(tokens, Tag::TDot) {
           True => match payload(peek(advance(tokens))) {
             Payload::PNum(n) => parse_app_loop(
               k,
               advance(advance(tokens)),
-              Surf::SMethod(
+              Surf::SMethod(surface::span_of(f),
                 f,
                 "",
                 "@proj",
-                surf_of_list(Cons(Surf::SNum(n), Nil)),
+                surf_of_list(Cons(Surf::SNum(lexeme_span(peek(advance(tokens))), n), Nil)),
                 Surf::SNil
               )
             )
@@ -395,7 +424,7 @@ pub fn parse_app_loop(
                   False => parse_app_loop(
                     k,
                     rest,
-                    Surf::SMethod(f, name, "@field", Surf::SNil, Surf::SNil)
+                    Surf::SMethod(surface::span_of(f), f, name, "@field", Surf::SNil, Surf::SNil)
                   )
                 }
               }
@@ -413,7 +442,7 @@ pub fn parse_app_loop(
                   Ok(Parsed::P(fields, rest)) => parse_app_loop(
                     k,
                     rest,
-                    Surf::SApp(f, Surf::SNil, surf_of_list(fields))
+                    Surf::SApp(surface::span_of(f), f, Surf::SNil, surf_of_list(fields))
                   )
                 }
                 False => Ok(Parsed::P(f, tokens))
@@ -455,9 +484,9 @@ fn brace_starts_record(tokens: List[full_lexer::Lexeme]): Bool {
 
 fn record_head(head: Surf): Bool {
   match head {
-    Surf::SVar(_) => True
-    Surf::SPath(_) => True
-    Surf::SParen(inner) => record_head(inner)
+    Surf::SVar(_, _) => True
+    Surf::SPath(_, _) => True
+    Surf::SParen(_, inner) => record_head(inner)
     Surf::SAssert(_, _, _) => False
     Surf::SNil => False
     Surf::SCons(_, _) => False
@@ -475,29 +504,29 @@ fn record_head(head: Surf): Bool {
     Surf::SFn(_, _, _, _, _, _, _) => False
     Surf::SImpl(_, _, _) => False
     Surf::SExtern(_, _, _, _, _, _) => False
-    Surf::SParam(_, _, _) => False
-    Surf::SBlock(_, _) => False
-    Surf::SBinding(_, _, _) => False
-    Surf::SBinder(_, _, _) => False
-    Surf::SArm(_, _) => False
-    Surf::SPatWild => False
-    Surf::SPatVar(_) => False
-    Surf::SPatCtor(_, _) => False
-    Surf::SNum(_) => False
-    Surf::SNumU32(_) => False
-    Surf::SStr(_) => False
-    Surf::SBytes(_) => False
-    Surf::SType(_) => False
-    Surf::SProp => False
-    Surf::SFnType(_, _) => False
-    Surf::SFnLam(_, _) => False
-    Surf::SApp(_, _, _) => False
-    Surf::SMethod(_, _, _, _, _) => False
-    Surf::SBin(_, _, _) => False
-    Surf::SMatch(_, _) => False
-    Surf::SEq(_, _) => False
-    Surf::SRefl => False
-    Surf::SAscribe(_, _) => False
+    Surf::SParam(_, _, _, _) => False
+    Surf::SBlock(_, _, _) => False
+    Surf::SBinding(_, _, _, _) => False
+    Surf::SBinder(_, _, _, _) => False
+    Surf::SArm(_, _, _) => False
+    Surf::SPatWild(_) => False
+    Surf::SPatVar(_, _) => False
+    Surf::SPatCtor(_, _, _) => False
+    Surf::SNum(_, _) => False
+    Surf::SNumU32(_, _) => False
+    Surf::SStr(_, _) => False
+    Surf::SBytes(_, _) => False
+    Surf::SType(_, _) => False
+    Surf::SProp(_) => False
+    Surf::SFnType(_, _, _) => False
+    Surf::SFnLam(_, _, _) => False
+    Surf::SApp(_, _, _, _) => False
+    Surf::SMethod(_, _, _, _, _, _) => False
+    Surf::SBin(_, _, _, _) => False
+    Surf::SMatch(_, _, _) => False
+    Surf::SEq(_, _, _) => False
+    Surf::SRefl(_) => False
+    Surf::SAscribe(_, _, _) => False
   }
 }
 
@@ -571,7 +600,11 @@ pub fn parse_method_args(
     Succ(k) => match at(tokens, Tag::TLParen) {
       True => match parse_args(k, tokens, Tag::TLParen, Tag::TRParen, False) {
         Err(e) => Err(e)
-        Ok(Parsed::P(args, after)) => parse_app_loop(k, after, Surf::SMethod(receiver, name, "", surf_of_list(implicit), surf_of_list(args)))
+        Ok(Parsed::P(args, after)) => parse_app_loop(
+          k,
+          after,
+          Surf::SMethod(surface::span_of(receiver), receiver, name, "", surf_of_list(implicit), surf_of_list(args))
+        )
       }
       False => Err(ParseError::Unexpected)
     }
@@ -653,14 +686,14 @@ pub fn parse_atom(
       True => match parse_path(k, tokens) {
         Err(e) => Err(e)
         Ok(Parsed::P(PathResult::PathSingle(name), rest)) => match name == "Refl" {
-          True => Ok(Parsed::P(Surf::SRefl, rest))
-          False => Ok(Parsed::P(Surf::SVar(name), rest))
+          True => Ok(Parsed::P(Surf::SRefl(lexeme_span(peek(tokens))), rest))
+          False => Ok(Parsed::P(Surf::SVar(lexeme_span(peek(tokens)), name), rest))
         }
-        Ok(Parsed::P(PathResult::PathMulti(name), rest)) => Ok(Parsed::P(Surf::SPath(name), rest))
+        Ok(Parsed::P(PathResult::PathMulti(name), rest)) => Ok(Parsed::P(Surf::SPath(lexeme_span(peek(tokens)), name), rest))
       }
       False => match token_code(peek(tokens)) == 1u32 {
         True => match payload(peek(tokens)) {
-          Payload::PNum(n) => Ok(Parsed::P(Surf::SNum(n), advance(tokens)))
+          Payload::PNum(n) => Ok(Parsed::P(Surf::SNum(lexeme_span(peek(tokens)), n), advance(tokens)))
           Payload::PIdent(_) => Err(ParseError::Unexpected)
           Payload::PNumU32(_) => Err(ParseError::Unexpected)
           Payload::PStr(_) => Err(ParseError::Unexpected)
@@ -669,7 +702,7 @@ pub fn parse_atom(
         }
         False => match token_code(peek(tokens)) == 2u32 {
           True => match payload(peek(tokens)) {
-            Payload::PNumU32(n) => Ok(Parsed::P(Surf::SNumU32(n), advance(tokens)))
+            Payload::PNumU32(n) => Ok(Parsed::P(Surf::SNumU32(lexeme_span(peek(tokens)), n), advance(tokens)))
             Payload::PIdent(_) => Err(ParseError::Unexpected)
             Payload::PNum(_) => Err(ParseError::Unexpected)
             Payload::PStr(_) => Err(ParseError::Unexpected)
@@ -678,7 +711,7 @@ pub fn parse_atom(
           }
           False => match token_code(peek(tokens)) == 3u32 {
             True => match payload(peek(tokens)) {
-              Payload::PStr(bytes) => Ok(Parsed::P(Surf::SStr(bytes), advance(tokens)))
+              Payload::PStr(bytes) => Ok(Parsed::P(Surf::SStr(lexeme_span(peek(tokens)), bytes), advance(tokens)))
               Payload::PIdent(_) => Err(ParseError::Unexpected)
               Payload::PNum(_) => Err(ParseError::Unexpected)
               Payload::PNumU32(_) => Err(ParseError::Unexpected)
@@ -687,7 +720,7 @@ pub fn parse_atom(
             }
             False => match token_code(peek(tokens)) == 4u32 {
               True => match payload(peek(tokens)) {
-                Payload::PBytes(bytes) => Ok(Parsed::P(Surf::SBytes(bytes), advance(tokens)))
+                Payload::PBytes(bytes) => Ok(Parsed::P(Surf::SBytes(lexeme_span(peek(tokens)), bytes), advance(tokens)))
                 Payload::PIdent(_) => Err(ParseError::Unexpected)
                 Payload::PNum(_) => Err(ParseError::Unexpected)
                 Payload::PNumU32(_) => Err(ParseError::Unexpected)
@@ -697,16 +730,16 @@ pub fn parse_atom(
               False => match token_code(peek(tokens)) == 15u32 {
                 True => match advance(tokens) {
                   after_type => match payload(peek(after_type)) {
-                    Payload::PNum(n) => Ok(Parsed::P(Surf::SType(n), advance(after_type)))
+                    Payload::PNum(n) => Ok(Parsed::P(Surf::SType(lexeme_span(peek(tokens)), n), advance(after_type)))
                     Payload::PNumU32(_) => Err(ParseError::Unexpected)
-                    Payload::PIdent(_) => Ok(Parsed::P(Surf::SType(0u32), after_type))
-                    Payload::PStr(_) => Ok(Parsed::P(Surf::SType(0u32), after_type))
-                    Payload::PBytes(_) => Ok(Parsed::P(Surf::SType(0u32), after_type))
-                    Payload::PNone => Ok(Parsed::P(Surf::SType(0u32), after_type))
+                    Payload::PIdent(_) => Ok(Parsed::P(Surf::SType(lexeme_span(peek(tokens)), 0u32), after_type))
+                    Payload::PStr(_) => Ok(Parsed::P(Surf::SType(lexeme_span(peek(tokens)), 0u32), after_type))
+                    Payload::PBytes(_) => Ok(Parsed::P(Surf::SType(lexeme_span(peek(tokens)), 0u32), after_type))
+                    Payload::PNone => Ok(Parsed::P(Surf::SType(lexeme_span(peek(tokens)), 0u32), after_type))
                   }
                 }
                 False => match token_code(peek(tokens)) == 13u32 {
-                  True => Ok(Parsed::P(Surf::SProp, advance(tokens)))
+                  True => Ok(Parsed::P(Surf::SProp(lexeme_span(peek(tokens))), advance(tokens)))
                   False => match token_code(peek(tokens)) == 36u32 {
                     True => match parse_expr(k, advance(tokens)) {
                       Err(e) => Err(e)
@@ -717,13 +750,13 @@ pub fn parse_atom(
                             Err(e) => Err(e)
                             Ok(Parsed::P(ty, after_ty)) => match expect(after_ty, Tag::TRParen) {
                               Err(e) => Err(e)
-                              Ok(after) => Ok(Parsed::P(Surf::SAscribe(inner, ty), after))
+                              Ok(after) => Ok(Parsed::P(Surf::SAscribe(lexeme_span(peek(tokens)), inner, ty), after))
                             }
                           }
                         }
                         False => match expect(rest, Tag::TRParen) {
                           Err(e) => Err(e)
-                          Ok(after) => Ok(Parsed::P(Surf::SParen(inner), after))
+                          Ok(after) => Ok(Parsed::P(Surf::SParen(lexeme_span(peek(tokens)), inner), after))
                         }
                       }
                     }
@@ -783,6 +816,7 @@ pub fn parse_match(
   fuel: Nat,
   tokens: List[full_lexer::Lexeme]
 ): Result[Parsed[Surf], ParseError] {
+  let span = lexeme_span(peek(tokens))
   match fuel {
     Zero => Err(ParseError::OutOfFuel)
     Succ(k) => match expect(tokens, Tag::TMatch) {
@@ -793,7 +827,7 @@ pub fn parse_match(
           Err(e) => Err(e)
           Ok(after_newlines) => match expect(after_newlines, Tag::TLBrace) {
             Err(e) => Err(e)
-            Ok(after_brace) => parse_arms(k, after_brace, scrut, Nil)
+            Ok(after_brace) => parse_arms(k, after_brace, span, scrut, Nil)
           }
         }
       }
@@ -804,6 +838,7 @@ pub fn parse_match(
 pub fn parse_arms(
   fuel: Nat,
   tokens: List[full_lexer::Lexeme],
+  match_span: Span,
   scrut: Surf,
   acc: List[Surf]
 ): Result[Parsed[Surf], ParseError] {
@@ -812,7 +847,10 @@ pub fn parse_arms(
     Succ(k) => match skip_newlines(k, tokens) {
       Err(e) => Err(e)
       Ok(after_newlines) => match at(after_newlines, Tag::TRBrace) {
-        True => Ok(Parsed::P(Surf::SMatch(scrut, surf_of_list(list_reverse[Surf](acc, Nil))), advance(after_newlines)))
+        True => Ok(Parsed::P(
+          Surf::SMatch(match_span, scrut, surf_of_list(list_reverse[Surf](acc, Nil))),
+          advance(after_newlines)
+        ))
         False => match at(after_newlines, Tag::TEof) {
           True => Err(ParseError::Unexpected)
           False => match parse_pattern(k, after_newlines) {
@@ -824,9 +862,25 @@ pub fn parse_arms(
                 Ok(body_tokens) => match parse_expr(k, body_tokens) {
                   Err(e) => Err(e)
                   Ok(Parsed::P(body, after_body)) => match at(after_body, Tag::TNewline) {
-                    True => parse_arms(k, advance(after_body), scrut, Cons(Surf::SArm(pattern, body), acc))
+                    True => parse_arms(
+                      k,
+                      advance(after_body),
+                      match_span,
+                      scrut,
+                      Cons(Surf::SArm(lexeme_span(peek(after_newlines)), pattern, body), acc)
+                    )
                     False => match at(after_body, Tag::TRBrace) {
-                      True => Ok(Parsed::P(Surf::SMatch(scrut, surf_of_list(list_reverse[Surf](Cons(Surf::SArm(pattern, body), acc), Nil))), advance(after_body)))
+                      True => Ok(Parsed::P(
+                        Surf::SMatch(
+                          match_span,
+                          scrut,
+                          surf_of_list(list_reverse[Surf](
+                            Cons(Surf::SArm(lexeme_span(peek(after_newlines)), pattern, body), acc),
+                            Nil
+                          ))
+                        ),
+                        advance(after_body)
+                      ))
                       False => Err(ParseError::Unexpected)
                     }
                   }

@@ -1,4 +1,5 @@
 use super::super::frontend::entry
+use super::super::frontend::position::Span
 use super::super::frontend::surface
 use super::super::frontend::surface::Surf
 use super::super::frontend::resolve
@@ -48,7 +49,7 @@ pub fn ctor_field_types(
 
 pub fn pattern_args(pattern: Surf): List[Surf] {
   match pattern {
-    Surf::SPatCtor(_, pats) => surface::to_list(1000, pats)
+    Surf::SPatCtor(_, _, pats) => surface::to_list(1000, pats)
     Surf::SNil => Nil
     Surf::SCons(_, _) => Nil
     Surf::ONone => Nil
@@ -65,31 +66,31 @@ pub fn pattern_args(pattern: Surf): List[Surf] {
     Surf::SFn(_, _, _, _, _, _, _) => Nil
     Surf::SImpl(_, _, _) => Nil
     Surf::SExtern(_, _, _, _, _, _) => Nil
-    Surf::SParam(_, _, _) => Nil
-    Surf::SBlock(_, _) => Nil
-    Surf::SBinding(_, _, _) => Nil
-    Surf::SBinder(_, _, _) => Nil
-    Surf::SArm(_, _) => Nil
-    Surf::SPatWild => Nil
-    Surf::SPatVar(_) => Nil
-    Surf::SVar(_) => Nil
-    Surf::SPath(_) => Nil
-    Surf::SNum(_) => Nil
-    Surf::SNumU32(_) => Nil
-    Surf::SStr(_) => Nil
-    Surf::SBytes(_) => Nil
-    Surf::SType(_) => Nil
-    Surf::SProp => Nil
-    Surf::SFnType(_, _) => Nil
-    Surf::SFnLam(_, _) => Nil
-    Surf::SApp(_, _, _) => Nil
-    Surf::SMethod(_, _, _, _, _) => Nil
-    Surf::SBin(_, _, _) => Nil
-    Surf::SMatch(_, _) => Nil
-    Surf::SEq(_, _) => Nil
-    Surf::SRefl => Nil
-    Surf::SAscribe(_, _) => Nil
-    Surf::SParen(_) => Nil
+    Surf::SParam(_, _, _, _) => Nil
+    Surf::SBlock(_, _, _) => Nil
+    Surf::SBinding(_, _, _, _) => Nil
+    Surf::SBinder(_, _, _, _) => Nil
+    Surf::SArm(_, _, _) => Nil
+    Surf::SPatWild(_) => Nil
+    Surf::SPatVar(_, _) => Nil
+    Surf::SVar(_, _) => Nil
+    Surf::SPath(_, _) => Nil
+    Surf::SNum(_, _) => Nil
+    Surf::SNumU32(_, _) => Nil
+    Surf::SStr(_, _) => Nil
+    Surf::SBytes(_, _) => Nil
+    Surf::SType(_, _) => Nil
+    Surf::SProp(_) => Nil
+    Surf::SFnType(_, _, _) => Nil
+    Surf::SFnLam(_, _, _) => Nil
+    Surf::SApp(_, _, _, _) => Nil
+    Surf::SMethod(_, _, _, _, _, _) => Nil
+    Surf::SBin(_, _, _, _) => Nil
+    Surf::SMatch(_, _, _) => Nil
+    Surf::SEq(_, _, _) => Nil
+    Surf::SRefl(_) => Nil
+    Surf::SAscribe(_, _, _) => Nil
+    Surf::SParen(_, _) => Nil
     Surf::SAssert(_, _, _) => Nil
   }
 }
@@ -99,7 +100,7 @@ pub fn pattern_names(fuel: U32, pats: List[Surf]): List[String] {
     True => Nil
     False => match pats {
       Nil => Nil
-      Cons(Surf::SPatVar(name), rest) => Cons(name, pattern_names(fuel - 1u32, rest))
+      Cons(Surf::SPatVar(_, name), rest) => Cons(name, pattern_names(fuel - 1u32, rest))
       Cons(_, rest) => Cons("_", pattern_names(fuel - 1u32, rest))
     }
   }
@@ -123,8 +124,8 @@ pub fn catch_all_arm(arms: List[Surf], ctors: List[core::CtorInfo]): Option[Surf
     Cons(arm, rest) => match arm_pattern(arm) {
       None => catch_all_arm(rest, ctors)
       Some(pattern) => match pattern {
-        Surf::SPatWild => Some(arm)
-        Surf::SPatVar(name) => match zero_ctor_name(name, ctors) {
+        Surf::SPatWild(_) => Some(arm)
+        Surf::SPatVar(_, name) => match zero_ctor_name(name, ctors) {
           True => catch_all_arm(rest, ctors)
           False => Some(arm)
         }
@@ -144,30 +145,30 @@ pub fn catch_all_arm(arms: List[Surf], ctors: List[core::CtorInfo]): Option[Surf
         Surf::SFn(_, _, _, _, _, _, _) => catch_all_arm(rest, ctors)
         Surf::SImpl(_, _, _) => catch_all_arm(rest, ctors)
         Surf::SExtern(_, _, _, _, _, _) => catch_all_arm(rest, ctors)
-        Surf::SParam(_, _, _) => catch_all_arm(rest, ctors)
-        Surf::SBlock(_, _) => catch_all_arm(rest, ctors)
-        Surf::SBinding(_, _, _) => catch_all_arm(rest, ctors)
-        Surf::SBinder(_, _, _) => catch_all_arm(rest, ctors)
-        Surf::SArm(_, _) => catch_all_arm(rest, ctors)
-        Surf::SPatCtor(_, _) => catch_all_arm(rest, ctors)
-        Surf::SVar(_) => catch_all_arm(rest, ctors)
-        Surf::SPath(_) => catch_all_arm(rest, ctors)
-        Surf::SNum(_) => catch_all_arm(rest, ctors)
-        Surf::SNumU32(_) => catch_all_arm(rest, ctors)
-        Surf::SStr(_) => catch_all_arm(rest, ctors)
-        Surf::SBytes(_) => catch_all_arm(rest, ctors)
-        Surf::SType(_) => catch_all_arm(rest, ctors)
-        Surf::SProp => catch_all_arm(rest, ctors)
-        Surf::SFnType(_, _) => catch_all_arm(rest, ctors)
-        Surf::SFnLam(_, _) => catch_all_arm(rest, ctors)
-        Surf::SApp(_, _, _) => catch_all_arm(rest, ctors)
-        Surf::SMethod(_, _, _, _, _) => catch_all_arm(rest, ctors)
-        Surf::SBin(_, _, _) => catch_all_arm(rest, ctors)
-        Surf::SMatch(_, _) => catch_all_arm(rest, ctors)
-        Surf::SEq(_, _) => catch_all_arm(rest, ctors)
-        Surf::SRefl => catch_all_arm(rest, ctors)
-        Surf::SAscribe(_, _) => catch_all_arm(rest, ctors)
-        Surf::SParen(_) => catch_all_arm(rest, ctors)
+        Surf::SParam(_, _, _, _) => catch_all_arm(rest, ctors)
+        Surf::SBlock(_, _, _) => catch_all_arm(rest, ctors)
+        Surf::SBinding(_, _, _, _) => catch_all_arm(rest, ctors)
+        Surf::SBinder(_, _, _, _) => catch_all_arm(rest, ctors)
+        Surf::SArm(_, _, _) => catch_all_arm(rest, ctors)
+        Surf::SPatCtor(_, _, _) => catch_all_arm(rest, ctors)
+        Surf::SVar(_, _) => catch_all_arm(rest, ctors)
+        Surf::SPath(_, _) => catch_all_arm(rest, ctors)
+        Surf::SNum(_, _) => catch_all_arm(rest, ctors)
+        Surf::SNumU32(_, _) => catch_all_arm(rest, ctors)
+        Surf::SStr(_, _) => catch_all_arm(rest, ctors)
+        Surf::SBytes(_, _) => catch_all_arm(rest, ctors)
+        Surf::SType(_, _) => catch_all_arm(rest, ctors)
+        Surf::SProp(_) => catch_all_arm(rest, ctors)
+        Surf::SFnType(_, _, _) => catch_all_arm(rest, ctors)
+        Surf::SFnLam(_, _, _) => catch_all_arm(rest, ctors)
+        Surf::SApp(_, _, _, _) => catch_all_arm(rest, ctors)
+        Surf::SMethod(_, _, _, _, _, _) => catch_all_arm(rest, ctors)
+        Surf::SBin(_, _, _, _) => catch_all_arm(rest, ctors)
+        Surf::SMatch(_, _, _) => catch_all_arm(rest, ctors)
+        Surf::SEq(_, _, _) => catch_all_arm(rest, ctors)
+        Surf::SRefl(_) => catch_all_arm(rest, ctors)
+        Surf::SAscribe(_, _, _) => catch_all_arm(rest, ctors)
+        Surf::SParen(_, _) => catch_all_arm(rest, ctors)
         Surf::SAssert(_, _, _) => catch_all_arm(rest, ctors)
       }
     }
@@ -176,7 +177,7 @@ pub fn catch_all_arm(arms: List[Surf], ctors: List[core::CtorInfo]): Option[Surf
 
 pub fn arm_pattern(arm: Surf): Option[Surf] {
   match arm {
-    Surf::SArm(pattern, _) => Some(pattern)
+    Surf::SArm(_, pattern, _) => Some(pattern)
     Surf::SNil => None
     Surf::SCons(_, _) => None
     Surf::ONone => None
@@ -193,38 +194,38 @@ pub fn arm_pattern(arm: Surf): Option[Surf] {
     Surf::SFn(_, _, _, _, _, _, _) => None
     Surf::SImpl(_, _, _) => None
     Surf::SExtern(_, _, _, _, _, _) => None
-    Surf::SParam(_, _, _) => None
-    Surf::SBlock(_, _) => None
-    Surf::SBinding(_, _, _) => None
-    Surf::SBinder(_, _, _) => None
-    Surf::SPatWild => None
-    Surf::SPatVar(_) => None
-    Surf::SPatCtor(_, _) => None
-    Surf::SVar(_) => None
-    Surf::SPath(_) => None
-    Surf::SNum(_) => None
-    Surf::SNumU32(_) => None
-    Surf::SStr(_) => None
-    Surf::SBytes(_) => None
-    Surf::SType(_) => None
-    Surf::SProp => None
-    Surf::SFnType(_, _) => None
-    Surf::SFnLam(_, _) => None
-    Surf::SApp(_, _, _) => None
-    Surf::SMethod(_, _, _, _, _) => None
-    Surf::SBin(_, _, _) => None
-    Surf::SMatch(_, _) => None
-    Surf::SEq(_, _) => None
-    Surf::SRefl => None
-    Surf::SAscribe(_, _) => None
-    Surf::SParen(_) => None
+    Surf::SParam(_, _, _, _) => None
+    Surf::SBlock(_, _, _) => None
+    Surf::SBinding(_, _, _, _) => None
+    Surf::SBinder(_, _, _, _) => None
+    Surf::SPatWild(_) => None
+    Surf::SPatVar(_, _) => None
+    Surf::SPatCtor(_, _, _) => None
+    Surf::SVar(_, _) => None
+    Surf::SPath(_, _) => None
+    Surf::SNum(_, _) => None
+    Surf::SNumU32(_, _) => None
+    Surf::SStr(_, _) => None
+    Surf::SBytes(_, _) => None
+    Surf::SType(_, _) => None
+    Surf::SProp(_) => None
+    Surf::SFnType(_, _, _) => None
+    Surf::SFnLam(_, _, _) => None
+    Surf::SApp(_, _, _, _) => None
+    Surf::SMethod(_, _, _, _, _, _) => None
+    Surf::SBin(_, _, _, _) => None
+    Surf::SMatch(_, _, _) => None
+    Surf::SEq(_, _, _) => None
+    Surf::SRefl(_) => None
+    Surf::SAscribe(_, _, _) => None
+    Surf::SParen(_, _) => None
     Surf::SAssert(_, _, _) => None
   }
 }
 
 pub fn arm_body(arm: Surf): Option[Surf] {
   match arm {
-    Surf::SArm(_, body) => Some(body)
+    Surf::SArm(_, _, body) => Some(body)
     Surf::SNil => None
     Surf::SCons(_, _) => None
     Surf::ONone => None
@@ -241,31 +242,31 @@ pub fn arm_body(arm: Surf): Option[Surf] {
     Surf::SFn(_, _, _, _, _, _, _) => None
     Surf::SImpl(_, _, _) => None
     Surf::SExtern(_, _, _, _, _, _) => None
-    Surf::SParam(_, _, _) => None
-    Surf::SBlock(_, _) => None
-    Surf::SBinding(_, _, _) => None
-    Surf::SBinder(_, _, _) => None
-    Surf::SPatWild => None
-    Surf::SPatVar(_) => None
-    Surf::SPatCtor(_, _) => None
-    Surf::SVar(_) => None
-    Surf::SPath(_) => None
-    Surf::SNum(_) => None
-    Surf::SNumU32(_) => None
-    Surf::SStr(_) => None
-    Surf::SBytes(_) => None
-    Surf::SType(_) => None
-    Surf::SProp => None
-    Surf::SFnType(_, _) => None
-    Surf::SFnLam(_, _) => None
-    Surf::SApp(_, _, _) => None
-    Surf::SMethod(_, _, _, _, _) => None
-    Surf::SBin(_, _, _) => None
-    Surf::SMatch(_, _) => None
-    Surf::SEq(_, _) => None
-    Surf::SRefl => None
-    Surf::SAscribe(_, _) => None
-    Surf::SParen(_) => None
+    Surf::SParam(_, _, _, _) => None
+    Surf::SBlock(_, _, _) => None
+    Surf::SBinding(_, _, _, _) => None
+    Surf::SBinder(_, _, _, _) => None
+    Surf::SPatWild(_) => None
+    Surf::SPatVar(_, _) => None
+    Surf::SPatCtor(_, _, _) => None
+    Surf::SVar(_, _) => None
+    Surf::SPath(_, _) => None
+    Surf::SNum(_, _) => None
+    Surf::SNumU32(_, _) => None
+    Surf::SStr(_, _) => None
+    Surf::SBytes(_, _) => None
+    Surf::SType(_, _) => None
+    Surf::SProp(_) => None
+    Surf::SFnType(_, _, _) => None
+    Surf::SFnLam(_, _, _) => None
+    Surf::SApp(_, _, _, _) => None
+    Surf::SMethod(_, _, _, _, _, _) => None
+    Surf::SBin(_, _, _, _) => None
+    Surf::SMatch(_, _, _) => None
+    Surf::SEq(_, _, _) => None
+    Surf::SRefl(_) => None
+    Surf::SAscribe(_, _, _) => None
+    Surf::SParen(_, _) => None
     Surf::SAssert(_, _, _) => None
   }
 }
@@ -294,9 +295,9 @@ pub fn elab_branch_body(
 
 pub fn list_at_surf(fuel: U32, items: List[Surf], index: U32): Surf {
   match fuel == 0u32 {
-    True => Surf::SPatWild
+    True => Surf::SPatWild(Span::SNone)
     False => match items {
-      Nil => Surf::SPatWild
+      Nil => Surf::SPatWild(Span::SNone)
       Cons(item, rest) => match index == 0u32 {
         True => item
         False => list_at_surf(fuel - 1u32, rest, index - 1u32)
@@ -341,12 +342,12 @@ pub fn binding_names(
     False => match index >= count {
       True => list_reverse[String](acc, Nil)
       False => match list_at_surf(1000, pats, index) {
-        Surf::SPatVar(name) => match zero_ctor_sig_name(name, ctor_sigs) {
+        Surf::SPatVar(_, name) => match zero_ctor_sig_name(name, ctor_sigs) {
           True => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
           False => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons(name, acc))
         }
-        Surf::SPatWild => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
-        Surf::SPatCtor(_, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
+        Surf::SPatWild(_) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
+        Surf::SPatCtor(_, _, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
         Surf::SNil => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
         Surf::SCons(_, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
         Surf::ONone => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
@@ -363,29 +364,29 @@ pub fn binding_names(
         Surf::SFn(_, _, _, _, _, _, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
         Surf::SImpl(_, _, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
         Surf::SExtern(_, _, _, _, _, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
-        Surf::SParam(_, _, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
-        Surf::SBlock(_, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
-        Surf::SBinding(_, _, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
-        Surf::SBinder(_, _, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
-        Surf::SArm(_, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
-        Surf::SVar(_) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
-        Surf::SPath(_) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
-        Surf::SNum(_) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
-        Surf::SNumU32(_) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
-        Surf::SStr(_) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
-        Surf::SBytes(_) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
-        Surf::SType(_) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
-        Surf::SProp => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
-        Surf::SFnType(_, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
-        Surf::SFnLam(_, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
-        Surf::SApp(_, _, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
-        Surf::SMethod(_, _, _, _, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
-        Surf::SBin(_, _, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
-        Surf::SMatch(_, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
-        Surf::SEq(_, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
-        Surf::SRefl => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
-        Surf::SAscribe(_, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
-        Surf::SParen(_) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
+        Surf::SParam(_, _, _, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
+        Surf::SBlock(_, _, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
+        Surf::SBinding(_, _, _, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
+        Surf::SBinder(_, _, _, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
+        Surf::SArm(_, _, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
+        Surf::SVar(_, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
+        Surf::SPath(_, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
+        Surf::SNum(_, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
+        Surf::SNumU32(_, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
+        Surf::SStr(_, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
+        Surf::SBytes(_, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
+        Surf::SType(_, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
+        Surf::SProp(_) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
+        Surf::SFnType(_, _, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
+        Surf::SFnLam(_, _, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
+        Surf::SApp(_, _, _, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
+        Surf::SMethod(_, _, _, _, _, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
+        Surf::SBin(_, _, _, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
+        Surf::SMatch(_, _, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
+        Surf::SEq(_, _, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
+        Surf::SRefl(_) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
+        Surf::SAscribe(_, _, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
+        Surf::SParen(_, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
         Surf::SAssert(_, _, _) => binding_names(fuel - 1u32, pats, count, index + 1u32, ctor_sigs, Cons("_", acc))
       }
     }
@@ -394,9 +395,9 @@ pub fn binding_names(
 
 pub fn field_matches_ctor(pat: Surf, ctor_name: String, ctors: List[core::CtorInfo]): Bool {
   match pat {
-    Surf::SPatWild => True
-    Surf::SPatCtor(name, _) => elab::enums::ctor_name_matches(name, ctor_name)
-    Surf::SPatVar(name) => match zero_ctor_name(name, ctors) {
+    Surf::SPatWild(_) => True
+    Surf::SPatCtor(_, name, _) => elab::enums::ctor_name_matches(name, ctor_name)
+    Surf::SPatVar(_, name) => match zero_ctor_name(name, ctors) {
       True => elab::enums::ctor_name_matches(name, ctor_name)
       False => True
     }
@@ -416,38 +417,38 @@ pub fn field_matches_ctor(pat: Surf, ctor_name: String, ctors: List[core::CtorIn
     Surf::SFn(_, _, _, _, _, _, _) => False
     Surf::SImpl(_, _, _) => False
     Surf::SExtern(_, _, _, _, _, _) => False
-    Surf::SParam(_, _, _) => False
-    Surf::SBlock(_, _) => False
-    Surf::SBinding(_, _, _) => False
-    Surf::SBinder(_, _, _) => False
-    Surf::SArm(_, _) => False
-    Surf::SVar(_) => False
-    Surf::SPath(_) => False
-    Surf::SNum(_) => False
-    Surf::SNumU32(_) => False
-    Surf::SStr(_) => False
-    Surf::SBytes(_) => False
-    Surf::SType(_) => False
-    Surf::SProp => False
-    Surf::SFnType(_, _) => False
-    Surf::SFnLam(_, _) => False
-    Surf::SApp(_, _, _) => False
-    Surf::SMethod(_, _, _, _, _) => False
-    Surf::SBin(_, _, _) => False
-    Surf::SMatch(_, _) => False
-    Surf::SEq(_, _) => False
-    Surf::SRefl => False
-    Surf::SAscribe(_, _) => False
-    Surf::SParen(_) => False
+    Surf::SParam(_, _, _, _) => False
+    Surf::SBlock(_, _, _) => False
+    Surf::SBinding(_, _, _, _) => False
+    Surf::SBinder(_, _, _, _) => False
+    Surf::SArm(_, _, _) => False
+    Surf::SVar(_, _) => False
+    Surf::SPath(_, _) => False
+    Surf::SNum(_, _) => False
+    Surf::SNumU32(_, _) => False
+    Surf::SStr(_, _) => False
+    Surf::SBytes(_, _) => False
+    Surf::SType(_, _) => False
+    Surf::SProp(_) => False
+    Surf::SFnType(_, _, _) => False
+    Surf::SFnLam(_, _, _) => False
+    Surf::SApp(_, _, _, _) => False
+    Surf::SMethod(_, _, _, _, _, _) => False
+    Surf::SBin(_, _, _, _) => False
+    Surf::SMatch(_, _, _) => False
+    Surf::SEq(_, _, _) => False
+    Surf::SRefl(_) => False
+    Surf::SAscribe(_, _, _) => False
+    Surf::SParen(_, _) => False
     Surf::SAssert(_, _, _) => False
   }
 }
 
 pub fn pat_kind(pat: Surf): U32 {
   match pat {
-    Surf::SPatCtor(_, _) => 0u32
-    Surf::SPatVar(_) => 1u32
-    Surf::SPatWild => 2u32
+    Surf::SPatCtor(_, _, _) => 0u32
+    Surf::SPatVar(_, _) => 1u32
+    Surf::SPatWild(_) => 2u32
     Surf::SNil => 3u32
     Surf::SCons(_, _) => 3u32
     Surf::ONone => 3u32
@@ -464,29 +465,29 @@ pub fn pat_kind(pat: Surf): U32 {
     Surf::SFn(_, _, _, _, _, _, _) => 3u32
     Surf::SImpl(_, _, _) => 3u32
     Surf::SExtern(_, _, _, _, _, _) => 3u32
-    Surf::SParam(_, _, _) => 3u32
-    Surf::SBlock(_, _) => 3u32
-    Surf::SBinding(_, _, _) => 3u32
-    Surf::SBinder(_, _, _) => 3u32
-    Surf::SArm(_, _) => 3u32
-    Surf::SVar(_) => 3u32
-    Surf::SPath(_) => 3u32
-    Surf::SNum(_) => 3u32
-    Surf::SNumU32(_) => 3u32
-    Surf::SStr(_) => 3u32
-    Surf::SBytes(_) => 3u32
-    Surf::SType(_) => 3u32
-    Surf::SProp => 3u32
-    Surf::SFnType(_, _) => 3u32
-    Surf::SFnLam(_, _) => 3u32
-    Surf::SApp(_, _, _) => 3u32
-    Surf::SMethod(_, _, _, _, _) => 3u32
-    Surf::SBin(_, _, _) => 3u32
-    Surf::SMatch(_, _) => 3u32
-    Surf::SEq(_, _) => 3u32
-    Surf::SRefl => 3u32
-    Surf::SAscribe(_, _) => 3u32
-    Surf::SParen(_) => 3u32
+    Surf::SParam(_, _, _, _) => 3u32
+    Surf::SBlock(_, _, _) => 3u32
+    Surf::SBinding(_, _, _, _) => 3u32
+    Surf::SBinder(_, _, _, _) => 3u32
+    Surf::SArm(_, _, _) => 3u32
+    Surf::SVar(_, _) => 3u32
+    Surf::SPath(_, _) => 3u32
+    Surf::SNum(_, _) => 3u32
+    Surf::SNumU32(_, _) => 3u32
+    Surf::SStr(_, _) => 3u32
+    Surf::SBytes(_, _) => 3u32
+    Surf::SType(_, _) => 3u32
+    Surf::SProp(_) => 3u32
+    Surf::SFnType(_, _, _) => 3u32
+    Surf::SFnLam(_, _, _) => 3u32
+    Surf::SApp(_, _, _, _) => 3u32
+    Surf::SMethod(_, _, _, _, _, _) => 3u32
+    Surf::SBin(_, _, _, _) => 3u32
+    Surf::SMatch(_, _, _) => 3u32
+    Surf::SEq(_, _, _) => 3u32
+    Surf::SRefl(_) => 3u32
+    Surf::SAscribe(_, _, _) => 3u32
+    Surf::SParen(_, _) => 3u32
     Surf::SAssert(_, _, _) => 3u32
   }
 }
@@ -500,9 +501,9 @@ pub fn pat_binder(pat: Surf): String {
 
 pub fn pat_is_field_ctor(pat: Surf, ctors: List[core::CtorInfo]): Bool {
   match pat {
-    Surf::SPatCtor(_, _) => True
-    Surf::SPatVar(name) => zero_ctor_name(name, ctors)
-    Surf::SPatWild => False
+    Surf::SPatCtor(_, _, _) => True
+    Surf::SPatVar(_, name) => zero_ctor_name(name, ctors)
+    Surf::SPatWild(_) => False
     Surf::SNil => False
     Surf::SCons(_, _) => False
     Surf::ONone => False
@@ -519,29 +520,29 @@ pub fn pat_is_field_ctor(pat: Surf, ctors: List[core::CtorInfo]): Bool {
     Surf::SFn(_, _, _, _, _, _, _) => False
     Surf::SImpl(_, _, _) => False
     Surf::SExtern(_, _, _, _, _, _) => False
-    Surf::SParam(_, _, _) => False
-    Surf::SBlock(_, _) => False
-    Surf::SBinding(_, _, _) => False
-    Surf::SBinder(_, _, _) => False
-    Surf::SArm(_, _) => False
-    Surf::SVar(_) => False
-    Surf::SPath(_) => False
-    Surf::SNum(_) => False
-    Surf::SNumU32(_) => False
-    Surf::SStr(_) => False
-    Surf::SBytes(_) => False
-    Surf::SType(_) => False
-    Surf::SProp => False
-    Surf::SFnType(_, _) => False
-    Surf::SFnLam(_, _) => False
-    Surf::SApp(_, _, _) => False
-    Surf::SMethod(_, _, _, _, _) => False
-    Surf::SBin(_, _, _) => False
-    Surf::SMatch(_, _) => False
-    Surf::SEq(_, _) => False
-    Surf::SRefl => False
-    Surf::SAscribe(_, _) => False
-    Surf::SParen(_) => False
+    Surf::SParam(_, _, _, _) => False
+    Surf::SBlock(_, _, _) => False
+    Surf::SBinding(_, _, _, _) => False
+    Surf::SBinder(_, _, _, _) => False
+    Surf::SArm(_, _, _) => False
+    Surf::SVar(_, _) => False
+    Surf::SPath(_, _) => False
+    Surf::SNum(_, _) => False
+    Surf::SNumU32(_, _) => False
+    Surf::SStr(_, _) => False
+    Surf::SBytes(_, _) => False
+    Surf::SType(_, _) => False
+    Surf::SProp(_) => False
+    Surf::SFnType(_, _, _) => False
+    Surf::SFnLam(_, _, _) => False
+    Surf::SApp(_, _, _, _) => False
+    Surf::SMethod(_, _, _, _, _, _) => False
+    Surf::SBin(_, _, _, _) => False
+    Surf::SMatch(_, _, _) => False
+    Surf::SEq(_, _, _) => False
+    Surf::SRefl(_) => False
+    Surf::SAscribe(_, _, _) => False
+    Surf::SParen(_, _) => False
     Surf::SAssert(_, _, _) => False
   }
 }
@@ -676,7 +677,7 @@ pub fn wildcards(fuel: U32, count: U32, acc: List[Surf]): List[Surf] {
     True => acc
     False => match count == 0u32 {
       True => acc
-      False => wildcards(fuel - 1u32, count - 1u32, Cons(Surf::SPatWild, acc))
+      False => wildcards(fuel - 1u32, count - 1u32, Cons(Surf::SPatWild(Span::SNone), acc))
     }
   }
 }

@@ -1,4 +1,5 @@
 use super::super::surface
+use super::super::position::Span
 use super::super::surface::Surf
 use list_reverse
 use super::Alias
@@ -67,7 +68,7 @@ pub fn resolve_binders(
     Succ(k) => match binders {
       Nil => Ok(Resolved::ResEntry(resolve_surf_list(1000, list_reverse[Surf](acc, Nil)), list_reverse[String](names, Nil)))
       Cons(binder, rest) => match binder {
-        Surf::SBinder(name, ty, implicit) => match resolve_surf(k, module, bound, decls, keys, aliases, ty) {
+        Surf::SBinder(span, name, ty, implicit) => match resolve_surf(k, module, bound, decls, keys, aliases, ty) {
           Err(e) => Err(e)
           Ok(Resolved::ResEntry(ty2, _)) => resolve_binders(
             k,
@@ -77,11 +78,11 @@ pub fn resolve_binders(
             keys,
             aliases,
             rest,
-            Cons(Surf::SBinder(name, ty2, implicit), acc),
+            Cons(Surf::SBinder(span, name, ty2, implicit), acc),
             Cons(name, names)
           )
         }
-        Surf::SParam(name, ty, implicit) => match resolve_surf(k, module, bound, decls, keys, aliases, ty) {
+        Surf::SParam(span, name, ty, implicit) => match resolve_surf(k, module, bound, decls, keys, aliases, ty) {
           Err(e) => Err(e)
           Ok(Resolved::ResEntry(ty2, _)) => resolve_binders(
             k,
@@ -91,7 +92,7 @@ pub fn resolve_binders(
             keys,
             aliases,
             rest,
-            Cons(Surf::SParam(name, ty2, implicit), acc),
+            Cons(Surf::SParam(span, name, ty2, implicit), acc),
             Cons(name, names)
           )
         }
@@ -111,30 +112,30 @@ pub fn resolve_binders(
         Surf::SFn(_, _, _, _, _, _, _) => Err(Unit)
         Surf::SImpl(_, _, _) => Err(Unit)
         Surf::SExtern(_, _, _, _, _, _) => Err(Unit)
-        Surf::SBlock(_, _) => Err(Unit)
-        Surf::SBinding(_, _, _) => Err(Unit)
-        Surf::SArm(_, _) => Err(Unit)
-        Surf::SPatWild => Err(Unit)
-        Surf::SPatVar(_) => Err(Unit)
-        Surf::SPatCtor(_, _) => Err(Unit)
-        Surf::SVar(_) => Err(Unit)
-        Surf::SPath(_) => Err(Unit)
-        Surf::SNum(_) => Err(Unit)
-        Surf::SNumU32(_) => Err(Unit)
-        Surf::SStr(_) => Err(Unit)
-        Surf::SBytes(_) => Err(Unit)
-        Surf::SType(_) => Err(Unit)
-        Surf::SProp => Err(Unit)
-        Surf::SFnType(_, _) => Err(Unit)
-        Surf::SFnLam(_, _) => Err(Unit)
-        Surf::SApp(_, _, _) => Err(Unit)
-        Surf::SMethod(_, _, _, _, _) => Err(Unit)
-        Surf::SBin(_, _, _) => Err(Unit)
-        Surf::SMatch(_, _) => Err(Unit)
-        Surf::SEq(_, _) => Err(Unit)
-        Surf::SRefl => Err(Unit)
-        Surf::SAscribe(_, _) => Err(Unit)
-        Surf::SParen(_) => Err(Unit)
+        Surf::SBlock(_, _, _) => Err(Unit)
+        Surf::SBinding(_, _, _, _) => Err(Unit)
+        Surf::SArm(_, _, _) => Err(Unit)
+        Surf::SPatWild(_) => Err(Unit)
+        Surf::SPatVar(_, _) => Err(Unit)
+        Surf::SPatCtor(_, _, _) => Err(Unit)
+        Surf::SVar(_, _) => Err(Unit)
+        Surf::SPath(_, _) => Err(Unit)
+        Surf::SNum(_, _) => Err(Unit)
+        Surf::SNumU32(_, _) => Err(Unit)
+        Surf::SStr(_, _) => Err(Unit)
+        Surf::SBytes(_, _) => Err(Unit)
+        Surf::SType(_, _) => Err(Unit)
+        Surf::SProp(_) => Err(Unit)
+        Surf::SFnType(_, _, _) => Err(Unit)
+        Surf::SFnLam(_, _, _) => Err(Unit)
+        Surf::SApp(_, _, _, _) => Err(Unit)
+        Surf::SMethod(_, _, _, _, _, _) => Err(Unit)
+        Surf::SBin(_, _, _, _) => Err(Unit)
+        Surf::SMatch(_, _, _) => Err(Unit)
+        Surf::SEq(_, _, _) => Err(Unit)
+        Surf::SRefl(_) => Err(Unit)
+        Surf::SAscribe(_, _, _) => Err(Unit)
+        Surf::SParen(_, _) => Err(Unit)
         Surf::SAssert(_, _, _) => Err(Unit)
       }
     }
@@ -153,7 +154,7 @@ pub fn resolve_pattern(
   match fuel {
     Zero => Err(Unit)
     Succ(k) => match pat {
-      Surf::SPatCtor(name, args) => {
+      Surf::SPatCtor(span, name, args) => {
         let full = match find_alias(module, first_segment(name), aliases) {
           Some(target) => match rest_path(name) == "" {
             True => target
@@ -167,13 +168,13 @@ pub fn resolve_pattern(
         match resolve_patterns(k, module, bound, decls, keys, aliases, surface::to_list(1000, args), Nil, Nil) {
           Err(e) => Err(e)
           Ok(Resolved::ResEntry(args2, vars)) => Ok(Resolved::ResEntry(
-            Surf::SPatCtor(full, args2),
+            Surf::SPatCtor(span, full, args2),
             vars
           ))
         }
       }
-      Surf::SPatVar(name) => Ok(Resolved::ResEntry(pat, Cons(name, Nil)))
-      Surf::SPatWild => Ok(Resolved::ResEntry(pat, Nil))
+      Surf::SPatVar(_, name) => Ok(Resolved::ResEntry(pat, Cons(name, Nil)))
+      Surf::SPatWild(_) => Ok(Resolved::ResEntry(pat, Nil))
       Surf::SNil => Ok(Resolved::ResEntry(pat, Nil))
       Surf::SCons(_, _) => Ok(Resolved::ResEntry(pat, Nil))
       Surf::ONone => Ok(Resolved::ResEntry(pat, Nil))
@@ -190,29 +191,29 @@ pub fn resolve_pattern(
       Surf::SFn(_, _, _, _, _, _, _) => Ok(Resolved::ResEntry(pat, Nil))
       Surf::SImpl(_, _, _) => Ok(Resolved::ResEntry(pat, Nil))
       Surf::SExtern(_, _, _, _, _, _) => Ok(Resolved::ResEntry(pat, Nil))
-      Surf::SParam(_, _, _) => Ok(Resolved::ResEntry(pat, Nil))
-      Surf::SBlock(_, _) => Ok(Resolved::ResEntry(pat, Nil))
-      Surf::SBinding(_, _, _) => Ok(Resolved::ResEntry(pat, Nil))
-      Surf::SBinder(_, _, _) => Ok(Resolved::ResEntry(pat, Nil))
-      Surf::SArm(_, _) => Ok(Resolved::ResEntry(pat, Nil))
-      Surf::SVar(_) => Ok(Resolved::ResEntry(pat, Nil))
-      Surf::SPath(_) => Ok(Resolved::ResEntry(pat, Nil))
-      Surf::SNum(_) => Ok(Resolved::ResEntry(pat, Nil))
-      Surf::SNumU32(_) => Ok(Resolved::ResEntry(pat, Nil))
-      Surf::SStr(_) => Ok(Resolved::ResEntry(pat, Nil))
-      Surf::SBytes(_) => Ok(Resolved::ResEntry(pat, Nil))
-      Surf::SType(_) => Ok(Resolved::ResEntry(pat, Nil))
-      Surf::SProp => Ok(Resolved::ResEntry(pat, Nil))
-      Surf::SFnType(_, _) => Ok(Resolved::ResEntry(pat, Nil))
-      Surf::SFnLam(_, _) => Ok(Resolved::ResEntry(pat, Nil))
-      Surf::SApp(_, _, _) => Ok(Resolved::ResEntry(pat, Nil))
-      Surf::SMethod(_, _, _, _, _) => Ok(Resolved::ResEntry(pat, Nil))
-      Surf::SBin(_, _, _) => Ok(Resolved::ResEntry(pat, Nil))
-      Surf::SMatch(_, _) => Ok(Resolved::ResEntry(pat, Nil))
-      Surf::SEq(_, _) => Ok(Resolved::ResEntry(pat, Nil))
-      Surf::SRefl => Ok(Resolved::ResEntry(pat, Nil))
-      Surf::SAscribe(_, _) => Ok(Resolved::ResEntry(pat, Nil))
-      Surf::SParen(_) => Ok(Resolved::ResEntry(pat, Nil))
+      Surf::SParam(_, _, _, _) => Ok(Resolved::ResEntry(pat, Nil))
+      Surf::SBlock(_, _, _) => Ok(Resolved::ResEntry(pat, Nil))
+      Surf::SBinding(_, _, _, _) => Ok(Resolved::ResEntry(pat, Nil))
+      Surf::SBinder(_, _, _, _) => Ok(Resolved::ResEntry(pat, Nil))
+      Surf::SArm(_, _, _) => Ok(Resolved::ResEntry(pat, Nil))
+      Surf::SVar(_, _) => Ok(Resolved::ResEntry(pat, Nil))
+      Surf::SPath(_, _) => Ok(Resolved::ResEntry(pat, Nil))
+      Surf::SNum(_, _) => Ok(Resolved::ResEntry(pat, Nil))
+      Surf::SNumU32(_, _) => Ok(Resolved::ResEntry(pat, Nil))
+      Surf::SStr(_, _) => Ok(Resolved::ResEntry(pat, Nil))
+      Surf::SBytes(_, _) => Ok(Resolved::ResEntry(pat, Nil))
+      Surf::SType(_, _) => Ok(Resolved::ResEntry(pat, Nil))
+      Surf::SProp(_) => Ok(Resolved::ResEntry(pat, Nil))
+      Surf::SFnType(_, _, _) => Ok(Resolved::ResEntry(pat, Nil))
+      Surf::SFnLam(_, _, _) => Ok(Resolved::ResEntry(pat, Nil))
+      Surf::SApp(_, _, _, _) => Ok(Resolved::ResEntry(pat, Nil))
+      Surf::SMethod(_, _, _, _, _, _) => Ok(Resolved::ResEntry(pat, Nil))
+      Surf::SBin(_, _, _, _) => Ok(Resolved::ResEntry(pat, Nil))
+      Surf::SMatch(_, _, _) => Ok(Resolved::ResEntry(pat, Nil))
+      Surf::SEq(_, _, _) => Ok(Resolved::ResEntry(pat, Nil))
+      Surf::SRefl(_) => Ok(Resolved::ResEntry(pat, Nil))
+      Surf::SAscribe(_, _, _) => Ok(Resolved::ResEntry(pat, Nil))
+      Surf::SParen(_, _) => Ok(Resolved::ResEntry(pat, Nil))
       Surf::SAssert(_, _, _) => Ok(Resolved::ResEntry(pat, Nil))
     }
   }
