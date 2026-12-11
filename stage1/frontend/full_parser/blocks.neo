@@ -147,6 +147,7 @@ pub fn parse_block_items(
                         Surf::SBinding(
                           surface::span_of(tail),
                           "_",
+                          False,
                           Surf::OSome(Surf::SVar(Span::SNone, "Unit")),
                           tail
                         ),
@@ -180,8 +181,8 @@ pub fn parse_binding(
     Succ(k) => match expect(tokens, Tag::TLet) {
       Err(e) => Err(e)
       Ok(after_let) => match is_mut_token(after_let) {
-        True => parse_binding_name(k, advance(after_let), span, block_span, acc)
-        False => parse_binding_name(k, after_let, span, block_span, acc)
+        True => parse_binding_name(k, advance(after_let), True, span, block_span, acc)
+        False => parse_binding_name(k, after_let, False, span, block_span, acc)
       }
     }
   }
@@ -190,6 +191,7 @@ pub fn parse_binding(
 pub fn parse_binding_name(
   fuel: Nat,
   tokens: List[full_lexer::Lexeme],
+  mutable: Bool,
   binding_span: Span,
   block_span: Span,
   acc: List[Surf]
@@ -207,6 +209,7 @@ pub fn parse_binding_name(
                 k,
                 after_ty,
                 name,
+                mutable,
                 Some(ty),
                 binding_span,
                 block_span,
@@ -214,7 +217,7 @@ pub fn parse_binding_name(
               )
             }
           }
-          False => parse_binding_value(k, rest, name, None, binding_span, block_span, acc)
+          False => parse_binding_value(k, rest, name, mutable, None, binding_span, block_span, acc)
         }
       }
     }
@@ -224,6 +227,7 @@ pub fn parse_binding_value(
   fuel: Nat,
   tokens: List[full_lexer::Lexeme],
   name: String,
+  mutable: Bool,
   ty: Option[Surf],
   binding_span: Span,
   block_span: Span,
@@ -242,7 +246,7 @@ pub fn parse_binding_value(
               k,
               advance(rest),
               block_span,
-              Cons(Surf::SBinding(binding_span, name, opt_surf(ty), value), acc)
+              Cons(Surf::SBinding(binding_span, name, mutable, opt_surf(ty), value), acc)
             )
             False => match at(rest, Tag::TRBrace) {
               True => Err(ParseError::Unexpected)
@@ -288,9 +292,9 @@ fn assert_parts(value: Surf): Option[AssertParts] {
     Surf::SFn(_, _, _, _, _, _, _, _) => None
     Surf::SImpl(_, _, _, _) => None
     Surf::SExtern(_, _, _, _, _, _, _) => None
-    Surf::SParam(_, _, _, _) => None
+    Surf::SParam(_, _, _, _, _) => None
     Surf::SBlock(_, _, _) => None
-    Surf::SBinding(_, _, _, _) => None
+    Surf::SBinding(_, _, _, _, _) => None
     Surf::SBinder(_, _, _, _) => None
     Surf::SArm(_, _, _) => None
     Surf::SPatWild(_) => None
@@ -327,7 +331,7 @@ fn chain_block(
   match statements {
     Nil => wrap_pending(block_span, pending, result)
     Cons(statement, rest) => match statement {
-      Surf::SBinding(_, name, _, value) => match name == "_" {
+      Surf::SBinding(_, name, _, _, value) => match name == "_" {
         False => chain_block(block_span, rest, Cons(statement, pending), result)
         True => match assert_parts(value) {
           Some(AssertParts::AParts(span, lhs, rhs)) => chain_block(
@@ -355,7 +359,7 @@ fn chain_block(
       Surf::SFn(_, _, _, _, _, _, _, _) => chain_block(block_span, rest, Cons(statement, pending), result)
       Surf::SImpl(_, _, _, _) => chain_block(block_span, rest, Cons(statement, pending), result)
       Surf::SExtern(_, _, _, _, _, _, _) => chain_block(block_span, rest, Cons(statement, pending), result)
-      Surf::SParam(_, _, _, _) => chain_block(block_span, rest, Cons(statement, pending), result)
+      Surf::SParam(_, _, _, _, _) => chain_block(block_span, rest, Cons(statement, pending), result)
       Surf::SBlock(_, _, _) => chain_block(block_span, rest, Cons(statement, pending), result)
       Surf::SBinder(_, _, _, _) => chain_block(block_span, rest, Cons(statement, pending), result)
       Surf::SArm(_, _, _) => chain_block(block_span, rest, Cons(statement, pending), result)
@@ -400,7 +404,7 @@ fn assert_type(): Surf {
 fn assert_chain(block_span: Span, span: Span, lhs: Surf, rhs: Surf, rest: Surf): Surf {
   Surf::SBlock(block_span,
     Surf::SCons(
-      Surf::SBinding(Span::SNone, "__assert", Surf::OSome(assert_type()), surface::assert_expr(span, lhs, rhs)),
+      Surf::SBinding(Span::SNone, "__assert", False, Surf::OSome(assert_type()), surface::assert_expr(span, lhs, rhs)),
       Surf::SNil
     ),
     Surf::SMatch(Span::SNone,

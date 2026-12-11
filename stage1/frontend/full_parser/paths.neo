@@ -7,6 +7,7 @@ use super::ParseError
 use super::Parsed
 use super::PathResult
 use super::Tag
+use super::expr::is_mut_token
 use super::expr::parse_expr
 use super::tokens::advance
 use super::tokens::append_seg
@@ -75,6 +76,29 @@ pub fn parse_params(
   }
 }
 
+/// The ownership mode of a parameter: 0 owned, 1 shared borrow, 2 unique
+/// borrow. The mode is written before the type, as in `&mut Vec[U32]`.
+fn param_mode(tokens: List[full_lexer::Lexeme]): U32 {
+  match at(tokens, Tag::TAmp) {
+    True => match is_mut_token(advance(tokens)) {
+      True => 2u32
+      False => 1u32
+    }
+    False => 0u32
+  }
+}
+
+/// The tokens for the parameter type, with any leading borrow mode removed.
+fn param_type_tokens(tokens: List[full_lexer::Lexeme]): List[full_lexer::Lexeme] {
+  match at(tokens, Tag::TAmp) {
+    True => match is_mut_token(advance(tokens)) {
+      True => advance(advance(tokens))
+      False => advance(tokens)
+    }
+    False => tokens
+  }
+}
+
 pub fn parse_params_loop(
   fuel: Nat,
   tokens: List[full_lexer::Lexeme],
@@ -90,7 +114,7 @@ pub fn parse_params_loop(
         Err(e) => Err(e)
         Ok(after_colon) => match skip_newlines(k, after_colon) {
           Err(e) => Err(e)
-          Ok(ty_tokens) => match parse_expr(k, ty_tokens) {
+          Ok(ty_tokens) => match parse_expr(k, param_type_tokens(ty_tokens)) {
             Err(e) => Err(e)
             Ok(Parsed::P(ty, after_ty)) => match at(after_ty, Tag::TComma) {
               True => parse_params_loop(
@@ -98,13 +122,25 @@ pub fn parse_params_loop(
                 advance(after_ty),
                 close,
                 implicit,
-                Cons(Surf::SParam(lexeme_span(peek(tokens)), name, ty, implicit), acc)
+                Cons(Surf::SParam(
+                  lexeme_span(peek(tokens)),
+                  name,
+                  ty,
+                  implicit,
+                  param_mode(ty_tokens)
+                ), acc)
               )
               False => match expect(after_ty, close) {
                 Err(e) => Err(e)
                 Ok(after_close) => Ok(Parsed::P(
                   list_reverse[Surf](
-                    Cons(Surf::SParam(lexeme_span(peek(tokens)), name, ty, implicit), acc),
+                    Cons(Surf::SParam(
+                      lexeme_span(peek(tokens)),
+                      name,
+                      ty,
+                      implicit,
+                      param_mode(ty_tokens)
+                    ), acc),
                     Nil
                   ),
                   after_close
