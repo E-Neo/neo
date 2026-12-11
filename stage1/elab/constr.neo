@@ -17,6 +17,7 @@ pub fn ctor_field_infer(
   globals: fn(String) -> Option[core::EnumInfo],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   ty: core::Val,
   arg: Surf,
   rest: List[Surf],
@@ -25,7 +26,7 @@ pub fn ctor_field_infer(
   acc: List[core::Tm],
   level: U32
 ): Result[CtorBuilt, ElabError] {
-  match elab::app::elab_expr(fuel, globals, ctx, names, arg) {
+  match elab::expr::elab_consumed_value(fuel, globals, ctx, names, own, arg) {
     Err(e) => Err(e)
     Ok(arg_tm) => match core::infer::infer(10000, globals, ctx, arg_tm) {
       Err(e) => Err(ElabError::Kernel(e))
@@ -38,6 +39,7 @@ pub fn ctor_field_infer(
             globals,
             ctx,
             names,
+            own,
             next,
             rest,
             flexible,
@@ -55,6 +57,7 @@ pub fn ctor_field_check(
   globals: fn(String) -> Option[core::EnumInfo],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   ty: core::Val,
   dom: core::Val,
   arg: Surf,
@@ -63,12 +66,13 @@ pub fn ctor_field_check(
   solutions: List[ImpSolution],
   acc: List[core::Tm]
 ): Result[CtorBuilt, ElabError] {
-  match elab::bindings::elab_check(
+  match elab::expr::elab_consumed_check(
     fuel,
     globals,
     elab::ctors_for_domain(globals, dom),
     ctx,
     names,
+    own,
     arg,
     dom
   ) {
@@ -82,6 +86,7 @@ pub fn ctor_field_check(
           globals,
           ctx,
           names,
+          own,
           next,
           rest,
           flexible,
@@ -98,6 +103,7 @@ pub fn ctor_infer_fields(
   globals: fn(String) -> Option[core::EnumInfo],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   ty: core::Val,
   args: List[Surf],
   flexible: List[U32],
@@ -113,19 +119,19 @@ pub fn ctor_infer_fields(
           let rdom = elab::implicit::resolve_imp(1000, solutions, dom)
           match rdom {
             core::Val::VVar(level) => match elab::implicit::imp_member(level, flexible) {
-              True => ctor_field_infer(fuel - 1u32, globals, ctx, names, ty, arg, rest, flexible, solutions, acc, level)
-              False => ctor_field_check(fuel - 1u32, globals, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
+              True => ctor_field_infer(fuel - 1u32, globals, ctx, names, own, ty, arg, rest, flexible, solutions, acc, level)
+              False => ctor_field_check(fuel - 1u32, globals, ctx, names, own, ty, rdom, arg, rest, flexible, solutions, acc)
             }
-            core::Val::VNil => ctor_field_check(fuel - 1u32, globals, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
-            core::Val::VCons(_, _) => ctor_field_check(fuel - 1u32, globals, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
-            core::Val::VConst(_) => ctor_field_check(fuel - 1u32, globals, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
-            core::Val::VType(_) => ctor_field_check(fuel - 1u32, globals, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
-            core::Val::VProp => ctor_field_check(fuel - 1u32, globals, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
-            core::Val::VInd(_, _) => ctor_field_check(fuel - 1u32, globals, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
-            core::Val::VCtor(_, _, _) => ctor_field_check(fuel - 1u32, globals, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
-            core::Val::VPi(_, _, _, _) => ctor_field_check(fuel - 1u32, globals, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
-            core::Val::VLam(_, _, _, _) => ctor_field_check(fuel - 1u32, globals, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
-            core::Val::VApp(_, _) => ctor_field_check(fuel - 1u32, globals, ctx, names, ty, rdom, arg, rest, flexible, solutions, acc)
+            core::Val::VNil => ctor_field_check(fuel - 1u32, globals, ctx, names, own, ty, rdom, arg, rest, flexible, solutions, acc)
+            core::Val::VCons(_, _) => ctor_field_check(fuel - 1u32, globals, ctx, names, own, ty, rdom, arg, rest, flexible, solutions, acc)
+            core::Val::VConst(_) => ctor_field_check(fuel - 1u32, globals, ctx, names, own, ty, rdom, arg, rest, flexible, solutions, acc)
+            core::Val::VType(_) => ctor_field_check(fuel - 1u32, globals, ctx, names, own, ty, rdom, arg, rest, flexible, solutions, acc)
+            core::Val::VProp => ctor_field_check(fuel - 1u32, globals, ctx, names, own, ty, rdom, arg, rest, flexible, solutions, acc)
+            core::Val::VInd(_, _) => ctor_field_check(fuel - 1u32, globals, ctx, names, own, ty, rdom, arg, rest, flexible, solutions, acc)
+            core::Val::VCtor(_, _, _) => ctor_field_check(fuel - 1u32, globals, ctx, names, own, ty, rdom, arg, rest, flexible, solutions, acc)
+            core::Val::VPi(_, _, _, _) => ctor_field_check(fuel - 1u32, globals, ctx, names, own, ty, rdom, arg, rest, flexible, solutions, acc)
+            core::Val::VLam(_, _, _, _) => ctor_field_check(fuel - 1u32, globals, ctx, names, own, ty, rdom, arg, rest, flexible, solutions, acc)
+            core::Val::VApp(_, _) => ctor_field_check(fuel - 1u32, globals, ctx, names, own, ty, rdom, arg, rest, flexible, solutions, acc)
             core::Val::VError(e) => Err(ElabError::Kernel(e))
           }
         }
@@ -150,6 +156,7 @@ pub fn elab_ctor_infer(
   globals: fn(String) -> Option[core::EnumInfo],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   enum_name: String,
   index: U32,
   num_params: U32,
@@ -171,6 +178,7 @@ pub fn elab_ctor_infer(
               globals,
               ctx,
               names,
+              own,
               field_ty,
               args,
               elab::implicit::fresh_levels(fresh),
@@ -214,6 +222,7 @@ pub fn match_imp_args(
   ctors: List[CtorSig],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   args: List[Surf],
   ty: core::Val,
   solutions: List[ImpSolution],
@@ -224,7 +233,7 @@ pub fn match_imp_args(
     False => match args {
       Nil => Ok(Some(solutions))
       Cons(arg, rest) => match ty {
-        core::Val::VPi(_, dom, _, _) => match elab_meta_arg(fuel - 1u32, globals, ctors, ctx, names, arg) {
+        core::Val::VPi(_, dom, _, _) => match elab_meta_arg(fuel - 1u32, globals, ctors, ctx, names, own, arg) {
           Err(e) => Err(e)
           Ok(arg_tm) => match core::infer::infer(10000, globals, ctx, arg_tm) {
             Err(_) => Ok(None)
@@ -240,6 +249,7 @@ pub fn match_imp_args(
                     ctors,
                     ctx,
                     names,
+                    own,
                     rest,
                     next_ty,
                     next_solutions,
@@ -272,21 +282,23 @@ pub fn elab_meta_arg(
   ctors: List[CtorSig],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   arg: Surf
 ): Result[core::Tm, ElabError] {
   match fuel == 0u32 {
     True => Err(ElabError::Trace("elab_meta_arg"))
     False => match arg {
       Surf::SApp(_, head, implicit, args) => match elab::cfun::head_name(head) {
-        None => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
+        None => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
         Some(name) => match elab::types::lookup(name, names) {
-          Some(_) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
+          Some(_) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
           None => match elab::enums::find_ctor_sig(name, ctors) {
             Some(CtorSig::CSig(_, enum_name, index, num_params, _, ty)) => elab_ctor_infer(
               fuel - 1u32,
               globals,
               ctx,
               names,
+              own,
               enum_name,
               index,
               num_params,
@@ -300,49 +312,54 @@ pub fn elab_meta_arg(
                 ctors,
                 ctx,
                 names,
+                own,
                 name,
                 surface::to_list(1000, args)
               ) {
-                Err(_) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-                Ok(None) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
+                Err(_) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+                Ok(None) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
                 Ok(Some(ImplicitApplied::IApplied(fun_tm, fun_ty))) => elab::app::elab_app_check_args(
                   fuel - 1u32,
                   globals,
                   ctx,
                   names,
+                  own,
+                  elab::ownership::call_modes(globals, fun_tm, surface::to_list(1000, args)),
                   fun_tm,
                   fun_ty,
                   surface::to_list(1000, args)
                 )
               }
-              Cons(_, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
+              Cons(_, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
             }
           }
         }
       }
-      Surf::SParen(_, inner) => elab_meta_arg(fuel - 1u32, globals, ctors, ctx, names, inner)
+      Surf::SParen(_, inner) => elab_meta_arg(fuel - 1u32, globals, ctors, ctx, names, own, inner)
       Surf::SAssert(span, lhs, rhs) => elab::app::elab_expr(
         fuel - 1u32,
         globals,
         ctx,
         names,
+        own,
         surface::assert_expr(span, lhs, rhs)
       )
       Surf::SVar(_, name) => match elab::types::lookup(name, names) {
-        Some(_) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
+        Some(_) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
         None => match elab::enums::find_ctor_sig(name, ctors) {
           Some(CtorSig::CSig(_, enum_name, index, num_params, _, ty)) => elab_ctor_infer(
             fuel - 1u32,
             globals,
             ctx,
             names,
+            own,
             enum_name,
             index,
             num_params,
             ty,
             elab::implicit::surface_args(arg)
           )
-          None => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
+          None => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
         }
       }
       Surf::SPath(_, name) => match elab::enums::find_ctor_sig(name, ctors) {
@@ -351,52 +368,53 @@ pub fn elab_meta_arg(
           globals,
           ctx,
           names,
+          own,
           enum_name,
           index,
           num_params,
           ty,
           elab::implicit::surface_args(arg)
         )
-        None => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
+        None => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
       }
-      Surf::SNil => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SCons(_, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::ONone => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::OSome(_) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SProgram(_) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SMod(_, _, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SUse(_, _, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SUseName(_, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SUseGlob(_, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SUseGroup(_, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SEnum(_, _, _, _, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SCtor(_, _, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SField(_, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SFn(_, _, _, _, _, _, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SImpl(_, _, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SExtern(_, _, _, _, _, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SParam(_, _, _, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SBlock(_, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SBinding(_, _, _, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SBinder(_, _, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SArm(_, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SPatWild(_) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SPatVar(_, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SPatCtor(_, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SNum(_, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SNumU32(_, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SStr(_, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SBytes(_, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SType(_, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SProp(_) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SFnType(_, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SFnLam(_, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SMethod(_, _, _, _, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SBin(_, _, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SMatch(_, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SEq(_, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SRefl(_) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
-      Surf::SAscribe(_, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg)
+      Surf::SNil => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SCons(_, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::ONone => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::OSome(_) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SProgram(_) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SMod(_, _, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SUse(_, _, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SUseName(_, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SUseGlob(_, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SUseGroup(_, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SEnum(_, _, _, _, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SCtor(_, _, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SField(_, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SFn(_, _, _, _, _, _, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SImpl(_, _, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SExtern(_, _, _, _, _, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SParam(_, _, _, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SBlock(_, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SBinding(_, _, _, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SBinder(_, _, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SArm(_, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SPatWild(_) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SPatVar(_, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SPatCtor(_, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SNum(_, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SNumU32(_, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SStr(_, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SBytes(_, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SType(_, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SProp(_) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SFnType(_, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SFnLam(_, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SMethod(_, _, _, _, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SBin(_, _, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SMatch(_, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SEq(_, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SRefl(_) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+      Surf::SAscribe(_, _, _) => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
     }
   }
 }
@@ -407,6 +425,7 @@ pub fn implicit_head(
   ctors: List[CtorSig],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   name: String,
   args: List[Surf]
 ): Result[Option[ImplicitApplied], ElabError] {
@@ -428,6 +447,7 @@ pub fn implicit_head(
                 ctors,
                 ctx,
                 names,
+                own,
                 args,
                 explicit_ty,
                 Nil,

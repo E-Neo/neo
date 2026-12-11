@@ -33,6 +33,7 @@ pub mod delta;
 pub mod dump;
 pub mod implicit;
 pub mod constr;
+pub mod ownership;
 
 pub enum ElabError {
   OutOfFuel
@@ -41,6 +42,7 @@ pub enum ElabError {
   Termination(core::TerminationError)
   Positivity(core::PositivityError)
   Trace(String)
+  Message(String)
   Parse(ParseError)
   Located(Span, ElabError)
   InFiles(List[String], ElabError)
@@ -59,6 +61,7 @@ pub fn locate(span: Span, e: ElabError): ElabError {
     Termination(_) => ElabError::Located(span, e)
     Positivity(_) => ElabError::Located(span, e)
     Trace(_) => ElabError::Located(span, e)
+    Message(_) => ElabError::Located(span, e)
   }
 }
 
@@ -77,6 +80,7 @@ pub fn error_position(e: ElabError): Option[Span] {
     Termination(_) => None
     Positivity(_) => None
     Trace(_) => None
+    Message(_) => None
   }
 }
 
@@ -113,7 +117,7 @@ fn position_text(span: Span, files: List[String]): String {
 }
 
 pub enum ParamInfo {
-  PInfo(String, core::Tm, Bool)
+  PInfo(String, core::Tm, Bool, U32)
 }
 
 pub enum ParamCtx {
@@ -129,7 +133,7 @@ pub enum GlobalSig {
 }
 
 pub enum GlobalDef {
-  GDef(String, core::Tm, core::Tm)
+  GDef(String, core::Tm, core::Tm, List[U32])
 }
 
 pub enum ProgramElab {
@@ -211,7 +215,7 @@ pub fn enum_ctor_sigs(
       num_params,
       ctors
     )
-    Some(core::EnumInfo::FnData(_, _)) => Nil
+    Some(core::EnumInfo::FnData(_, _, _)) => Nil
     None => Nil
   }
 }
@@ -427,6 +431,7 @@ pub fn error_code(e: ElabError): U32 {
     Termination(_) => 3u32
     Positivity(_) => 4u32
     Trace(_) => 14u32
+    Message(_) => 16u32
     Parse(_) => 15u32
     Located(_, inner) => error_code(inner)
     InFiles(_, inner) => error_code(inner)
@@ -480,6 +485,7 @@ pub fn error_message(e: ElabError): String {
     Termination(err) => "termination check failed: ".concat(termination_message(err))
     Positivity(err) => "positivity check failed: ".concat(positivity_message(err))
     Trace(at) => "elaboration failed in ".concat(at)
+    Message(msg) => msg
     Parse(err) => full_parser::parse_message(err)
     Located(_, inner) => error_message(inner)
     InFiles(_, inner) => error_message(inner)
@@ -510,6 +516,7 @@ pub fn error_report(e: ElabError): String {
     Termination(err) => error_message(ElabError::Termination(err))
     Positivity(err) => error_message(ElabError::Positivity(err))
     Trace(at) => error_message(ElabError::Trace(at))
+    Message(msg) => msg
   }
 }
 

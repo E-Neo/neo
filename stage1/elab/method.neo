@@ -53,13 +53,14 @@ pub fn elab_method_expr(
   globals: fn(String) -> Option[core::EnumInfo],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   receiver: Surf,
   method: String,
   args: List[Surf]
 ): Result[core::Tm, ElabError] {
   match fuel == 0u32 {
     True => Err(ElabError::Trace("elab_method_expr"))
-    False => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, receiver) {
+    False => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, receiver) {
       Err(e) => Err(e)
       Ok(rec_tm) => match core::infer::infer(10000, globals, ctx, rec_tm) {
         Err(e) => Err(ElabError::Kernel(e))
@@ -87,6 +88,8 @@ pub fn elab_method_expr(
                 globals,
                 ctx,
                 names,
+                own,
+                elab::ownership::call_modes(globals, fun_tm, args),
                 app_tm,
                 next_ty,
                 args
@@ -148,6 +151,7 @@ pub fn elab_method_check(
   ctors: List[CtorSig],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   receiver: Surf,
   method: String,
   args: List[Surf],
@@ -155,7 +159,7 @@ pub fn elab_method_check(
 ): Result[core::Tm, ElabError] {
   match fuel == 0u32 {
     True => Err(ElabError::Trace("elab_method_check"))
-    False => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, receiver) {
+    False => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, receiver) {
       Err(e) => Err(e)
       Ok(rec_tm) => match core::infer::infer(10000, globals, ctx, rec_tm) {
         Err(e) => Err(ElabError::Kernel(e))
@@ -183,6 +187,8 @@ pub fn elab_method_check(
                 globals,
                 ctx,
                 names,
+                own,
+                elab::ownership::call_modes(globals, fun_tm, args),
                 app_tm,
                 next_ty,
                 args
@@ -217,16 +223,17 @@ pub fn elab_eq_expr(
   globals: fn(String) -> Option[core::EnumInfo],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   lhs: Surf,
   rhs: Surf
 ): Result[core::Tm, ElabError] {
   match fuel == 0u32 {
     True => Err(ElabError::Trace("elab_eq_expr"))
-    False => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, lhs) {
+    False => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, lhs) {
       Err(e) => Err(e)
       Ok(lhs_tm) => match core::infer::infer(10000, globals, ctx, lhs_tm) {
         Err(e) => Err(ElabError::Kernel(e))
-        Ok(lhs_ty) => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, rhs) {
+        Ok(lhs_ty) => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, rhs) {
           Err(e) => Err(e)
           Ok(rhs_tm) => match core::check::check(10000, globals, ctx, rhs_tm, lhs_ty) {
             Err(e) => Err(ElabError::Kernel(e))
@@ -579,6 +586,7 @@ pub fn elab_io_call(
   globals: fn(String) -> Option[core::EnumInfo],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   name: String,
   args: List[Surf]
 ): Result[core::Tm, ElabError] {
@@ -586,7 +594,7 @@ pub fn elab_io_call(
     True => Err(ElabError::Trace("elab_io_call"))
     False => match name == "IO::pure" {
       True => match args {
-        Cons(arg, Nil) => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg) {
+        Cons(arg, Nil) => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg) {
           Err(e) => Err(e)
           Ok(arg_tm) => match core::infer::infer(10000, globals, ctx, arg_tm) {
             Err(e) => Err(ElabError::Kernel(e))
@@ -605,13 +613,13 @@ pub fn elab_io_call(
       }
       False => match name == "IO::bind" {
         True => match args {
-          Cons(m, Cons(kk, Nil)) => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, m) {
+          Cons(m, Cons(kk, Nil)) => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, m) {
             Err(e) => Err(e)
             Ok(m_tm) => match core::infer::infer(10000, globals, ctx, m_tm) {
               Err(e) => Err(ElabError::Kernel(e))
               Ok(m_ty) => match io_ty_arg(m_ty) {
                 Err(e) => Err(e)
-                Ok(a_ty) => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, kk) {
+                Ok(a_ty) => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, kk) {
                   Err(e) => Err(e)
                   Ok(k_tm) => match core::infer::infer(10000, globals, ctx, k_tm) {
                     Err(e) => Err(ElabError::Kernel(e))

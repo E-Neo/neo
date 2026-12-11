@@ -12,6 +12,7 @@ pub fn elab_app_args(
   globals: fn(String) -> Option[core::EnumInfo],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   head: core::Tm,
   args: List[Surf]
 ): Result[core::Tm, ElabError] {
@@ -19,9 +20,54 @@ pub fn elab_app_args(
     True => Err(ElabError::Trace("elab_app_args"))
     False => match args {
       Nil => Ok(head)
-      Cons(arg, rest) => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, arg) {
+      Cons(arg, rest) => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg) {
         Err(e) => Err(e)
-        Ok(arg_tm) => elab_app_args(fuel - 1u32, globals, ctx, names, core::Tm::App(head, arg_tm), rest)
+        Ok(arg_tm) => elab_app_args(fuel - 1u32, globals, ctx, names, own, core::Tm::App(head, arg_tm), rest)
+      }
+    }
+  }
+}
+
+/// Elaborate a value that is consumed by its binding. The ownership check
+/// runs before elaboration so moving a borrowed place is reported at the
+/// place, and the move is recorded only once elaboration succeeds.
+pub fn elab_consumed_value(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  value: Surf
+): Result[core::Tm, ElabError] {
+  match elab::ownership::check_owned_use(globals, ctx, names, own, value) {
+    Err(e) => Err(e)
+    Ok(Unit) => match elab::app::elab_expr(fuel, globals, ctx, names, own, value) {
+      Err(e) => Err(e)
+      Ok(value_tm) => match elab::ownership::consume(globals, ctx, names, own, value) {
+        Err(e) => Err(e)
+        Ok(Unit) => Ok(value_tm)
+      }
+    }
+  }
+}
+
+pub fn elab_consumed_check(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctors: List[CtorSig],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  value: Surf,
+  expected: core::Val
+): Result[core::Tm, ElabError] {
+  match elab::ownership::check_owned_use(globals, ctx, names, own, value) {
+    Err(e) => Err(e)
+    Ok(Unit) => match elab::bindings::elab_check(fuel, globals, ctors, ctx, names, own, value, expected) {
+      Err(e) => Err(e)
+      Ok(value_tm) => match elab::ownership::consume(globals, ctx, names, own, value) {
+        Err(e) => Err(e)
+        Ok(Unit) => Ok(value_tm)
       }
     }
   }
@@ -32,15 +78,16 @@ pub fn elab_bindings(
   globals: fn(String) -> Option[core::EnumInfo],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   bindings: List[Surf],
   tail: Surf
 ): Result[core::Tm, ElabError] {
   match fuel == 0u32 {
     True => Err(ElabError::Trace("elab_bindings"))
     False => match bindings {
-      Nil => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, tail)
+      Nil => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, tail)
       Cons(binding, rest) => match binding {
-        Surf::SBinding(_, name, _, ty_surf, value) => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, value) {
+        Surf::SBinding(_, name, mutable, ty_surf, value) => match elab_consumed_value(fuel - 1u32, globals, ctx, names, own, value) {
           Err(e) => Err(e)
           Ok(value_tm) => match elab::types::as_option(ty_surf) {
             Some(annotation) => match elab::types::elab_type(fuel - 1u32, ctx, names, annotation) {
@@ -54,9 +101,11 @@ pub fn elab_bindings(
                     globals,
                     ctx,
                     names,
+                    own,
                     rest,
                     tail,
                     name,
+                    elab::ownership::binding_entry(mutable),
                     ty_val,
                     value_tm
                   )
@@ -72,9 +121,11 @@ pub fn elab_bindings(
                 globals,
                 ctx,
                 names,
+                own,
                 rest,
                 tail,
                 name,
+                elab::ownership::binding_entry(mutable),
                 ty_val,
                 value_tm
               )
@@ -182,27 +233,36 @@ pub fn finish_binding(
   globals: fn(String) -> Option[core::EnumInfo],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   rest: List[Surf],
   tail: Surf,
   name: String,
+  entry: U32,
   ty_val: core::Val,
   value_tm: core::Tm
 ): Result[core::Tm, ElabError] {
   match core::eval::quote(10000, core::apply::ctx_len(ctx), ty_val) {
     Err(e) => Err(ElabError::Kernel(e))
-    Ok(ty_tm) => match elab_bindings(
-      fuel,
-      globals,
-      Cons(ty_val, ctx),
-      Cons(name, names),
-      rest,
-      tail
-    ) {
-      Err(e) => Err(e)
-      Ok(body_tm) => Ok(core::Tm::App(
-        core::Tm::Lam(name, ty_tm, body_tm),
-        value_tm
-      ))
+    Ok(ty_tm) => {
+      let base = own.length()
+      elab::ownership::push(own, entry)
+      let result: Result[core::Tm, ElabError] = match elab_bindings(
+        fuel,
+        globals,
+        Cons(ty_val, ctx),
+        Cons(name, names),
+        own,
+        rest,
+        tail
+      ) {
+        Err(e) => Err(e)
+        Ok(body_tm) => Ok(core::Tm::App(
+          core::Tm::Lam(name, ty_tm, body_tm),
+          value_tm
+        ))
+      }
+      elab::ownership::truncate(own, base)
+      result
     }
   }
 }
@@ -213,11 +273,12 @@ pub fn elab_lam_fallback(
   ctors: List[CtorSig],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   binders: List[Surf],
   body: Surf,
   expected: core::Val
 ): Result[core::Tm, ElabError] {
-  match elab_lam(fuel, globals, ctx, names, binders, body) {
+  match elab_lam(fuel, globals, ctx, names, own, binders, body) {
     Err(e) => Err(e)
     Ok(tm) => match core::check::check(10000, globals, ctx, tm, expected) {
       Err(e) => Err(ElabError::Kernel(e))
@@ -232,6 +293,7 @@ pub fn elab_lam_check(
   ctors: List[CtorSig],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   binders: List[Surf],
   body: Surf,
   expected: core::Val
@@ -239,7 +301,7 @@ pub fn elab_lam_check(
   match fuel == 0u32 {
     True => Err(ElabError::Trace("elab_lam_check"))
     False => match binders {
-      Nil => elab::bindings::elab_check(fuel - 1u32, globals, ctors, ctx, names, body, expected)
+      Nil => elab::bindings::elab_check(fuel - 1u32, globals, ctors, ctx, names, own, body, expected)
       Cons(binder, rest) => match binder {
         Surf::SBinder(_, name, ty, implicit) => match elab::types::elab_type(fuel - 1u32, ctx, names, ty) {
           Err(e) => Err(e)
@@ -252,49 +314,56 @@ pub fn elab_lam_check(
                 cod
               ) {
                 Err(e) => Err(ElabError::Kernel(e))
-                Ok(codv) => match elab_lam_check(
-                  fuel - 1u32,
-                  globals,
-                  ctors,
-                  Cons(dom_val, ctx),
-                  Cons(name, names),
-                  rest,
-                  body,
-                  codv
-                ) {
-                  Err(e) => Err(e)
-                  Ok(body_tm) => Ok(core::Tm::Lam(name, dom, body_tm))
+                Ok(codv) => {
+                  let base = own.length()
+                  elab::ownership::push(own, elab::ownership::owned())
+                  let result: Result[core::Tm, ElabError] = match elab_lam_check(
+                    fuel - 1u32,
+                    globals,
+                    ctors,
+                    Cons(dom_val, ctx),
+                    Cons(name, names),
+                    own,
+                    rest,
+                    body,
+                    codv
+                  ) {
+                    Err(e) => Err(e)
+                    Ok(body_tm) => Ok(core::Tm::Lam(name, dom, body_tm))
+                  }
+                  elab::ownership::truncate(own, base)
+                  result
                 }
               }
               core::Val::VNil => elab_lam_fallback(
-                fuel - 1u32, globals, ctors, ctx, names, binders, body, expected
+                fuel - 1u32, globals, ctors, ctx, names, own, binders, body, expected
               )
               core::Val::VCons(_, _) => elab_lam_fallback(
-                fuel - 1u32, globals, ctors, ctx, names, binders, body, expected
+                fuel - 1u32, globals, ctors, ctx, names, own, binders, body, expected
               )
               core::Val::VVar(_) => elab_lam_fallback(
-                fuel - 1u32, globals, ctors, ctx, names, binders, body, expected
+                fuel - 1u32, globals, ctors, ctx, names, own, binders, body, expected
               )
               core::Val::VConst(_) => elab_lam_fallback(
-                fuel - 1u32, globals, ctors, ctx, names, binders, body, expected
+                fuel - 1u32, globals, ctors, ctx, names, own, binders, body, expected
               )
               core::Val::VType(_) => elab_lam_fallback(
-                fuel - 1u32, globals, ctors, ctx, names, binders, body, expected
+                fuel - 1u32, globals, ctors, ctx, names, own, binders, body, expected
               )
               core::Val::VProp => elab_lam_fallback(
-                fuel - 1u32, globals, ctors, ctx, names, binders, body, expected
+                fuel - 1u32, globals, ctors, ctx, names, own, binders, body, expected
               )
               core::Val::VInd(_, _) => elab_lam_fallback(
-                fuel - 1u32, globals, ctors, ctx, names, binders, body, expected
+                fuel - 1u32, globals, ctors, ctx, names, own, binders, body, expected
               )
               core::Val::VCtor(_, _, _) => elab_lam_fallback(
-                fuel - 1u32, globals, ctors, ctx, names, binders, body, expected
+                fuel - 1u32, globals, ctors, ctx, names, own, binders, body, expected
               )
               core::Val::VLam(_, _, _, _) => elab_lam_fallback(
-                fuel - 1u32, globals, ctors, ctx, names, binders, body, expected
+                fuel - 1u32, globals, ctors, ctx, names, own, binders, body, expected
               )
               core::Val::VApp(_, _) => elab_lam_fallback(
-                fuel - 1u32, globals, ctors, ctx, names, binders, body, expected
+                fuel - 1u32, globals, ctors, ctx, names, own, binders, body, expected
               )
               core::Val::VError(e) => Err(ElabError::Kernel(e))
             }
@@ -352,28 +421,36 @@ pub fn elab_lam(
   globals: fn(String) -> Option[core::EnumInfo],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   binders: List[Surf],
   body: Surf
 ): Result[core::Tm, ElabError] {
   match fuel == 0u32 {
     True => Err(ElabError::Trace("elab_lam"))
     False => match binders {
-      Nil => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, body)
+      Nil => elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, body)
       Cons(binder, rest) => match binder {
         Surf::SBinder(_, name, ty, implicit) => match elab::types::elab_type(fuel - 1u32, ctx, names, ty) {
           Err(e) => Err(e)
           Ok(dom) => match elab::types::elab_eval(ctx, dom) {
             Err(e) => Err(e)
-            Ok(dom_val) => match elab_lam(
-              fuel - 1u32,
-              globals,
-              Cons(dom_val, ctx),
-              Cons(name, names),
-              rest,
-              body
-            ) {
-              Err(e) => Err(e)
-              Ok(body_tm) => Ok(core::Tm::Lam(name, dom, body_tm))
+            Ok(dom_val) => {
+              let base = own.length()
+              elab::ownership::push(own, elab::ownership::owned())
+              let result: Result[core::Tm, ElabError] = match elab_lam(
+                fuel - 1u32,
+                globals,
+                Cons(dom_val, ctx),
+                Cons(name, names),
+                own,
+                rest,
+                body
+              ) {
+                Err(e) => Err(e)
+                Ok(body_tm) => Ok(core::Tm::Lam(name, dom, body_tm))
+              }
+              elab::ownership::truncate(own, base)
+              result
             }
           }
         }

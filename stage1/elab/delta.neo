@@ -52,7 +52,7 @@ pub fn def_table_insert(
   def: GlobalDef
 ): List[List[GlobalDef]] {
   match def {
-    GlobalDef::GDef(name, _, _) => def_bucket_update(table, elab::globals::name_hash(name), def)
+    GlobalDef::GDef(name, _, _, _) => def_bucket_update(table, elab::globals::name_hash(name), def)
   }
 }
 
@@ -63,7 +63,7 @@ pub fn def_table_lookup(
   match def_bucket_at(table, elab::globals::name_hash(name)) {
     Nil => None
     Cons(def, rest) => match def {
-      GlobalDef::GDef(other, _, _) => match other == name {
+      GlobalDef::GDef(other, _, _, _) => match other == name {
         True => Some(def)
         False => def_scan(rest, name)
       }
@@ -75,7 +75,7 @@ pub fn def_scan(defs: List[GlobalDef], name: String): Option[GlobalDef] {
   match defs {
     Nil => None
     Cons(def, rest) => match def {
-      GlobalDef::GDef(other, _, _) => match other == name {
+      GlobalDef::GDef(other, _, _, _) => match other == name {
         True => Some(def)
         False => def_scan(rest, name)
       }
@@ -91,7 +91,7 @@ pub fn delta_at(
 ): core::Tm {
   match def_table_lookup(defs_table, name) {
     None => fallback
-    Some(GlobalDef::GDef(_, ty, body)) => match elab::tmutil::tm_contains(1000, name, body) {
+    Some(GlobalDef::GDef(_, ty, body, _)) => match elab::tmutil::tm_contains(1000, name, body) {
       True => fallback
       False => match elab::tmutil::tm_size(1000, body) < 80u32 {
         True => elab::tmutil::apply_args(1000, elab::tmutil::wrap_lams(1000, ty, body), args)
@@ -290,13 +290,14 @@ pub fn elab_list_call(
   ctors: List[CtorSig],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   name: String,
   args: List[Surf]
 ): Result[core::Tm, ElabError] {
   match fuel == 0u32 {
     True => Err(ElabError::Trace("elab_list_call"))
     False => match args {
-      Cons(first, rest) => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, first) {
+      Cons(first, rest) => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, first) {
         Err(e) => Err(e)
         Ok(first_tm) => match core::infer::infer(10000, globals, ctx, first_tm) {
           Err(e) => Err(ElabError::Kernel(e))
@@ -313,6 +314,8 @@ pub fn elab_list_call(
                     globals,
                     ctx,
                     names,
+                    own,
+                    elab::ownership::call_modes(globals, fun_tm, args),
                     fun_tm,
                     fun_ty,
                     args

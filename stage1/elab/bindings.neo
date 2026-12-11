@@ -16,30 +16,39 @@ pub fn finish_binding_check(
   ctors: List[CtorSig],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   rest: List[Surf],
   tail: Surf,
   name: String,
+  entry: U32,
   ty_val: core::Val,
   value_tm: core::Tm,
   expected: core::Val
 ): Result[core::Tm, ElabError] {
   match core::eval::quote(10000, core::apply::ctx_len(ctx), ty_val) {
     Err(e) => Err(ElabError::Kernel(e))
-    Ok(ty_tm) => match elab_bindings_check(
-      fuel,
-      globals,
-      ctors,
-      Cons(ty_val, ctx),
-      Cons(name, names),
-      rest,
-      tail,
-      expected
-    ) {
-      Err(e) => Err(e)
-      Ok(body_tm) => Ok(core::Tm::App(
-        core::Tm::Lam(name, ty_tm, body_tm),
-        value_tm
-      ))
+    Ok(ty_tm) => {
+      let base = own.length()
+      elab::ownership::push(own, entry)
+      let result: Result[core::Tm, ElabError] = match elab_bindings_check(
+        fuel,
+        globals,
+        ctors,
+        Cons(ty_val, ctx),
+        Cons(name, names),
+        own,
+        rest,
+        tail,
+        expected
+      ) {
+        Err(e) => Err(e)
+        Ok(body_tm) => Ok(core::Tm::App(
+          core::Tm::Lam(name, ty_tm, body_tm),
+          value_tm
+        ))
+      }
+      elab::ownership::truncate(own, base)
+      result
     }
   }
 }
@@ -50,6 +59,7 @@ pub fn elab_bindings_check(
   ctors: List[CtorSig],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   bindings: List[Surf],
   tail: Surf,
   expected: core::Val
@@ -57,19 +67,20 @@ pub fn elab_bindings_check(
   match fuel == 0u32 {
     True => Err(ElabError::Trace("elab_bindings_check"))
     False => match bindings {
-      Nil => elab_check(fuel - 1u32, globals, ctors, ctx, names, tail, expected)
+      Nil => elab_check(fuel - 1u32, globals, ctors, ctx, names, own, tail, expected)
       Cons(binding, rest) => match binding {
-        Surf::SBinding(_, name, _, ty_surf, value) => match elab::types::as_option(ty_surf) {
+        Surf::SBinding(_, name, mutable, ty_surf, value) => match elab::types::as_option(ty_surf) {
           Some(annotation) => match elab::types::elab_type(fuel - 1u32, ctx, names, annotation) {
             Err(e) => Err(e)
             Ok(ty_tm) => match elab::types::elab_eval(ctx, ty_tm) {
               Err(e) => Err(e)
-              Ok(ty_val) => match elab_check(
+              Ok(ty_val) => match elab::expr::elab_consumed_check(
                 fuel - 1u32,
                 globals,
                 elab::ctors_for_domain(globals, ty_val),
                 ctx,
                 names,
+                own,
                 value,
                 ty_val
               ) {
@@ -80,9 +91,11 @@ pub fn elab_bindings_check(
                   ctors,
                   ctx,
                   names,
+                  own,
                   rest,
                   tail,
                   name,
+                  elab::ownership::binding_entry(mutable),
                   ty_val,
                   value_tm,
                   expected
@@ -92,7 +105,7 @@ pub fn elab_bindings_check(
           }
           None => match elab::expr::is_bare_numeral(value) {
             True => Err(ElabError::Unsupported)
-            False => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, value) {
+            False => match elab::expr::elab_consumed_value(fuel - 1u32, globals, ctx, names, own, value) {
             Err(e) => Err(e)
             Ok(value_tm) => match core::infer::infer(10000, globals, ctx, value_tm) {
               Err(e) => Err(ElabError::Kernel(e))
@@ -102,9 +115,11 @@ pub fn elab_bindings_check(
                 ctors,
                 ctx,
                 names,
+                own,
                 rest,
                 tail,
                 name,
+                elab::ownership::binding_entry(mutable),
                 ty_val,
                 value_tm,
                 expected
@@ -166,12 +181,13 @@ pub fn elab_check_fallback(
   ctors: List[CtorSig],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   surf: Surf,
   expected: core::Val
 ): Result[core::Tm, ElabError] {
   match fuel == 0u32 {
     True => Err(ElabError::Trace("elab_check_fallback"))
-    False => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, surf) {
+    False => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, surf) {
       Err(e) => Err(e)
       Ok(tm) => match core::check::check(10000, globals, ctx, tm, expected) {
         Err(e) => Err(ElabError::Kernel(e))
@@ -225,15 +241,16 @@ fn elab_bind_check(
   ctors: List[CtorSig],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   args: List[Surf],
   expected: core::Val
 ): Result[core::Tm, ElabError] {
   match args {
     Cons(m, Cons(kk, Nil)) => match elab::method::io_ty_arg(expected) {
-      Err(_) => elab_bind_fallback(fuel, globals, ctx, names, args, expected)
+      Err(_) => elab_bind_fallback(fuel, globals, ctx, names, own, args, expected)
       Ok(b_val) => match core::eval::quote(10000, core::apply::ctx_len(ctx), b_val) {
         Err(e) => Err(ElabError::Kernel(e))
-        Ok(b_tm) => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, m) {
+        Ok(b_tm) => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, m) {
           Err(e) => Err(e)
           Ok(m_tm) => match core::infer::infer(10000, globals, ctx, m_tm) {
             Err(e) => Err(ElabError::Kernel(e))
@@ -247,6 +264,7 @@ fn elab_bind_check(
                   ctors,
                   ctx,
                   names,
+                  own,
                   kk,
                   bind_cont_type(ctx, a_val, b_tm)
                 ) {
@@ -301,10 +319,11 @@ fn elab_bind_fallback(
   globals: fn(String) -> Option[core::EnumInfo],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   args: List[Surf],
   expected: core::Val
 ): Result[core::Tm, ElabError] {
-  match elab::method::elab_io_call(fuel, globals, ctx, names, "IO::bind", args) {
+  match elab::method::elab_io_call(fuel, globals, ctx, names, own, "IO::bind", args) {
     Err(e) => Err(e)
     Ok(io_tm) => match core::check::check(10000, globals, ctx, io_tm, expected) {
       Err(e) => Err(ElabError::Kernel(e))
@@ -319,11 +338,12 @@ pub fn elab_check(
   ctors: List[CtorSig],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   surf: Surf,
   expected: core::Val
 ): Result[core::Tm, ElabError] {
   let span = surface::span_of(surf)
-  match elab_check_inner(fuel, globals, ctors, ctx, names, surf, expected) {
+  match elab_check_inner(fuel, globals, ctors, ctx, names, own, surf, expected) {
     Ok(tm) => Ok(tm)
     Err(e) => Err(locate(span, e))
   }
@@ -335,6 +355,7 @@ fn elab_check_inner(
   ctors: List[CtorSig],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   surf: Surf,
   expected: core::Val
 ): Result[core::Tm, ElabError] {
@@ -342,7 +363,7 @@ fn elab_check_inner(
     True => Err(ElabError::Trace("elab_check"))
     False => match surf {
       Surf::SVar(_, name) => match elab::types::lookup(name, names) {
-        Some(_) => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, surf) {
+        Some(_) => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, surf) {
           Err(e) => Err(e)
           Ok(tm) => match core::check::check(10000, globals, ctx, tm, expected) {
             Err(e) => Err(ElabError::Kernel(e))
@@ -350,8 +371,8 @@ fn elab_check_inner(
           }
         }
         None => match elab::enums::find_ctor_sig(name, ctors) {
-          Some(_) => elab::cfun::elab_ctor_check(fuel - 1u32, globals, ctors, ctx, names, name, Nil, expected)
-          None => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, surf) {
+          Some(_) => elab::cfun::elab_ctor_check(fuel - 1u32, globals, ctors, ctx, names, own, name, Nil, expected)
+          None => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, surf) {
             Err(e) => Err(e)
             Ok(tm) => match core::check::check(10000, globals, ctx, tm, expected) {
               Err(e) => Err(ElabError::Kernel(e))
@@ -361,8 +382,8 @@ fn elab_check_inner(
         }
       }
       Surf::SPath(_, name) => match elab::enums::find_ctor_sig(name, ctors) {
-        Some(_) => elab::cfun::elab_ctor_check(fuel - 1u32, globals, ctors, ctx, names, name, Nil, expected)
-        None => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, surf) {
+        Some(_) => elab::cfun::elab_ctor_check(fuel - 1u32, globals, ctors, ctx, names, own, name, Nil, expected)
+        None => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, surf) {
           Err(e) => Err(e)
           Ok(tm) => match core::check::check(10000, globals, ctx, tm, expected) {
             Err(e) => Err(ElabError::Kernel(e))
@@ -382,6 +403,7 @@ fn elab_check_inner(
                   ctors,
                   ctx,
                   names,
+                  own,
                   arg,
                   inner
                 ) {
@@ -398,6 +420,7 @@ fn elab_check_inner(
                 globals,
                 ctx,
                 names,
+                own,
                 name,
                 surface::to_list(1000, args)
               ) {
@@ -418,6 +441,7 @@ fn elab_check_inner(
               ctors,
               ctx,
               names,
+              own,
               surface::to_list(1000, args),
               expected
             )
@@ -428,6 +452,7 @@ fn elab_check_inner(
             ctors,
             ctx,
             names,
+            own,
             name,
             surface::to_list(1000, args),
             expected
@@ -440,6 +465,7 @@ fn elab_check_inner(
                 ctors,
                 ctx,
                 names,
+                own,
                 name,
                 surface::to_list(1000, args)
               ) {
@@ -455,6 +481,7 @@ fn elab_check_inner(
                 ctors,
                 ctx,
                 names,
+                own,
                 name,
                 surface::to_list(1000, args)
               ) {
@@ -464,6 +491,8 @@ fn elab_check_inner(
                   globals,
                   ctx,
                   names,
+                  own,
+                  elab::ownership::call_modes(globals, fun_tm, surface::to_list(1000, args)),
                   fun_tm,
                   fun_ty,
                   surface::to_list(1000, args)
@@ -474,7 +503,7 @@ fn elab_check_inner(
                     Ok(Unit) => Ok(app_tm)
                   }
                 }
-                Ok(None) => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, Surf::SVar(Span::SNone, name)) {
+                Ok(None) => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, Surf::SVar(Span::SNone, name)) {
                   Err(e) => Err(e)
                   Ok(fun_tm) => match core::infer::infer(10000, globals, ctx, fun_tm) {
                     Err(e) => Err(ElabError::Kernel(e))
@@ -483,6 +512,8 @@ fn elab_check_inner(
                       globals,
                       ctx,
                       names,
+                      own,
+                      elab::ownership::call_modes(globals, fun_tm, surface::to_list(1000, args)),
                       fun_tm,
                       fun_ty,
                       surface::to_list(1000, args)
@@ -497,7 +528,7 @@ fn elab_check_inner(
                 }
               }
             }
-            Cons(_, _) => match elab::app::elab_app_expr(fuel - 1u32, globals, ctx, names, head, implicit, args) {
+            Cons(_, _) => match elab::app::elab_app_expr(fuel - 1u32, globals, ctx, names, own, head, implicit, args) {
               Err(e) => Err(e)
               Ok(app_tm) => match core::check::check(10000, globals, ctx, app_tm, expected) {
                 Err(e) => Err(ElabError::Kernel(e))
@@ -508,7 +539,7 @@ fn elab_check_inner(
         }
             }
           }
-        None => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
+        None => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
       }
       Surf::SBin(_, op, lhs, rhs) => elab::dump::elab_bin_check(
         fuel - 1u32,
@@ -516,18 +547,20 @@ fn elab_check_inner(
         ctors,
         ctx,
         names,
+        own,
         op,
         lhs,
         rhs,
         expected
       )
-      Surf::SParen(_, inner) => elab_check(fuel - 1u32, globals, ctors, ctx, names, inner, expected)
+      Surf::SParen(_, inner) => elab_check(fuel - 1u32, globals, ctors, ctx, names, own, inner, expected)
       Surf::SAssert(span, lhs, rhs) => elab_check(
         fuel - 1u32,
         globals,
         ctors,
         ctx,
         names,
+        own,
         surface::assert_expr(span, lhs, rhs),
         expected
       )
@@ -541,6 +574,7 @@ fn elab_check_inner(
             elab::ctors_for_domain(globals, ty_val),
             ctx,
             names,
+            own,
             inner,
             ty_val
           )
@@ -552,34 +586,35 @@ fn elab_check_inner(
         ctors,
         ctx,
         names,
+        own,
         surface::to_list(1000, bindings),
         tail,
         expected
       )
-      Surf::SNil => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::SCons(_, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::ONone => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::OSome(_) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::SProgram(_) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::SMod(_, _, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::SUse(_, _, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::SUseName(_, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::SUseGlob(_, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::SUseGroup(_, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::SEnum(_, _, _, _, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::SCtor(_, _, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::SField(_, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::SFn(_, _, _, _, _, _, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::SImpl(_, _, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::SExtern(_, _, _, _, _, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::SParam(_, _, _, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::SBlock(_, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::SBinding(_, _, _, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::SBinder(_, _, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::SArm(_, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::SPatWild(_) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::SPatVar(_, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::SPatCtor(_, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
+      Surf::SNil => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::SCons(_, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::ONone => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::OSome(_) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::SProgram(_) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::SMod(_, _, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::SUse(_, _, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::SUseName(_, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::SUseGlob(_, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::SUseGroup(_, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::SEnum(_, _, _, _, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::SCtor(_, _, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::SField(_, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::SFn(_, _, _, _, _, _, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::SImpl(_, _, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::SExtern(_, _, _, _, _, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::SParam(_, _, _, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::SBlock(_, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::SBinding(_, _, _, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::SBinder(_, _, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::SArm(_, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::SPatWild(_) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::SPatVar(_, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::SPatCtor(_, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
       Surf::SNum(_, n) => match expected_is_u32(expected) {
         True => Ok(core::Tm::Ctor("U32", n, core::Tm::TNil))
         False => match expected_is_nat(expected) {
@@ -592,25 +627,26 @@ fn elab_check_inner(
       }
       Surf::SNumU32(_, n) => match expected_is_u32(expected) {
         True => Ok(core::Tm::Ctor("U32", n, core::Tm::TNil))
-        False => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
+        False => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
       }
-      Surf::SStr(_, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::SBytes(_, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::SType(_, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::SProp(_) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
-      Surf::SFnType(_, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
+      Surf::SStr(_, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::SBytes(_, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::SType(_, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::SProp(_) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+      Surf::SFnType(_, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
       Surf::SFnLam(_, binders, body) => elab::expr::elab_lam_check(
         fuel - 1u32,
         globals,
         ctors,
         ctx,
         names,
+        own,
         surface::to_list(1000, binders),
         body,
         expected
       )
       Surf::SMethod(_, receiver, name, site, implicit, args) => match elab::field::is_projection(site) {
-        True => match elab::field::elab_projection(fuel - 1u32, globals, ctx, names, receiver, implicit, site, name) {
+        True => match elab::field::elab_projection(fuel - 1u32, globals, ctx, names, own, receiver, implicit, site, name) {
           Err(e) => Err(e)
           Ok(tm) => match core::check::check(10000, globals, ctx, tm, expected) {
             Err(e) => Err(ElabError::Kernel(e))
@@ -623,24 +659,26 @@ fn elab_check_inner(
           ctors,
           ctx,
           names,
+          own,
           receiver,
           name,
           surface::to_list(1000, args),
           expected
         )
       }
-      Surf::SBin(_, _, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
+      Surf::SBin(_, _, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
       Surf::SMatch(_, scrut, arms) => elab::match_expr::elab_match_check(
         fuel - 1u32,
         globals,
         ctors,
         ctx,
         names,
+        own,
         scrut,
         arms,
         expected
       )
-      Surf::SEq(_, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, surf, expected)
+      Surf::SEq(_, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
       Surf::SRefl(_) => elab::method::elab_refl_check(globals, ctx, expected)
     }
   }

@@ -13,7 +13,7 @@ pub fn dump_defs(fuel: U32, defs: List[GlobalDef], acc: String): String {
     True => acc
     False => match defs {
       Nil => acc
-      Cons(GlobalDef::GDef(name, ty, _), rest) => dump_defs(
+      Cons(GlobalDef::GDef(name, ty, _, _), rest) => dump_defs(
         fuel - 1u32,
         rest,
         acc.concat(name).concat(" = ").concat(core::show::show_tm(1000, Nil, ty)).concat("\n")
@@ -159,6 +159,7 @@ pub fn elab_bin_check(
   ctors: List[CtorSig],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   op: U32,
   lhs: Surf,
   rhs: Surf,
@@ -175,6 +176,7 @@ pub fn elab_bin_check(
             ctors,
             ctx,
             names,
+            own,
             lhs,
             expected
           ) {
@@ -185,6 +187,7 @@ pub fn elab_bin_check(
               ctors,
               ctx,
               names,
+              own,
               rhs,
               expected
             ) {
@@ -195,21 +198,21 @@ pub fn elab_bin_check(
               ))
             }
           }
-          None => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+          None => elab_bin_expr(fuel - 1u32, globals, ctx, names, own, op, lhs, rhs)
         }
-        core::Val::VNil => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
-        core::Val::VCons(_, _) => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
-        core::Val::VVar(_) => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
-        core::Val::VConst(_) => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
-        core::Val::VType(_) => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
-        core::Val::VProp => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
-        core::Val::VCtor(_, _, _) => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
-        core::Val::VPi(_, _, _, _) => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
-        core::Val::VLam(_, _, _, _) => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
-        core::Val::VApp(_, _) => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+        core::Val::VNil => elab_bin_expr(fuel - 1u32, globals, ctx, names, own, op, lhs, rhs)
+        core::Val::VCons(_, _) => elab_bin_expr(fuel - 1u32, globals, ctx, names, own, op, lhs, rhs)
+        core::Val::VVar(_) => elab_bin_expr(fuel - 1u32, globals, ctx, names, own, op, lhs, rhs)
+        core::Val::VConst(_) => elab_bin_expr(fuel - 1u32, globals, ctx, names, own, op, lhs, rhs)
+        core::Val::VType(_) => elab_bin_expr(fuel - 1u32, globals, ctx, names, own, op, lhs, rhs)
+        core::Val::VProp => elab_bin_expr(fuel - 1u32, globals, ctx, names, own, op, lhs, rhs)
+        core::Val::VCtor(_, _, _) => elab_bin_expr(fuel - 1u32, globals, ctx, names, own, op, lhs, rhs)
+        core::Val::VPi(_, _, _, _) => elab_bin_expr(fuel - 1u32, globals, ctx, names, own, op, lhs, rhs)
+        core::Val::VLam(_, _, _, _) => elab_bin_expr(fuel - 1u32, globals, ctx, names, own, op, lhs, rhs)
+        core::Val::VApp(_, _) => elab_bin_expr(fuel - 1u32, globals, ctx, names, own, op, lhs, rhs)
         core::Val::VError(e) => Err(ElabError::Kernel(e))
       }
-      False => elab_bin_expr(fuel - 1u32, globals, ctx, names, op, lhs, rhs)
+      False => elab_bin_expr(fuel - 1u32, globals, ctx, names, own, op, lhs, rhs)
     }
   }
 }
@@ -219,13 +222,14 @@ pub fn elab_bin_expr(
   globals: fn(String) -> Option[core::EnumInfo],
   ctx: List[core::Val],
   names: List[String],
+  own: Vec[U32],
   op: U32,
   lhs: Surf,
   rhs: Surf
 ): Result[core::Tm, ElabError] {
   match fuel == 0u32 {
     True => Err(ElabError::Trace("elab_bin_expr"))
-    False => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, lhs) {
+    False => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, lhs) {
       Err(e) => Err(e)
       Ok(lhs_tm) => match core::infer::infer(10000, globals, ctx, lhs_tm) {
         Err(e) => Err(ElabError::Kernel(e))
@@ -236,6 +240,7 @@ pub fn elab_bin_expr(
             globals,
             ctx,
             names,
+            own,
             rhs,
             core::Val::VInd(type_name, type_args)
           ) {

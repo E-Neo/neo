@@ -124,6 +124,7 @@ pub fn compile_cols(
   globals: fn(String) -> Option[core::EnumInfo],
   ctor_sigs: List[CtorSig],
   ctx: List[core::Val],
+  own: Vec[U32],
   cols: List[MatCol],
   rows: List[MatRow],
   expected: Option[core::Val]
@@ -131,12 +132,13 @@ pub fn compile_cols(
   match fuel == 0u32 {
     True => Err(ElabError::Trace("compile_cols"))
     False => match cols {
-      Nil => compile_cols_end(fuel - 1u32, globals, ctor_sigs, ctx, rows, expected)
+      Nil => compile_cols_end(fuel - 1u32, globals, ctor_sigs, ctx, own, rows, expected)
       Cons(MatCol::PatCol(ty, index), rest) => compile_cols_head(
         fuel - 1u32,
         globals,
         ctor_sigs,
         ctx,
+        own,
         ty,
         index,
         rest,
@@ -152,20 +154,28 @@ pub fn compile_cols_end(
   globals: fn(String) -> Option[core::EnumInfo],
   ctor_sigs: List[CtorSig],
   ctx: List[core::Val],
+  own: Vec[U32],
   rows: List[MatRow],
   expected: Option[core::Val]
 ): Result[core::Tm, ElabError] {
   match rows {
     Nil => Err(ElabError::Unsupported)
-    Cons(MatRow::PatRow(_, names, body), _) => elab::patterns::elab_branch_body(
-      fuel,
-      globals,
-      ctor_sigs,
-      ctx,
-      names,
-      body,
-      expected
-    )
+    Cons(MatRow::PatRow(_, names, body), _) => {
+      let base = own.length()
+      elab::ownership::pad(10000u32, own, core::apply::ctx_len(ctx))
+      let result = elab::patterns::elab_branch_body(
+        fuel,
+        globals,
+        ctor_sigs,
+        ctx,
+        names,
+        own,
+        body,
+        expected
+      )
+      elab::ownership::truncate(own, base)
+      result
+    }
   }
 }
 
@@ -174,6 +184,7 @@ pub fn compile_cols_head(
   globals: fn(String) -> Option[core::EnumInfo],
   ctor_sigs: List[CtorSig],
   ctx: List[core::Val],
+  own: Vec[U32],
   ty: core::Val,
   index: U32,
   rest: List[MatCol],
@@ -188,6 +199,7 @@ pub fn compile_cols_head(
         enum_name,
         ctor_sigs,
         ctx,
+        own,
         params,
         elab::patterns::ctor_items(ctors),
         index,
@@ -195,19 +207,19 @@ pub fn compile_cols_head(
         rows,
         expected
       )
-      Some(core::EnumInfo::FnData(_, _)) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
-      None => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
+      Some(core::EnumInfo::FnData(_, _, _)) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected)
+      None => compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected)
     }
-    core::Val::VNil => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
-    core::Val::VCons(_, _) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
-    core::Val::VVar(_) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
-    core::Val::VConst(_) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
-    core::Val::VType(_) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
-    core::Val::VProp => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
-    core::Val::VCtor(_, _, _) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
-    core::Val::VPi(_, _, _, _) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
-    core::Val::VLam(_, _, _, _) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
-    core::Val::VApp(_, _) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
+    core::Val::VNil => compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected)
+    core::Val::VCons(_, _) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected)
+    core::Val::VVar(_) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected)
+    core::Val::VConst(_) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected)
+    core::Val::VType(_) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected)
+    core::Val::VProp => compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected)
+    core::Val::VCtor(_, _, _) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected)
+    core::Val::VPi(_, _, _, _) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected)
+    core::Val::VLam(_, _, _, _) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected)
+    core::Val::VApp(_, _) => compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected)
     core::Val::VError(e) => Err(ElabError::Kernel(e))
   }
 }
@@ -217,6 +229,7 @@ pub fn compile_cols_drop(
   globals: fn(String) -> Option[core::EnumInfo],
   ctor_sigs: List[CtorSig],
   ctx: List[core::Val],
+  own: Vec[U32],
   index: U32,
   rest: List[MatCol],
   rows: List[MatRow],
@@ -227,6 +240,7 @@ pub fn compile_cols_drop(
     globals,
     ctor_sigs,
     ctx,
+    own,
     rest,
     elab::patterns::drop_col_rows(1000, rows, index, Nil),
     expected
@@ -239,6 +253,7 @@ pub fn compile_cols_enum(
   enum_name: String,
   ctor_sigs: List[CtorSig],
   ctx: List[core::Val],
+  own: Vec[U32],
   params: core::Val,
   infos: List[core::CtorInfo],
   index: U32,
@@ -247,13 +262,14 @@ pub fn compile_cols_enum(
   expected: Option[core::Val]
 ): Result[core::Tm, ElabError] {
   match elab::patterns::any_ctor_pattern(1000, rows, infos) {
-    False => compile_cols_drop(fuel, globals, ctor_sigs, ctx, index, rest, rows, expected)
+    False => compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected)
     True => match branches_for_ctors(
       fuel,
       globals,
       enum_name,
       ctor_sigs,
       ctx,
+      own,
       rest,
       index,
       params,
@@ -275,6 +291,7 @@ pub fn branches_for_ctors(
   enum_name: String,
   ctor_sigs: List[CtorSig],
   ctx: List[core::Val],
+  own: Vec[U32],
   rest: List[MatCol],
   index: U32,
   params: core::Val,
@@ -294,6 +311,7 @@ pub fn branches_for_ctors(
         enum_name,
         ctor_sigs,
         ctx,
+        own,
         rest,
         index,
         params,
@@ -314,6 +332,7 @@ pub fn branches_one(
   enum_name: String,
   ctor_sigs: List[CtorSig],
   ctx: List[core::Val],
+  own: Vec[U32],
   rest: List[MatCol],
   index: U32,
   params: core::Val,
@@ -334,6 +353,7 @@ pub fn branches_one(
           enum_name,
           ctor_sigs,
           ctx,
+          own,
           rest,
           index,
           params,
@@ -349,6 +369,7 @@ pub fn branches_one(
           enum_name,
           ctor_sigs,
           ctx,
+          own,
           rest,
           index,
           params,
@@ -373,6 +394,7 @@ pub fn branches_live(
   enum_name: String,
   ctor_sigs: List[CtorSig],
   ctx: List[core::Val],
+  own: Vec[U32],
   rest: List[MatCol],
   index: U32,
   params: core::Val,
@@ -394,6 +416,7 @@ pub fn branches_live(
       enum_name,
       ctor_sigs,
       ctx,
+      own,
       rest,
       index,
       params,
@@ -415,6 +438,7 @@ pub fn branches_live(
         globals,
         ctor_sigs,
         next_ctx,
+        own,
         next_cols,
         live,
         expected_apply(
@@ -430,6 +454,7 @@ pub fn branches_live(
           enum_name,
           ctor_sigs,
           ctx,
+          own,
           rest,
           index,
           params,
@@ -453,6 +478,7 @@ pub fn branches_tail(
   enum_name: String,
   ctor_sigs: List[CtorSig],
   ctx: List[core::Val],
+  own: Vec[U32],
   rest: List[MatCol],
   index: U32,
   params: core::Val,
@@ -471,6 +497,7 @@ pub fn branches_tail(
     enum_name,
     ctor_sigs,
     ctx,
+    own,
     rest,
     index,
     params,

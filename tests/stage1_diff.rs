@@ -312,3 +312,68 @@ fn kernel_type_dump_differential() {
         assert!(mismatches.is_empty(), "{}", mismatches.join("\n\n"));
     });
 }
+
+#[test]
+fn ownership_verdict_differential() {
+    with_stack(|| {
+        let globals = load("stage1/driver.neo");
+        check_verdicts(
+            &globals,
+            "ownership_accept",
+            true,
+            &[
+                (
+                    "move_once",
+                    "struct P { x: U32 }\nfn f(p: P): U32 {\n  let q = p\n  q.x\n}",
+                ),
+                (
+                    "borrow_reuse",
+                    "struct P { x: U32 }\nfn g(p: &P): U32 {\n  p.x\n}\nfn f(p: P): U32 {\n  g(p) + g(p)\n}",
+                ),
+                (
+                    "field_reuse",
+                    "struct P { x: U32 }\nfn f(p: P): U32 {\n  p.x + p.x\n}",
+                ),
+                (
+                    "enum_reuse",
+                    "enum E {\n  A\n  B\n}\nfn f(e: E): E {\n  let x = e\n  x\n}",
+                ),
+                (
+                    "mut_receiver",
+                    "fn g(x: &mut U32): U32 {\n  x\n}\nfn f(): U32 {\n  let mut n = 1u32\n  g(n)\n}",
+                ),
+            ],
+        );
+        check_verdicts(
+            &globals,
+            "ownership_reject",
+            false,
+            &[
+                (
+                    "use_after_move",
+                    "struct P { x: U32 }\nfn f(p: P): U32 {\n  let q = p\n  p.x\n}",
+                ),
+                (
+                    "use_after_move_call",
+                    "struct P { x: U32 }\nfn g(p: P): U32 {\n  p.x\n}\nfn f(p: P): U32 {\n  let a = g(p)\n  g(p)\n}",
+                ),
+                (
+                    "move_out_of_borrow",
+                    "struct P { x: U32 }\nfn f(p: &P): P {\n  p\n}",
+                ),
+                (
+                    "move_out_of_borrow_let",
+                    "struct P { x: U32 }\nfn f(p: &P): P {\n  let q = p\n  q\n}",
+                ),
+                (
+                    "match_borrowed_struct",
+                    "struct P { x: U32 }\nfn f(p: &P): U32 {\n  match p {\n    _ => 0u32\n  }\n}",
+                ),
+                (
+                    "immutable_inout_arg",
+                    "struct P { x: U32 }\nfn g(p: &mut P): U32 {\n  p.x\n}\nfn f(p: P): U32 {\n  g(p)\n}",
+                ),
+            ],
+        );
+    });
+}

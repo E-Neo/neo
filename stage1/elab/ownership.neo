@@ -1,0 +1,544 @@
+use super::super::frontend::surface
+use super::super::frontend::surface::Surf
+use super::super::kernel::core
+use super::ElabError
+use super::ParamInfo
+use list_reverse
+
+// The ownership table is parallel to the elaboration context, one entry per
+// local. It is a `Vec` because vectors are not linear in Neo: every caller
+// aliases the same backing store, so in-place updates are visible without
+// threading a returned table through every elaborator.
+//
+// Each entry packs three facts:
+//   bit 0    moved
+//   bits 1-2 access (0 owned, 1 shared, 2 unique)
+//   bit 3    mutable place
+
+pub fn owned(): U32 {
+  0u32
+}
+
+pub fn shared(): U32 {
+  2u32
+}
+
+pub fn unique(): U32 {
+  12u32
+}
+
+pub fn mutable_local(): U32 {
+  8u32
+}
+
+pub fn binding_entry(mutable: Bool): U32 {
+  match mutable {
+    True => mutable_local()
+    False => owned()
+  }
+}
+
+fn param_entry(mode: U32): U32 {
+  match mode == 1u32 {
+    True => shared()
+    False => match mode == 2u32 {
+      True => unique()
+      False => owned()
+    }
+  }
+}
+
+/// The declared modes of the explicit parameters, in source order.
+pub fn explicit_modes(infos: List[ParamInfo]): List[U32] {
+  match infos {
+    Nil => Nil
+    Cons(ParamInfo::PInfo(_, _, implicit, mode), rest) => match implicit {
+      True => explicit_modes(rest)
+      False => Cons(mode, explicit_modes(rest))
+    }
+  }
+}
+
+fn const_head(tm: core::Tm): Option[String] {
+  match tm {
+    core::Tm::TNil => None
+    core::Tm::TCons(_, _) => None
+    core::Tm::Var(_) => None
+    core::Tm::Const(name) => Some(name)
+    core::Tm::Ty(_) => None
+    core::Tm::PropTy => None
+    core::Tm::Ind(_, _) => None
+    core::Tm::Ctor(_, _, _) => None
+    core::Tm::Pi(_, _, _) => None
+    core::Tm::Lam(_, _, _) => None
+    core::Tm::App(f, _) => const_head(f)
+    core::Tm::Match(_, _) => None
+    core::Tm::TBrNil => None
+    core::Tm::TBrCons(_, _, _, _) => None
+    core::Tm::Eq(_, _) => None
+    core::Tm::ReflTm(_) => None
+    core::Tm::J(_, _, _, _, _, _) => None
+    core::Tm::NatLit(_) => None
+  }
+}
+
+
+/// The modes of a direct call's arguments, aligned one-for-one. Unknown
+/// callees and partial applications fall back to treating every argument as
+/// owned, which is sound but stricter.
+fn aligned(modes: List[U32], args: List[Surf]): Bool {
+  match modes {
+    Nil => match args {
+      Nil => True
+      Cons(_, _) => False
+    }
+    Cons(_, rest) => match args {
+      Nil => False
+      Cons(_, more) => aligned(rest, more)
+    }
+  }
+}
+
+pub fn call_modes(
+  globals: fn(String) -> Option[core::EnumInfo],
+  fun_tm: core::Tm,
+  args: List[Surf]
+): List[U32] {
+  match const_head(fun_tm) {
+    Some(name) => match globals(name) {
+      Some(core::EnumInfo::FnData(_, _, modes)) => match aligned(modes, args) {
+        True => modes
+        False => Nil
+      }
+      Some(core::EnumInfo::EnumData(_, _, _, _, _)) => Nil
+      None => Nil
+    }
+    None => Nil
+  }
+}
+
+pub fn arg_mode(modes: List[U32]): U32 {
+  match modes {
+    Nil => 0u32
+    Cons(mode, _) => mode
+  }
+}
+
+pub fn tail_modes(modes: List[U32]): List[U32] {
+  match modes {
+    Nil => Nil
+    Cons(_, rest) => rest
+  }
+}
+
+pub fn check_arg(
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  arg: Surf,
+  mode: U32
+): Result[Unit, ElabError] {
+  match mode == 2u32 {
+    True => check_mutable_place(ctx, names, own, arg)
+    False => match mode == 1u32 {
+      True => Ok(Unit)
+      False => check_owned_use(globals, ctx, names, own, arg)
+    }
+  }
+}
+
+pub fn consume_arg(
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  arg: Surf,
+  mode: U32
+): Result[Unit, ElabError] {
+  match mode == 0u32 {
+    True => consume(globals, ctx, names, own, arg)
+    False => Ok(Unit)
+  }
+}
+
+fn check_mutable_place(
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  surf: Surf
+): Result[Unit, ElabError] {
+  match stripped_index(names, surf) {
+    None => Ok(Unit)
+    Some(index) => match is_mutable(own, level_of(ctx, index)) {
+      True => Ok(Unit)
+      False => Err(ElabError::Message(
+        "cannot assign through an immutable place; bind it with `let mut` or take a `&mut` parameter"
+      ))
+    }
+  }
+}
+
+/// Build the initial table for a function's parameters, in source order.
+pub fn from_infos(infos: List[ParamInfo]): Vec[U32] {
+  from_infos_go(infos, Nil)
+}
+
+fn from_infos_go(infos: List[ParamInfo], acc: List[U32]): Vec[U32] {
+  match infos {
+    Nil => list_reverse[U32](acc, Nil).to_vec()
+    Cons(ParamInfo::PInfo(_, _, _, mode), rest) => from_infos_go(
+      rest,
+      Cons(param_entry(mode), acc)
+    )
+  }
+}
+
+pub fn push(own: Vec[U32], entry: U32): Unit {
+  let mut table = own
+  table.push(entry)
+}
+
+pub fn truncate(own: Vec[U32], len: U32): Unit {
+  match (len <= own.length()) {
+    True => {
+      let mut table = own
+      table.truncate(len)
+    }
+    False => Unit
+  }
+}
+
+pub fn set(own: Vec[U32], level: U32, entry: U32): Unit {
+  match (level < own.length()) {
+    True => {
+      let mut table = own
+      table.set(level, entry)
+    }
+    False => Unit
+  }
+}
+
+/// Grow the table with owned entries until it matches the context.
+pub fn pad(fuel: U32, own: Vec[U32], len: U32): Unit {
+  match fuel == 0u32 {
+    True => Unit
+    False => match (own.length() < len) {
+      True => {
+        push(own, owned())
+        pad(fuel - 1u32, own, len)
+      }
+      False => Unit
+    }
+  }
+}
+
+/// The entry for a de Bruijn level, or the owned default if absent.
+pub fn get(own: Vec[U32], level: U32): U32 {
+  match (level < own.length()) {
+    True => own.get(level)
+    False => owned()
+  }
+}
+
+pub fn is_moved(own: Vec[U32], level: U32): Bool {
+  get(own, level) % 2u32 == 1u32
+}
+
+pub fn mark_moved(own: Vec[U32], level: U32): Unit {
+  set(own, level, get(own, level) + 1u32)
+}
+
+pub fn is_owned(own: Vec[U32], level: U32): Bool {
+  get(own, level) / 2u32 % 4u32 == 0u32
+}
+
+pub fn is_mutable(own: Vec[U32], level: U32): Bool {
+  get(own, level) / 8u32 % 2u32 == 1u32
+}
+
+/// A de Bruijn index (0 is the innermost local) as a table level.
+pub fn level_of(ctx: List[core::Val], index: U32): U32 {
+  core::apply::ctx_len(ctx) - 1u32 - index
+}
+
+fn type_at(ctx: List[core::Val], index: U32): Result[core::Val, ElabError] {
+  match core::apply::ctx_get(ctx, index) {
+    Ok(ty) => Ok(ty)
+    Err(e) => Err(ElabError::Kernel(e))
+  }
+}
+
+fn stripped_index(names: List[String], surf: Surf): Option[U32] {
+  match surf {
+    Surf::SNil => None
+    Surf::SCons(_, _) => None
+    Surf::ONone => None
+    Surf::OSome(_) => None
+    Surf::SProgram(_) => None
+    Surf::SMod(_, _, _, _) => None
+    Surf::SUse(_, _, _, _) => None
+    Surf::SUseName(_, _, _) => None
+    Surf::SUseGlob(_, _) => None
+    Surf::SUseGroup(_, _, _) => None
+    Surf::SEnum(_, _, _, _, _, _) => None
+    Surf::SCtor(_, _, _, _) => None
+    Surf::SField(_, _, _) => None
+    Surf::SFn(_, _, _, _, _, _, _, _) => None
+    Surf::SImpl(_, _, _, _) => None
+    Surf::SExtern(_, _, _, _, _, _, _) => None
+    Surf::SParam(_, _, _, _, _) => None
+    Surf::SBlock(_, _, _) => None
+    Surf::SBinding(_, _, _, _, _) => None
+    Surf::SBinder(_, _, _, _) => None
+    Surf::SArm(_, _, _) => None
+    Surf::SPatWild(_) => None
+    Surf::SPatVar(_, _) => None
+    Surf::SPatCtor(_, _, _) => None
+    Surf::SVar(_, name) => elab::types::lookup(name, names)
+    Surf::SPath(_, _) => None
+    Surf::SNum(_, _) => None
+    Surf::SNumU32(_, _) => None
+    Surf::SStr(_, _) => None
+    Surf::SBytes(_, _) => None
+    Surf::SType(_, _) => None
+    Surf::SProp(_) => None
+    Surf::SFnType(_, _, _) => None
+    Surf::SFnLam(_, _, _) => None
+    Surf::SApp(_, _, _, _) => None
+    Surf::SMethod(_, _, _, _, _, _) => None
+    Surf::SBin(_, _, _, _) => None
+    Surf::SMatch(_, _, _) => None
+    Surf::SEq(_, _, _) => None
+    Surf::SRefl(_) => None
+    Surf::SAscribe(_, _, _) => None
+    Surf::SParen(_, inner) => stripped_index(names, inner)
+    Surf::SAssert(_, _, _) => None
+  }
+}
+
+/// A local variable is linear when it is a whole struct value.
+pub fn is_linear(
+  globals: fn(String) -> Option[core::EnumInfo],
+  ty: core::Val
+): Bool {
+  match ty {
+    core::Val::VInd(name, _) => is_struct(globals, name)
+    core::Val::VNil => False
+    core::Val::VCons(_, _) => False
+    core::Val::VVar(_) => False
+    core::Val::VConst(_) => False
+    core::Val::VType(_) => False
+    core::Val::VProp => False
+    core::Val::VCtor(_, _, _) => False
+    core::Val::VPi(_, _, _, _) => False
+    core::Val::VLam(_, _, _, _) => False
+    core::Val::VApp(_, _) => False
+    core::Val::VError(_) => False
+  }
+}
+
+/// Structs are single-constructor types whose constructor repeats the type
+/// name; `Unit` and `IO` are the atom-like prelude exceptions.
+fn is_struct(globals: fn(String) -> Option[core::EnumInfo], name: String): Bool {
+  match name == "Unit" {
+    True => False
+    False => match name == "IO" {
+      True => False
+      False => match globals(name) {
+        Some(core::EnumInfo::EnumData(type_name, _, _, _, ctors)) => match ctors {
+          core::CtorList::CCons(core::CtorInfo::CtorData(ctor_name, _, _, _, _, _), core::CtorList::CNil) => match elab::enums::path_short(ctor_name) == elab::enums::path_short(type_name) {
+            True => True
+            False => False
+          }
+          core::CtorList::CCons(_, _) => False
+          core::CtorList::CNil => False
+        }
+        Some(core::EnumInfo::FnData(_, _, _)) => False
+        None => False
+      }
+    }
+  }
+}
+
+pub fn is_moved_var(
+  ctx: List[core::Val],
+  own: Vec[U32],
+  index: U32
+): Bool {
+  is_moved(own, level_of(ctx, index))
+}
+
+fn mark_var(ctx: List[core::Val], own: Vec[U32], index: U32): Unit {
+  mark_moved(own, level_of(ctx, index))
+}
+
+fn check_tail(
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  surf: Surf
+): Result[Unit, ElabError] {
+  match check_owned_use(globals, ctx, names, own, surf) {
+    Err(e) => Err(elab::locate(surface::span_of(surf), e))
+    Ok(Unit) => Ok(Unit)
+  }
+}
+
+/// Reject a borrow escaping through the function's return position.
+pub fn check_return(
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  surf: Surf
+): Result[Unit, ElabError] {
+  match surf {
+    Surf::SNil => check_tail(globals, ctx, names, own, surf)
+    Surf::SCons(_, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::ONone => check_tail(globals, ctx, names, own, surf)
+    Surf::OSome(_) => check_tail(globals, ctx, names, own, surf)
+    Surf::SProgram(_) => check_tail(globals, ctx, names, own, surf)
+    Surf::SMod(_, _, _, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SUse(_, _, _, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SUseName(_, _, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SUseGlob(_, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SUseGroup(_, _, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SEnum(_, _, _, _, _, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SCtor(_, _, _, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SField(_, _, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SFn(_, _, _, _, _, _, _, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SImpl(_, _, _, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SExtern(_, _, _, _, _, _, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SParam(_, _, _, _, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SBlock(_, _, tail) => check_return(globals, ctx, names, own, tail)
+    Surf::SBinding(_, _, _, _, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SBinder(_, _, _, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SArm(_, _, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SPatWild(_) => check_tail(globals, ctx, names, own, surf)
+    Surf::SPatVar(_, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SPatCtor(_, _, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SVar(_, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SPath(_, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SNum(_, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SNumU32(_, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SStr(_, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SBytes(_, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SType(_, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SProp(_) => check_tail(globals, ctx, names, own, surf)
+    Surf::SFnType(_, _, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SFnLam(_, _, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SApp(_, _, _, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SMethod(_, _, _, _, _, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SBin(_, _, _, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SMatch(_, _, arms) => check_return_arms(globals, ctx, names, own, arms)
+    Surf::SEq(_, _, _) => check_tail(globals, ctx, names, own, surf)
+    Surf::SRefl(_) => check_tail(globals, ctx, names, own, surf)
+    Surf::SAscribe(_, inner, _) => check_return(globals, ctx, names, own, inner)
+    Surf::SParen(_, inner) => check_return(globals, ctx, names, own, inner)
+    Surf::SAssert(_, _, _) => check_tail(globals, ctx, names, own, surf)
+  }
+}
+
+fn check_return_arms(
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  arms: Surf
+): Result[Unit, ElabError] {
+  match arms {
+    Surf::SNil => Ok(Unit)
+    Surf::SCons(_, _) => Ok(Unit)
+    Surf::ONone => Ok(Unit)
+    Surf::OSome(_) => Ok(Unit)
+    Surf::SProgram(_) => Ok(Unit)
+    Surf::SMod(_, _, _, _) => Ok(Unit)
+    Surf::SUse(_, _, _, _) => Ok(Unit)
+    Surf::SUseName(_, _, _) => Ok(Unit)
+    Surf::SUseGlob(_, _) => Ok(Unit)
+    Surf::SUseGroup(_, _, _) => Ok(Unit)
+    Surf::SEnum(_, _, _, _, _, _) => Ok(Unit)
+    Surf::SCtor(_, _, _, _) => Ok(Unit)
+    Surf::SField(_, _, _) => Ok(Unit)
+    Surf::SFn(_, _, _, _, _, _, _, _) => Ok(Unit)
+    Surf::SImpl(_, _, _, _) => Ok(Unit)
+    Surf::SExtern(_, _, _, _, _, _, _) => Ok(Unit)
+    Surf::SParam(_, _, _, _, _) => Ok(Unit)
+    Surf::SBlock(_, _, _) => Ok(Unit)
+    Surf::SBinding(_, _, _, _, _) => Ok(Unit)
+    Surf::SBinder(_, _, _, _) => Ok(Unit)
+    Surf::SArm(_, _, _) => Ok(Unit)
+    Surf::SPatWild(_) => Ok(Unit)
+    Surf::SPatVar(_, _) => Ok(Unit)
+    Surf::SPatCtor(_, _, _) => Ok(Unit)
+    Surf::SVar(_, _) => Ok(Unit)
+    Surf::SPath(_, _) => Ok(Unit)
+    Surf::SNum(_, _) => Ok(Unit)
+    Surf::SNumU32(_, _) => Ok(Unit)
+    Surf::SStr(_, _) => Ok(Unit)
+    Surf::SBytes(_, _) => Ok(Unit)
+    Surf::SType(_, _) => Ok(Unit)
+    Surf::SProp(_) => Ok(Unit)
+    Surf::SFnType(_, _, _) => Ok(Unit)
+    Surf::SFnLam(_, _, _) => Ok(Unit)
+    Surf::SApp(_, _, _, _) => Ok(Unit)
+    Surf::SMethod(_, _, _, _, _, _) => Ok(Unit)
+    Surf::SBin(_, _, _, _) => Ok(Unit)
+    Surf::SMatch(_, _, _) => Ok(Unit)
+    Surf::SEq(_, _, _) => Ok(Unit)
+    Surf::SRefl(_) => Ok(Unit)
+    Surf::SAscribe(_, _, _) => Ok(Unit)
+    Surf::SParen(_, _) => Ok(Unit)
+    Surf::SAssert(_, _, _) => Ok(Unit)
+  }
+}
+
+/// Reject moving a linear aggregate out of a shared or unique borrow.
+pub fn check_owned_use(
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  surf: Surf
+): Result[Unit, ElabError] {
+  match stripped_index(names, surf) {
+    None => Ok(Unit)
+    Some(index) => match type_at(ctx, index) {
+      Err(e) => Err(e)
+      Ok(ty) => match is_linear(globals, ty) {
+        False => Ok(Unit)
+        True => match is_owned(own, level_of(ctx, index)) {
+          True => Ok(Unit)
+          False => Err(ElabError::Message(
+            "cannot move an aggregate out of a borrow; clone it to make an owned copy"
+          ))
+        }
+      }
+    }
+  }
+}
+
+/// Record that a value is consumed, moving the linear local it denotes.
+pub fn consume(
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  surf: Surf
+): Result[Unit, ElabError] {
+  match stripped_index(names, surf) {
+    None => Ok(Unit)
+    Some(index) => match type_at(ctx, index) {
+      Err(e) => Err(e)
+      Ok(ty) => match is_linear(globals, ty) {
+        False => Ok(Unit)
+        True => match is_owned(own, level_of(ctx, index)) {
+          True => Ok(mark_var(ctx, own, index))
+          False => Ok(Unit)
+        }
+      }
+    }
+  }
+}
