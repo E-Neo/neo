@@ -4,12 +4,25 @@ use super::position::Span
 use list_reverse
 
 pub enum LexError {
+  At(U32, LexError)
   OutOfFuel
   Unexpected
   BadUtf8
   BadNumber
   Unterminated
   BadEscape
+}
+
+fn at(pos: U32, e: LexError): LexError {
+  match e {
+    At(_, _) => e
+    OutOfFuel => At(pos, e)
+    Unexpected => At(pos, e)
+    BadUtf8 => At(pos, e)
+    BadNumber => At(pos, e)
+    Unterminated => At(pos, e)
+    BadEscape => At(pos, e)
+  }
 }
 
 pub enum Token {
@@ -395,9 +408,9 @@ fn lex_punct(
                                               False => match byte == 33u32 {
                                                 True => match next == 61u32 {
                                                   True => Ok(Go(pos + 2u32, paren, bracket, Cons(Lexeme::Lex(TkNe, Span::SByte(pos)), acc), Normal))
-                                                  False => Err(Unexpected)
+                                                  False => Err(At(pos, Unexpected))
                                                 }
-                                                False => Err(Unexpected)
+                                                False => Err(At(pos, Unexpected))
                                               }
                                             }
                                           }
@@ -458,12 +471,12 @@ fn lex_full(
                     }
                     False => match lex_punct(bytes, pos, paren, bracket, acc) {
                       Ok(Go(p, pa, br, a, s)) => lex_full(k, bytes, p, pa, br, a, s)
-                      Err(e) => Err(e)
+                      Err(e) => Err(at(pos, e))
                     }
                   }
                   False => match lex_punct(bytes, pos, paren, bracket, acc) {
                     Ok(Go(p, pa, br, a, s)) => lex_full(k, bytes, p, pa, br, a, s)
-                    Err(e) => Err(e)
+                    Err(e) => Err(at(pos, e))
                   }
                 }
                 False => match byte == 34u32 {
@@ -482,7 +495,7 @@ fn lex_full(
                         True => lex_full(k, bytes, pos + 1u32, paren, bracket, acc, Number(byte - 48u32))
                         False => match lex_punct(bytes, pos, paren, bracket, acc) {
                           Ok(Go(p, pa, br, a, s)) => lex_full(k, bytes, p, pa, br, a, s)
-                          Err(e) => Err(e)
+                          Err(e) => Err(at(pos, e))
                         }
                       }
                     }
@@ -499,7 +512,7 @@ fn lex_full(
         }
         False => match is_digit(bytes.get(pos)) {
           True => match number_step(value, bytes.get(pos)) {
-            Err(e) => Err(e)
+            Err(e) => Err(at(pos, e))
             Ok(next) => lex_full(
               k,
               bytes,
@@ -518,18 +531,18 @@ fn lex_full(
       Ident(start) => match pos >= bytes.length() {
         True => match bytes.slice(start, pos).to_str() {
           Ok(text) => lex_full(k, bytes, pos, paren, bracket, Cons(Lexeme::Lex(keyword(text), Span::SByte(start)), acc), Normal)
-          Err(_) => Err(BadUtf8)
+          Err(_) => Err(at(pos, BadUtf8))
         }
         False => match is_ident_continue(bytes.get(pos)) {
           True => lex_full(k, bytes, pos + 1u32, paren, bracket, acc, Ident(start))
           False => match bytes.slice(start, pos).to_str() {
             Ok(text) => lex_full(k, bytes, pos, paren, bracket, Cons(Lexeme::Lex(keyword(text), Span::SByte(start)), acc), Normal)
-            Err(_) => Err(BadUtf8)
+            Err(_) => Err(at(pos, BadUtf8))
           }
         }
       }
       Quoted(quote, is_bytes) => match pos >= bytes.length() {
-        True => Err(Unterminated)
+        True => Err(at(pos, Unterminated))
         False => {
           let byte = bytes.get(pos)
           match byte == 34u32 {
@@ -538,12 +551,12 @@ fn lex_full(
               False => lex_full(k, bytes, pos + 1u32, paren, bracket, Cons(Lexeme::Lex(TkStr(quote), Span::SByte(pos)), acc), Normal)
             }
             False => match byte == 10u32 {
-              True => Err(Unterminated)
+              True => Err(at(pos, Unterminated))
               False => match byte == 92u32 {
                 True => lex_full(k, bytes, pos + 1u32, paren, bracket, acc, Escape(quote, is_bytes))
                 False => match is_bytes {
                   True => match byte > 127u32 {
-                    True => Err(BadEscape)
+                    True => Err(at(pos, BadEscape))
                     False => match append_quote(pos, paren, bracket, quote, is_bytes, byte, acc) {
                       Go(p, pa, br, a, s) => lex_full(k, bytes, p, pa, br, a, s)
                     }
@@ -558,7 +571,7 @@ fn lex_full(
         }
       }
       Escape(quote, is_bytes) => match pos >= bytes.length() {
-        True => Err(Unterminated)
+        True => Err(at(pos, Unterminated))
         False => {
           let byte = bytes.get(pos)
           match byte == 110u32 {
@@ -583,7 +596,7 @@ fn lex_full(
                     }
                     False => match byte == 120u32 {
                       True => lex_full(k, bytes, pos + 1u32, paren, bracket, acc, Hex(quote, is_bytes, 0u32, 0u32))
-                      False => Err(BadEscape)
+                      False => Err(at(pos, BadEscape))
                     }
                   }
                 }
@@ -593,11 +606,11 @@ fn lex_full(
         }
       }
       Hex(quote, is_bytes, value, count) => match pos >= bytes.length() {
-        True => Err(Unterminated)
+        True => Err(at(pos, Unterminated))
         False => {
           let digit = hex_value(bytes.get(pos))
           match digit == 16u32 {
-            True => Err(BadEscape)
+            True => Err(at(pos, BadEscape))
             False => match count == 0u32 {
               True => lex_full(
                 k,
@@ -615,7 +628,7 @@ fn lex_full(
                     Go(p, pa, br, a, s) => lex_full(k, bytes, p, pa, br, a, s)
                   }
                   False => match combined > 127u32 {
-                    True => Err(BadEscape)
+                    True => Err(at(pos, BadEscape))
                     False => match append_quote(pos, paren, bracket, quote, is_bytes, combined, acc) {
                       Go(p, pa, br, a, s) => lex_full(k, bytes, p, pa, br, a, s)
                     }
@@ -690,6 +703,74 @@ fn strip_files(tokens: List[Lexeme], acc: List[Lexeme]): List[Lexeme] {
 
 fn lex_raw(fuel: Nat, bytes: Bytes): Result[List[Lexeme], LexError] {
   lex_all(fuel, bytes, 0u32, 0u32, 0u32, Nil, Normal, Nil)
+}
+
+
+pub enum PosInfo {
+  PInfo(String, U32, U32)
+  PNone
+}
+
+pub fn lex_error_pos(e: LexError): Option[U32] {
+  match e {
+    At(pos, _) => Some(pos)
+    OutOfFuel => None
+    Unexpected => None
+    BadUtf8 => None
+    BadNumber => None
+    Unterminated => None
+    BadEscape => None
+  }
+}
+
+pub fn lex_error_inner(e: LexError): LexError {
+  match e {
+    At(_, inner) => lex_error_inner(inner)
+    OutOfFuel => e
+    Unexpected => e
+    BadUtf8 => e
+    BadNumber => e
+    Unterminated => e
+    BadEscape => e
+  }
+}
+
+/// Map a byte offset to the file, line, and column of the failing source.
+/// `//@file` markers reset the line and column for the file they introduce.
+pub fn position_at(fuel: U32, bytes: Bytes, limit: U32): PosInfo {
+  scan_position(fuel, bytes, 0u32, limit, "", 1u32, 1u32)
+}
+
+fn scan_position(
+  fuel: U32,
+  bytes: Bytes,
+  index: U32,
+  limit: U32,
+  file: String,
+  line: U32,
+  col: U32
+): PosInfo {
+  match fuel == 0u32 {
+    True => PosInfo::PInfo(file, line, col)
+    False => match index >= limit {
+      True => PosInfo::PInfo(file, line, col)
+      False => match file_marker(bytes, index) {
+        Some(path) => scan_position(
+          fuel - 1u32,
+          bytes,
+          marker_end(10000, bytes, index + 8u32) + 1u32,
+          limit,
+          path,
+          1u32,
+          1u32
+        )
+        None => match bytes.get(index) == 10u32 {
+          True => scan_position(fuel - 1u32, bytes, index + 1u32, limit, file, line + 1u32, 1u32)
+          False => scan_position(fuel - 1u32, bytes, index + 1u32, limit, file, line, col + 1u32)
+        }
+      }
+    }
+  }
 }
 
 pub fn lex_source(bytes: Bytes): Result[List[Lexeme], LexError] {

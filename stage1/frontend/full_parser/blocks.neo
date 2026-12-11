@@ -426,6 +426,25 @@ fn assert_chain(block_span: Span, span: Span, lhs: Surf, rhs: Surf, rest: Surf):
   )
 }
 
+fn lex_failure(bytes: Bytes, e: full_lexer::LexError): ParseError {
+  match full_lexer::lex_error_pos(e) {
+    None => ParseError::Lex(e)
+    Some(pos) => match full_lexer::position_at(1000000u32, bytes, pos) {
+      full_lexer::PosInfo::PInfo(file, line, col) => {
+        let at = ParseError::At(
+          Span::SAt(0u32, line, col),
+          ParseError::Lex(full_lexer::lex_error_inner(e))
+        )
+        match file == "" {
+          True => at
+          False => ParseError::InFiles(Cons(file, Nil), at)
+        }
+      }
+      full_lexer::PosInfo::PNone => ParseError::Lex(e)
+    }
+  }
+}
+
 pub fn parse_source_mode(
   fuel: Nat,
   test_mode: Bool,
@@ -435,7 +454,7 @@ pub fn parse_source_mode(
   // persistent memory even when a failed compilation left scratch active.
   let begun = region_begin()
   match full_lexer::lex_source_at(fuel, bytes) {
-    Err(e) => Err(ParseError::Lex(e))
+    Err(e) => Err(lex_failure(bytes, e))
     Ok(Annotated::AAnnotated(tokens, files)) => match parse_items_until_end(
       1000000u32,
       2000,
