@@ -154,10 +154,11 @@ pub fn consume_arg(
   names: List[String],
   own: Vec[U32],
   arg: Surf,
-  mode: U32
+  mode: U32,
+  ty: core::Val
 ): Result[Unit, ElabError] {
   match mode == 0u32 {
-    True => consume(globals, ctx, names, own, arg)
+    True => consume_typed(globals, ctx, names, own, arg, ty)
     False => Ok(Unit)
   }
 }
@@ -596,6 +597,136 @@ fn receiver_mode(
   }
 }
 
+fn tail_term(tm: core::Tm): core::Tm {
+  match tm {
+    core::Tm::App(f, _) => match f {
+      core::Tm::Lam(_, _, body) => tail_term(body)
+      core::Tm::TNil => tm
+      core::Tm::TCons(_, _) => tm
+      core::Tm::Var(_) => tm
+      core::Tm::Const(_) => tm
+      core::Tm::Ty(_) => tm
+      core::Tm::PropTy => tm
+      core::Tm::Ind(_, _) => tm
+      core::Tm::Ctor(_, _, _) => tm
+      core::Tm::Pi(_, _, _) => tm
+      core::Tm::Lam(_, _, _) => tm
+      core::Tm::App(_, _) => tm
+      core::Tm::Match(_, _) => tm
+      core::Tm::TBrNil => tm
+      core::Tm::TBrCons(_, _, _, _) => tm
+      core::Tm::Eq(_, _) => tm
+      core::Tm::ReflTm(_) => tm
+      core::Tm::J(_, _, _, _, _, _) => tm
+      core::Tm::NatLit(_) => tm
+    }
+    core::Tm::TNil => tm
+    core::Tm::TCons(_, _) => tm
+    core::Tm::Var(_) => tm
+    core::Tm::Const(_) => tm
+    core::Tm::Ty(_) => tm
+    core::Tm::PropTy => tm
+    core::Tm::Ind(_, _) => tm
+    core::Tm::Ctor(_, _, _) => tm
+    core::Tm::Pi(_, _, _) => tm
+    core::Tm::Lam(_, _, _) => tm
+    core::Tm::Match(_, _) => tm
+    core::Tm::TBrNil => tm
+    core::Tm::TBrCons(_, _, _, _) => tm
+    core::Tm::Eq(_, _) => tm
+    core::Tm::ReflTm(_) => tm
+    core::Tm::J(_, _, _, _, _, _) => tm
+    core::Tm::NatLit(_) => tm
+  }
+}
+
+fn projection_return(
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  surf: Surf,
+  tm: core::Tm
+): Result[Unit, ElabError] {
+  match is_projection(surf) {
+    False => Ok(Unit)
+    True => match core::infer::infer(10000u32, globals, ctx, tm) {
+      Err(_) => Ok(Unit)
+      Ok(ty) => match is_linear(globals, ty) {
+        False => Ok(Unit)
+        True => match root_level(ctx, names, surf) {
+          None => Ok(Unit)
+          Some(level) => match is_owned(own, level) {
+            True => Ok(Unit)
+            False => Err(elab::locate(
+              surface::span_of(surf),
+              ElabError::Message(
+                "cannot move an aggregate out of a borrow; clone it to make an owned copy"
+              )
+            ))
+          }
+        }
+      }
+    }
+  }
+}
+
+/// Reject returning a linear field read through a borrowed receiver.
+pub fn check_return_projection(
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  surf: Surf,
+  tm: core::Tm
+): Result[Unit, ElabError] {
+  match surf {
+    Surf::SNil => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SCons(_, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::ONone => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::OSome(_) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SProgram(_) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SMod(_, _, _, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SUse(_, _, _, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SUseName(_, _, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SUseGlob(_, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SUseGroup(_, _, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SEnum(_, _, _, _, _, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SCtor(_, _, _, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SField(_, _, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SFn(_, _, _, _, _, _, _, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SImpl(_, _, _, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SExtern(_, _, _, _, _, _, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SParam(_, _, _, _, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SBlock(_, _, tail) => check_return_projection(globals, ctx, names, own, tail, tail_term(tm))
+    Surf::SBinding(_, _, _, _, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SBinder(_, _, _, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SArm(_, _, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SPatWild(_) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SPatVar(_, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SPatCtor(_, _, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SVar(_, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SPath(_, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SNum(_, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SNumU32(_, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SStr(_, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SBytes(_, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SType(_, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SProp(_) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SFnType(_, _, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SFnLam(_, _, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SApp(_, _, _, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SMethod(_, _, _, _, _, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SBin(_, _, _, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SMatch(_, _, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SEq(_, _, _) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SRefl(_) => projection_return(globals, ctx, names, own, surf, tm)
+    Surf::SAscribe(_, inner, _) => check_return_projection(globals, ctx, names, own, inner, tm)
+    Surf::SParen(_, inner) => check_return_projection(globals, ctx, names, own, inner, tm)
+    Surf::SAssert(_, _, _) => projection_return(globals, ctx, names, own, surf, tm)
+  }
+}
+
 /// Reject a borrow escaping through the function's return position.
 pub fn check_return(
   globals: fn(String) -> Option[core::EnumInfo],
@@ -727,6 +858,99 @@ pub fn check_owned_use(
         }
       }
     }
+  }
+}
+
+fn is_projection(surf: Surf): Bool {
+  match surf {
+    Surf::SNil => False
+    Surf::SCons(_, _) => False
+    Surf::ONone => False
+    Surf::OSome(_) => False
+    Surf::SProgram(_) => False
+    Surf::SMod(_, _, _, _) => False
+    Surf::SUse(_, _, _, _) => False
+    Surf::SUseName(_, _, _) => False
+    Surf::SUseGlob(_, _) => False
+    Surf::SUseGroup(_, _, _) => False
+    Surf::SEnum(_, _, _, _, _, _) => False
+    Surf::SCtor(_, _, _, _) => False
+    Surf::SField(_, _, _) => False
+    Surf::SFn(_, _, _, _, _, _, _, _) => False
+    Surf::SImpl(_, _, _, _) => False
+    Surf::SExtern(_, _, _, _, _, _, _) => False
+    Surf::SParam(_, _, _, _, _) => False
+    Surf::SBlock(_, _, _) => False
+    Surf::SBinding(_, _, _, _, _) => False
+    Surf::SBinder(_, _, _, _) => False
+    Surf::SArm(_, _, _) => False
+    Surf::SPatWild(_) => False
+    Surf::SPatVar(_, _) => False
+    Surf::SPatCtor(_, _, _) => False
+    Surf::SVar(_, _) => False
+    Surf::SPath(_, _) => False
+    Surf::SNum(_, _) => False
+    Surf::SNumU32(_, _) => False
+    Surf::SStr(_, _) => False
+    Surf::SBytes(_, _) => False
+    Surf::SType(_, _) => False
+    Surf::SProp(_) => False
+    Surf::SFnType(_, _, _) => False
+    Surf::SFnLam(_, _, _) => False
+    Surf::SApp(_, _, _, _) => False
+    Surf::SMethod(_, _, _, site, _, _) => elab::field::is_projection(site)
+    Surf::SBin(_, _, _, _) => False
+    Surf::SMatch(_, _, _) => False
+    Surf::SEq(_, _, _) => False
+    Surf::SRefl(_) => False
+    Surf::SAscribe(_, _, _) => False
+    Surf::SParen(_, inner) => is_projection(inner)
+    Surf::SAssert(_, _, _) => False
+  }
+}
+
+/// Record a consumed value. A linear field read is a place, not a movable
+/// value: it can only leave through `clone`.
+pub fn consume_typed(
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  surf: Surf,
+  ty: core::Val
+): Result[Unit, ElabError] {
+  match is_projection(surf) {
+    False => consume(globals, ctx, names, own, surf)
+    True => match is_linear(globals, ty) {
+      False => Ok(Unit)
+      True => match root_level(ctx, names, surf) {
+        None => Ok(Unit)
+        Some(level) => match is_owned(own, level) {
+          True => Err(ElabError::Message(
+            "cannot move an aggregate out of a place; clone it to make an owned copy"
+          ))
+          False => Err(ElabError::Message(
+            "cannot move an aggregate out of a borrow; clone it to make an owned copy"
+          ))
+        }
+      }
+    }
+  }
+}
+
+/// Infer a just-elaborated value's type, then consume it. If inference is not
+/// available, fall back to the context-directed check.
+pub fn consume_term(
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  surf: Surf,
+  tm: core::Tm
+): Result[Unit, ElabError] {
+  match core::infer::infer(10000u32, globals, ctx, tm) {
+    Err(_) => consume(globals, ctx, names, own, surf)
+    Ok(ty) => consume_typed(globals, ctx, names, own, surf, ty)
   }
 }
 

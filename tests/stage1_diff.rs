@@ -351,6 +351,18 @@ fn ownership_verdict_differential() {
                     "fn g(a: U32, b: U32): U32 {\n  a + b\n}\nfn f(): U32 {\n  let n = 1u32\n  g(n, n)\n}",
                 ),
                 (
+                    "field_from_temporary",
+                    "struct Q { x: U32 }\nstruct P { q: Q }\nfn make(): P {\n  P { q: Q { x: 1u32 } }\n}\nfn f(): Q {\n  make().q\n}",
+                ),
+                (
+                    "field_from_owned_return",
+                    "struct Q { x: U32 }\nstruct P { q: Q }\nfn f(): Q {\n  let p = P { q: Q { x: 1u32 } }\n  p.q\n}",
+                ),
+                (
+                    "nonlinear_field_borrow",
+                    "struct P { x: U32 }\nfn f(p: &P): U32 {\n  p.x\n}",
+                ),
+                (
                     "mutable_push",
                     "fn f(): U32 {\n  let xs: List[U32] = Cons(1u32, Nil)\n  let mut a = xs.to_vec()\n  let u = a.push(2u32)\n  a.length()\n}",
                 ),
@@ -404,6 +416,14 @@ fn ownership_verdict_differential() {
                 (
                     "overlap_shared_unique",
                     "fn g(a: &U32, b: &mut U32): U32 {\n  a + b\n}\nfn f(): U32 {\n  let mut n = 1u32\n  g(n, n)\n}",
+                ),
+                (
+                    "field_move_from_place",
+                    "struct Q { x: U32 }\nstruct P { q: Q }\nfn f(): U32 {\n  let p = P { q: Q { x: 1u32 } }\n  let q = p.q\n  q.x\n}",
+                ),
+                (
+                    "field_move_from_borrow",
+                    "struct Q { x: U32 }\nstruct P { q: Q }\nfn take(p: &P): Q {\n  p.q\n}",
                 ),
                 (
                     "immutable_push",
