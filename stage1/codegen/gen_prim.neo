@@ -202,7 +202,9 @@ pub fn synth_of(name: String): SynthOp {
                       True => SynthOp::SStrEmpty
                       False => match name == "identity" {
                         True => SynthOp::SIdentity
-                        False => match name == "bool_eq" {
+                        False => match name == "bool_not" {
+                          True => SynthOp::SBoolNot
+                          False => match name == "bool_eq" {
                           True => SynthOp::SBoolEq
                           False => match name == "bool_ne" {
                             True => SynthOp::SBoolNe
@@ -229,6 +231,7 @@ pub fn synth_of(name: String): SynthOp {
             }
           }
         }
+      }
       }
     }
   }
@@ -553,44 +556,6 @@ pub fn gen_str_empty(
           ))
         }
       }
-    }
-  }
-}
-
-pub fn gen_bool_cmp(
-  neq: Bool,
-  fuel: U32,
-  args: List[core::Tm],
-  ctors: List[CtorEntry],
-  entries: List[FnEntry],
-  lits: List[LitEntry],
-  tag_base: U32,
-  env: List[U32],
-  next: U32
-): Result[Gen, LowerError] {
-  match codegen::shapes::count_args(args) == 2u32 {
-    False => Err(LowerError::LErCallArity)
-    True => match codegen::gen_core::gen_args(fuel, args, ctors, entries, lits, tag_base, env, next) {
-      Err(e) => Err(e)
-      Ok(compiled) => match compiled {
-        Gen::G(code, next_one) => match codegen::gen_core::bool_from_flag(ctors, tag_base) {
-          None => Err(LowerError::LErUnsupported)
-          Some(coerce) => match neq {
-            True => Ok(Gen::G(codegen::emit::code_append(code, codegen::literals::code_chunk(codegen::ops::i32_ne().concat(coerce))), next_one))
-            False => Ok(Gen::G(codegen::emit::code_append(code, codegen::literals::code_chunk(codegen::ops::i32_eq().concat(coerce))), next_one))
-          }
-        }
-      }
-    }
-  }
-}
-
-pub fn gen_const_bool(value: Bool, ctors: List[CtorEntry], tag_base: U32, next: U32): Result[Gen, LowerError] {
-  match codegen::gen_core::bool_from_flag(ctors, tag_base) {
-    None => Err(LowerError::LErUnsupported)
-    Some(coerce) => match value {
-      True => Ok(Gen::G(codegen::literals::code_chunk(codegen::ops::i32_const(1u32).concat(coerce)), next))
-      False => Ok(Gen::G(codegen::literals::code_chunk(codegen::ops::i32_const(0u32).concat(coerce)), next))
     }
   }
 }
