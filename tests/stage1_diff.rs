@@ -342,6 +342,10 @@ fn ownership_verdict_differential() {
                     "mut_receiver",
                     "fn g(x: &mut U32): U32 {\n  x\n}\nfn f(): U32 {\n  let mut n = 1u32\n  g(n)\n}",
                 ),
+                (
+                    "mutable_push",
+                    "fn f(): U32 {\n  let xs: List[U32] = Cons(1u32, Nil)\n  let mut a = xs.to_vec()\n  let u = a.push(2u32)\n  a.length()\n}",
+                ),
             ],
         );
         check_verdicts(
@@ -372,6 +376,10 @@ fn ownership_verdict_differential() {
                 (
                     "immutable_inout_arg",
                     "struct P { x: U32 }\nfn g(p: &mut P): U32 {\n  p.x\n}\nfn f(p: P): U32 {\n  g(p)\n}",
+                ),
+                (
+                    "immutable_push",
+                    "fn f(): U32 {\n  let xs: List[U32] = Cons(1u32, Nil)\n  let a = xs.to_vec()\n  let u = a.push(2u32)\n  a.length()\n}",
                 ),
             ],
         );

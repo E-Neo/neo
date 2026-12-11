@@ -80,7 +80,11 @@ pub fn elab_method_expr(
               ctx,
               fun_tm,
               fun_ty,
-              rec_tm
+              rec_tm,
+              receiver,
+              method,
+              names,
+              own
             ) {
               Err(e) => Err(e)
               Ok(ApplyResult::Applied(app_tm, next_ty)) => elab::app::elab_app_check_args(
@@ -118,9 +122,15 @@ pub fn apply_checked(
   ctx: List[core::Val],
   fun_tm: core::Tm,
   fun_ty: core::Val,
-  arg_tm: core::Tm
+  arg_tm: core::Tm,
+  receiver: Surf,
+  method: String,
+  names: List[String],
+  own: Vec[U32]
 ): Result[ApplyResult, ElabError] {
-  match fun_ty {
+  match elab::ownership::check_receiver(globals, ctx, names, own, receiver, fun_tm, method) {
+    Err(e) => Err(e)
+    Ok(Unit) => match fun_ty {
     core::Val::VPi(_, dom, cod, env) => match core::check::check(10000, globals, ctx, arg_tm, dom) {
       Err(e) => Err(ElabError::Kernel(e))
       Ok(Unit) => match core::eval::eval(10000, core::apply::ctx_env(ctx), arg_tm) {
@@ -142,6 +152,7 @@ pub fn apply_checked(
     core::Val::VCtor(_, _, _) => Err(ElabError::Unsupported)
     core::Val::VLam(_, _, _, _) => Err(ElabError::Unsupported)
     core::Val::VApp(_, _) => Err(ElabError::Unsupported)
+    }
   }
 }
 
@@ -179,7 +190,11 @@ pub fn elab_method_check(
               ctx,
               fun_tm,
               fun_ty,
-              rec_tm
+              rec_tm,
+              receiver,
+              method,
+              names,
+              own
             ) {
               Err(e) => Err(e)
               Ok(ApplyResult::Applied(app_tm, next_ty)) => match elab::app::elab_app_check_args(

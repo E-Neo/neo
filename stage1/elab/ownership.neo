@@ -173,7 +173,7 @@ fn check_mutable_place(
     Some(index) => match is_mutable(own, level_of(ctx, index)) {
       True => Ok(Unit)
       False => Err(ElabError::Message(
-        "cannot assign through an immutable place; bind it with `let mut` or take a `&mut` parameter"
+        "this parameter is `inout`; pass a mutable place (`let mut` or a `&mut` parameter)"
       ))
     }
   }
@@ -383,6 +383,57 @@ fn check_tail(
   match check_owned_use(globals, ctx, names, own, surf) {
     Err(e) => Err(elab::locate(surface::span_of(surf), e))
     Ok(Unit) => Ok(Unit)
+  }
+}
+
+fn builtin_receiver_inout(method: String): Bool {
+  match method == "push" {
+    True => True
+    False => match method == "set" {
+      True => True
+      False => match method == "truncate" {
+        True => True
+        False => False
+      }
+    }
+  }
+}
+
+/// Reject mutating through an immutable receiver. Prelude methods carry no
+/// stored modes, so their `&mut self` spelling is recognized by name.
+pub fn check_receiver(
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  receiver: Surf,
+  fun_tm: core::Tm,
+  method: String
+): Result[Unit, ElabError] {
+  match receiver_mode(globals, fun_tm, method) {
+    True => match check_mutable_place(ctx, names, own, receiver) {
+      Err(e) => Err(elab::locate(surface::span_of(receiver), e))
+      Ok(Unit) => Ok(Unit)
+    }
+    False => Ok(Unit)
+  }
+}
+
+fn receiver_mode(
+  globals: fn(String) -> Option[core::EnumInfo],
+  fun_tm: core::Tm,
+  method: String
+): Bool {
+  match const_head(fun_tm) {
+    Some(name) => match globals(name) {
+      Some(core::EnumInfo::FnData(_, _, modes)) => match modes {
+        Cons(mode, _) => mode == 2u32
+        Nil => builtin_receiver_inout(method)
+      }
+      Some(core::EnumInfo::EnumData(_, _, _, _, _)) => builtin_receiver_inout(method)
+      None => builtin_receiver_inout(method)
+    }
+    None => builtin_receiver_inout(method)
   }
 }
 
