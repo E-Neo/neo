@@ -15,6 +15,8 @@ use super::tokens::expect
 use super::tokens::expect_ident
 use super::tokens::join_module
 use super::tokens::surf_of_list
+use super::tokens::lexeme_span
+use super::tokens::peek
 
 pub fn parse_mod(
   fuel: Nat,
@@ -23,6 +25,7 @@ pub fn parse_mod(
   is_pub: Bool,
   test_mode: Bool
 ): Result[Parsed[Surf], ParseError] {
+  let span = lexeme_span(peek(tokens))
   match fuel {
     Zero => Err(ParseError::OutOfFuel)
     Succ(k) => match expect(tokens, Tag::TMod) {
@@ -30,7 +33,7 @@ pub fn parse_mod(
       Ok(after_mod) => match expect_ident(after_mod) {
         Err(e) => Err(e)
         Ok(Parsed::P(name, rest)) => match at(rest, Tag::TSemicolon) {
-          True => Ok(Parsed::P(Surf::SMod(name, is_pub, Surf::ONone), advance(rest)))
+          True => Ok(Parsed::P(Surf::SMod(span, name, is_pub, Surf::ONone), advance(rest)))
           False => match expect(rest, Tag::TLBrace) {
             Err(e) => Err(e)
             Ok(after_brace) => match parse_items_until_brace(1000000u32, k, test_mode, after_brace, join_module(prefix, name), Nil) {
@@ -111,22 +114,30 @@ pub fn abs_use_path(fuel: Nat, prefix: String, path: String): String {
 
 pub fn abs_use_tree(fuel: Nat, prefix: String, tree: Surf): Surf {
   match tree {
-    Surf::SUseName(path, alias) => Surf::SUseName(abs_use_path(fuel, prefix, path), alias)
-    Surf::SUseGlob(path) => Surf::SUseGlob(abs_use_path(fuel, prefix, path))
-    Surf::SUseGroup(base, trees) => Surf::SUseGroup(abs_use_path(fuel, prefix, base), abs_use_trees(1000, prefix, surface::to_list(1000, trees), Nil))
+    Surf::SUseName(span, path, alias) => Surf::SUseName(
+      span,
+      abs_use_path(fuel, prefix, path),
+      alias
+    )
+    Surf::SUseGlob(span, path) => Surf::SUseGlob(span, abs_use_path(fuel, prefix, path))
+    Surf::SUseGroup(span, base, trees) => Surf::SUseGroup(
+      span,
+      abs_use_path(fuel, prefix, base),
+      abs_use_trees(1000, prefix, surface::to_list(1000, trees), Nil)
+    )
     Surf::SNil => tree
     Surf::SCons(_, _) => tree
     Surf::ONone => tree
     Surf::OSome(_) => tree
     Surf::SProgram(_) => tree
-    Surf::SMod(_, _, _) => tree
-    Surf::SUse(_, _, _) => tree
-    Surf::SEnum(_, _, _, _, _) => tree
-    Surf::SCtor(_, _, _) => tree
-    Surf::SField(_, _) => tree
-    Surf::SFn(_, _, _, _, _, _, _) => tree
-    Surf::SImpl(_, _, _) => tree
-    Surf::SExtern(_, _, _, _, _, _) => tree
+    Surf::SMod(_, _, _, _) => tree
+    Surf::SUse(_, _, _, _) => tree
+    Surf::SEnum(_, _, _, _, _, _) => tree
+    Surf::SCtor(_, _, _, _) => tree
+    Surf::SField(_, _, _) => tree
+    Surf::SFn(_, _, _, _, _, _, _, _) => tree
+    Surf::SImpl(_, _, _, _) => tree
+    Surf::SExtern(_, _, _, _, _, _, _) => tree
     Surf::SParam(_, _, _, _) => tree
     Surf::SBlock(_, _, _) => tree
     Surf::SBinding(_, _, _, _) => tree
@@ -173,6 +184,7 @@ pub fn parse_use(
   prefix: String,
   is_pub: Bool
 ): Result[Parsed[Surf], ParseError] {
+  let span = lexeme_span(peek(tokens))
   match fuel {
     Zero => Err(ParseError::OutOfFuel)
     Succ(k) => match expect(tokens, Tag::TUse) {
@@ -180,7 +192,10 @@ pub fn parse_use(
       Ok(after_use) => match parse_use_tree(k, after_use) {
         Err(e) => Err(e)
         Ok(Parsed::P(tree, rest)) => match at_terminator(rest) {
-          True => Ok(Parsed::P(Surf::SUse(prefix, is_pub, abs_use_tree(1000, prefix, tree)), rest))
+          True => Ok(Parsed::P(
+            Surf::SUse(span, prefix, is_pub, abs_use_tree(1000, prefix, tree)),
+            rest
+          ))
           False => Err(ParseError::Unexpected)
         }
       }

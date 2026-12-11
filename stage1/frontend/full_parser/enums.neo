@@ -1,0 +1,224 @@
+use super::super::full_lexer
+use super::super::position::Span
+use super::super::surface::Surf
+use list_reverse
+use super::ParseError
+use super::Parsed
+use super::Tag
+use super::expr::parse_expr
+use super::paths::parse_fields
+use super::paths::parse_params
+use super::tokens::advance
+use super::tokens::at
+use super::tokens::at_terminator
+use super::tokens::expect
+use super::tokens::expect_ident
+use super::tokens::join_module
+use super::tokens::lexeme_span
+use super::tokens::peek
+use super::tokens::skip_newlines
+use super::tokens::surf_of_list
+
+pub fn parse_enum(
+  fuel: Nat,
+  tokens: List[full_lexer::Lexeme],
+  prefix: String,
+  is_pub: Bool
+): Result[Parsed[Surf], ParseError] {
+  let span = lexeme_span(peek(tokens))
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match expect(tokens, Tag::TEnum) {
+      Err(e) => Err(e)
+      Ok(after_enum) => match expect_ident(after_enum) {
+        Err(e) => Err(e)
+        Ok(Parsed::P(name, rest)) => parse_enum_params(
+          k,
+          rest,
+          span,
+          join_module(prefix, name),
+          is_pub
+        )
+      }
+    }
+  }
+}
+
+pub fn parse_enum_params(
+  fuel: Nat,
+  tokens: List[full_lexer::Lexeme],
+  span: Span,
+  name: String,
+  is_pub: Bool
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match at(tokens, Tag::TLBracket) {
+      True => match parse_params(k, tokens, Tag::TLBracket, Tag::TRBracket, True) {
+        Err(e) => Err(e)
+        Ok(Parsed::P(params, rest)) => parse_enum_sort(k, rest, span, name, is_pub, params)
+      }
+      False => parse_enum_sort(k, tokens, span, name, is_pub, Nil)
+    }
+  }
+}
+
+pub fn parse_enum_sort(
+  fuel: Nat,
+  tokens: List[full_lexer::Lexeme],
+  span: Span,
+  name: String,
+  is_pub: Bool,
+  params: List[Surf]
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match at(tokens, Tag::TColon) {
+      True => match skip_newlines(k, advance(tokens)) {
+        Err(e) => Err(e)
+        Ok(sort_tokens) => match parse_expr(k, sort_tokens) {
+          Err(e) => Err(e)
+          Ok(Parsed::P(sort, rest)) => parse_enum_body(
+            k,
+            rest,
+            span,
+            name,
+            is_pub,
+            params,
+            Surf::OSome(sort)
+          )
+        }
+      }
+      False => parse_enum_body(k, tokens, span, name, is_pub, params, Surf::ONone)
+    }
+  }
+}
+
+pub fn parse_enum_body(
+  fuel: Nat,
+  tokens: List[full_lexer::Lexeme],
+  span: Span,
+  name: String,
+  is_pub: Bool,
+  params: List[Surf],
+  sort: Surf
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match skip_newlines(k, tokens) {
+      Err(e) => Err(e)
+      Ok(after_newlines) => match expect(after_newlines, Tag::TLBrace) {
+        Err(e) => Err(e)
+        Ok(after_brace) => parse_ctors(k, after_brace, span, name, is_pub, params, sort, Nil)
+      }
+    }
+  }
+}
+
+pub fn parse_ctors(
+  fuel: Nat,
+  tokens: List[full_lexer::Lexeme],
+  span: Span,
+  name: String,
+  is_pub: Bool,
+  params: List[Surf],
+  sort: Surf,
+  acc: List[Surf]
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match skip_newlines(k, tokens) {
+      Err(e) => Err(e)
+      Ok(after_newlines) => match at(after_newlines, Tag::TRBrace) {
+        True => Ok(Parsed::P(
+          Surf::SEnum(span, name, is_pub, surf_of_list(params), sort, surf_of_list(list_reverse[Surf](acc, Nil))),
+          advance(after_newlines)
+        ))
+        False => match at(after_newlines, Tag::TEof) {
+          True => Err(ParseError::Unexpected)
+          False => match parse_ctor(k, after_newlines) {
+            Err(e) => Err(e)
+            Ok(Parsed::P(ctor, rest)) => parse_ctors(
+              k,
+              rest,
+              span,
+              name,
+              is_pub,
+              params,
+              sort,
+              Cons(ctor, acc)
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn parse_ctor(
+  fuel: Nat,
+  tokens: List[full_lexer::Lexeme]
+): Result[Parsed[Surf], ParseError] {
+  let span = lexeme_span(peek(tokens))
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match expect_ident(tokens) {
+      Err(e) => Err(e)
+      Ok(Parsed::P(name, rest)) => match at(rest, Tag::TLParen) {
+        True => match parse_fields(k, rest) {
+          Err(e) => Err(e)
+          Ok(Parsed::P(fields, after_fields)) => parse_ctor_result(
+            k,
+            after_fields,
+            span,
+            name,
+            fields
+          )
+        }
+        False => parse_ctor_result(k, rest, span, name, Nil)
+      }
+    }
+  }
+}
+
+pub fn parse_ctor_result(
+  fuel: Nat,
+  tokens: List[full_lexer::Lexeme],
+  span: Span,
+  name: String,
+  fields: List[Surf]
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match at(tokens, Tag::TColon) {
+      True => match skip_newlines(k, advance(tokens)) {
+        Err(e) => Err(e)
+        Ok(result_tokens) => match parse_expr(k, result_tokens) {
+          Err(e) => Err(e)
+          Ok(Parsed::P(result, rest)) => finish_ctor(
+            rest,
+            span,
+            name,
+            fields,
+            Surf::OSome(result)
+          )
+        }
+      }
+      False => finish_ctor(tokens, span, name, fields, Surf::ONone)
+    }
+  }
+}
+
+pub fn finish_ctor(
+  tokens: List[full_lexer::Lexeme],
+  span: Span,
+  name: String,
+  fields: List[Surf],
+  result: Surf
+): Result[Parsed[Surf], ParseError] {
+  match at_terminator(tokens) {
+    True => Ok(Parsed::P(Surf::SCtor(span, name, surf_of_list(fields), result), tokens))
+    False => Err(ParseError::Unexpected)
+  }
+}
+

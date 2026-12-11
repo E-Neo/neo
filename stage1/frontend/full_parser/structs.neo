@@ -1,0 +1,273 @@
+use super::super::full_lexer
+use super::super::position::Span
+use super::super::surface::Surf
+use list_reverse
+use super::ParseError
+use super::Parsed
+use super::Tag
+use super::expr::parse_expr
+use super::paths::parse_params
+use super::tokens::advance
+use super::tokens::at
+use super::tokens::expect
+use super::tokens::expect_ident
+use super::tokens::join_module
+use super::tokens::lexeme_span
+use super::tokens::peek
+use super::tokens::skip_newlines
+use super::tokens::surf_of_list
+
+pub fn parse_struct(
+  fuel: Nat,
+  tokens: List[full_lexer::Lexeme],
+  prefix: String,
+  is_pub: Bool
+): Result[Parsed[Surf], ParseError] {
+  let span = lexeme_span(peek(tokens))
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match expect(tokens, Tag::TStruct) {
+      Err(e) => Err(e)
+      Ok(after_struct) => match expect_ident(after_struct) {
+        Err(e) => Err(e)
+        Ok(Parsed::P(name, rest)) => parse_struct_params(
+          k,
+          rest,
+          span,
+          join_module(prefix, name),
+          name,
+          is_pub,
+          Nil
+        )
+      }
+    }
+  }
+}
+
+pub fn parse_struct_params(
+  fuel: Nat,
+  tokens: List[full_lexer::Lexeme],
+  span: Span,
+  name_key: String,
+  name: String,
+  is_pub: Bool,
+  acc: List[Surf]
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match at(tokens, Tag::TLBracket) {
+      True => match parse_params(k, tokens, Tag::TLBracket, Tag::TRBracket, True) {
+        Err(e) => Err(e)
+        Ok(Parsed::P(params, rest)) => parse_struct_params(
+          k,
+          rest,
+          span,
+          name_key,
+          name,
+          is_pub,
+          acc.append(params)
+        )
+      }
+      False => parse_struct_body(k, tokens, span, name_key, name, is_pub, acc)
+    }
+  }
+}
+
+pub fn parse_struct_body(
+  fuel: Nat,
+  tokens: List[full_lexer::Lexeme],
+  span: Span,
+  name_key: String,
+  name: String,
+  is_pub: Bool,
+  params: List[Surf]
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match skip_newlines(k, tokens) {
+      Err(e) => Err(e)
+      Ok(after_newlines) => match at(after_newlines, Tag::TLParen) {
+        True => match parse_struct_fields(k, after_newlines, Nil) {
+          Err(e) => Err(e)
+          Ok(Parsed::P(fields, rest)) => finish_struct(
+            k,
+            rest,
+            span,
+            name_key,
+            name,
+            is_pub,
+            params,
+            fields
+          )
+        }
+        False => match at(after_newlines, Tag::TLBrace) {
+          True => match parse_record_fields(k, advance(after_newlines), Nil) {
+            Err(e) => Err(e)
+            Ok(Parsed::P(fields, rest)) => finish_struct(
+              k,
+              rest,
+              span,
+              name_key,
+              name,
+              is_pub,
+              params,
+              fields
+            )
+          }
+          False => Err(ParseError::Unexpected)
+        }
+      }
+    }
+  }
+}
+
+pub fn parse_struct_fields(
+  fuel: Nat,
+  tokens: List[full_lexer::Lexeme],
+  acc: List[Surf]
+): Result[Parsed[List[Surf]], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match expect(tokens, Tag::TLParen) {
+      Err(e) => Err(e)
+      Ok(after_open) => match at(after_open, Tag::TRParen) {
+        True => Ok(Parsed::P(list_reverse[Surf](acc, Nil), advance(after_open)))
+        False => parse_struct_field(k, after_open, acc)
+      }
+    }
+  }
+}
+
+pub fn parse_struct_field(
+  fuel: Nat,
+  tokens: List[full_lexer::Lexeme],
+  acc: List[Surf]
+): Result[Parsed[List[Surf]], ParseError] {
+  let span = lexeme_span(peek(tokens))
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match expect_ident(tokens) {
+      Err(e) => Err(e)
+      Ok(Parsed::P(name, after_name)) => match expect(after_name, Tag::TColon) {
+        Err(e) => Err(e)
+        Ok(after_colon) => match skip_newlines(k, after_colon) {
+          Err(e) => Err(e)
+          Ok(ty_tokens) => match parse_expr(k, ty_tokens) {
+            Err(e) => Err(e)
+            Ok(Parsed::P(ty, after_ty)) => finish_struct_field(
+              k,
+              after_ty,
+              acc,
+              Surf::SField(span, name, ty)
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn finish_struct_field(
+  fuel: Nat,
+  tokens: List[full_lexer::Lexeme],
+  acc: List[Surf],
+  field: Surf
+): Result[Parsed[List[Surf]], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match at(tokens, Tag::TComma) {
+      True => parse_struct_field(k, advance(tokens), Cons(field, acc))
+      False => match expect(tokens, Tag::TRParen) {
+        Err(e) => Err(e)
+        Ok(after_close) => Ok(Parsed::P(list_reverse[Surf](Cons(field, acc), Nil), after_close))
+      }
+    }
+  }
+}
+
+pub fn parse_record_fields(
+  fuel: Nat,
+  tokens: List[full_lexer::Lexeme],
+  acc: List[Surf]
+): Result[Parsed[List[Surf]], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match skip_newlines(k, tokens) {
+      Err(e) => Err(e)
+      Ok(after_newlines) => match at(after_newlines, Tag::TRBrace) {
+        True => Ok(Parsed::P(list_reverse[Surf](acc, Nil), advance(after_newlines)))
+        False => {
+          let span = lexeme_span(peek(after_newlines))
+          match expect_ident(after_newlines) {
+            Err(e) => Err(e)
+            Ok(Parsed::P(name, after_name)) => match expect(after_name, Tag::TColon) {
+              Err(e) => Err(e)
+              Ok(after_colon) => match skip_newlines(k, after_colon) {
+                Err(e) => Err(e)
+                Ok(ty_tokens) => match parse_expr(k, ty_tokens) {
+                  Err(e) => Err(e)
+                  Ok(Parsed::P(ty, after_ty)) => finish_record_field(
+                    k,
+                    after_ty,
+                    acc,
+                    Surf::SField(span, name, ty)
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn finish_record_field(
+  fuel: Nat,
+  tokens: List[full_lexer::Lexeme],
+  acc: List[Surf],
+  field: Surf
+): Result[Parsed[List[Surf]], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match at(tokens, Tag::TComma) {
+      True => parse_record_fields(k, advance(tokens), Cons(field, acc))
+      False => match skip_newlines(k, tokens) {
+        Err(e) => Err(e)
+        Ok(after_newlines) => match at(after_newlines, Tag::TRBrace) {
+          True => Ok(Parsed::P(list_reverse[Surf](Cons(field, acc), Nil), advance(after_newlines)))
+          False => Err(ParseError::Unexpected)
+        }
+      }
+    }
+  }
+}
+
+pub fn finish_struct(
+  fuel: Nat,
+  tokens: List[full_lexer::Lexeme],
+  span: Span,
+  name_key: String,
+  name: String,
+  is_pub: Bool,
+  params: List[Surf],
+  fields: List[Surf]
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => Ok(Parsed::P(
+      Surf::SEnum(
+        span,
+        name_key,
+        is_pub,
+        surf_of_list(params),
+        Surf::ONone,
+        surf_of_list(
+          Cons(Surf::SCtor(span, name, surf_of_list(fields), Surf::ONone), Nil)
+        )
+      ),
+      tokens
+    ))
+  }
+}
+

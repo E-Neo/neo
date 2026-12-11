@@ -493,17 +493,17 @@ fn record_head(head: Surf): Bool {
     Surf::ONone => False
     Surf::OSome(_) => False
     Surf::SProgram(_) => False
-    Surf::SMod(_, _, _) => False
-    Surf::SUse(_, _, _) => False
-    Surf::SUseName(_, _) => False
-    Surf::SUseGlob(_) => False
-    Surf::SUseGroup(_, _) => False
-    Surf::SEnum(_, _, _, _, _) => False
-    Surf::SCtor(_, _, _) => False
-    Surf::SField(_, _) => False
-    Surf::SFn(_, _, _, _, _, _, _) => False
-    Surf::SImpl(_, _, _) => False
-    Surf::SExtern(_, _, _, _, _, _) => False
+    Surf::SMod(_, _, _, _) => False
+    Surf::SUse(_, _, _, _) => False
+    Surf::SUseName(_, _, _) => False
+    Surf::SUseGlob(_, _) => False
+    Surf::SUseGroup(_, _, _) => False
+    Surf::SEnum(_, _, _, _, _, _) => False
+    Surf::SCtor(_, _, _, _) => False
+    Surf::SField(_, _, _) => False
+    Surf::SFn(_, _, _, _, _, _, _, _) => False
+    Surf::SImpl(_, _, _, _) => False
+    Surf::SExtern(_, _, _, _, _, _, _) => False
     Surf::SParam(_, _, _, _) => False
     Surf::SBlock(_, _, _) => False
     Surf::SBinding(_, _, _, _) => False
@@ -541,20 +541,23 @@ pub fn parse_record_args(
       Err(e) => Err(e)
       Ok(after_newlines) => match at(after_newlines, Tag::TRBrace) {
         True => Ok(Parsed::P(list_reverse[Surf](acc, Nil), advance(after_newlines)))
-        False => match expect_ident(after_newlines) {
-          Err(e) => Err(e)
-          Ok(Parsed::P(name, after_name)) => match expect(after_name, Tag::TColon) {
+        False => {
+          let span = lexeme_span(peek(after_newlines))
+          match expect_ident(after_newlines) {
             Err(e) => Err(e)
-            Ok(after_colon) => match skip_newlines(k, after_colon) {
+            Ok(Parsed::P(name, after_name)) => match expect(after_name, Tag::TColon) {
               Err(e) => Err(e)
-              Ok(value_tokens) => match parse_expr(k, value_tokens) {
+              Ok(after_colon) => match skip_newlines(k, after_colon) {
                 Err(e) => Err(e)
-                Ok(Parsed::P(value, after_value)) => finish_record_arg(
-                  k,
-                  after_value,
-                  acc,
-                  Surf::SField(name, value)
-                )
+                Ok(value_tokens) => match parse_expr(k, value_tokens) {
+                  Err(e) => Err(e)
+                  Ok(Parsed::P(value, after_value)) => finish_record_arg(
+                    k,
+                    after_value,
+                    acc,
+                    Surf::SField(span, name, value)
+                  )
+                }
               }
             }
           }
