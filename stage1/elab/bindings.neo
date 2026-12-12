@@ -645,26 +645,32 @@ fn elab_check_inner(
         body,
         expected
       )
-      Surf::SMethod(_, receiver, name, site, implicit, args) => match elab::field::is_projection(site) {
-        True => match elab::field::elab_projection(fuel - 1u32, globals, ctx, names, own, receiver, implicit, site, name) {
-          Err(e) => Err(e)
-          Ok(tm) => match core::check::check(10000, globals, ctx, tm, expected) {
-            Err(e) => Err(ElabError::Kernel(e))
-            Ok(Unit) => Ok(tm)
+      Surf::SMethod(_, receiver, name, site, implicit, args) => match site == "@index" {
+        True => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+        False => match site == "@assign" {
+          True => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+          False => match elab::field::is_projection(site) {
+            True => match elab::field::elab_projection(fuel - 1u32, globals, ctx, names, own, receiver, implicit, site, name) {
+              Err(e) => Err(e)
+              Ok(tm) => match core::check::check(10000, globals, ctx, tm, expected) {
+                Err(e) => Err(ElabError::Kernel(e))
+                Ok(Unit) => Ok(tm)
+              }
+            }
+            False => elab::method::elab_method_check(
+              fuel - 1u32,
+              globals,
+              ctors,
+              ctx,
+              names,
+              own,
+              receiver,
+              name,
+              surface::to_list(1000, args),
+              expected
+            )
           }
         }
-        False => elab::method::elab_method_check(
-          fuel - 1u32,
-          globals,
-          ctors,
-          ctx,
-          names,
-          own,
-          receiver,
-          name,
-          surface::to_list(1000, args),
-          expected
-        )
       }
       Surf::SBin(_, _, _, _) => elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
       Surf::SMatch(_, scrut, arms) => elab::match_expr::elab_match_check(

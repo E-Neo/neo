@@ -528,7 +528,7 @@ fn kernel_main_runs() {
             &globals,
             run_action(&globals, &mut StdioHost, &action).expect("run kernel main"),
         );
-        assert!(matches!(&*value, Val::PrimLit(PrimLit::U32(69))));
+        assert!(matches!(&*value, Val::PrimLit(PrimLit::U32(79))));
     });
 }
 
@@ -549,6 +549,6 @@ fn kernel_component_runs() {
             .expect("run wasmtime");
         let _ = std::fs::remove_file(&path);
         assert_eq!(String::from_utf8_lossy(&out.stdout), "");
-        assert_eq!(out.status.code(), Some(69));
+        assert_eq!(out.status.code(), Some(79));
     });
 }

@@ -1,0 +1,673 @@
+// Index reads and place assignment.
+//
+// Index reads lower to the synthetic `vec_get` / `array_get` globals, just as
+// the prelude methods do. Assignment lowers to `vec_set`, `array_set`, or
+// `field_set`; the latter carries the field's value type and struct type as
+// explicit arguments because a struct's field types are not recoverable from
+// its constructor alone. The written field slot is a literal ordinal.
+
+use super::super::frontend::surface
+use super::super::frontend::surface::Surf
+use super::super::kernel::core
+use super::ElabError
+
+pub fn elab_index(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  receiver: Surf,
+  index: Surf
+): Result[core::Tm, ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("elab_index"))
+    False => match elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, receiver) {
+      Err(e) => Err(e)
+      Ok(base_tm) => elab_index_of(fuel - 1u32, globals, ctx, names, own, base_tm, index)
+    }
+  }
+}
+
+fn elab_index_of(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  base_tm: core::Tm,
+  index: Surf
+): Result[core::Tm, ElabError] {
+  match core::infer::infer(10000, globals, ctx, base_tm) {
+    Err(e) => Err(ElabError::Kernel(e))
+    Ok(base_ty) => match elab::app::elab_check_domain(fuel, globals, ctx, names, own, index, u32_val()) {
+      Err(e) => Err(e)
+      Ok(index_tm) => match base_ty {
+        core::Val::VInd(name, core::Val::VCons(element, rest)) => match name == "Vec" {
+          True => read_vec(ctx, element, base_tm, index_tm)
+          False => match name == "Array" {
+            True => match rest {
+              core::Val::VCons(n, _) => read_array(ctx, element, n, base_tm, index_tm)
+              core::Val::VNil => Err(index_error(ctx, core::Val::VInd(name, rest)))
+              core::Val::VVar(_) => Err(index_error(ctx, core::Val::VInd(name, rest)))
+              core::Val::VConst(_) => Err(index_error(ctx, core::Val::VInd(name, rest)))
+              core::Val::VType(_) => Err(index_error(ctx, core::Val::VInd(name, rest)))
+              core::Val::VProp => Err(index_error(ctx, core::Val::VInd(name, rest)))
+              core::Val::VInd(_, _) => Err(index_error(ctx, core::Val::VInd(name, rest)))
+              core::Val::VCtor(_, _, _) => Err(index_error(ctx, core::Val::VInd(name, rest)))
+              core::Val::VPi(_, _, _, _) => Err(index_error(ctx, core::Val::VInd(name, rest)))
+              core::Val::VLam(_, _, _, _) => Err(index_error(ctx, core::Val::VInd(name, rest)))
+              core::Val::VApp(_, _) => Err(index_error(ctx, core::Val::VInd(name, rest)))
+              core::Val::VError(e) => Err(ElabError::Kernel(e))
+            }
+            False => Err(index_error(ctx, base_ty))
+          }
+        }
+        core::Val::VInd(_, _) => Err(index_error(ctx, base_ty))
+        core::Val::VError(e) => Err(ElabError::Kernel(e))
+        core::Val::VNil => Err(index_error(ctx, base_ty))
+        core::Val::VCons(_, _) => Err(index_error(ctx, base_ty))
+        core::Val::VVar(_) => Err(index_error(ctx, base_ty))
+        core::Val::VConst(_) => Err(index_error(ctx, base_ty))
+        core::Val::VType(_) => Err(index_error(ctx, base_ty))
+        core::Val::VProp => Err(index_error(ctx, base_ty))
+        core::Val::VCtor(_, _, _) => Err(index_error(ctx, base_ty))
+        core::Val::VPi(_, _, _, _) => Err(index_error(ctx, base_ty))
+        core::Val::VLam(_, _, _, _) => Err(index_error(ctx, base_ty))
+        core::Val::VApp(_, _) => Err(index_error(ctx, base_ty))
+      }
+    }
+  }
+}
+
+fn read_vec(
+  ctx: List[core::Val],
+  element: core::Val,
+  base_tm: core::Tm,
+  index_tm: core::Tm
+): Result[core::Tm, ElabError] {
+  match quote_val(ctx, element) {
+    Err(e) => Err(e)
+    Ok(type_tm) => Ok(core::Tm::App(
+      core::Tm::App(core::Tm::App(core::Tm::Const("vec_get"), type_tm), base_tm),
+      index_tm
+    ))
+  }
+}
+
+fn read_array(
+  ctx: List[core::Val],
+  element: core::Val,
+  n: core::Val,
+  base_tm: core::Tm,
+  index_tm: core::Tm
+): Result[core::Tm, ElabError] {
+  match quote_val(ctx, element) {
+    Err(e) => Err(e)
+    Ok(element_tm) => match quote_val(ctx, n) {
+      Err(e) => Err(e)
+      Ok(n_tm) => Ok(core::Tm::App(
+        core::Tm::App(
+          core::Tm::App(
+            core::Tm::App(core::Tm::Const("array_get"), element_tm),
+            n_tm
+          ),
+          base_tm
+        ),
+        index_tm
+      ))
+    }
+  }
+}
+
+pub fn elab_assign(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  place: Surf,
+  value: Surf
+): Result[core::Tm, ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("elab_assign"))
+    False => elab_assign_place(
+      fuel - 1u32,
+      globals,
+      ctx,
+      names,
+      own,
+      place,
+      value
+    )
+  }
+}
+
+fn elab_assign_place(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  place: Surf,
+  value: Surf
+): Result[core::Tm, ElabError] {
+  match place {
+    Surf::SMethod(_, base, name, site, implicit, args) => match site == "@index" {
+      True => match single_arg(args) {
+        Some(index) => assign_index(fuel, globals, ctx, names, own, base, index, value)
+        None => Err(place_error())
+      }
+      False => match site == "@field" {
+        True => assign_field(fuel, globals, ctx, names, own, base, name, value)
+        False => match site == "@proj" {
+          True => match proj_index(implicit) {
+            Some(index) => assign_proj(fuel, globals, ctx, names, own, base, index, value)
+            None => Err(place_error())
+          }
+          False => Err(place_error())
+        }
+      }
+    }
+    Surf::SParen(_, inner) => elab_assign_place(fuel, globals, ctx, names, own, inner, value)
+    Surf::SNil => Err(place_error())
+    Surf::SCons(_, _) => Err(place_error())
+    Surf::ONone => Err(place_error())
+    Surf::OSome(_) => Err(place_error())
+    Surf::SProgram(_) => Err(place_error())
+    Surf::SMod(_, _, _, _) => Err(place_error())
+    Surf::SUse(_, _, _, _) => Err(place_error())
+    Surf::SUseName(_, _, _) => Err(place_error())
+    Surf::SUseGlob(_, _) => Err(place_error())
+    Surf::SUseGroup(_, _, _) => Err(place_error())
+    Surf::SEnum(_, _, _, _, _, _) => Err(place_error())
+    Surf::SCtor(_, _, _, _) => Err(place_error())
+    Surf::SField(_, _, _) => Err(place_error())
+    Surf::SFn(_, _, _, _, _, _, _, _) => Err(place_error())
+    Surf::SImpl(_, _, _, _) => Err(place_error())
+    Surf::SExtern(_, _, _, _, _, _, _) => Err(place_error())
+    Surf::SParam(_, _, _, _, _) => Err(place_error())
+    Surf::SBlock(_, _, _) => Err(place_error())
+    Surf::SBinding(_, _, _, _, _) => Err(place_error())
+    Surf::SBinder(_, _, _, _) => Err(place_error())
+    Surf::SArm(_, _, _) => Err(place_error())
+    Surf::SPatWild(_) => Err(place_error())
+    Surf::SPatVar(_, _) => Err(place_error())
+    Surf::SPatCtor(_, _, _) => Err(place_error())
+    Surf::SVar(_, _) => Err(place_error())
+    Surf::SPath(_, _) => Err(place_error())
+    Surf::SNum(_, _) => Err(place_error())
+    Surf::SNumU32(_, _) => Err(place_error())
+    Surf::SStr(_, _) => Err(place_error())
+    Surf::SBytes(_, _) => Err(place_error())
+    Surf::SType(_, _) => Err(place_error())
+    Surf::SProp(_) => Err(place_error())
+    Surf::SFnType(_, _, _) => Err(place_error())
+    Surf::SFnLam(_, _, _) => Err(place_error())
+    Surf::SApp(_, _, _, _) => Err(place_error())
+    Surf::SBin(_, _, _, _) => Err(place_error())
+    Surf::SMatch(_, _, _) => Err(place_error())
+    Surf::SEq(_, _, _) => Err(place_error())
+    Surf::SRefl(_) => Err(place_error())
+    Surf::SAscribe(_, _, _) => Err(place_error())
+    Surf::SAssert(_, _, _) => Err(place_error())
+  }
+}
+
+fn single_arg(args: Surf): Option[Surf] {
+  match surface::to_list(1000, args) {
+    Cons(value, Nil) => Some(value)
+    Cons(_, _) => None
+    Nil => None
+  }
+}
+
+fn proj_index(implicit: Surf): Option[U32] {
+  match surface::to_list(1000, implicit) {
+    Cons(Surf::SNum(_, index), Nil) => Some(index)
+    Cons(_, _) => None
+    Nil => None
+  }
+}
+
+fn place_error(): ElabError {
+  ElabError::Message(
+    "the left-hand side of `=` must be a mutable place such as `a[i]` or `p.field`"
+  )
+}
+
+fn assign_index(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  base: Surf,
+  index: Surf,
+  value: Surf
+): Result[core::Tm, ElabError] {
+  match elab::ownership::check_place_mutable(ctx, names, own, base) {
+    Err(e) => Err(e)
+    Ok(Unit) => match elab::ownership::check_owned_use(globals, ctx, names, own, value) {
+      Err(e) => Err(e)
+      Ok(Unit) => match elab::app::elab_expr(fuel, globals, ctx, names, own, base) {
+        Err(e) => Err(e)
+        Ok(base_tm) => match core::infer::infer(10000, globals, ctx, base_tm) {
+          Err(e) => Err(ElabError::Kernel(e))
+          Ok(base_ty) => set_index(
+            fuel,
+            globals,
+            ctx,
+            names,
+            own,
+            base_tm,
+            base_ty,
+            index,
+            value
+          )
+        }
+      }
+    }
+  }
+}
+
+fn set_index(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  base_tm: core::Tm,
+  base_ty: core::Val,
+  index: Surf,
+  value: Surf
+): Result[core::Tm, ElabError] {
+  match base_ty {
+    core::Val::VInd(name, core::Val::VCons(element, rest)) => match name == "Vec" {
+      True => match elab::app::elab_check_domain(fuel, globals, ctx, names, own, index, u32_val()) {
+        Err(e) => Err(e)
+        Ok(index_tm) => write_vec(fuel, globals, ctx, names, own, base_tm, element, index_tm, value)
+      }
+      False => match name == "Array" {
+        True => match rest {
+          core::Val::VCons(n, _) => match elab::app::elab_check_domain(fuel, globals, ctx, names, own, index, u32_val()) {
+            Err(e) => Err(e)
+            Ok(index_tm) => write_array(fuel, globals, ctx, names, own, base_tm, element, n, index_tm, value)
+          }
+          core::Val::VNil => Err(index_error(ctx, core::Val::VInd(name, rest)))
+          core::Val::VVar(_) => Err(index_error(ctx, core::Val::VInd(name, rest)))
+          core::Val::VConst(_) => Err(index_error(ctx, core::Val::VInd(name, rest)))
+          core::Val::VType(_) => Err(index_error(ctx, core::Val::VInd(name, rest)))
+          core::Val::VProp => Err(index_error(ctx, core::Val::VInd(name, rest)))
+          core::Val::VInd(_, _) => Err(index_error(ctx, core::Val::VInd(name, rest)))
+          core::Val::VCtor(_, _, _) => Err(index_error(ctx, core::Val::VInd(name, rest)))
+          core::Val::VPi(_, _, _, _) => Err(index_error(ctx, core::Val::VInd(name, rest)))
+          core::Val::VLam(_, _, _, _) => Err(index_error(ctx, core::Val::VInd(name, rest)))
+          core::Val::VApp(_, _) => Err(index_error(ctx, core::Val::VInd(name, rest)))
+          core::Val::VError(e) => Err(ElabError::Kernel(e))
+        }
+        False => Err(index_error(ctx, base_ty))
+      }
+    }
+    core::Val::VInd(_, _) => Err(index_error(ctx, base_ty))
+    core::Val::VError(e) => Err(ElabError::Kernel(e))
+    core::Val::VNil => Err(index_error(ctx, base_ty))
+    core::Val::VCons(_, _) => Err(index_error(ctx, base_ty))
+    core::Val::VVar(_) => Err(index_error(ctx, base_ty))
+    core::Val::VConst(_) => Err(index_error(ctx, base_ty))
+    core::Val::VType(_) => Err(index_error(ctx, base_ty))
+    core::Val::VProp => Err(index_error(ctx, base_ty))
+    core::Val::VCtor(_, _, _) => Err(index_error(ctx, base_ty))
+    core::Val::VPi(_, _, _, _) => Err(index_error(ctx, base_ty))
+    core::Val::VLam(_, _, _, _) => Err(index_error(ctx, base_ty))
+    core::Val::VApp(_, _) => Err(index_error(ctx, base_ty))
+  }
+}
+
+fn write_vec(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  base_tm: core::Tm,
+  element: core::Val,
+  index_tm: core::Tm,
+  value: Surf
+): Result[core::Tm, ElabError] {
+  match quote_val(ctx, element) {
+    Err(e) => Err(e)
+    Ok(type_tm) => match assigned_value(fuel, globals, ctx, names, own, value, element) {
+      Err(e) => Err(e)
+      Ok(value_tm) => Ok(core::Tm::App(
+        core::Tm::App(
+          core::Tm::App(
+            core::Tm::App(core::Tm::Const("vec_set"), type_tm),
+            base_tm
+          ),
+          index_tm
+        ),
+        value_tm
+      ))
+    }
+  }
+}
+
+fn write_array(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  base_tm: core::Tm,
+  element: core::Val,
+  n: core::Val,
+  index_tm: core::Tm,
+  value: Surf
+): Result[core::Tm, ElabError] {
+  match quote_val(ctx, element) {
+    Err(e) => Err(e)
+    Ok(element_tm) => match quote_val(ctx, n) {
+      Err(e) => Err(e)
+      Ok(n_tm) => match assigned_value(fuel, globals, ctx, names, own, value, element) {
+        Err(e) => Err(e)
+        Ok(value_tm) => Ok(core::Tm::App(
+          core::Tm::App(
+            core::Tm::App(
+              core::Tm::App(
+                core::Tm::App(core::Tm::Const("array_set"), element_tm),
+                n_tm
+              ),
+              base_tm
+            ),
+            index_tm
+          ),
+          value_tm
+        ))
+      }
+    }
+  }
+}
+
+fn assigned_value(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  value: Surf,
+  element: core::Val
+): Result[core::Tm, ElabError] {
+  match elab::app::elab_check_domain(fuel, globals, ctx, names, own, value, element) {
+    Err(e) => Err(e)
+    Ok(value_tm) => match elab::ownership::consume_typed(globals, ctx, names, own, value, element) {
+      Err(e) => Err(elab::locate(surface::span_of(value), e))
+      Ok(Unit) => Ok(value_tm)
+    }
+  }
+}
+
+fn assign_field(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  base: Surf,
+  field: String,
+  value: Surf
+): Result[core::Tm, ElabError] {
+  match elab::ownership::check_place_mutable(ctx, names, own, base) {
+    Err(e) => Err(e)
+    Ok(Unit) => match elab::ownership::check_owned_use(globals, ctx, names, own, value) {
+      Err(e) => Err(e)
+      Ok(Unit) => match elab::app::elab_expr(fuel, globals, ctx, names, own, base) {
+        Err(e) => Err(e)
+        Ok(base_tm) => match core::infer::infer(10000, globals, ctx, base_tm) {
+          Err(e) => Err(ElabError::Kernel(e))
+          Ok(base_ty) => set_field(fuel, globals, ctx, names, own, base_tm, base_ty, field, value)
+        }
+      }
+    }
+  }
+}
+
+fn assign_proj(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  base: Surf,
+  index: U32,
+  value: Surf
+): Result[core::Tm, ElabError] {
+  match elab::ownership::check_place_mutable(ctx, names, own, base) {
+    Err(e) => Err(e)
+    Ok(Unit) => match elab::ownership::check_owned_use(globals, ctx, names, own, value) {
+      Err(e) => Err(e)
+      Ok(Unit) => match elab::app::elab_expr(fuel, globals, ctx, names, own, base) {
+        Err(e) => Err(e)
+        Ok(base_tm) => match core::infer::infer(10000, globals, ctx, base_tm) {
+          Err(e) => Err(ElabError::Kernel(e))
+          Ok(base_ty) => set_proj(fuel, globals, ctx, names, own, base_tm, base_ty, index, value)
+        }
+      }
+    }
+  }
+}
+
+fn set_field(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  base_tm: core::Tm,
+  base_ty: core::Val,
+  field: String,
+  value: Surf
+): Result[core::Tm, ElabError] {
+  match base_ty {
+    core::Val::VInd(enum_name, params) => match field_slot(globals, enum_name, field) {
+      None => Err(ElabError::Message(
+        "`"
+          .concat(elab::enums::path_short(enum_name))
+          .concat("` has no field `")
+          .concat(field)
+          .concat("`")
+      ))
+      Some(FieldSlot::Slot(index, key)) => write_field(
+        fuel,
+        globals,
+        ctx,
+        names,
+        own,
+        base_tm,
+        base_ty,
+        params,
+        index,
+        key,
+        value
+      )
+    }
+    core::Val::VError(e) => Err(ElabError::Kernel(e))
+    core::Val::VNil => Err(place_error())
+    core::Val::VCons(_, _) => Err(place_error())
+    core::Val::VVar(_) => Err(place_error())
+    core::Val::VConst(_) => Err(place_error())
+    core::Val::VType(_) => Err(place_error())
+    core::Val::VProp => Err(place_error())
+    core::Val::VCtor(_, _, _) => Err(place_error())
+    core::Val::VPi(_, _, _, _) => Err(place_error())
+    core::Val::VLam(_, _, _, _) => Err(place_error())
+    core::Val::VApp(_, _) => Err(place_error())
+  }
+}
+
+fn set_proj(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  base_tm: core::Tm,
+  base_ty: core::Val,
+  index: U32,
+  value: Surf
+): Result[core::Tm, ElabError] {
+  match base_ty {
+    core::Val::VInd(enum_name, params) => match positional_slot(globals, enum_name, index) {
+      None => Err(ElabError::Message(
+        "`."
+          .concat(core::show::show_u32(1000, index))
+          .concat("` is not an assignable struct field on `")
+          .concat(elab::enums::path_short(enum_name))
+          .concat("`")
+      ))
+      Some(FieldSlot::Slot(slot, key)) => write_field(
+        fuel,
+        globals,
+        ctx,
+        names,
+        own,
+        base_tm,
+        base_ty,
+        params,
+        slot,
+        key,
+        value
+      )
+    }
+    core::Val::VError(e) => Err(ElabError::Kernel(e))
+    core::Val::VNil => Err(place_error())
+    core::Val::VCons(_, _) => Err(place_error())
+    core::Val::VVar(_) => Err(place_error())
+    core::Val::VConst(_) => Err(place_error())
+    core::Val::VType(_) => Err(place_error())
+    core::Val::VProp => Err(place_error())
+    core::Val::VCtor(_, _, _) => Err(place_error())
+    core::Val::VPi(_, _, _, _) => Err(place_error())
+    core::Val::VLam(_, _, _, _) => Err(place_error())
+    core::Val::VApp(_, _) => Err(place_error())
+  }
+}
+
+fn write_field(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  base_tm: core::Tm,
+  base_ty: core::Val,
+  params: core::Val,
+  index: U32,
+  key: String,
+  value: Surf
+): Result[core::Tm, ElabError] {
+  match elab::field::field_value_type(fuel, globals, ctx, key, params, base_tm) {
+    Err(e) => Err(e)
+    Ok(field_ty) => match quote_val(ctx, field_ty) {
+      Err(e) => Err(e)
+      Ok(field_tm) => match quote_val(ctx, base_ty) {
+        Err(e) => Err(e)
+        Ok(struct_tm) => match assigned_value(fuel, globals, ctx, names, own, value, field_ty) {
+          Err(e) => Err(e)
+          Ok(value_tm) => Ok(core::Tm::App(
+            core::Tm::App(
+              core::Tm::App(
+                core::Tm::App(
+                  core::Tm::App(core::Tm::Const("field_set"), field_tm),
+                  struct_tm
+                ),
+                base_tm
+              ),
+              core::Tm::Ctor("U32", index, core::Tm::TNil)
+            ),
+            value_tm
+          ))
+        }
+      }
+    }
+  }
+}
+
+pub enum FieldSlot {
+  Slot(U32, String)
+}
+
+fn struct_fields(
+  globals: fn(String) -> Option[core::EnumInfo],
+  enum_name: String
+): Option[U32] {
+  match globals(enum_name) {
+    Some(core::EnumInfo::EnumData(_, _, _, _, ctors)) => match ctors {
+      core::CtorList::CCons(core::CtorInfo::CtorData(_, _, _, _, num_fields, _), core::CtorList::CNil) => Some(num_fields)
+      core::CtorList::CCons(_, _) => None
+      core::CtorList::CNil => None
+    }
+    Some(core::EnumInfo::FnData(_, _, _)) => None
+    None => None
+  }
+}
+
+fn field_slot(
+  globals: fn(String) -> Option[core::EnumInfo],
+  enum_name: String,
+  field: String
+): Option[FieldSlot] {
+  match struct_fields(globals, enum_name) {
+    None => None
+    Some(num_fields) => match elab::field::field_ref(globals, enum_name, field, num_fields) {
+      Some(elab::field::FieldRef::FRef(index, key)) => Some(FieldSlot::Slot(index, key))
+      None => None
+    }
+  }
+}
+
+fn positional_slot(
+  globals: fn(String) -> Option[core::EnumInfo],
+  enum_name: String,
+  index: U32
+): Option[FieldSlot] {
+  match struct_fields(globals, enum_name) {
+    None => None
+    Some(num_fields) => match index < num_fields {
+      False => None
+      True => {
+        let key = (
+          enum_name
+            .concat(".@get")
+            .concat(core::show::show_u32(1000, index))
+        )
+        match globals(key) {
+          Some(_) => Some(FieldSlot::Slot(index, key))
+          None => None
+        }
+      }
+    }
+  }
+}
+
+fn u32_val(): core::Val {
+  core::Val::VInd("U32", core::Val::VNil)
+}
+
+fn quote_val(ctx: List[core::Val], value: core::Val): Result[core::Tm, ElabError] {
+  match core::eval::quote(10000, core::apply::ctx_len(ctx), value) {
+    Err(e) => Err(ElabError::Kernel(e))
+    Ok(tm) => Ok(tm)
+  }
+}
+
+fn index_error(ctx: List[core::Val], base_ty: core::Val): ElabError {
+  match quote_val(ctx, base_ty) {
+    Err(_) => ElabError::Message("`[]` indexes a vec or array")
+    Ok(tm) => ElabError::Message(
+      "`[]` indexes a vec or array, found `"
+        .concat(core::show::show_tm(1000, Nil, tm))
+        .concat("`")
+    )
+  }
+}

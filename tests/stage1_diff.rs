@@ -354,6 +354,104 @@ fn kernel_type_and_verdict_differential() {
 }
 
 #[test]
+fn index_assignment_verdict_differential() {
+    with_stack(|| {
+        let globals = load("stage1/driver.neo");
+        check_verdicts(
+            &globals,
+            "index_accept",
+            true,
+            &[
+                (
+                    "read_vec",
+                    "fn f(xs: List[U32]): U32 {\n  let a = xs.to_vec()\n  a[0u32]\n}",
+                ),
+                (
+                    "read_vec_var",
+                    "fn f(xs: List[U32]): U32 {\n  let a = xs.to_vec()\n  let i = 1u32\n  a[i]\n}",
+                ),
+                (
+                    "assign_vec",
+                    "fn f(xs: List[U32]): U32 {\n  let mut a = xs.to_vec()\n  a[0u32] = 1u32\n  a[0u32]\n}",
+                ),
+                (
+                    "assign_unit_stmt",
+                    "fn f(xs: List[U32]): U32 {\n  let mut a = xs.to_vec()\n  let u = a[0u32] = 1u32\n  a[0u32]\n}",
+                ),
+                (
+                    "assign_field",
+                    "struct P {\n  x: U32,\n  y: U32,\n}\nfn f(): U32 {\n  let mut p = P { x: 1u32, y: 2u32 }\n  p.x = 9u32\n  p.x\n}",
+                ),
+                (
+                    "assign_proj",
+                    "struct P {\n  x: U32,\n  y: U32,\n}\nfn f(): U32 {\n  let mut p = P { x: 1u32, y: 2u32 }\n  p.0 = 9u32\n  p.0\n}",
+                ),
+                (
+                    "assign_nested_field",
+                    "struct Inner {\n  v: U32,\n}\nstruct Outer {\n  inner: Inner,\n}\nfn f(): U32 {\n  let mut o = Outer { inner: Inner { v: 1u32 } }\n  o.inner.v = 4u32\n  o.inner.v\n}",
+                ),
+                (
+                    "assign_inout_param",
+                    "struct P {\n  x: U32,\n}\nfn g(p: &mut P): U32 {\n  p.x = 1u32\n  p.x\n}\nfn f(): U32 {\n  0u32\n}",
+                ),
+                (
+                    "assign_array",
+                    "fn f(xs: List[U32]): U32 {\n  match xs.to_vec().to_array() {\n    APair(n, a) => {\n      let mut b = a\n      b[0u32] = 1u32\n      b.length()\n    }\n  }\n}",
+                ),
+                (
+                    "read_inout_vec",
+                    "fn g(a: &mut Vec[U32]): U32 {\n  a[0u32]\n}\nfn f(): U32 {\n  0u32\n}",
+                ),
+                (
+                    "read_linear_element_field",
+                    "struct P {\n  x: U32,\n}\nfn f(vs: Vec[P]): U32 {\n  vs[0u32].x\n}",
+                ),
+                (
+                    "assign_index_field",
+                    "struct P {\n  x: U32,\n}\nfn f(vs: &mut Vec[P]): U32 {\n  vs[0u32].x = 1u32\n  vs[0u32].x\n}\nfn g(): U32 {\n  0u32\n}",
+                ),
+            ],
+        );
+        check_verdicts(
+            &globals,
+            "index_reject",
+            false,
+            &[
+                (
+                    "assign_immutable",
+                    "fn f(xs: List[U32]): U32 {\n  let a = xs.to_vec()\n  a[0u32] = 1u32\n  a[0u32]\n}",
+                ),
+                (
+                    "assign_field_immutable",
+                    "struct P {\n  x: U32,\n  y: U32,\n}\nfn f(): U32 {\n  let p = P { x: 1u32, y: 2u32 }\n  p.x = 9u32\n  p.x\n}",
+                ),
+                (
+                    "assign_borrowed_param",
+                    "fn g(a: &Vec[U32]): U32 {\n  a[0u32] = 1u32\n  a[0u32]\n}\nfn f(): U32 {\n  0u32\n}",
+                ),
+                (
+                    "index_wrong_type",
+                    "fn f(xs: List[U32]): U32 {\n  let a = xs.to_vec()\n  a[True]\n}",
+                ),
+                ("index_non_vec", "fn f(x: U32): U32 {\n  x[0u32]\n}"),
+                (
+                    "assign_non_vec",
+                    "fn f(x: U32): U32 {\n  let mut y = x\n  y[0u32] = 1u32\n  0u32\n}",
+                ),
+                (
+                    "move_linear_element",
+                    "struct P {\n  x: U32,\n}\nfn f(vs: Vec[P]): U32 {\n  let p = vs[0u32]\n  p.x\n}",
+                ),
+                (
+                    "move_linear_element_borrow",
+                    "struct P {\n  x: U32,\n}\nfn g(vs: &Vec[P]): U32 {\n  let p = vs[0u32]\n  p.x\n}\nfn f(): U32 {\n  0u32\n}",
+                ),
+            ],
+        );
+    });
+}
+
+#[test]
 fn kernel_type_dump_differential() {
     with_stack(|| {
         let globals = load("stage1/driver.neo");

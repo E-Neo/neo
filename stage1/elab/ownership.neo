@@ -180,6 +180,25 @@ fn check_mutable_place(
   }
 }
 
+/// Assignment requires a mutable root place. A computed base (for example a
+/// call returning a vector) has no root local and is not checked here.
+pub fn check_place_mutable(
+  ctx: List[core::Val],
+  names: List[String],
+  own: Vec[U32],
+  surf: Surf
+): Result[Unit, ElabError] {
+  match root_level(ctx, names, surf) {
+    None => Ok(Unit)
+    Some(level) => match is_mutable(own, level) {
+      True => Ok(Unit)
+      False => Err(ElabError::Message(
+        "cannot assign through an immutable place; bind it with `let mut` or take a `&mut` parameter"
+      ))
+    }
+  }
+}
+
 /// Build the initial table for a function's parameters, in source order.
 pub fn from_infos(infos: List[ParamInfo]): Vec[U32] {
   from_infos_go(infos, Nil)
@@ -648,7 +667,7 @@ fn projection_return(
   surf: Surf,
   tm: core::Tm
 ): Result[Unit, ElabError] {
-  match is_projection(surf) {
+  match elab::field::surf_is_projection(surf) {
     False => Ok(Unit)
     True => match core::infer::infer(10000u32, globals, ctx, tm) {
       Err(_) => Ok(Unit)
@@ -861,54 +880,6 @@ pub fn check_owned_use(
   }
 }
 
-fn is_projection(surf: Surf): Bool {
-  match surf {
-    Surf::SNil => False
-    Surf::SCons(_, _) => False
-    Surf::ONone => False
-    Surf::OSome(_) => False
-    Surf::SProgram(_) => False
-    Surf::SMod(_, _, _, _) => False
-    Surf::SUse(_, _, _, _) => False
-    Surf::SUseName(_, _, _) => False
-    Surf::SUseGlob(_, _) => False
-    Surf::SUseGroup(_, _, _) => False
-    Surf::SEnum(_, _, _, _, _, _) => False
-    Surf::SCtor(_, _, _, _) => False
-    Surf::SField(_, _, _) => False
-    Surf::SFn(_, _, _, _, _, _, _, _) => False
-    Surf::SImpl(_, _, _, _) => False
-    Surf::SExtern(_, _, _, _, _, _, _) => False
-    Surf::SParam(_, _, _, _, _) => False
-    Surf::SBlock(_, _, _) => False
-    Surf::SBinding(_, _, _, _, _) => False
-    Surf::SBinder(_, _, _, _) => False
-    Surf::SArm(_, _, _) => False
-    Surf::SPatWild(_) => False
-    Surf::SPatVar(_, _) => False
-    Surf::SPatCtor(_, _, _) => False
-    Surf::SVar(_, _) => False
-    Surf::SPath(_, _) => False
-    Surf::SNum(_, _) => False
-    Surf::SNumU32(_, _) => False
-    Surf::SStr(_, _) => False
-    Surf::SBytes(_, _) => False
-    Surf::SType(_, _) => False
-    Surf::SProp(_) => False
-    Surf::SFnType(_, _, _) => False
-    Surf::SFnLam(_, _, _) => False
-    Surf::SApp(_, _, _, _) => False
-    Surf::SMethod(_, _, _, site, _, _) => elab::field::is_projection(site)
-    Surf::SBin(_, _, _, _) => False
-    Surf::SMatch(_, _, _) => False
-    Surf::SEq(_, _, _) => False
-    Surf::SRefl(_) => False
-    Surf::SAscribe(_, _, _) => False
-    Surf::SParen(_, inner) => is_projection(inner)
-    Surf::SAssert(_, _, _) => False
-  }
-}
-
 /// Record a consumed value. A linear field read is a place, not a movable
 /// value: it can only leave through `clone`.
 pub fn consume_typed(
@@ -919,7 +890,7 @@ pub fn consume_typed(
   surf: Surf,
   ty: core::Val
 ): Result[Unit, ElabError] {
-  match is_projection(surf) {
+  match elab::field::surf_is_projection(surf) {
     False => consume(globals, ctx, names, own, surf)
     True => match is_linear(globals, ty) {
       False => Ok(Unit)

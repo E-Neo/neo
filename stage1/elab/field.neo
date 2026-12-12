@@ -57,6 +57,26 @@ fn apply_params(
   }
 }
 
+/// Type of the field selected by accessor `key` at this base. Inferring the
+/// accessor application reuses the same path as field reads, so generic
+/// structs instantiate their field types exactly once.
+pub fn field_value_type(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  ctx: List[core::Val],
+  key: String,
+  params: core::Val,
+  base_tm: core::Tm
+): Result[core::Val, ElabError] {
+  match apply_params(fuel, core::Tm::Const(key), params, ctx) {
+    Err(e) => Err(e)
+    Ok(head) => match core::infer::infer(10000, globals, ctx, core::Tm::App(head, base_tm)) {
+      Err(e) => Err(ElabError::Kernel(e))
+      Ok(ty) => Ok(ty)
+    }
+  }
+}
+
 pub fn elab_projection(
   fuel: U32,
   globals: fn(String) -> Option[core::EnumInfo],
@@ -76,7 +96,7 @@ pub fn elab_projection(
         Err(e) => Err(ElabError::Kernel(e))
         Ok(core::Val::VInd(enum_name, params)) => match globals(enum_name) {
           Some(core::EnumInfo::EnumData(_, _, _, _, ctors)) => match ctors {
-            core::CtorList::CCons(core::CtorInfo::CtorData(_, _, _, _, num_fields, _), core::CtorList::CNil) => match projection_key(enum_name, implicit, site, field, num_fields) {
+            core::CtorList::CCons(core::CtorInfo::CtorData(_, _, _, _, num_fields, _), core::CtorList::CNil) => match projection_key(globals, enum_name, implicit, site, field, num_fields) {
               Err(e) => Err(e)
               Ok(key) => match globals(key) {
                 None => Err(ElabError::Message(
@@ -114,7 +134,52 @@ pub fn elab_projection(
   }
 }
 
+pub enum FieldRef {
+  FRef(U32, String)
+}
+
+/// Find a named field's ordinal and accessor key. Accessor names embed the
+/// ordinal so positional assignment can write the right slot.
+pub fn field_ref(
+  globals: fn(String) -> Option[core::EnumInfo],
+  enum_name: String,
+  field: String,
+  num_fields: U32
+): Option[FieldRef] {
+  field_ref_go(10000u32, globals, enum_name, field, num_fields, 0u32)
+}
+
+fn field_ref_go(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  enum_name: String,
+  field: String,
+  num_fields: U32,
+  index: U32
+): Option[FieldRef] {
+  match fuel == 0u32 {
+    True => None
+    False => match index >= num_fields {
+      True => None
+      False => {
+        let key = (
+          enum_name
+            .concat(".@field:")
+            .concat(core::show::show_u32(1000, index))
+            .concat(":")
+            .concat(field)
+        )
+        match globals(key) {
+          Some(_) => Some(FieldRef::FRef(index, key))
+          None => field_ref_go(fuel - 1u32, globals, enum_name, field, num_fields, index + 1u32)
+        }
+      }
+    }
+  }
+}
+
 fn projection_key(
+  globals: fn(String) -> Option[core::EnumInfo],
   enum_name: String,
   implicit: Surf,
   site: String,
@@ -134,6 +199,72 @@ fn projection_key(
       Cons(_, _) => Err(ElabError::Unsupported)
       Nil => Err(ElabError::Unsupported)
     }
-    False => Ok(enum_name.concat(".@field:").concat(field))
+    False => match field_ref(globals, enum_name, field, num_fields) {
+      Some(FieldRef::FRef(_, key)) => Ok(key)
+      None => Err(ElabError::Message(
+        "`"
+          .concat(elab::enums::path_short(enum_name))
+          .concat("` has no field `")
+          .concat(field)
+          .concat("`")
+      ))
+    }
+  }
+}
+
+pub fn surf_is_projection(surf: Surf): Bool {
+  match surf {
+    Surf::SNil => False
+    Surf::SCons(_, _) => False
+    Surf::ONone => False
+    Surf::OSome(_) => False
+    Surf::SProgram(_) => False
+    Surf::SMod(_, _, _, _) => False
+    Surf::SUse(_, _, _, _) => False
+    Surf::SUseName(_, _, _) => False
+    Surf::SUseGlob(_, _) => False
+    Surf::SUseGroup(_, _, _) => False
+    Surf::SEnum(_, _, _, _, _, _) => False
+    Surf::SCtor(_, _, _, _) => False
+    Surf::SField(_, _, _) => False
+    Surf::SFn(_, _, _, _, _, _, _, _) => False
+    Surf::SImpl(_, _, _, _) => False
+    Surf::SExtern(_, _, _, _, _, _, _) => False
+    Surf::SParam(_, _, _, _, _) => False
+    Surf::SBlock(_, _, _) => False
+    Surf::SBinding(_, _, _, _, _) => False
+    Surf::SBinder(_, _, _, _) => False
+    Surf::SArm(_, _, _) => False
+    Surf::SPatWild(_) => False
+    Surf::SPatVar(_, _) => False
+    Surf::SPatCtor(_, _, _) => False
+    Surf::SVar(_, _) => False
+    Surf::SPath(_, _) => False
+    Surf::SNum(_, _) => False
+    Surf::SNumU32(_, _) => False
+    Surf::SStr(_, _) => False
+    Surf::SBytes(_, _) => False
+    Surf::SType(_, _) => False
+    Surf::SProp(_) => False
+    Surf::SFnType(_, _, _) => False
+    Surf::SFnLam(_, _, _) => False
+    Surf::SApp(_, _, _, _) => False
+    Surf::SMethod(_, _, _, site, _, _) => is_projection_site(site)
+    Surf::SBin(_, _, _, _) => False
+    Surf::SMatch(_, _, _) => False
+    Surf::SEq(_, _, _) => False
+    Surf::SRefl(_) => False
+    Surf::SAscribe(_, _, _) => False
+    Surf::SParen(_, inner) => surf_is_projection(inner)
+    Surf::SAssert(_, _, _) => False
+  }
+}
+
+/// An index read is a place too: moving a linear element out of a vec or
+/// array is not allowed, exactly like a struct field.
+fn is_projection_site(site: String): Bool {
+  match elab::field::is_projection(site) {
+    True => True
+    False => site == "@index"
   }
 }

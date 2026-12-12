@@ -6,6 +6,7 @@ use super::Gen
 use super::LitEntry
 use super::LowerError
 use super::TmPair
+use super::TmTriple
 use super::runtime
 
 pub fn gen_vec_length_nat(
@@ -178,9 +179,15 @@ pub fn is_vec_name(name: String): Bool {
                     True => True
                     False => match name == "array_get" {
                       True => True
-                      False => match name == "array_get_option" {
+                      False => match name == "array_set" {
                         True => True
-                        False => name == "vec_to_array_pair"
+                        False => match name == "field_set" {
+                          True => True
+                          False => match name == "array_get_option" {
+                            True => True
+                            False => name == "vec_to_array_pair"
+                          }
+                        }
                       }
                     }
                   }
@@ -194,4 +201,117 @@ pub fn is_vec_name(name: String): Bool {
   }
 }
 
-/// Compile `tm` and append `rest`, preserving argument order.
+pub fn gen_array_set(
+  fuel: U32,
+  args: List[core::Tm],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match codegen::gen_prim::tm_last_three(args) {
+    None => Err(LowerError::LErCallArity)
+    Some(triple) => match triple {
+      TmTriple::T3(array, index, value) => match codegen::gen_prim::unit_code(ctors, tag_base) {
+        None => Err(LowerError::LErCtorMissing)
+        Some(unit) => {
+          let desc = next
+          let slot = next + 1u32
+          let stored = next + 2u32
+          let start = next + 3u32
+          match codegen::gen_prim::gen_bind(fuel, array, desc, ctors, entries, lits, tag_base, env, start) {
+            Err(e) => Err(e)
+            Ok(first) => match first {
+              Gen::G(first_code, next_one) => match codegen::gen_prim::gen_bind(fuel, index, slot, ctors, entries, lits, tag_base, env, next_one) {
+                Err(e) => Err(e)
+                Ok(second) => match second {
+                  Gen::G(second_code, next_two) => match codegen::gen_prim::gen_bind(fuel, value, stored, ctors, entries, lits, tag_base, env, next_two) {
+                    Err(e) => Err(e)
+                    Ok(third) => match third {
+                      Gen::G(third_code, next_three) => {
+                        let check = codegen::ops::local_get(slot).concat(codegen::ops::local_get(desc)).concat(codegen::ops::i32_load(4u32)).concat(codegen::ops::i32_lt_u())
+                        let write = codegen::ops::local_get(desc).concat(codegen::ops::i32_load(0u32)).concat(codegen::ops::local_get(slot)).concat(codegen::ops::i32_const(4u32)).concat(codegen::ops::i32_mul()).concat(codegen::ops::i32_add()).concat(codegen::ops::local_get(stored)).concat(codegen::ops::i32_store(0u32))
+                        let store = check.concat(runtime::if_empty()).concat(write).concat(runtime::else_()).concat(codegen::ops::unreachable_()).concat(runtime::end_()).concat(unit)
+                        let prefix = codegen::emit::code_append(first_code, second_code)
+                        let body = codegen::emit::code_append(prefix, third_code)
+                        Ok(Gen::G(codegen::emit::code_append(body, codegen::literals::code_chunk(store)), next_three))
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn gen_field_set(
+  fuel: U32,
+  args: List[core::Tm],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  match codegen::gen_prim::tm_last_three(args) {
+    None => Err(LowerError::LErCallArity)
+    Some(triple) => match triple {
+      TmTriple::T3(record, index, value) => match tm_u32_lit(index) {
+        None => Err(LowerError::LErUnsupported)
+        Some(field) => match codegen::gen_prim::unit_code(ctors, tag_base) {
+          None => Err(LowerError::LErCtorMissing)
+          Some(unit) => {
+            let offset = 4u32 + 4u32 * field
+            let address = codegen::ops::i32_const(offset).concat(codegen::ops::i32_add())
+            match codegen::gen_prim::gen_then(fuel, record, address, ctors, entries, lits, tag_base, env, next) {
+              Err(e) => Err(e)
+              Ok(first) => match first {
+                Gen::G(first_code, next_one) => match codegen::gen_prim::gen_then(fuel, value, codegen::ops::i32_store(0u32).concat(unit), ctors, entries, lits, tag_base, env, next_one) {
+                  Err(e) => Err(e)
+                  Ok(second) => match second {
+                    Gen::G(second_code, next_two) => Ok(Gen::G(codegen::emit::code_append(first_code, second_code), next_two))
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/// Recover a literal `U32` from a lowered term. Field writes carry their slot
+/// as a literal index.
+fn tm_u32_lit(tm: core::Tm): Option[U32] {
+  match tm {
+    core::Tm::Ctor(name, value, _) => match name == "U32" {
+      True => Some(value)
+      False => None
+    }
+    core::Tm::NatLit(value) => Some(value)
+    core::Tm::Var(_) => None
+    core::Tm::Const(_) => None
+    core::Tm::Ty(_) => None
+    core::Tm::PropTy => None
+    core::Tm::Ind(_, _) => None
+    core::Tm::Pi(_, _, _) => None
+    core::Tm::Lam(_, _, _) => None
+    core::Tm::App(_, _) => None
+    core::Tm::Match(_, _) => None
+    core::Tm::TNil => None
+    core::Tm::TCons(_, _) => None
+    core::Tm::TBrNil => None
+    core::Tm::TBrCons(_, _, _, _) => None
+    core::Tm::Eq(_, _) => None
+    core::Tm::ReflTm(_) => None
+    core::Tm::J(_, _, _, _, _, _) => None
+  }
+}

@@ -426,18 +426,32 @@ fn elab_expr_inner(
         names,
         Surf::SFnType(Span::SNone, binders, ret)
       )
-      Surf::SMethod(_, receiver, name, site, implicit, args) => match elab::field::is_projection(site) {
-        True => elab::field::elab_projection(fuel - 1u32, globals, ctx, names, own, receiver, implicit, site, name)
-        False => elab::method::elab_method_expr(
-          fuel - 1u32,
-          globals,
-          ctx,
-          names,
-          own,
-          receiver,
-          name,
-          surface::to_list(1000, args)
-        )
+      Surf::SMethod(_, receiver, name, site, implicit, args) => match site == "@index" {
+        True => match surface::to_list(1000, args) {
+          Cons(index, Nil) => elab::index::elab_index(fuel - 1u32, globals, ctx, names, own, receiver, index)
+          Cons(_, _) => Err(ElabError::Unsupported)
+          Nil => Err(ElabError::Unsupported)
+        }
+        False => match site == "@assign" {
+          True => match surface::to_list(1000, args) {
+            Cons(value, Nil) => elab::index::elab_assign(fuel - 1u32, globals, ctx, names, own, receiver, value)
+            Cons(_, _) => Err(ElabError::Unsupported)
+            Nil => Err(ElabError::Unsupported)
+          }
+          False => match elab::field::is_projection(site) {
+            True => elab::field::elab_projection(fuel - 1u32, globals, ctx, names, own, receiver, implicit, site, name)
+            False => elab::method::elab_method_expr(
+              fuel - 1u32,
+              globals,
+              ctx,
+              names,
+              own,
+              receiver,
+              name,
+              surface::to_list(1000, args)
+            )
+          }
+        }
       }
       Surf::SMatch(_, scrut, arms) => elab::match_expr::elab_match(fuel - 1u32, globals, ctx, names, own, scrut, arms)
       Surf::SEq(_, lhs, rhs) => elab::method::elab_eq_expr(fuel - 1u32, globals, ctx, names, own, lhs, rhs)

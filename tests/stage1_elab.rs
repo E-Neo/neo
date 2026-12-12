@@ -486,5 +486,54 @@ fn elaborator_slice_passes() {
             ),
             1
         );
+        assert_eq!(
+            u32_of(&globals, "tests::elab_checks::demo_elab_index_read"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::elab_checks::demo_elab_index_assign"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::elab_checks::demo_elab_index_inout_assign"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::elab_checks::demo_elab_field_assign"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::elab_checks::demo_elab_proj_assign"),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::elab_checks::demo_elab_array_assign"),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::elab_checks::demo_elab_index_immutable_rejects"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::elab_checks::demo_elab_index_wrong_type_rejects"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::elab_checks::demo_elab_index_non_vec_rejects"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::elab_checks::demo_elab_index_move_rejects"),
+            1
+        );
     });
 }

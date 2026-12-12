@@ -1,0 +1,211 @@
+use super::super::full_lexer
+use super::super::surface::Surf
+use super::Payload
+use super::Tag
+use super::tokens::advance
+use super::tokens::at
+use super::tokens::payload
+use super::tokens::peek
+
+fn skip_newlines_tokens(fuel: U32, tokens: List[full_lexer::Lexeme]): List[full_lexer::Lexeme] {
+  match fuel == 0u32 {
+    True => tokens
+    False => match at(tokens, Tag::TNewline) {
+      True => skip_newlines_tokens(fuel - 1u32, advance(tokens))
+      False => tokens
+    }
+  }
+}
+
+pub fn brace_starts_record(
+  tokens: List[full_lexer::Lexeme],
+  in_type: Bool
+): Bool {
+  match in_type {
+    True => False
+    False => {
+      let rest = skip_newlines_tokens(1000u32, advance(tokens))
+      match at(rest, Tag::TRBrace) {
+        True => True
+        False => match payload(peek(rest)) {
+          Payload::PIdent(_) => at(advance(rest), Tag::TColon)
+          Payload::PNum(_) => False
+          Payload::PNumU32(_) => False
+          Payload::PStr(_) => False
+          Payload::PBytes(_) => False
+          Payload::PNone => False
+        }
+      }
+    }
+  }
+}
+
+/// True when a `.name` is a method call: either `(...)` follows immediately,
+/// or an implicit `[...]` list closes just before `(`.
+pub fn method_starts_call(fuel: Nat, tokens: List[full_lexer::Lexeme]): Bool {
+  match at(tokens, Tag::TLParen) {
+    True => True
+    False => match at(tokens, Tag::TLBracket) {
+      True => bracket_starts_call(fuel, tokens)
+      False => False
+    }
+  }
+}
+
+pub fn bracket_is_call(
+  in_type: Bool,
+  fuel: Nat,
+  tokens: List[full_lexer::Lexeme]
+): Bool {
+  match in_type {
+    True => True
+    False => bracket_starts_call(fuel, tokens)
+  }
+}
+
+/// True when a `[` at the cursor closes just before a `(`, so it is an
+/// implicit argument list (`f[T](x)`) rather than a subscript.
+fn bracket_starts_call(fuel: Nat, tokens: List[full_lexer::Lexeme]): Bool {
+  match fuel {
+    Zero => False
+    Succ(k) => match at(tokens, Tag::TLBracket) {
+      True => scan_bracket(k, advance(tokens), 1u32)
+      False => False
+    }
+  }
+}
+
+fn scan_bracket(
+  fuel: Nat,
+  tokens: List[full_lexer::Lexeme],
+  depth: U32
+): Bool {
+  match fuel {
+    Zero => False
+    Succ(k) => match at(tokens, Tag::TEof) {
+      True => False
+      False => match at(tokens, Tag::TLBracket) {
+        True => scan_bracket(k, advance(tokens), depth + 1u32)
+        False => match at(tokens, Tag::TRBracket) {
+          True => match depth == 1u32 {
+            True => at(advance(tokens), Tag::TLParen)
+            False => scan_bracket(k, advance(tokens), depth - 1u32)
+          }
+          False => scan_bracket(k, advance(tokens), depth)
+        }
+      }
+    }
+  }
+}
+
+/// Assignment targets: index, field, and tuple projections (through parens).
+/// A bare variable is not a place; `x = y` stays an equality unless the left
+/// side is one of these.
+pub fn is_place(in_type: Bool, value: Surf): Bool {
+  match in_type {
+    True => False
+    False => match value {
+      Surf::SParen(_, inner) => is_place(False, inner)
+      Surf::SMethod(_, _, _, site, _, _) => is_place_site(site)
+      Surf::SNil => False
+      Surf::SCons(_, _) => False
+      Surf::ONone => False
+      Surf::OSome(_) => False
+      Surf::SProgram(_) => False
+      Surf::SMod(_, _, _, _) => False
+      Surf::SUse(_, _, _, _) => False
+      Surf::SUseName(_, _, _) => False
+      Surf::SUseGlob(_, _) => False
+      Surf::SUseGroup(_, _, _) => False
+      Surf::SEnum(_, _, _, _, _, _) => False
+      Surf::SCtor(_, _, _, _) => False
+      Surf::SField(_, _, _) => False
+      Surf::SFn(_, _, _, _, _, _, _, _) => False
+      Surf::SImpl(_, _, _, _) => False
+      Surf::SExtern(_, _, _, _, _, _, _) => False
+      Surf::SParam(_, _, _, _, _) => False
+      Surf::SBlock(_, _, _) => False
+      Surf::SBinding(_, _, _, _, _) => False
+      Surf::SBinder(_, _, _, _) => False
+      Surf::SArm(_, _, _) => False
+      Surf::SPatWild(_) => False
+      Surf::SPatVar(_, _) => False
+      Surf::SPatCtor(_, _, _) => False
+      Surf::SVar(_, _) => False
+      Surf::SPath(_, _) => False
+      Surf::SNum(_, _) => False
+      Surf::SNumU32(_, _) => False
+      Surf::SStr(_, _) => False
+      Surf::SBytes(_, _) => False
+      Surf::SType(_, _) => False
+      Surf::SProp(_) => False
+      Surf::SFnType(_, _, _) => False
+      Surf::SFnLam(_, _, _) => False
+      Surf::SApp(_, _, _, _) => False
+      Surf::SBin(_, _, _, _) => False
+      Surf::SMatch(_, _, _) => False
+      Surf::SEq(_, _, _) => False
+      Surf::SRefl(_) => False
+      Surf::SAscribe(_, _, _) => False
+      Surf::SAssert(_, _, _) => False
+    }
+  }
+}
+
+fn is_place_site(site: String): Bool {
+  match site == "@index" {
+    True => True
+    False => match site == "@field" {
+      True => True
+      False => site == "@proj"
+    }
+  }
+}
+
+pub fn record_head(head: Surf): Bool {
+  match head {
+    Surf::SVar(_, _) => True
+    Surf::SPath(_, _) => True
+    Surf::SParen(_, inner) => record_head(inner)
+    Surf::SAssert(_, _, _) => False
+    Surf::SNil => False
+    Surf::SCons(_, _) => False
+    Surf::ONone => False
+    Surf::OSome(_) => False
+    Surf::SProgram(_) => False
+    Surf::SMod(_, _, _, _) => False
+    Surf::SUse(_, _, _, _) => False
+    Surf::SUseName(_, _, _) => False
+    Surf::SUseGlob(_, _) => False
+    Surf::SUseGroup(_, _, _) => False
+    Surf::SEnum(_, _, _, _, _, _) => False
+    Surf::SCtor(_, _, _, _) => False
+    Surf::SField(_, _, _) => False
+    Surf::SFn(_, _, _, _, _, _, _, _) => False
+    Surf::SImpl(_, _, _, _) => False
+    Surf::SExtern(_, _, _, _, _, _, _) => False
+    Surf::SParam(_, _, _, _, _) => False
+    Surf::SBlock(_, _, _) => False
+    Surf::SBinding(_, _, _, _, _) => False
+    Surf::SBinder(_, _, _, _) => False
+    Surf::SArm(_, _, _) => False
+    Surf::SPatWild(_) => False
+    Surf::SPatVar(_, _) => False
+    Surf::SPatCtor(_, _, _) => False
+    Surf::SNum(_, _) => False
+    Surf::SNumU32(_, _) => False
+    Surf::SStr(_, _) => False
+    Surf::SBytes(_, _) => False
+    Surf::SType(_, _) => False
+    Surf::SProp(_) => False
+    Surf::SFnType(_, _, _) => False
+    Surf::SFnLam(_, _, _) => False
+    Surf::SApp(_, _, _, _) => False
+    Surf::SMethod(_, _, _, _, _, _) => False
+    Surf::SBin(_, _, _, _) => False
+    Surf::SMatch(_, _, _) => False
+    Surf::SEq(_, _, _) => False
+    Surf::SRefl(_) => False
+    Surf::SAscribe(_, _, _) => False
+  }
+}
