@@ -231,6 +231,57 @@ fn kernel_type_and_verdict_differential() {
                     "dependent_enum_fn",
                     "enum IxVec[A: Type, n: Nat] {\n  Vnil : IxVec[A, Zero]\n  Vcons(m: Nat, x: A, xs: IxVec[A, m]) : IxVec[A, Succ(m)]\n}\nfn head(v: IxVec[U32, Succ(Zero)]): U32 {\n  match v {\n    Vcons(m, x, xs) => x\n  }\n}",
                 ),
+                ("type_alias", "type Alias = U32\nfn f(x: Alias): U32 { x }"),
+                (
+                    "type_alias_forward",
+                    "struct P { x: Alias }\ntype Alias = U32\nfn f(p: P): U32 { p.x }",
+                ),
+                (
+                    "type_alias_parameterized",
+                    "type Id[T: Type] = T\nfn f(x: Id[U32]): U32 { x }",
+                ),
+                (
+                    "type_alias_chain",
+                    "type A = U32\ntype B = A\nfn f(x: B): U32 { x }",
+                ),
+                (
+                    "type_alias_argument",
+                    "type Id[T: Type] = T\ntype X = Id[U32]\nfn f(x: X): U32 { x }",
+                ),
+                (
+                    "type_alias_struct",
+                    "struct S { x: U32 }\ntype A = S\nfn f(a: A): U32 { a.x }",
+                ),
+                (
+                    "type_alias_enum_ctor",
+                    "enum E {\n  C\n}\ntype A = E\nfn f(): A { E::C }",
+                ),
+                ("type_alias_sort", "type A = Type\nfn f(x: A): U32 { 0u32 }"),
+                (
+                    "type_alias_fn_type",
+                    "type F = fn(U32) -> U32\nfn f(g: F): U32 { g(1u32) }",
+                ),
+                (
+                    "type_alias_forward_body",
+                    "type A = B\ntype B = U32\nfn f(x: A): U32 { x }",
+                ),
+                (
+                    "type_alias_nat",
+                    "type V[n: Nat] = IxVec[U32, n]\nenum IxVec[A: Type, n: Nat] {\n  Vnil : IxVec[A, Zero]\n  Vcons(m: Nat, x: A, xs: IxVec[A, m]) : IxVec[A, Succ(m)]\n}\nfn f(v: V[Zero]): IxVec[U32, Zero] { v }",
+                ),
+                (
+                    "type_alias_module",
+                    "mod m {\n  pub type List = U32\n  pub fn g(x: List): U32 { x }\n}\nfn f(): U32 { 0u32 }",
+                ),
+                (
+                    "type_alias_module_primitive",
+                    "mod m {\n  pub type U32 = Bool\n}\nfn f(x: m::U32): U32 { 0u32 }",
+                ),
+                (
+                    "type_alias_module_primitive_local",
+                    "mod m {\n  pub type U32 = Bool\n  pub fn g(x: U32): Bool { x }\n}\nfn f(): U32 { 0u32 }",
+                ),
+                ("type_alias_eq", "type Eq = U32\nfn f(x: Eq): U32 { x }"),
             ],
         );
         check_verdicts(
@@ -266,6 +317,36 @@ fn kernel_type_and_verdict_differential() {
                 (
                     "struct_unknown_field",
                     "struct Point { x: U32, y: U32 }\nfn f(p: Point): U32 {\n  p.z\n}",
+                ),
+                (
+                    "recursive_type_alias",
+                    "type Loop = Loop\nfn f(): U32 { 0u32 }",
+                ),
+                (
+                    "type_alias_impl_target",
+                    "type A = U32\nimpl A {\n  pub fn f(self: A): U32 { 1u32 }\n}\nfn f(): U32 { 0u32 }",
+                ),
+                ("alias_unknown_body", "type A = Nope\nfn f(): U32 { 0u32 }"),
+                (
+                    "alias_non_type_body",
+                    "type A = 42u32\nfn f(): U32 { 0u32 }",
+                ),
+                (
+                    "alias_param_forward",
+                    "type A[T: B] = T\ntype B = U32\nfn f(): U32 { 0u32 }",
+                ),
+                (
+                    "alias_prelude_shadow",
+                    "type List = U32\nfn f(): U32 { 0u32 }",
+                ),
+                (
+                    "alias_binop_shadow",
+                    "type nat_add = U32\nfn f(): U32 { 0u32 }",
+                ),
+                ("alias_vec_shadow", "type Vec = U32\nfn f(): U32 { 0u32 }"),
+                (
+                    "alias_primitive_ignored",
+                    "type String = U32\nfn f(x: String): U32 { x }",
                 ),
             ],
         );

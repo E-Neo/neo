@@ -429,5 +429,62 @@ fn elaborator_slice_passes() {
             u32_of(&globals, "tests::elab_checks::demo_elab_borrow_params"),
             1
         );
+        assert_eq!(
+            u32_of(&globals, "tests::elab_checks::demo_elab_alias_chain"),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::elab_checks::demo_elab_alias_struct_forward"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::elab_checks::demo_elab_alias_parameterized"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(&globals, "tests::elab_checks::demo_elab_alias_enum"),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::elab_checks::demo_elab_alias_unknown_rejects"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::elab_checks::demo_elab_alias_non_type_rejects"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::elab_checks::demo_elab_alias_recursive_rejects"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::elab_checks::demo_elab_alias_prelude_rejects"
+            ),
+            1
+        );
+        assert_eq!(
+            u32_of(
+                &globals,
+                "tests::elab_checks::demo_elab_alias_module_primitive"
+            ),
+            1
+        );
     });
 }

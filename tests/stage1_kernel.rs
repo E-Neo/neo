@@ -528,7 +528,7 @@ fn kernel_main_runs() {
             &globals,
             run_action(&globals, &mut StdioHost, &action).expect("run kernel main"),
         );
-        assert!(matches!(&*value, Val::PrimLit(PrimLit::U32(60))));
+        assert!(matches!(&*value, Val::PrimLit(PrimLit::U32(69))));
     });
 }
 
@@ -540,11 +540,15 @@ fn kernel_component_runs() {
             std::env::temp_dir().join(format!("neo-stage1-kernel-{}.wasm", std::process::id()));
         neo::codegen::build_component(&globals, &path).expect("build kernel component");
         let out = Command::new("wasmtime")
+            // The compiled compiler recurses over the whole input, so the
+            // kernel needs more stack than wasmtime's default.
+            .arg("-W")
+            .arg("max-wasm-stack=268435456")
             .arg(&path)
             .output()
             .expect("run wasmtime");
         let _ = std::fs::remove_file(&path);
         assert_eq!(String::from_utf8_lossy(&out.stdout), "");
-        assert_eq!(out.status.code(), Some(60));
+        assert_eq!(out.status.code(), Some(69));
     });
 }

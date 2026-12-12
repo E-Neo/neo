@@ -42,17 +42,24 @@ pub fn elab_resolved(
 ): Result[ProgramElab, ElabError] {
   match elab::duplicates::check(items) {
     Err(e) => Err(e)
-    Ok(Unit) => match elab::enums::collect_enums(items) {
-    Err(e) => Err(e)
-    Ok(enums0) => {
-      let ctors0 = elab::prelude::prelude_ctor_sigs().append(elab::enums::collect_ctor_sigs(enums0))
-      let enums = elab::lower::lower_enum_sigs(enums0, ctors0, Nil)
-      let ctors = elab::prelude::prelude_ctor_sigs().append(elab::enums::collect_ctor_sigs(enums))
-      match elab::lower::collect_sigs(enums, ctors, items) {
+    Ok(Unit) => match elab::aliases::expand_items(1000000u32, items) {
+      Err(e) => Err(e)
+      Ok(elab::aliases::Expanded::ExItems(items2, aliases)) => match elab::enums::collect_enums(items2) {
         Err(e) => Err(e)
-        Ok(sigs) => elab_defs(enums, ctors, rctx, keep_reduced, sigs)
+        Ok(enums0) => {
+          let ctors0 = elab::prelude::prelude_ctor_sigs().append(elab::enums::collect_ctor_sigs(enums0))
+          let enums = elab::lower::lower_enum_sigs(enums0, ctors0, Nil)
+          let ctors = elab::prelude::prelude_ctor_sigs().append(elab::enums::collect_ctor_sigs(enums))
+          let alias_globals = elab::globals::program_globals2(Nil, enums, ctors)
+          match elab::aliases::check_aliases(1000000u32, alias_globals, aliases) {
+            Err(e) => Err(e)
+            Ok(Unit) => match elab::lower::collect_sigs(enums, ctors, items2) {
+              Err(e) => Err(e)
+              Ok(sigs) => elab_defs(enums, ctors, rctx, keep_reduced, sigs)
+            }
+          }
+        }
       }
-    }
     }
   }
 }

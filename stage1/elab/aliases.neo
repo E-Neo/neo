@@ -1,0 +1,864 @@
+use super::super::frontend::position::Span
+use super::super::frontend::surface
+use super::super::frontend::surface::Surf
+use super::super::kernel::core
+use list_reverse
+use super::ElabError
+use super::GlobalSig
+use super::ParamCtx
+use super::locate
+
+/// `type` aliases are parsed as functions tagged with a reserved namespace.
+/// The elaborator expands every reference before the kernel sees it, so an
+/// alias is interchangeable with its definition without needing a kernel
+/// definition of its own.
+pub fn is_alias(item: Surf): Bool {
+  match item {
+    Surf::SFn(_, ns, _, _, _, _, _, _) => ns == surface::alias_namespace()
+    Surf::SNil => False
+    Surf::SCons(_, _) => False
+    Surf::ONone => False
+    Surf::OSome(_) => False
+    Surf::SProgram(_) => False
+    Surf::SMod(_, _, _, _) => False
+    Surf::SUse(_, _, _, _) => False
+    Surf::SUseName(_, _, _) => False
+    Surf::SUseGlob(_, _) => False
+    Surf::SUseGroup(_, _, _) => False
+    Surf::SEnum(_, _, _, _, _, _) => False
+    Surf::SCtor(_, _, _, _) => False
+    Surf::SField(_, _, _) => False
+    Surf::SImpl(_, _, _, _) => False
+    Surf::SExtern(_, _, _, _, _, _, _) => False
+    Surf::SParam(_, _, _, _, _) => False
+    Surf::SBlock(_, _, _) => False
+    Surf::SBinding(_, _, _, _, _) => False
+    Surf::SBinder(_, _, _, _) => False
+    Surf::SArm(_, _, _) => False
+    Surf::SPatWild(_) => False
+    Surf::SPatVar(_, _) => False
+    Surf::SPatCtor(_, _, _) => False
+    Surf::SVar(_, _) => False
+    Surf::SPath(_, _) => False
+    Surf::SNum(_, _) => False
+    Surf::SNumU32(_, _) => False
+    Surf::SStr(_, _) => False
+    Surf::SBytes(_, _) => False
+    Surf::SType(_, _) => False
+    Surf::SProp(_) => False
+    Surf::SFnType(_, _, _) => False
+    Surf::SFnLam(_, _, _) => False
+    Surf::SApp(_, _, _, _) => False
+    Surf::SMethod(_, _, _, _, _, _) => False
+    Surf::SBin(_, _, _, _) => False
+    Surf::SMatch(_, _, _) => False
+    Surf::SEq(_, _, _) => False
+    Surf::SRefl(_) => False
+    Surf::SAscribe(_, _, _) => False
+    Surf::SParen(_, _) => False
+    Surf::SAssert(_, _, _) => False
+  }
+}
+
+pub fn collect_aliases(items: List[Surf], acc: List[Surf]): List[Surf] {
+  match items {
+    Nil => list_reverse[Surf](acc, Nil)
+    Cons(item, rest) => match is_alias(item) {
+      True => collect_aliases(rest, Cons(item, acc))
+      False => collect_aliases(rest, acc)
+    }
+  }
+}
+
+pub fn find_alias(name: String, aliases: List[Surf]): Option[Surf] {
+  match aliases {
+    Nil => None
+    Cons(alias, rest) => match alias {
+      Surf::SFn(_, _, module, other, _, _, _, _) => match other == name {
+        True => match module == "" {
+          True => match primitive_alias_name(elab::enums::path_short(other)) {
+            True => None
+            False => Some(alias)
+          }
+          False => Some(alias)
+        }
+        False => find_alias(name, rest)
+      }
+      Surf::SNil => find_alias(name, rest)
+      Surf::SCons(_, _) => find_alias(name, rest)
+      Surf::ONone => find_alias(name, rest)
+      Surf::OSome(_) => find_alias(name, rest)
+      Surf::SProgram(_) => find_alias(name, rest)
+      Surf::SMod(_, _, _, _) => find_alias(name, rest)
+      Surf::SUse(_, _, _, _) => find_alias(name, rest)
+      Surf::SUseName(_, _, _) => find_alias(name, rest)
+      Surf::SUseGlob(_, _) => find_alias(name, rest)
+      Surf::SUseGroup(_, _, _) => find_alias(name, rest)
+      Surf::SEnum(_, _, _, _, _, _) => find_alias(name, rest)
+      Surf::SCtor(_, _, _, _) => find_alias(name, rest)
+      Surf::SField(_, _, _) => find_alias(name, rest)
+      Surf::SImpl(_, _, _, _) => find_alias(name, rest)
+      Surf::SExtern(_, _, _, _, _, _, _) => find_alias(name, rest)
+      Surf::SParam(_, _, _, _, _) => find_alias(name, rest)
+      Surf::SBlock(_, _, _) => find_alias(name, rest)
+      Surf::SBinding(_, _, _, _, _) => find_alias(name, rest)
+      Surf::SBinder(_, _, _, _) => find_alias(name, rest)
+      Surf::SArm(_, _, _) => find_alias(name, rest)
+      Surf::SPatWild(_) => find_alias(name, rest)
+      Surf::SPatVar(_, _) => find_alias(name, rest)
+      Surf::SPatCtor(_, _, _) => find_alias(name, rest)
+      Surf::SVar(_, _) => find_alias(name, rest)
+      Surf::SPath(_, _) => find_alias(name, rest)
+      Surf::SNum(_, _) => find_alias(name, rest)
+      Surf::SNumU32(_, _) => find_alias(name, rest)
+      Surf::SStr(_, _) => find_alias(name, rest)
+      Surf::SBytes(_, _) => find_alias(name, rest)
+      Surf::SType(_, _) => find_alias(name, rest)
+      Surf::SProp(_) => find_alias(name, rest)
+      Surf::SFnType(_, _, _) => find_alias(name, rest)
+      Surf::SFnLam(_, _, _) => find_alias(name, rest)
+      Surf::SApp(_, _, _, _) => find_alias(name, rest)
+      Surf::SMethod(_, _, _, _, _, _) => find_alias(name, rest)
+      Surf::SBin(_, _, _, _) => find_alias(name, rest)
+      Surf::SMatch(_, _, _) => find_alias(name, rest)
+      Surf::SEq(_, _, _) => find_alias(name, rest)
+      Surf::SRefl(_) => find_alias(name, rest)
+      Surf::SAscribe(_, _, _) => find_alias(name, rest)
+      Surf::SParen(_, _) => find_alias(name, rest)
+      Surf::SAssert(_, _, _) => find_alias(name, rest)
+    }
+  }
+}
+
+/// The program with every alias declaration removed, together with those
+/// declarations fully expanded. Aliases are kept for a final kind check after
+/// the enums are known, then dropped before code generation.
+pub enum Expanded {
+  ExItems(List[Surf], List[Surf])
+}
+
+pub fn expand_items(fuel: U32, items: List[Surf]): Result[Expanded, ElabError] {
+  let aliases = collect_aliases(items, Nil)
+  expand_item_list(fuel, aliases, items, Nil, Nil)
+}
+
+fn expand_item_list(
+  fuel: U32,
+  aliases: List[Surf],
+  items: List[Surf],
+  acc: List[Surf],
+  expanded_aliases: List[Surf]
+): Result[Expanded, ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("expand_alias_items"))
+    False => match items {
+      Nil => Ok(Expanded::ExItems(
+        list_reverse[Surf](acc, Nil),
+        list_reverse[Surf](expanded_aliases, Nil)
+      ))
+      Cons(item, rest) => match is_alias(item) {
+        True => match expand_alias(fuel - 1u32, aliases, item) {
+          Err(e) => Err(e)
+          Ok(alias2) => expand_item_list(
+            fuel - 1u32,
+            aliases,
+            rest,
+            acc,
+            Cons(alias2, expanded_aliases)
+          )
+        }
+        False => match expand_surf(fuel - 1u32, aliases, Nil, Nil, Nil, item) {
+          Err(e) => Err(e)
+          Ok(item2) => expand_item_list(
+            fuel - 1u32,
+            aliases,
+            rest,
+            Cons(item2, acc),
+            expanded_aliases
+          )
+        }
+      }
+    }
+  }
+}
+
+/// Expand an alias declaration's body. Priming the stack with the alias's own
+/// name turns any reference back to it, directly or through a chain, into an
+/// unknown-name error even when the alias is never used, which matches Stage 0.
+/// Parameters are deliberately left unexpanded: Stage 0 elaborates an alias
+/// parameter against the aliases defined at that point, so an alias-typed
+/// parameter is normally rejected rather than silently rewritten.
+fn expand_alias(fuel: U32, aliases: List[Surf], item: Surf): Result[Surf, ElabError] {
+  match item {
+    Surf::SFn(span, ns, module, name, is_pub, params, ret, body) => match module == "" {
+      True => match prelude_collision(elab::enums::path_short(name)) {
+        True => Err(locate(
+          span,
+          ElabError::Message(
+            "`"
+              .concat(elab::enums::path_short(name))
+              .concat("` is already defined")
+          )
+        ))
+        False => expand_alias_body(fuel - 1u32, aliases, span, ns, module, name, is_pub, params, ret, body)
+      }
+      False => expand_alias_body(fuel - 1u32, aliases, span, ns, module, name, is_pub, params, ret, body)
+    }
+    Surf::SNil => Err(ElabError::Unsupported)
+    Surf::SCons(_, _) => Err(ElabError::Unsupported)
+    Surf::ONone => Err(ElabError::Unsupported)
+    Surf::OSome(_) => Err(ElabError::Unsupported)
+    Surf::SProgram(_) => Err(ElabError::Unsupported)
+    Surf::SMod(_, _, _, _) => Err(ElabError::Unsupported)
+    Surf::SUse(_, _, _, _) => Err(ElabError::Unsupported)
+    Surf::SUseName(_, _, _) => Err(ElabError::Unsupported)
+    Surf::SUseGlob(_, _) => Err(ElabError::Unsupported)
+    Surf::SUseGroup(_, _, _) => Err(ElabError::Unsupported)
+    Surf::SEnum(_, _, _, _, _, _) => Err(ElabError::Unsupported)
+    Surf::SCtor(_, _, _, _) => Err(ElabError::Unsupported)
+    Surf::SField(_, _, _) => Err(ElabError::Unsupported)
+    Surf::SImpl(_, _, _, _) => Err(ElabError::Unsupported)
+    Surf::SExtern(_, _, _, _, _, _, _) => Err(ElabError::Unsupported)
+    Surf::SParam(_, _, _, _, _) => Err(ElabError::Unsupported)
+    Surf::SBlock(_, _, _) => Err(ElabError::Unsupported)
+    Surf::SBinding(_, _, _, _, _) => Err(ElabError::Unsupported)
+    Surf::SBinder(_, _, _, _) => Err(ElabError::Unsupported)
+    Surf::SArm(_, _, _) => Err(ElabError::Unsupported)
+    Surf::SPatWild(_) => Err(ElabError::Unsupported)
+    Surf::SPatVar(_, _) => Err(ElabError::Unsupported)
+    Surf::SPatCtor(_, _, _) => Err(ElabError::Unsupported)
+    Surf::SVar(_, _) => Err(ElabError::Unsupported)
+    Surf::SPath(_, _) => Err(ElabError::Unsupported)
+    Surf::SNum(_, _) => Err(ElabError::Unsupported)
+    Surf::SNumU32(_, _) => Err(ElabError::Unsupported)
+    Surf::SStr(_, _) => Err(ElabError::Unsupported)
+    Surf::SBytes(_, _) => Err(ElabError::Unsupported)
+    Surf::SType(_, _) => Err(ElabError::Unsupported)
+    Surf::SProp(_) => Err(ElabError::Unsupported)
+    Surf::SFnType(_, _, _) => Err(ElabError::Unsupported)
+    Surf::SFnLam(_, _, _) => Err(ElabError::Unsupported)
+    Surf::SApp(_, _, _, _) => Err(ElabError::Unsupported)
+    Surf::SMethod(_, _, _, _, _, _) => Err(ElabError::Unsupported)
+    Surf::SBin(_, _, _, _) => Err(ElabError::Unsupported)
+    Surf::SMatch(_, _, _) => Err(ElabError::Unsupported)
+    Surf::SEq(_, _, _) => Err(ElabError::Unsupported)
+    Surf::SRefl(_) => Err(ElabError::Unsupported)
+    Surf::SAscribe(_, _, _) => Err(ElabError::Unsupported)
+    Surf::SParen(_, _) => Err(ElabError::Unsupported)
+    Surf::SAssert(_, _, _) => Err(ElabError::Unsupported)
+  }
+}
+
+fn expand_alias_body(
+  fuel: U32,
+  aliases: List[Surf],
+  span: Span,
+  ns: String,
+  module: String,
+  name: String,
+  is_pub: Bool,
+  params: Surf,
+  ret: Surf,
+  body: Surf
+): Result[Surf, ElabError] {
+  let stack: List[String] = Cons(name, Nil)
+  match expand_surf(fuel, aliases, stack, Nil, Nil, ret) {
+    Err(e) => Err(e)
+    Ok(ret2) => Ok(Surf::SFn(span, ns, module, name, is_pub, params, ret2, body))
+  }
+}
+
+/// Check that every expanded alias denotes a type. Stage 0 elaborates aliases
+/// eagerly, so an alias with an unknown or ill-kinded body is rejected even
+/// when nothing refers to it; this pass reproduces that check.
+pub fn check_aliases(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  aliases: List[Surf]
+): Result[Unit, ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("check_alias"))
+    False => match aliases {
+      Nil => Ok(Unit)
+      Cons(alias, rest) => match elab::signature::elab_signature(fuel - 1u32, alias) {
+        Err(e) => Err(e)
+        Ok(GlobalSig::GSig(_, ty, ParamCtx::PParams(ctx, _, _), ret, _)) => match core::infer::infer(
+          10000,
+          globals,
+          Nil,
+          ty
+        ) {
+          Err(e) => Err(ElabError::Kernel(e))
+          Ok(_) => match elab::types::elab_eval(ctx, ret) {
+            Err(e) => Err(e)
+            Ok(value) => match core::infer::infer_sort(10000, globals, ctx, value) {
+              Err(e) => Err(ElabError::Kernel(e))
+              Ok(_) => check_aliases(fuel - 1u32, globals, rest)
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/// Expand alias references in a resolved surface term. Only `SPath` heads are
+/// expanded: resolution turns every reference to a declaration into a path and
+/// leaves local binders as `SVar`, so a local name can never shadow an alias.
+pub fn expand_surf(
+  fuel: U32,
+  aliases: List[Surf],
+  stack: List[String],
+  bound_names: List[String],
+  bound_vals: List[Surf],
+  surf: Surf
+): Result[Surf, ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("expand_alias"))
+    False => match surf {
+      Surf::SVar(span, name) => match lookup_bound(name, bound_names, bound_vals) {
+        Some(value) => Ok(value)
+        None => Ok(Surf::SVar(span, name))
+      }
+      Surf::SPath(span, name) => match find_alias(name, aliases) {
+        Some(alias) => expand_ref(
+          fuel - 1u32,
+          aliases,
+          stack,
+          bound_names,
+          bound_vals,
+          span,
+          name,
+          alias,
+          Nil,
+          Nil
+        )
+        None => Ok(Surf::SPath(span, name))
+      }
+      Surf::SApp(span, head, implicit, args) => match path_head(head) {
+        Some(name) => match find_alias(name, aliases) {
+          Some(alias) => expand_ref(
+            fuel - 1u32,
+            aliases,
+            stack,
+            bound_names,
+            bound_vals,
+            span,
+            name,
+            alias,
+            surface::to_list(1000, implicit),
+            surface::to_list(1000, args)
+          )
+          None => expand_app(
+            fuel - 1u32,
+            aliases,
+            stack,
+            bound_names,
+            bound_vals,
+            span,
+            head,
+            implicit,
+            args
+          )
+        }
+        None => expand_app(
+          fuel - 1u32,
+          aliases,
+          stack,
+          bound_names,
+          bound_vals,
+          span,
+          head,
+          implicit,
+          args
+        )
+      }
+      Surf::SCons(head, tail) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, head) {
+        Err(e) => Err(e)
+        Ok(head2) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, tail) {
+          Err(e) => Err(e)
+          Ok(tail2) => Ok(Surf::SCons(head2, tail2))
+        }
+      }
+      Surf::OSome(inner) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, inner) {
+        Err(e) => Err(e)
+        Ok(inner2) => Ok(Surf::OSome(inner2))
+      }
+      Surf::SProgram(inner) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, inner) {
+        Err(e) => Err(e)
+        Ok(inner2) => Ok(Surf::SProgram(inner2))
+      }
+      Surf::SMod(span, name, is_pub, body) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, body) {
+        Err(e) => Err(e)
+        Ok(body2) => Ok(Surf::SMod(span, name, is_pub, body2))
+      }
+      Surf::SUse(span, name, is_pub, tree) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, tree) {
+        Err(e) => Err(e)
+        Ok(tree2) => Ok(Surf::SUse(span, name, is_pub, tree2))
+      }
+      Surf::SUseGroup(span, name, tree) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, tree) {
+        Err(e) => Err(e)
+        Ok(tree2) => Ok(Surf::SUseGroup(span, name, tree2))
+      }
+      Surf::SEnum(span, name, is_pub, params, sort, ctors) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, params) {
+        Err(e) => Err(e)
+        Ok(params2) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, sort) {
+          Err(e) => Err(e)
+          Ok(sort2) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, ctors) {
+            Err(e) => Err(e)
+            Ok(ctors2) => Ok(Surf::SEnum(span, name, is_pub, params2, sort2, ctors2))
+          }
+        }
+      }
+      Surf::SCtor(span, name, fields, result) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, fields) {
+        Err(e) => Err(e)
+        Ok(fields2) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, result) {
+          Err(e) => Err(e)
+          Ok(result2) => Ok(Surf::SCtor(span, name, fields2, result2))
+        }
+      }
+      Surf::SField(span, name, ty) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, ty) {
+        Err(e) => Err(e)
+        Ok(ty2) => Ok(Surf::SField(span, name, ty2))
+      }
+      Surf::SFn(span, ns, module, name, is_pub, params, ret, body) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, params) {
+        Err(e) => Err(e)
+        Ok(params2) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, ret) {
+          Err(e) => Err(e)
+          Ok(ret2) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, body) {
+            Err(e) => Err(e)
+            Ok(body2) => Ok(Surf::SFn(span, ns, module, name, is_pub, params2, ret2, body2))
+          }
+        }
+      }
+      // An impl target must name an enum or a primitive type directly. Leaving
+      // alias references unexpanded keeps that check honest, matching Stage 0,
+      // which rejects `impl Alias` even when the alias denotes an enum.
+      Surf::SImpl(span, params, target, methods) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, params) {
+        Err(e) => Err(e)
+        Ok(params2) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, methods) {
+          Err(e) => Err(e)
+          Ok(methods2) => Ok(Surf::SImpl(span, params2, target, methods2))
+        }
+      }
+      Surf::SExtern(span, name, link, is_pub, params, ret, import) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, params) {
+        Err(e) => Err(e)
+        Ok(params2) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, ret) {
+          Err(e) => Err(e)
+          Ok(ret2) => Ok(Surf::SExtern(span, name, link, is_pub, params2, ret2, import))
+        }
+      }
+      Surf::SParam(span, name, ty, implicit, mode) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, ty) {
+        Err(e) => Err(e)
+        Ok(ty2) => Ok(Surf::SParam(span, name, ty2, implicit, mode))
+      }
+      Surf::SBlock(span, bindings, tail) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, bindings) {
+        Err(e) => Err(e)
+        Ok(bindings2) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, tail) {
+          Err(e) => Err(e)
+          Ok(tail2) => Ok(Surf::SBlock(span, bindings2, tail2))
+        }
+      }
+      Surf::SBinding(span, name, mutable, annotation, value) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, annotation) {
+        Err(e) => Err(e)
+        Ok(annotation2) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, value) {
+          Err(e) => Err(e)
+          Ok(value2) => Ok(Surf::SBinding(span, name, mutable, annotation2, value2))
+        }
+      }
+      Surf::SBinder(span, name, ty, implicit) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, ty) {
+        Err(e) => Err(e)
+        Ok(ty2) => Ok(Surf::SBinder(span, name, ty2, implicit))
+      }
+      Surf::SArm(span, pat, body) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, pat) {
+        Err(e) => Err(e)
+        Ok(pat2) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, body) {
+          Err(e) => Err(e)
+          Ok(body2) => Ok(Surf::SArm(span, pat2, body2))
+        }
+      }
+      Surf::SPatCtor(span, name, fields) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, fields) {
+        Err(e) => Err(e)
+        Ok(fields2) => Ok(Surf::SPatCtor(span, name, fields2))
+      }
+      Surf::SFnType(span, binders, ret) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, binders) {
+        Err(e) => Err(e)
+        Ok(binders2) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, ret) {
+          Err(e) => Err(e)
+          Ok(ret2) => Ok(Surf::SFnType(span, binders2, ret2))
+        }
+      }
+      Surf::SFnLam(span, binders, body) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, binders) {
+        Err(e) => Err(e)
+        Ok(binders2) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, body) {
+          Err(e) => Err(e)
+          Ok(body2) => Ok(Surf::SFnLam(span, binders2, body2))
+        }
+      }
+      Surf::SMethod(span, receiver, name, site, implicit, args) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, receiver) {
+        Err(e) => Err(e)
+        Ok(receiver2) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, implicit) {
+          Err(e) => Err(e)
+          Ok(implicit2) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, args) {
+            Err(e) => Err(e)
+            Ok(args2) => Ok(Surf::SMethod(span, receiver2, name, site, implicit2, args2))
+          }
+        }
+      }
+      Surf::SBin(span, op, lhs, rhs) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, lhs) {
+        Err(e) => Err(e)
+        Ok(lhs2) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, rhs) {
+          Err(e) => Err(e)
+          Ok(rhs2) => Ok(Surf::SBin(span, op, lhs2, rhs2))
+        }
+      }
+      Surf::SMatch(span, scrut, arms) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, scrut) {
+        Err(e) => Err(e)
+        Ok(scrut2) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, arms) {
+          Err(e) => Err(e)
+          Ok(arms2) => Ok(Surf::SMatch(span, scrut2, arms2))
+        }
+      }
+      Surf::SEq(span, lhs, rhs) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, lhs) {
+        Err(e) => Err(e)
+        Ok(lhs2) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, rhs) {
+          Err(e) => Err(e)
+          Ok(rhs2) => Ok(Surf::SEq(span, lhs2, rhs2))
+        }
+      }
+      Surf::SAscribe(span, inner, ty) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, inner) {
+        Err(e) => Err(e)
+        Ok(inner2) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, ty) {
+          Err(e) => Err(e)
+          Ok(ty2) => Ok(Surf::SAscribe(span, inner2, ty2))
+        }
+      }
+      Surf::SParen(span, inner) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, inner) {
+        Err(e) => Err(e)
+        Ok(inner2) => Ok(Surf::SParen(span, inner2))
+      }
+      Surf::SAssert(span, lhs, rhs) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, lhs) {
+        Err(e) => Err(e)
+        Ok(lhs2) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, rhs) {
+          Err(e) => Err(e)
+          Ok(rhs2) => Ok(Surf::SAssert(span, lhs2, rhs2))
+        }
+      }
+      Surf::SNil => Ok(surf)
+      Surf::ONone => Ok(surf)
+      Surf::SUseName(_, _, _) => Ok(surf)
+      Surf::SUseGlob(_, _) => Ok(surf)
+      Surf::SPatWild(_) => Ok(surf)
+      Surf::SPatVar(_, _) => Ok(surf)
+      Surf::SNum(_, _) => Ok(surf)
+      Surf::SNumU32(_, _) => Ok(surf)
+      Surf::SStr(_, _) => Ok(surf)
+      Surf::SBytes(_, _) => Ok(surf)
+      Surf::SType(_, _) => Ok(surf)
+      Surf::SProp(_) => Ok(surf)
+      Surf::SRefl(_) => Ok(surf)
+    }
+  }
+}
+
+fn expand_app(
+  fuel: U32,
+  aliases: List[Surf],
+  stack: List[String],
+  bound_names: List[String],
+  bound_vals: List[Surf],
+  span: Span,
+  head: Surf,
+  implicit: Surf,
+  args: Surf
+): Result[Surf, ElabError] {
+  match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, head) {
+    Err(e) => Err(e)
+    Ok(head2) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, implicit) {
+      Err(e) => Err(e)
+      Ok(implicit2) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, args) {
+        Err(e) => Err(e)
+        Ok(args2) => Ok(Surf::SApp(span, head2, implicit2, args2))
+      }
+    }
+  }
+}
+
+fn expand_ref(
+  fuel: U32,
+  aliases: List[Surf],
+  stack: List[String],
+  bound_names: List[String],
+  bound_vals: List[Surf],
+  span: Span,
+  name: String,
+  alias: Surf,
+  implicit: List[Surf],
+  args: List[Surf]
+): Result[Surf, ElabError] {
+  match name_in(name, stack) {
+    True => Err(locate(span, ElabError::Message(
+      "unknown name `".concat(elab::enums::path_short(name)).concat("`")
+    )))
+    False => match alias {
+      Surf::SFn(_, _, _, _, _, params, body, _) => {
+        let param_list = surface::to_list(1000, params)
+        let arg_list = implicit.append(args)
+        match list_len(1000u32, param_list) == list_len(1000u32, arg_list) {
+          False => Err(locate(span, ElabError::Message(
+            "type alias `".concat(elab::enums::path_short(name)).concat("` is applied to the wrong number of arguments")
+          )))
+          True => match expand_args(fuel - 1u32, aliases, stack, bound_names, bound_vals, arg_list, Nil) {
+            Err(e) => Err(e)
+            Ok(arg_tms) => {
+              let names = param_names(1000u32, param_list, Nil)
+              match expand_surf(
+                fuel - 1u32,
+                aliases,
+                Cons(name, stack),
+                names.append(bound_names),
+                arg_tms.append(bound_vals),
+                body
+              ) {
+                Err(e) => Err(e)
+                Ok(body2) => Ok(body2)
+              }
+            }
+          }
+        }
+      }
+      Surf::SNil => Err(ElabError::Unsupported)
+      Surf::SCons(_, _) => Err(ElabError::Unsupported)
+      Surf::ONone => Err(ElabError::Unsupported)
+      Surf::OSome(_) => Err(ElabError::Unsupported)
+      Surf::SProgram(_) => Err(ElabError::Unsupported)
+      Surf::SMod(_, _, _, _) => Err(ElabError::Unsupported)
+      Surf::SUse(_, _, _, _) => Err(ElabError::Unsupported)
+      Surf::SUseName(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SUseGlob(_, _) => Err(ElabError::Unsupported)
+      Surf::SUseGroup(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SEnum(_, _, _, _, _, _) => Err(ElabError::Unsupported)
+      Surf::SCtor(_, _, _, _) => Err(ElabError::Unsupported)
+      Surf::SField(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SImpl(_, _, _, _) => Err(ElabError::Unsupported)
+      Surf::SExtern(_, _, _, _, _, _, _) => Err(ElabError::Unsupported)
+      Surf::SParam(_, _, _, _, _) => Err(ElabError::Unsupported)
+      Surf::SBlock(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SBinding(_, _, _, _, _) => Err(ElabError::Unsupported)
+      Surf::SBinder(_, _, _, _) => Err(ElabError::Unsupported)
+      Surf::SArm(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SPatWild(_) => Err(ElabError::Unsupported)
+      Surf::SPatVar(_, _) => Err(ElabError::Unsupported)
+      Surf::SPatCtor(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SVar(_, _) => Err(ElabError::Unsupported)
+      Surf::SPath(_, _) => Err(ElabError::Unsupported)
+      Surf::SNum(_, _) => Err(ElabError::Unsupported)
+      Surf::SNumU32(_, _) => Err(ElabError::Unsupported)
+      Surf::SStr(_, _) => Err(ElabError::Unsupported)
+      Surf::SBytes(_, _) => Err(ElabError::Unsupported)
+      Surf::SType(_, _) => Err(ElabError::Unsupported)
+      Surf::SProp(_) => Err(ElabError::Unsupported)
+      Surf::SFnType(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SFnLam(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SApp(_, _, _, _) => Err(ElabError::Unsupported)
+      Surf::SMethod(_, _, _, _, _, _) => Err(ElabError::Unsupported)
+      Surf::SBin(_, _, _, _) => Err(ElabError::Unsupported)
+      Surf::SMatch(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SEq(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SRefl(_) => Err(ElabError::Unsupported)
+      Surf::SAscribe(_, _, _) => Err(ElabError::Unsupported)
+      Surf::SParen(_, _) => Err(ElabError::Unsupported)
+      Surf::SAssert(_, _, _) => Err(ElabError::Unsupported)
+    }
+  }
+}
+
+fn expand_args(
+  fuel: U32,
+  aliases: List[Surf],
+  stack: List[String],
+  bound_names: List[String],
+  bound_vals: List[Surf],
+  args: List[Surf],
+  acc: List[Surf]
+): Result[List[Surf], ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("expand_alias_args"))
+    False => match args {
+      Nil => Ok(list_reverse[Surf](acc, Nil))
+      Cons(arg, rest) => match expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, arg) {
+        Err(e) => Err(e)
+        Ok(arg2) => expand_args(fuel - 1u32, aliases, stack, bound_names, bound_vals, rest, Cons(arg2, acc))
+      }
+    }
+  }
+}
+
+fn param_names(fuel: U32, params: List[Surf], acc: List[String]): List[String] {
+  match fuel == 0u32 {
+    True => list_reverse[String](acc, Nil)
+    False => match params {
+      Nil => list_reverse[String](acc, Nil)
+      Cons(param, rest) => match param {
+        Surf::SParam(_, name, _, _, _) => param_names(fuel - 1u32, rest, Cons(name, acc))
+        Surf::SNil => param_names(fuel - 1u32, rest, acc)
+        Surf::SCons(_, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::ONone => param_names(fuel - 1u32, rest, acc)
+        Surf::OSome(_) => param_names(fuel - 1u32, rest, acc)
+        Surf::SProgram(_) => param_names(fuel - 1u32, rest, acc)
+        Surf::SMod(_, _, _, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SUse(_, _, _, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SUseName(_, _, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SUseGlob(_, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SUseGroup(_, _, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SEnum(_, _, _, _, _, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SCtor(_, _, _, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SField(_, _, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SFn(_, _, _, _, _, _, _, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SImpl(_, _, _, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SExtern(_, _, _, _, _, _, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SBlock(_, _, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SBinding(_, _, _, _, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SBinder(_, _, _, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SArm(_, _, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SPatWild(_) => param_names(fuel - 1u32, rest, acc)
+        Surf::SPatVar(_, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SPatCtor(_, _, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SVar(_, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SPath(_, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SNum(_, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SNumU32(_, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SStr(_, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SBytes(_, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SType(_, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SProp(_) => param_names(fuel - 1u32, rest, acc)
+        Surf::SFnType(_, _, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SFnLam(_, _, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SApp(_, _, _, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SMethod(_, _, _, _, _, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SBin(_, _, _, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SMatch(_, _, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SEq(_, _, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SRefl(_) => param_names(fuel - 1u32, rest, acc)
+        Surf::SAscribe(_, _, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SParen(_, _) => param_names(fuel - 1u32, rest, acc)
+        Surf::SAssert(_, _, _) => param_names(fuel - 1u32, rest, acc)
+      }
+    }
+  }
+}
+
+fn path_head(surf: Surf): Option[String] {
+  match surf {
+    Surf::SPath(_, name) => Some(name)
+    Surf::SNil => None
+    Surf::SCons(_, _) => None
+    Surf::ONone => None
+    Surf::OSome(_) => None
+    Surf::SProgram(_) => None
+    Surf::SMod(_, _, _, _) => None
+    Surf::SUse(_, _, _, _) => None
+    Surf::SUseName(_, _, _) => None
+    Surf::SUseGlob(_, _) => None
+    Surf::SUseGroup(_, _, _) => None
+    Surf::SEnum(_, _, _, _, _, _) => None
+    Surf::SCtor(_, _, _, _) => None
+    Surf::SField(_, _, _) => None
+    Surf::SFn(_, _, _, _, _, _, _, _) => None
+    Surf::SImpl(_, _, _, _) => None
+    Surf::SExtern(_, _, _, _, _, _, _) => None
+    Surf::SParam(_, _, _, _, _) => None
+    Surf::SBlock(_, _, _) => None
+    Surf::SBinding(_, _, _, _, _) => None
+    Surf::SBinder(_, _, _, _) => None
+    Surf::SArm(_, _, _) => None
+    Surf::SPatWild(_) => None
+    Surf::SPatVar(_, _) => None
+    Surf::SPatCtor(_, _, _) => None
+    Surf::SVar(_, _) => None
+    Surf::SNum(_, _) => None
+    Surf::SNumU32(_, _) => None
+    Surf::SStr(_, _) => None
+    Surf::SBytes(_, _) => None
+    Surf::SType(_, _) => None
+    Surf::SProp(_) => None
+    Surf::SFnType(_, _, _) => None
+    Surf::SFnLam(_, _, _) => None
+    Surf::SApp(_, _, _, _) => None
+    Surf::SMethod(_, _, _, _, _, _) => None
+    Surf::SBin(_, _, _, _) => None
+    Surf::SMatch(_, _, _) => None
+    Surf::SEq(_, _, _) => None
+    Surf::SRefl(_) => None
+    Surf::SAscribe(_, _, _) => None
+    Surf::SParen(_, _) => None
+    Surf::SAssert(_, _, _) => None
+  }
+}
+
+fn lookup_bound(name: String, names: List[String], vals: List[Surf]): Option[Surf] {
+  match names {
+    Nil => None
+    Cons(other, rest) => match vals {
+      Nil => None
+      Cons(value, more) => match other == name {
+        True => Some(value)
+        False => lookup_bound(name, rest, more)
+      }
+    }
+  }
+}
+
+fn list_len(fuel: U32, items: List[Surf]): U32 {
+  match fuel == 0u32 {
+    True => 0u32
+    False => match items {
+      Nil => 0u32
+      Cons(_, rest) => 1u32 + list_len(fuel - 1u32, rest)
+    }
+  }
+}
+
+fn name_in(name: String, names: List[String]): Bool {
+  match names {
+    Nil => False
+    Cons(other, rest) => match other == name {
+      True => True
+      False => name_in(name, rest)
+    }
+  }
+}
+
+/// Names that are already declared by the prelude. Stage 0 resolves them
+/// before user declarations, so an alias reusing one is rejected outright
+/// instead of silently changing the meaning of every reference to it.
+fn prelude_collision(name: String): Bool {
+  match name == "Vec" {
+    True => True
+    False => match name == "Array" {
+      True => True
+      False => match elab::prelude::prelude_globals(name) {
+        Some(_) => True
+        None => match elab::methods::prelude_binop_globals(name) {
+          Some(_) => True
+          None => False
+        }
+      }
+    }
+  }
+}
+
+/// Primitive types are resolved before top-level user declarations. An alias
+/// that reuses one of their names is therefore dead, and expanding references
+/// to it would give those references a different meaning than Stage 0 gives
+/// them. Module-local aliases still shadow primitives, so only top-level
+/// declarations are affected.
+fn primitive_alias_name(name: String): Bool {
+  match name == "U32" {
+    True => True
+    False => match name == "String" {
+      True => True
+      False => name == "Bytes"
+    }
+  }
+}

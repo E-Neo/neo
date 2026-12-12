@@ -334,7 +334,7 @@ fn apply_bytes(globals: &Globals, name: &str, bytes: &[u8]) -> V {
     force(globals, neo::eval::vapp(globals, value, bytes_value(bytes)))
 }
 
-const STAGE1_TOKEN_NAMES: [&str; 54] = [
+const STAGE1_TOKEN_NAMES: [&str; 55] = [
     "TkIdent",
     "TkNum",
     "TkNumU32",
@@ -352,6 +352,7 @@ const STAGE1_TOKEN_NAMES: [&str; 54] = [
     "TkPub",
     "TkStruct",
     "TkType",
+    "TkTypeAlias",
     "TkUse",
     "TkEqEq",
     "TkArrow",

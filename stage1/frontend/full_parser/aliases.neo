@@ -1,0 +1,92 @@
+use super::super::full_lexer
+use super::super::position::Span
+use super::super::surface
+use super::super::surface::Surf
+use super::ParseError
+use super::Parsed
+use super::Tag
+use super::expr::parse_expr
+use super::paths::parse_params
+use super::tokens::at
+use super::tokens::expect
+use super::tokens::expect_ident
+use super::tokens::join_module
+use super::tokens::lexeme_span
+use super::tokens::peek
+use super::tokens::skip_newlines
+use super::tokens::surf_of_list
+
+/// Parse `type Name[params] = Ty`. The alias body is stored in the return
+/// field and the body field is `SNil`; elaboration expands references to the
+/// alias before the kernel sees them.
+pub fn parse_type_alias(
+  fuel: Nat,
+  tokens: List[full_lexer::Lexeme],
+  prefix: String,
+  is_pub: Bool
+): Result[Parsed[Surf], ParseError] {
+  let span = lexeme_span(peek(tokens))
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match expect(tokens, Tag::TTypeAlias) {
+      Err(e) => Err(e)
+      Ok(after_type) => match expect_ident(after_type) {
+        Err(e) => Err(e)
+        Ok(Parsed::P(bare, after_name)) => {
+          let name = join_module(prefix, bare)
+          match at(after_name, Tag::TLBracket) {
+            True => match parse_params(k, after_name, Tag::TLBracket, Tag::TRBracket, True) {
+              Err(e) => Err(e)
+              Ok(Parsed::P(params, after_params)) => finish_alias(
+                k,
+                after_params,
+                span,
+                prefix,
+                name,
+                is_pub,
+                params
+              )
+            }
+            False => finish_alias(k, after_name, span, prefix, name, is_pub, Nil)
+          }
+        }
+      }
+    }
+  }
+}
+
+fn finish_alias(
+  fuel: Nat,
+  tokens: List[full_lexer::Lexeme],
+  span: Span,
+  module: String,
+  name: String,
+  is_pub: Bool,
+  params: List[Surf]
+): Result[Parsed[Surf], ParseError] {
+  match fuel {
+    Zero => Err(ParseError::OutOfFuel)
+    Succ(k) => match expect(tokens, Tag::TEq) {
+      Err(e) => Err(e)
+      Ok(after_eq) => match skip_newlines(k, after_eq) {
+        Err(e) => Err(e)
+        Ok(body_tokens) => match parse_expr(k, body_tokens) {
+          Err(e) => Err(e)
+          Ok(Parsed::P(body, rest)) => Ok(Parsed::P(
+            Surf::SFn(
+              span,
+              surface::alias_namespace(),
+              module,
+              name,
+              is_pub,
+              surf_of_list(params),
+              body,
+              Surf::SNil
+            ),
+            rest
+          ))
+        }
+      }
+    }
+  }
+}

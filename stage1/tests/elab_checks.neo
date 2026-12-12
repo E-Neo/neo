@@ -791,3 +791,54 @@ fn find_def(name: String, defs: List[GlobalDef]): Option[GlobalDef] {
     }
   }
 }
+
+fn demo_program_ok(bytes: Bytes): U32 {
+  match elab_program(bytes) {
+    Ok(_) => 1u32
+    Err(_) => 0u32
+  }
+}
+
+fn demo_program_rejects(bytes: Bytes): U32 {
+  match elab_program(bytes) {
+    Ok(_) => 0u32
+    Err(_) => 1u32
+  }
+}
+
+pub fn demo_elab_alias_chain(): U32 {
+  demo_program_ok(b"type A = U32\ntype B = A\nfn f(x: B): U32 {\n  x\n}\n")
+}
+
+pub fn demo_elab_alias_struct_forward(): U32 {
+  demo_program_ok(b"struct P {\n  x: Alias\n}\ntype Alias = U32\nfn f(p: P): U32 {\n  p.x\n}\n")
+}
+
+pub fn demo_elab_alias_parameterized(): U32 {
+  demo_program_ok(b"type Id[T: Type] = T\nfn f(x: Id[U32]): U32 {\n  x\n}\n")
+}
+
+pub fn demo_elab_alias_enum(): U32 {
+  demo_program_ok(b"enum E {\n  C\n}\ntype A = E\nfn f(): A {\n  E::C\n}\n")
+}
+
+pub fn demo_elab_alias_unknown_rejects(): U32 {
+  demo_program_rejects(b"type A = Nope\nfn f(): U32 {\n  0u32\n}\n")
+}
+
+pub fn demo_elab_alias_non_type_rejects(): U32 {
+  demo_program_rejects(b"type A = 42u32\nfn f(): U32 {\n  0u32\n}\n")
+}
+
+pub fn demo_elab_alias_recursive_rejects(): U32 {
+  demo_program_rejects(b"type Loop = Loop\nfn f(): U32 {\n  0u32\n}\n")
+}
+
+pub fn demo_elab_alias_prelude_rejects(): U32 {
+  demo_program_rejects(b"type List = U32\nfn f(): U32 {\n  0u32\n}\n")
+}
+
+
+pub fn demo_elab_alias_module_primitive(): U32 {
+  demo_program_ok(b"mod m {\n  pub type U32 = Bool\n  pub fn g(x: U32): Bool {\n    x\n  }\n}\nfn f(): U32 {\n  0u32\n}\n")
+}

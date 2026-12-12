@@ -12,6 +12,7 @@ use super::body::resolve_surf
 use super::decls::ctor_keys
 use super::decls::decl_names
 use super::decls::extern_aliases
+use super::decls::type_aliases
 use super::decls::use_aliases
 use super::impls::flatten_impl_methods
 use super::paths::parent_path
@@ -259,8 +260,14 @@ pub fn resolve_program_headers(items: List[Surf]): ResolvedProgram {
   let keys = ctor_keys(all, Nil)
   let aliases = extern_aliases(all, use_aliases(all, Nil))
   match resolve_items(decls, keys, aliases, all, Nil, True) {
-    Err(_) => ResolvedProgram::RProg(all, RContext::RCtx(decls, keys, aliases, structs))
-    Ok(resolved) => ResolvedProgram::RProg(resolved, RContext::RCtx(decls, keys, aliases, structs))
+    Err(_) => ResolvedProgram::RProg(
+      all,
+      RContext::RCtx(decls, keys, aliases, structs, type_aliases(all, Nil))
+    )
+    Ok(resolved) => ResolvedProgram::RProg(
+      resolved,
+      RContext::RCtx(decls, keys, aliases, structs, type_aliases(resolved, Nil))
+    )
   }
 }
 
@@ -271,7 +278,7 @@ pub fn resolve_body(
   body: Surf
 ): Result[Surf, Unit] {
   match context {
-    RContext::RCtx(decls, keys, aliases, structs) => match resolve_surf(1000, module, bound, decls, keys, aliases, body) {
+    RContext::RCtx(decls, keys, aliases, structs, _) => match resolve_surf(1000, module, bound, decls, keys, aliases, body) {
       Err(e) => Err(e)
       Ok(Resolved::ResEntry(resolved, _)) => Ok(reorder_records(structs, resolved))
     }
