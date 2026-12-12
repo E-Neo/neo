@@ -78,9 +78,18 @@ pub fn elab_projection(
           Some(core::EnumInfo::EnumData(_, _, _, _, ctors)) => match ctors {
             core::CtorList::CCons(core::CtorInfo::CtorData(_, _, _, _, num_fields, _), core::CtorList::CNil) => match projection_key(enum_name, implicit, site, field, num_fields) {
               Err(e) => Err(e)
-              Ok(key) => match apply_params(fuel - 1u32, core::Tm::Const(key), params, ctx) {
-                Err(e) => Err(e)
-                Ok(head) => Ok(core::Tm::App(head, rec_tm))
+              Ok(key) => match globals(key) {
+                None => Err(ElabError::Message(
+                  "`"
+                    .concat(elab::enums::path_short(enum_name))
+                    .concat("` has no field `")
+                    .concat(field)
+                    .concat("`")
+                ))
+                Some(_) => match apply_params(fuel - 1u32, core::Tm::Const(key), params, ctx) {
+                  Err(e) => Err(e)
+                  Ok(head) => Ok(core::Tm::App(head, rec_tm))
+                }
               }
             }
             core::CtorList::CCons(_, _) => Err(ElabError::Unsupported)

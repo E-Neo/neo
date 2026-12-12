@@ -1,0 +1,100 @@
+use super::super::frontend::surface
+use super::super::frontend::position::Span
+use super::super::frontend::surface::Surf
+use super::ElabError
+use super::locate
+
+pub enum ItemName {
+  INName(String, Span)
+}
+
+/// Reject two definitions with the same fully-qualified name. Impl methods are
+/// flattened to ordinary functions before this check runs.
+pub fn check(items: List[Surf]): Result[Unit, ElabError] {
+  check_items(100000u32, items, Nil)
+}
+
+fn check_items(
+  fuel: U32,
+  items: List[Surf],
+  seen: List[String]
+): Result[Unit, ElabError] {
+  match fuel == 0u32 {
+    True => Ok(Unit)
+    False => match items {
+      Nil => Ok(Unit)
+      Cons(item, rest) => match item_name(item) {
+        None => check_items(fuel - 1u32, rest, seen)
+        Some(ItemName::INName(name, span)) => match name_in(seen, name) {
+          True => Err(locate(
+            span,
+            ElabError::Message(
+              "`"
+                .concat(elab::enums::path_short(name))
+                .concat("` is already defined in this module")
+            )
+          ))
+          False => check_items(fuel - 1u32, rest, Cons(name, seen))
+        }
+      }
+    }
+  }
+}
+
+fn name_in(names: List[String], name: String): Bool {
+  match names {
+    Nil => False
+    Cons(other, rest) => match other == name {
+      True => True
+      False => name_in(rest, name)
+    }
+  }
+}
+
+fn item_name(item: Surf): Option[ItemName] {
+  match item {
+    Surf::SFn(span, _, _, name, _, _, _, _) => Some(ItemName::INName(name, span))
+    Surf::SEnum(span, name, _, _, _, _) => Some(ItemName::INName(name, span))
+    Surf::SExtern(span, name, _, _, _, _, _) => Some(ItemName::INName(name, span))
+    Surf::SNil => None
+    Surf::SCons(_, _) => None
+    Surf::ONone => None
+    Surf::OSome(_) => None
+    Surf::SProgram(_) => None
+    Surf::SMod(_, _, _, _) => None
+    Surf::SUse(_, _, _, _) => None
+    Surf::SUseName(_, _, _) => None
+    Surf::SUseGlob(_, _) => None
+    Surf::SUseGroup(_, _, _) => None
+    Surf::SCtor(_, _, _, _) => None
+    Surf::SField(_, _, _) => None
+    Surf::SImpl(_, _, _, _) => None
+    Surf::SParam(_, _, _, _, _) => None
+    Surf::SBlock(_, _, _) => None
+    Surf::SBinding(_, _, _, _, _) => None
+    Surf::SBinder(_, _, _, _) => None
+    Surf::SArm(_, _, _) => None
+    Surf::SPatWild(_) => None
+    Surf::SPatVar(_, _) => None
+    Surf::SPatCtor(_, _, _) => None
+    Surf::SVar(_, _) => None
+    Surf::SPath(_, _) => None
+    Surf::SNum(_, _) => None
+    Surf::SNumU32(_, _) => None
+    Surf::SStr(_, _) => None
+    Surf::SBytes(_, _) => None
+    Surf::SType(_, _) => None
+    Surf::SProp(_) => None
+    Surf::SFnType(_, _, _) => None
+    Surf::SFnLam(_, _, _) => None
+    Surf::SApp(_, _, _, _) => None
+    Surf::SMethod(_, _, _, _, _, _) => None
+    Surf::SBin(_, _, _, _) => None
+    Surf::SMatch(_, _, _) => None
+    Surf::SEq(_, _, _) => None
+    Surf::SRefl(_) => None
+    Surf::SAscribe(_, _, _) => None
+    Surf::SParen(_, _) => None
+    Surf::SAssert(_, _, _) => None
+  }
+}

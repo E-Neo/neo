@@ -430,6 +430,14 @@ fn ownership_verdict_differential() {
                     "fn g(a: &U32, b: &mut U32): U32 {\n  a + b\n}\nfn f(): U32 {\n  let mut n = 1u32\n  g(n, n)\n}",
                 ),
                 (
+                    "duplicate_function",
+                    "fn f(): U32 {\n  1u32\n}\nfn f(): U32 {\n  2u32\n}",
+                ),
+                (
+                    "unknown_field",
+                    "struct P { x: U32 }\nfn f(p: P): U32 {\n  p.y\n}",
+                ),
+                (
                     "no_option_is_some",
                     "fn f(o: Option[U32]): Bool {\n  o.is_some()\n}",
                 ),
