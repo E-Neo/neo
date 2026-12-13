@@ -190,12 +190,6 @@ fn force_all(globals: &Globals, args: &[V]) -> Vec<V> {
 /// operation reduces when every argument is a literal of the expected type;
 /// otherwise it stays neutral.
 pub fn reduce_prim(globals: &Globals, op: PrimOp, args: &[V]) -> V {
-    if matches!(op, PrimOp::Clone) {
-        return match args.first() {
-            Some(value) => deep_clone(globals, value),
-            None => vprimop(op, force_all(globals, args)),
-        };
-    }
     if matches!(op, PrimOp::StrIntern) {
         return match args.first().map(|v| force(globals, v.clone())) {
             Some(v) => match &*v {
@@ -277,53 +271,6 @@ fn reduce_field_set(globals: &Globals, op: PrimOp, args: &[V]) -> V {
             _ => vprimop(op, force_all(globals, args)),
         },
         _ => vprimop(op, force_all(globals, args)),
-    }
-}
-
-fn deep_clone(globals: &Globals, value: &V) -> V {
-    let v = force(globals, value.clone());
-    match &*v {
-        Val::PrimLit(lit) => vprimlit(lit.clone()),
-        Val::Ctor(name, index, args) => vctor(
-            name.clone(),
-            *index,
-            args.iter().map(|a| deep_clone(globals, a)).collect(),
-        ),
-        Val::Rec {
-            enum_name,
-            index,
-            params,
-            fields,
-        } => vrec(
-            enum_name.clone(),
-            *index,
-            params.iter().map(|a| deep_clone(globals, a)).collect(),
-            fields
-                .borrow()
-                .iter()
-                .map(|a| deep_clone(globals, a))
-                .collect(),
-        ),
-        Val::Ind(name, args) => vind(
-            name.clone(),
-            args.iter().map(|a| deep_clone(globals, a)).collect(),
-        ),
-        Val::Vec(items) => Rc::new(Val::Vec(Rc::new(RefCell::new(
-            items
-                .borrow()
-                .iter()
-                .map(|a| deep_clone(globals, a))
-                .collect(),
-        )))),
-        Val::Tup(items) => vtup(items.iter().map(|a| deep_clone(globals, a)).collect()),
-        Val::TupTy(items) => vtup_ty(items.iter().map(|a| deep_clone(globals, a)).collect()),
-        Val::Refl(a) => vrefl(deep_clone(globals, a)),
-        Val::Eq(t, l, r) => veq(
-            deep_clone(globals, t),
-            deep_clone(globals, l),
-            deep_clone(globals, r),
-        ),
-        _ => v.clone(),
     }
 }
 

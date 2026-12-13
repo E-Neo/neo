@@ -195,12 +195,6 @@ pub fn infer(globals: &Globals, ctx: &mut Ctx, tm: &RcTm) -> Result<V> {
             }
         }
         PrimOp(op, args) => {
-            if matches!(op, crate::core::PrimOp::Clone) {
-                if args.len() != 2 {
-                    return Err(Error::new("`clone` expects a value and its type"));
-                }
-                return infer(globals, ctx, &args[0]);
-            }
             if matches!(
                 op,
                 crate::core::PrimOp::VecFromList

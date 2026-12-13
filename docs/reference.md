@@ -500,8 +500,8 @@ A tuple type lists two or more component types:
 
 Tuples are n-ary, not nested. A tuple value is written the same way and its
 components are read with `.0`, `.1`, and so on. Tuples are linear values: a
-binding moves the tuple, and `.clone()` copies it. See
-[value semantics](#value-semantics-moves-borrows-and-clone).
+binding moves the tuple. See
+[value semantics](#value-semantics-moves-and-borrows).
 
 ### Struct types
 
@@ -1128,24 +1128,23 @@ match, so a struct may also be destructured with a positional pattern:
 `Point(a, b)`. Record-pattern syntax such as `Point { x, y }` is not
 supported; use positions or bind the struct and project its fields.
 
-### Value semantics: moves, borrows, and clone
+### Value semantics: moves and borrows
 
 Neo aggregates are values, not references:
 
 - `let q = p` **moves** `p` when `p` is a struct or tuple. Reading `p` again
-  is an error; there are no implicit copies.
+  is an error; there are no implicit copies and no `.clone()`.
 - Passing a struct or tuple to an owned parameter moves it. A moved binding
   cannot be reused.
 - An aggregate field is a place, not a free value. `let inner = holder.point`
-  is rejected; call `.clone()` to make an owned copy.
-- `.clone()` is a deep copy. It works on primitives, tuples, structs, enums,
-  `Vec`, and `Array`. Clone needs a concrete type: cloning a value whose type
-  mentions a generic parameter is rejected because the generated code has no
-  runtime type information.
+  is rejected; consume the containing value or pass the field to a `&T`
+  parameter to borrow it.
 - A `&T` parameter borrows; a `&mut T` parameter takes a unique mutable borrow.
   Two mutable borrows of the same place cannot appear in one call.
-- Legacy enum and `Vec` values may be reused without `.clone()`. Structs and
-  tuples follow the strict move rules above.
+- Legacy enum and `Vec` values may be reused. Structs and tuples follow the
+  strict move rules above.
+- Because a value cannot be duplicated, code that needs a second independent
+  value must rebuild it from its parts or restructure to borrow.
 
 ### Mutation
 

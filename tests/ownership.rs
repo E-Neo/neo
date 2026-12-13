@@ -22,32 +22,6 @@ fn parameter_modes_reach_globals() {
     );
 }
 
-fn define(src: &str) -> neo::env::Globals {
-    let mut globals = neo::prelude::new_globals().expect("prelude");
-    let ast = neo::parser::parse_source(src).expect("parse");
-    neo::elab::elaborate_program(&mut globals, &ast).expect("elaborate");
-    globals
-}
-
-#[test]
-fn clone_duplicates_data() {
-    use neo::eval::force;
-    use neo::value::Val;
-    use std::rc::Rc;
-
-    let globals = define(
-        "fn clone_probe(): Bool {\n  let xs: List[U32] = Cons(7u32, Nil)\n  let ys = xs.clone()\n  match ys {\n    Nil => False\n    Cons(x, _) => x == 7u32\n  }\n}\n",
-    );
-    let value = force(&globals, Rc::new(Val::Glob("clone_probe".to_string())));
-    match &*value {
-        Val::Ctor(name, index, _) if name == "Bool" => {
-            // bool ctor order is False then True
-            assert_eq!(*index, 1, "expected True");
-        }
-        other => panic!("expected Bool, got {other:?}"),
-    }
-}
-
 #[test]
 #[ignore = "diagnostic: ownership report over the compiler source"]
 fn ownership_report() {

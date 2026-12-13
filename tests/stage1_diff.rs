@@ -327,6 +327,7 @@ fn kernel_type_and_verdict_differential() {
                     "type A = U32\nimpl A {\n  pub fn f(self: A): U32 { 1u32 }\n}\nfn f(): U32 { 0u32 }",
                 ),
                 ("alias_unknown_body", "type A = Nope\nfn f(): U32 { 0u32 }"),
+                ("clone_removed", "fn f(x: U32): U32 { x.clone() }"),
                 (
                     "alias_non_type_body",
                     "type A = 42u32\nfn f(): U32 { 0u32 }",

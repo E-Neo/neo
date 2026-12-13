@@ -4,7 +4,7 @@
 //! (atoms are unrestricted, everything else is linear), follows application
 //! modes from `GlobalDef::Fn`, and reports use-after-move plus reused linear
 //! bindings. It does not reject programs yet; it produces the report that
-//! drives the borrow/move/`clone` rewrite.
+//! drives the borrow/move rewrite.
 
 use crate::core::{PrimTy, RcTm, Tm};
 use crate::env::{GlobalDef, Globals, Ownership};

@@ -1004,68 +1004,6 @@ fn main(): IO[U32] {
 }
 
 #[test]
-fn clone_copies_a_struct_deeply() {
-    check_exit(
-        r#"
-struct Point { x: U32, y: U32 }
-
-fn main(): IO[U32] {
-  let p = Point { x: 1u32, y: 2u32 }
-  let q = p.clone()
-  let mut r = q
-  r.x = 9u32
-  IO::pure(p.x * 100u32 + r.x)
-}
-"#,
-        "clone-struct",
-        109,
-    );
-}
-
-#[test]
-fn clone_copies_a_recursive_list() {
-    check_exit(
-        r#"
-fn sum(xs: List[U32]): U32 {
-  match xs {
-    Nil => 0u32
-    Cons(x, rest) => x + sum(rest)
-  }
-}
-
-fn main(): IO[U32] {
-  let a: List[U32] = Cons(1u32, Cons(2u32, Cons(3u32, Nil)))
-  let b = a.clone()
-  IO::pure(sum(a) * 10u32 + sum(b))
-}
-"#,
-        "clone-list",
-        66,
-    );
-}
-
-#[test]
-fn clone_copies_an_array_deeply() {
-    check_exit(
-        r#"
-fn main(): IO[U32] {
-  let xs: List[U32] = Cons(1u32, Cons(2u32, Nil))
-  match xs.to_vec().to_array() {
-    APair(n, a) => {
-      let b = a.clone()
-      let mut c = b
-      c[0u32] = 7u32
-      IO::pure(a[0u32] * 10u32 + c[0u32])
-    }
-  }
-}
-"#,
-        "clone-array",
-        17,
-    );
-}
-
-#[test]
 fn a_struct_field_can_be_indexed() {
     check_exit(
         r#"
@@ -1073,10 +1011,10 @@ struct Bag[T: Type] { items: Vec[T] }
 
 fn main(): IO[U32] {
   let xs: List[U32] = Cons(1u32, Cons(2u32, Nil))
-  let b: Bag[U32] = Bag { items: xs.to_vec() }
-  let mut d = b.clone()
-  d.items[0u32] = 7u32
-  IO::pure(b.items[0u32] * 10u32 + d.items[0u32])
+  let mut b: Bag[U32] = Bag { items: xs.to_vec() }
+  let x = b.items[0u32]
+  b.items[0u32] = 7u32
+  IO::pure(x * 10u32 + b.items[0u32])
 }
 "#,
         "field-index",

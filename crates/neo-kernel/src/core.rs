@@ -142,7 +142,6 @@ pub enum PrimOp {
     RegionBegin,
     RegionPersist,
     RegionScratch,
-    Clone,
 }
 
 const U32_BINARY: [PrimTy; 2] = [PrimTy::U32, PrimTy::U32];
@@ -157,7 +156,7 @@ const BYTES_SLICE: [PrimTy; 3] = [PrimTy::Bytes, PrimTy::U32, PrimTy::U32];
 const BYTES_GET: [PrimTy; 2] = [PrimTy::Bytes, PrimTy::U32];
 
 impl PrimOp {
-    pub const ALL: [PrimOp; 49] = [
+    pub const ALL: [PrimOp; 48] = [
         PrimOp::Add,
         PrimOp::Sub,
         PrimOp::Mul,
@@ -206,7 +205,6 @@ impl PrimOp {
         PrimOp::RegionBegin,
         PrimOp::RegionPersist,
         PrimOp::RegionScratch,
-        PrimOp::Clone,
     ];
 
     pub fn name(self) -> &'static str {
@@ -259,7 +257,6 @@ impl PrimOp {
             PrimOp::RegionBegin => "region_begin",
             PrimOp::RegionPersist => "region_persist",
             PrimOp::RegionScratch => "region_scratch",
-            PrimOp::Clone => "clone",
         }
     }
 
@@ -432,8 +429,7 @@ impl PrimOp {
             | PrimOp::FieldSet
             | PrimOp::RegionBegin
             | PrimOp::RegionPersist
-            | PrimOp::RegionScratch
-            | PrimOp::Clone => U32(0),
+            | PrimOp::RegionScratch => U32(0),
         }
     }
 }

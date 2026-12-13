@@ -559,7 +559,7 @@ fn is_atom_ty(globals: &Globals, ty: &V) -> bool {
 }
 
 /// Whether a value of this type is a linear aggregate: it moves rather than
-/// being freely reused, and `.clone()` is the only way to copy it.
+/// being freely reused, and it has a single owner.
 fn is_linear_ty(globals: &Globals, ty: &V) -> bool {
     match &*force(globals, ty.clone()) {
         Val::TupTy(_) => true,
@@ -571,7 +571,7 @@ fn is_linear_ty(globals: &Globals, ty: &V) -> bool {
 /// Record that `expr` moves the local it denotes, if it is a whole linear
 /// local. Aggregate fields are places, not freely movable values.
 /// The local that `expr` moves wholesale, if any. Only structs and tuples are
-/// linear; field and index places move their whole aggregate only when cloned.
+/// linear; field and index places are not movable.
 fn moving_local(globals: &Globals, ctx: &Ctx, expr: &Expr) -> Option<usize> {
     let Expr::Var(name, _) = strip_parens(expr) else {
         return None;
@@ -595,7 +595,7 @@ fn consume_value(globals: &Globals, ctx: &mut Ctx, expr: &Expr) -> Result<()> {
         if place.access == Access::Owned && is_linear_ty(globals, &ty) {
             return Err(Error::at(
                 expr.span(),
-                "cannot move an aggregate out of a place; clone it to make an owned copy",
+                "cannot move an aggregate out of a place",
             ));
         }
     }
@@ -665,7 +665,7 @@ fn check_owned_use(globals: &Globals, ctx: &Ctx, expr: &Expr) -> Result<()> {
     }
     Err(Error::at(
         expr.span(),
-        "cannot move an aggregate out of a borrow; clone it to make an owned copy",
+        "cannot move an aggregate out of a borrow",
     ))
 }
 
@@ -684,7 +684,7 @@ fn check_struct_borrow_match(globals: &Globals, ctx: &Ctx, scrut: &Expr, ty: &V)
     {
         return Err(Error::at(
             scrut.span(),
-            "cannot match a borrowed struct by value; clone it first",
+            "cannot match a borrowed struct by value",
         ));
     }
     Ok(())
@@ -1182,7 +1182,7 @@ fn elab_var(globals: &Globals, ctx: &Ctx, name: &str, span: Span) -> Result<(RcT
         if ctx.is_moved(idx) {
             return Err(Error::at(
                 span,
-                format!("`{}` was moved; clone it before moving it again", name),
+                format!("`{}` was moved and cannot be used again", name),
             ));
         }
         let ty = ctx
@@ -1750,18 +1750,6 @@ fn elab_method(
         return Err(Error::new("internal: expected a method call"));
     };
     let span = *span;
-    if name == "clone" {
-        if !implicit.is_empty() || !args.is_empty() {
-            return Err(Error::at(span, "`clone` takes no arguments"));
-        }
-        let (rec_tm, rec_ty) = elab_infer(globals, ctx, receiver)?;
-        if !is_cloneable(globals, &rec_ty) {
-            let shown = crate::pretty::show_val(globals, ctx.level(), &rec_ty);
-            return Err(Error::at(span, format!("`{}` is not cloneable", shown)));
-        }
-        let ty_tm = quote(globals, ctx.level(), &rec_ty);
-        return Ok((prim_op(PrimOp::Clone, vec![rec_tm, ty_tm]), rec_ty));
-    }
     let method = method_global_name(globals, ctx, receiver, name, site, span)?;
     let arity = globals
         .get_fn_num_explicit(&method)
@@ -1790,46 +1778,6 @@ fn elab_method(
     call_args.push((**receiver).clone());
     call_args.extend_from_slice(args);
     elab_app_with(globals, ctx, &f, implicit, &call_args, expected, span)
-}
-
-fn is_cloneable(globals: &Globals, ty: &V) -> bool {
-    let ty = force(globals, ty.clone());
-    match &*ty {
-        Val::PrimTy(_) => true,
-        Val::Eq(..) | Val::Refl(..) => true,
-        // The length index does not affect the representation, so `Array[T, n]`
-        // is cloneable whenever `T` is, even when `n` is symbolic.
-        Val::Ind(name, args) if name == "Vec" || name == "Array" => args
-            .first()
-            .is_some_and(|elem| is_cloneable(globals, elem) && !has_free_var(globals, elem)),
-        Val::Ind(name, args) => name != "IO" && args.iter().all(|arg| !has_free_var(globals, arg)),
-        Val::TupTy(items) => items.iter().all(|item| is_cloneable(globals, item)),
-        _ => false,
-    }
-}
-
-/// Whether a value mentions a local (a generic type parameter, for example).
-/// Clone is a runtime deep copy, so the backend needs a concrete type.
-fn has_free_var(globals: &Globals, value: &V) -> bool {
-    let any = |items: &[V]| items.iter().any(|item| has_free_var(globals, item));
-    match &*force(globals, value.clone()) {
-        Val::Neutral(n) => match &**n {
-            Neutral::Var(_) => true,
-            Neutral::Global(_) => false,
-            Neutral::App(f, a) => {
-                has_free_var(globals, &vneutral((**f).clone())) || has_free_var(globals, a)
-            }
-            Neutral::PrimOp(_, args) => any(args),
-            Neutral::Proj(n, _) => has_free_var(globals, &vneutral((**n).clone())),
-            Neutral::Match { .. } | Neutral::J { .. } => true,
-        },
-        Val::Ind(_, args) | Val::Ctor(_, _, args) | Val::TupTy(args) => any(args),
-        Val::Eq(a, b, c) => {
-            has_free_var(globals, a) || has_free_var(globals, b) || has_free_var(globals, c)
-        }
-        Val::Refl(v) => has_free_var(globals, v),
-        _ => false,
-    }
 }
 
 fn method_global_name(

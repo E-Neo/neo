@@ -391,86 +391,8 @@ fn main(): U32 {
 }
 
 #[test]
-fn clone_copies_a_struct_deeply() {
-    let globals = elaborate(
-        r#"
-struct Point { x: U32, y: U32 }
-
-fn main(): U32 {
-  let p = Point { x: 1u32, y: 2u32 }
-  let q = p.clone()
-  let mut r = q
-  r.x = 9u32
-  p.x * 100u32 + r.x
-}
-"#,
-    );
-    let value = main_value(&globals);
-    match &*value {
-        Val::PrimLit(PrimLit::U32(n)) => assert_eq!(*n, 109),
-        other => panic!("expected u32, got {:?}", other),
-    }
-}
-
-#[test]
-fn clone_copies_a_vector_deeply() {
-    let globals = elaborate(
-        r#"
-fn main(): U32 {
-  let xs: List[U32] = Cons(1u32, Cons(2u32, Nil))
-  let v = xs.to_vec()
-  let w = v.clone()
-  let mut m = w
-  m[0u32] = 7u32
-  v[0u32] * 10u32 + m[0u32]
-}
-"#,
-    );
-    let value = main_value(&globals);
-    match &*value {
-        Val::PrimLit(PrimLit::U32(n)) => assert_eq!(*n, 17),
-        other => panic!("expected u32, got {:?}", other),
-    }
-}
-
-#[test]
-fn clone_rejects_a_generic_type() {
-    assert_rejected(
-        r#"
-fn dup[T: Type](x: T): T {
-  x.clone()
-}
-
-fn main(): U32 {
-  dup(1u32)
-}
-"#,
-        "is not cloneable",
-    );
-}
-
-#[test]
-fn clone_copies_an_array_deeply() {
-    let globals = elaborate(
-        r#"
-fn main(): U32 {
-  let xs: List[U32] = Cons(1u32, Cons(2u32, Nil))
-  match xs.to_vec().to_array() {
-    APair(n, a) => {
-      let b = a.clone()
-      let mut c = b
-      c[0u32] = 7u32
-      a[0u32] * 10u32 + c[0u32]
-    }
-  }
-}
-"#,
-    );
-    let value = main_value(&globals);
-    match &*value {
-        Val::PrimLit(PrimLit::U32(n)) => assert_eq!(*n, 17),
-        other => panic!("expected u32, got {:?}", other),
-    }
+fn clone_is_not_a_builtin_method() {
+    assert_rejected("fn main(): U32 { 1u32.clone() }", "no method `clone`");
 }
 
 #[test]
@@ -481,10 +403,10 @@ struct Bag[T: Type] { items: Vec[T] }
 
 fn main(): U32 {
   let xs: List[U32] = Cons(1u32, Cons(2u32, Nil))
-  let b: Bag[U32] = Bag { items: xs.to_vec() }
-  let mut d = b.clone()
-  d.items[0u32] = 7u32
-  b.items[0u32] * 10u32 + d.items[0u32]
+  let mut b: Bag[U32] = Bag { items: xs.to_vec() }
+  let x = b.items[0u32]
+  b.items[0u32] = 7u32
+  x * 10u32 + b.items[0u32]
 }
 "#,
     );
