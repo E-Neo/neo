@@ -7,8 +7,36 @@ use super::InferState
 use super::KernelError
 use super::Refinement
 use super::Solution
+use super::Sort
 use super::Tm
 use super::Val
+
+/// A `Prop` enum that is not singleton-eliminable may only be eliminated into
+/// `Prop`. The result type is checked directly because this kernel's `Match`
+/// carries no explicit motive.
+fn check_prop_result(
+  fuel: U32,
+  globals: fn(String) -> Option[EnumInfo],
+  enum_name: String,
+  ctx: List[Val],
+  result: Val
+): Result[Unit, KernelError] {
+  match globals(enum_name) {
+    Some(EnumInfo::EnumData(_, _, sort, eliminable, _)) => match sort {
+      Sort::SProp => match eliminable {
+        True => Ok(Unit)
+        False => match kernel::core::infer::infer_sort(fuel, globals, ctx, result) {
+          Ok(Sort::SProp) => Ok(Unit)
+          Ok(Sort::SType(_)) => Err(KernelError::LargeElimination)
+          Err(e) => Err(e)
+        }
+      }
+      Sort::SType(_) => Ok(Unit)
+    }
+    Some(EnumInfo::FnData(_, _, _)) => Err(KernelError::UnknownEnum)
+    None => Err(KernelError::UnknownEnum)
+  }
+}
 
 pub fn infer_match(
   fuel: U32,
@@ -91,16 +119,25 @@ pub fn infer_ctors(
                 fields.reverse().append(refined_ctx),
                 body
               ) {
-                Ok(ty) => infer_ctors(
+                Ok(ty) => match check_prop_result(
                   fuel - 1u32,
                   globals,
-                  ctx,
                   enum_name,
-                  params,
-                  rest,
-                  branches,
-                  InferState::InferSome(ty)
-                )
+                  fields.reverse().append(refined_ctx),
+                  ty
+                ) {
+                  Err(e) => Err(e)
+                  Ok(Unit) => infer_ctors(
+                    fuel - 1u32,
+                    globals,
+                    ctx,
+                    enum_name,
+                    params,
+                    rest,
+                    branches,
+                    InferState::InferSome(ty)
+                  )
+                }
                 Err(e) => Err(e)
               }
               InferState::InferSome(ty) => match kernel::core::check::check(
@@ -143,17 +180,26 @@ pub fn check_match(
 ): Result[Unit, KernelError] {
   match kernel::core::infer::infer(fuel, globals, ctx, scrut) {
     Ok(Val::VInd(enum_name, params)) => match globals(enum_name) {
-      Some(EnumInfo::EnumData(_, _, _, _, ctors)) => check_ctors(
+      Some(EnumInfo::EnumData(_, _, _, _, ctors)) => match check_prop_result(
         fuel,
         globals,
-        ctx,
-        expected,
         enum_name,
-        params,
-        ctors,
-        branches,
-        scrutinee_level(ctx, scrut)
-      )
+        ctx,
+        expected
+      ) {
+        Err(e) => Err(e)
+        Ok(Unit) => check_ctors(
+          fuel,
+          globals,
+          ctx,
+          expected,
+          enum_name,
+          params,
+          ctors,
+          branches,
+          scrutinee_level(ctx, scrut)
+        )
+      }
       Some(EnumInfo::FnData(_, _, _)) => Err(KernelError::UnknownEnum)
       None => Err(KernelError::UnknownEnum)
     }

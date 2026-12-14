@@ -1,4 +1,5 @@
 use super::super::frontend::entry
+use super::super::frontend::position::Span
 use super::super::frontend::surface
 use super::super::frontend::surface::Surf
 use super::super::frontend::resolve
@@ -47,6 +48,7 @@ pub fn elab_resolved(
       Ok(elab::aliases::Expanded::ExItems(items2, aliases)) => match elab::enums::collect_enums(items2) {
         Err(e) => Err(e)
         Ok(enums0) => {
+          let enum_spans = elab::enums::collect_enum_spans(items2)
           let ctors0 = elab::prelude::prelude_ctor_sigs().append(elab::enums::collect_ctor_sigs(enums0))
           let enums = elab::lower::lower_enum_sigs(enums0, ctors0, Nil)
           let ctors = elab::prelude::prelude_ctor_sigs().append(elab::enums::collect_ctor_sigs(enums))
@@ -55,7 +57,7 @@ pub fn elab_resolved(
             Err(e) => Err(e)
             Ok(Unit) => match elab::lower::collect_sigs(enums, ctors, items2) {
               Err(e) => Err(e)
-              Ok(sigs) => elab_defs(enums, ctors, rctx, keep_reduced, sigs)
+              Ok(sigs) => elab_defs(enums, ctors, enum_spans, rctx, keep_reduced, sigs)
             }
           }
         }
@@ -67,21 +69,28 @@ pub fn elab_resolved(
 pub fn elab_defs(
   enums: List[EnumSig],
   ctors: List[CtorSig],
+  enum_spans: List[Span],
   rctx: resolve::RContext,
   keep_reduced: Bool,
   sigs: List[GlobalSig]
 ): Result[ProgramElab, ElabError] {
-  let globals = elab::globals::program_globals2(sigs, enums, ctors)
-  match check_sigs(100000, globals, sigs) {
+  let globals0 = elab::globals::program_globals2(sigs, enums, ctors)
+  match elab::enums::refresh_enums(100000u32, globals0, enums, enum_spans) {
     Err(e) => Err(e)
-    Ok(Unit) => match elab::defs::collect_defs(globals, ctors, Nil, elab::delta::def_bucket_list(64u32, 64u32, Nil), sigs, keep_reduced, rctx) {
-      Err(e) => Err(e)
-      Ok(defs) => match defs {
-        DefLists::DLists(reduced, lowered) => match elab::defs::check_enum_positivity(1000, enums, globals) {
+    Ok(enums2) => {
+      let globals = elab::globals::program_globals2(sigs, enums2, ctors)
+      match check_sigs(100000, globals, sigs) {
+        Err(e) => Err(e)
+        Ok(Unit) => match elab::defs::collect_defs(globals, ctors, Nil, elab::delta::def_bucket_list(64u32, 64u32, Nil), sigs, keep_reduced, rctx) {
           Err(e) => Err(e)
-          Ok(Unit) => {
-            let kept = region_persist()
-            Ok(ProgramElab::PElab(sigs, reduced, lowered, ctors))
+          Ok(defs) => match defs {
+            DefLists::DLists(reduced, lowered) => match elab::defs::check_enum_positivity(1000, enums2, globals) {
+              Err(e) => Err(e)
+              Ok(Unit) => {
+                let kept = region_persist()
+                Ok(ProgramElab::PElab(sigs, reduced, lowered, ctors))
+              }
+            }
           }
         }
       }

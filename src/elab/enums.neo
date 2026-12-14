@@ -1,4 +1,5 @@
 use super::super::frontend::entry
+use super::super::frontend::position::Span
 use super::super::frontend::surface
 use super::super::frontend::surface::Surf
 use super::super::frontend::resolve
@@ -450,6 +451,101 @@ pub fn collect_enums(items: List[Surf]): Result[List[EnumSig], ElabError] {
         }
       }
       False => collect_enums(rest)
+    }
+  }
+}
+
+/// One span per top-level enum, in the same order as `collect_enums`.
+pub fn collect_enum_spans(items: List[Surf]): List[Span] {
+  match items {
+    Nil => Nil
+    Cons(item, rest) => match item {
+      Surf::SEnum(span, _, _, _, _, _) => Cons(span, collect_enum_spans(rest))
+      Surf::SNil => collect_enum_spans(rest)
+      Surf::SCons(_, _) => collect_enum_spans(rest)
+      Surf::ONone => collect_enum_spans(rest)
+      Surf::OSome(_) => collect_enum_spans(rest)
+      Surf::SProgram(_) => collect_enum_spans(rest)
+      Surf::SMod(_, _, _, _) => collect_enum_spans(rest)
+      Surf::SUse(_, _, _, _) => collect_enum_spans(rest)
+      Surf::SUseName(_, _, _) => collect_enum_spans(rest)
+      Surf::SUseGlob(_, _) => collect_enum_spans(rest)
+      Surf::SUseGroup(_, _, _) => collect_enum_spans(rest)
+      Surf::SCtor(_, _, _, _) => collect_enum_spans(rest)
+      Surf::SField(_, _, _) => collect_enum_spans(rest)
+      Surf::SFn(_, _, _, _, _, _, _, _) => collect_enum_spans(rest)
+      Surf::SImpl(_, _, _, _) => collect_enum_spans(rest)
+      Surf::SExtern(_, _, _, _, _, _, _) => collect_enum_spans(rest)
+      Surf::SParam(_, _, _, _, _) => collect_enum_spans(rest)
+      Surf::SBlock(_, _, _) => collect_enum_spans(rest)
+      Surf::SBinding(_, _, _, _, _) => collect_enum_spans(rest)
+      Surf::SBinder(_, _, _, _) => collect_enum_spans(rest)
+      Surf::SArm(_, _, _) => collect_enum_spans(rest)
+      Surf::SPatWild(_) => collect_enum_spans(rest)
+      Surf::SPatVar(_, _) => collect_enum_spans(rest)
+      Surf::SPatCtor(_, _, _) => collect_enum_spans(rest)
+      Surf::SVar(_, _) => collect_enum_spans(rest)
+      Surf::SPath(_, _) => collect_enum_spans(rest)
+      Surf::SNum(_, _) => collect_enum_spans(rest)
+      Surf::SNumU32(_, _) => collect_enum_spans(rest)
+      Surf::SStr(_, _) => collect_enum_spans(rest)
+      Surf::SBytes(_, _) => collect_enum_spans(rest)
+      Surf::SType(_, _) => collect_enum_spans(rest)
+      Surf::SProp(_) => collect_enum_spans(rest)
+      Surf::SFnType(_, _, _) => collect_enum_spans(rest)
+      Surf::SFnLam(_, _, _) => collect_enum_spans(rest)
+      Surf::SApp(_, _, _, _) => collect_enum_spans(rest)
+      Surf::SMethod(_, _, _, _, _, _) => collect_enum_spans(rest)
+      Surf::SBin(_, _, _, _) => collect_enum_spans(rest)
+      Surf::SMatch(_, _, _) => collect_enum_spans(rest)
+      Surf::SEq(_, _, _) => collect_enum_spans(rest)
+      Surf::SRefl(_) => collect_enum_spans(rest)
+      Surf::SAscribe(_, _, _) => collect_enum_spans(rest)
+      Surf::SParen(_, _) => collect_enum_spans(rest)
+      Surf::SAssert(_, _, _) => collect_enum_spans(rest)
+    }
+  }
+}
+
+/// Recompute every user enum's singleton-elimination flag with the kernel
+/// check and rebuild the signature list. A failure is located at the enum
+/// declaration so the diagnostic carries a span.
+pub fn refresh_enums(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  enums: List[EnumSig],
+  spans: List[Span]
+): Result[List[EnumSig], ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("refresh_enums"))
+    False => match enums {
+      Nil => Ok(Nil)
+      Cons(sig, rest) => match spans {
+        Nil => Err(ElabError::Unsupported)
+        Cons(span, rest_spans) => match sig {
+          EnumSig::ESig(key, core::EnumInfo::EnumData(name, num_params, sort, _, ctors)) =>
+            match core::enums::check_enum(fuel - 1u32, globals, name) {
+              Err(e) => Err(ElabError::Located(span, ElabError::Kernel(e)))
+              Ok(eliminable) => match refresh_enums(fuel - 1u32, globals, rest, rest_spans) {
+                Err(e) => Err(e)
+                Ok(more) => Ok(Cons(
+                  EnumSig::ESig(
+                    key,
+                    core::EnumInfo::EnumData(
+                      name,
+                      num_params,
+                      sort,
+                      eliminable,
+                      ctors
+                    )
+                  ),
+                  more
+                ))
+              }
+            }
+          EnumSig::ESig(_, core::EnumInfo::FnData(_, _, _)) => Err(ElabError::Unsupported)
+        }
+      }
     }
   }
 }
