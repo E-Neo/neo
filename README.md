@@ -31,7 +31,7 @@ src/                      Stage 1 Neo compiler
   codegen/                WebAssembly component emitter
   tests/                  Neo test suite and corpus
   tests_main.neo          `neo test` entry point
-scripts/                  bootstrap, fixpoint, style, and runtime helpers
+scripts/                  bootstrap, fixpoint, test, style, and runtime helpers
 ```
 
 The Rust workspace root is `boot/`; run Cargo commands from that directory.
@@ -73,16 +73,21 @@ wasmtime --dir . target/neo-selfhosted.wasm build src/driver.neo -o target/s3.wa
 bash scripts/fixpoint.sh
 ```
 
-This builds Stage 1, requires S2 and S3 to be byte-identical, runs the whole
-corpus through both compilers, checks the expected verdict and output, and
-enforces the 1000-line limit on every Neo source file.
+This builds Stage 0 and Stage 1, requires S2 and S3 to be byte-identical, runs
+the whole corpus through Stage 0, S2, and S3, requires all three to agree on
+the expected verdict, checks Stage 0's rejection message, validates accepted
+output, and enforces the 1000-line limit on every Neo source file. The corpus
+manifest is `path<TAB>verdict` or `path<TAB>reject<TAB>message`.
 
 Run the Neo test suite:
 
 ```sh
-wasmtime --dir . target/neo-selfhosted.wasm test -o target/neo-test.wasm
-wasmtime target/neo-test.wasm
+bash scripts/test.sh
 ```
+
+The script compiles `src/tests_main.neo` with the self-hosted compiler under
+an explicit stack and memory envelope, then runs the generated test component
+under wasmtime's defaults.
 
 `assert_eq` reports the failing test and source location, and every test still
 runs. A `U32` or `Ok(U32)` result from `main` becomes the process exit status;
