@@ -22,6 +22,8 @@ jobs:
           targets: wasm32-wasip2
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: boot
 
       - uses: bytecodealliance/actions/wasmtime/setup@v1
         with:
@@ -32,24 +34,19 @@ jobs:
           tool: wasm-tools
 
       - name: Format
+        working-directory: boot
         run: cargo fmt --check
 
       - name: Clippy (native)
+        working-directory: boot
         run: cargo clippy --all-targets -- -D warnings
 
-      - name: Test (native)
-        run: cargo test
-
-      - name: Bootstrap from a Stage 1 seed
-        run: |
-          cargo run --quiet -- build stage1/driver.neo -o target/seed.wasm
-          SEED=target/seed.wasm bash scripts/bootstrap.sh target/neo-selfhosted.wasm
-
-      - name: Stage 1 fixpoint (S2 == S3)
-        run: cargo test --test stage1_fixpoint -- --ignored --nocapture
-
       - name: Clippy (WASI)
+        working-directory: boot
         run: cargo clippy --target wasm32-wasip2 -- -D warnings
+
+      - name: Fixpoint and corpus
+        run: bash scripts/fixpoint.sh
 
       - name: Run the Neo test suite
         run: |

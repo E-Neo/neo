@@ -3,7 +3,7 @@
 #
 # The seed is a self-hosted component (for example, a previously released
 # `neo-selfhosted.wasm`). It compiles the Stage 1 source tree directly: the
-# self-hosted loader expands `mod name;` declarations from `stage1/`.
+# self-hosted loader expands `mod name;` declarations from `src/`.
 #
 # The compiler is iterated until it reproduces itself byte for byte. One round
 # is enough when the seed was built from the same source. Extra rounds are
@@ -56,7 +56,7 @@ while (( step < max_steps )); do
   step=$((step + 1))
   cur="$work/step-$step.wasm"
   echo "bootstrap: step $step"
-  run "$prev" build stage1/driver.neo -o "$cur"
+  run "$prev" build src/driver.neo -o "$cur"
   cur_sha="$(sha256sum "$cur" | cut -d' ' -f1)"
   if [[ "$cur_sha" == "$prev_sha" ]]; then
     stable="$cur"
@@ -84,7 +84,7 @@ fi
 # The seed may be an older component that needs a larger stack. The compiler
 # it converges to must run under the runtime defaults, so re-run it with no
 # `-W` flags and require the same bytes back.
-if ! wasmtime --dir "$root" "$stable" build stage1/driver.neo -o "$work/plain.wasm"; then
+if ! wasmtime --dir "$root" "$stable" build src/driver.neo -o "$work/plain.wasm"; then
   echo "the compiler does not run under the default wasmtime limits" >&2
   exit 1
 fi
