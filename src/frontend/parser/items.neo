@@ -33,10 +33,8 @@ pub fn parse_item(
   prefix: String
 ): Result[Parsed[Surf], ParseError] {
   let span = lexeme_span(peek(tokens))
-  match parse_item_inner(fuel, test_mode, mark_test, tokens, prefix) {
-    Ok(parsed) => Ok(parsed)
-    Err(e) => Err(located(span, e))
-  }
+  if parse_item_inner(fuel, test_mode, mark_test, tokens, prefix) is Ok(parsed) { Ok(parsed) }
+  Err(e) { Err(located(span, e)) }
 }
 
 fn parse_item_inner(
@@ -46,20 +44,20 @@ fn parse_item_inner(
   tokens: List[lexer::Lexeme],
   prefix: String
 ): Result[Parsed[Surf], ParseError] {
-  match fuel {
-    Zero => Err(ParseError::OutOfFuel)
-    Succ(k) => match at(tokens, Tag::THash) {
-      True => parse_attr(k, tokens, prefix, test_mode)
-      False => match parse_pub(tokens) {
-        Parsed::P(is_pub, rest) => parse_item_at(
-          k,
-          test_mode,
-          mark_test,
-          rest,
-          prefix,
-          is_pub,
-          token_code(peek(rest))
-        )
+  if fuel is Zero { Err(ParseError::OutOfFuel) }
+  Succ(k) {
+    if at(tokens, Tag::THash) { parse_attr(k, tokens, prefix, test_mode) }
+    else {
+      if parse_pub(tokens) is Parsed::P(is_pub, rest) {
+        parse_item_at(
+                  k,
+                  test_mode,
+                  mark_test,
+                  rest,
+                  prefix,
+                  is_pub,
+                  token_code(peek(rest))
+                )
       }
     }
   }
@@ -71,19 +69,14 @@ pub fn parse_attr(
   prefix: String,
   test_mode: Bool
 ): Result[Parsed[Surf], ParseError] {
-  match fuel {
-    Zero => Err(ParseError::OutOfFuel)
-    Succ(k) => match expect(tokens, Tag::THash) {
-      Err(e) => Err(e)
-      Ok(after_hash) => match expect(after_hash, Tag::TLBracket) {
-        Err(e) => Err(e)
-        Ok(after_open) => match expect_ident(after_open) {
-          Err(e) => Err(e)
-          Ok(Parsed::P(name, rest)) => match name == "cfg" {
-            True => parse_cfg_attr(k, rest, prefix, test_mode)
-            False => parse_attr_end(k, rest, prefix, test_mode, name)
-          }
-        }
+  if fuel is Zero { Err(ParseError::OutOfFuel) }
+  Succ(k) {
+    if expect(tokens, Tag::THash) is Err(e) { Err(e) }
+    Ok(after_hash) {
+      if expect(after_hash, Tag::TLBracket) is Err(e) { Err(e) }
+      Ok(after_open) {
+        if expect_ident(after_open) is Err(e) { Err(e) }
+        Ok(Parsed::P(name, rest)) { if name == "cfg" { parse_cfg_attr(k, rest, prefix, test_mode) } else { parse_attr_end(k, rest, prefix, test_mode, name) } }
       }
     }
   }
@@ -95,19 +88,17 @@ pub fn parse_cfg_attr(
   prefix: String,
   test_mode: Bool
 ): Result[Parsed[Surf], ParseError] {
-  match fuel {
-    Zero => Err(ParseError::OutOfFuel)
-    Succ(k) => match expect(tokens, Tag::TLParen) {
-      Err(e) => Err(e)
-      Ok(after_paren) => match expect_ident(after_paren) {
-        Err(e) => Err(e)
-        Ok(Parsed::P(flag, rest)) => match flag == "test" {
-          False => Err(ParseError::Unexpected)
-          True => match expect(rest, Tag::TRParen) {
-            Err(e) => Err(e)
-            Ok(after_cfg) => parse_attr_end(k, after_cfg, prefix, test_mode, "cfg(test)")
-          }
+  if fuel is Zero { Err(ParseError::OutOfFuel) }
+  Succ(k) {
+    if expect(tokens, Tag::TLParen) is Err(e) { Err(e) }
+    Ok(after_paren) {
+      if expect_ident(after_paren) is Err(e) { Err(e) }
+      Ok(Parsed::P(flag, rest)) {
+        if flag == "test" {
+          if expect(rest, Tag::TRParen) is Err(e) { Err(e) }
+          Ok(after_cfg) { parse_attr_end(k, after_cfg, prefix, test_mode, "cfg(test)") }
         }
+        else { Err(ParseError::Unexpected) }
       }
     }
   }
@@ -120,26 +111,12 @@ pub fn parse_attr_end(
   test_mode: Bool,
   name: String
 ): Result[Parsed[Surf], ParseError] {
-  match fuel {
-    Zero => Err(ParseError::OutOfFuel)
-    Succ(k) => match expect(tokens, Tag::TRBracket) {
-      Err(e) => Err(e)
-      Ok(after_bracket) => match skip_newlines(k, after_bracket) {
-        Err(e) => Err(e)
-        Ok(rest) => match name == "test" {
-          True => match test_mode {
-            True => parse_item(k, True, True, rest, prefix)
-            False => drop_item(k, rest, prefix)
-          }
-          False => match name == "cfg(test)" {
-            True => match test_mode {
-              True => parse_item(k, True, False, rest, prefix)
-              False => drop_item(k, rest, prefix)
-            }
-            False => Err(ParseError::Unexpected)
-          }
-        }
-      }
+  if fuel is Zero { Err(ParseError::OutOfFuel) }
+  Succ(k) {
+    if expect(tokens, Tag::TRBracket) is Err(e) { Err(e) }
+    Ok(after_bracket) {
+      if skip_newlines(k, after_bracket) is Err(e) { Err(e) }
+      Ok(rest) { if name == "test" { if test_mode { parse_item(k, True, True, rest, prefix) } else { drop_item(k, rest, prefix) } } else { if name == "cfg(test)" { if test_mode { parse_item(k, True, False, rest, prefix) } else { drop_item(k, rest, prefix) } } else { Err(ParseError::Unexpected) } } }
     }
   }
 }
@@ -149,12 +126,10 @@ fn drop_item(
   tokens: List[lexer::Lexeme],
   prefix: String
 ): Result[Parsed[Surf], ParseError] {
-  match fuel {
-    Zero => Err(ParseError::OutOfFuel)
-    Succ(k) => match parse_item(k, False, False, tokens, prefix) {
-      Err(e) => Err(e)
-      Ok(Parsed::P(_, rest)) => Ok(Parsed::P(Surf::SProgram(Surf::SNil), rest))
-    }
+  if fuel is Zero { Err(ParseError::OutOfFuel) }
+  Succ(k) {
+    if parse_item(k, False, False, tokens, prefix) is Err(e) { Err(e) }
+    Ok(Parsed::P(_, rest)) { Ok(Parsed::P(Surf::SProgram(Surf::SNil), rest)) }
   }
 }
 
@@ -167,91 +142,54 @@ pub fn parse_item_at(
   is_pub: Bool,
   code: U32
 ): Result[Parsed[Surf], ParseError] {
-  match fuel {
-    Zero => Err(ParseError::OutOfFuel)
-    Succ(k) => match mark_test {
-      True => match code == 8u32 {
-        True => parse_fn(k, tokens, prefix, is_pub, True)
-        False => Err(ParseError::Unexpected)
-      }
-      False => match code == 12u32 {
-        True => parse_mod(k, tokens, prefix, is_pub, test_mode)
-        False => match code == 16u32 {
-          True => parse_use(k, tokens, prefix, is_pub)
-          False => match code == 6u32 {
-            True => parse_enum(k, tokens, prefix, is_pub)
-            False => match code == 7u32 {
-              True => parse_extern(k, tokens, prefix, is_pub)
-              False => match code == 8u32 {
-                True => parse_fn(k, tokens, prefix, is_pub, False)
-                False => match code == 9u32 {
-                  True => match is_pub {
-                    True => Err(ParseError::Unexpected)
-                    False => parse_impl(k, tokens, prefix, test_mode)
-                  }
-                  False => match code == 54u32 {
-                    True => parse_type_alias(k, tokens, prefix, is_pub)
-                    False => match code == 50u32 {
-                      True => parse_struct(k, tokens, prefix, is_pub)
-                      False => Err(ParseError::Unexpected)
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
+  if fuel is Zero { Err(ParseError::OutOfFuel) }
+  Succ(k) { if mark_test { if code == 8u32 { parse_fn(k, tokens, prefix, is_pub, True) } else { Err(ParseError::Unexpected) } } else { if code == 12u32 { parse_mod(k, tokens, prefix, is_pub, test_mode) } else { if code == 16u32 { parse_use(k, tokens, prefix, is_pub) } else { if code == 6u32 { parse_enum(k, tokens, prefix, is_pub) } else { if code == 7u32 { parse_extern(k, tokens, prefix, is_pub) } else { if code == 8u32 { parse_fn(k, tokens, prefix, is_pub, False) } else { if code == 9u32 { if is_pub { Err(ParseError::Unexpected) } else { parse_impl(k, tokens, prefix, test_mode) } } else { if code == 54u32 { parse_type_alias(k, tokens, prefix, is_pub) } else { if code == 50u32 { parse_struct(k, tokens, prefix, is_pub) } else { Err(ParseError::Unexpected) } } } } } } } } } }
 }
 
 pub fn program_contents(item: Surf): Option[Surf] {
-  match item {
-    Surf::SProgram(inner) => Some(inner)
-    Surf::SNil => None
-    Surf::SCons(_, _) => None
-    Surf::ONone => None
-    Surf::OSome(_) => None
-    Surf::SMod(_, _, _, _) => None
-    Surf::SUse(_, _, _, _) => None
-    Surf::SUseName(_, _, _) => None
-    Surf::SUseGlob(_, _) => None
-    Surf::SUseGroup(_, _, _) => None
-    Surf::SEnum(_, _, _, _, _, _) => None
-    Surf::SCtor(_, _, _, _) => None
-    Surf::SField(_, _, _) => None
-    Surf::SFn(_, _, _, _, _, _, _, _) => None
-    Surf::SImpl(_, _, _, _) => None
-    Surf::SExtern(_, _, _, _, _, _, _) => None
-    Surf::SParam(_, _, _, _, _) => None
-    Surf::SBlock(_, _, _) => None
-    Surf::SBinding(_, _, _, _, _) => None
-    Surf::SBinder(_, _, _, _) => None
-    Surf::SArm(_, _, _) => None
-    Surf::SPatWild(_) => None
-    Surf::SPatVar(_, _) => None
-    Surf::SPatCtor(_, _, _) => None
-    Surf::SVar(_, _) => None
-    Surf::SPath(_, _) => None
-    Surf::SNum(_, _) => None
-    Surf::SNumU32(_, _) => None
-    Surf::SStr(_, _) => None
-    Surf::SBytes(_, _) => None
-    Surf::SType(_, _) => None
-    Surf::SProp(_) => None
-    Surf::SFnType(_, _, _) => None
-    Surf::SFnLam(_, _, _) => None
-    Surf::SApp(_, _, _, _) => None
-    Surf::SMethod(_, _, _, _, _, _) => None
-    Surf::SBin(_, _, _, _) => None
-    Surf::SMatch(_, _, _) => None
-    Surf::SEq(_, _, _) => None
-    Surf::SRefl(_) => None
-    Surf::SAscribe(_, _, _) => None
-    Surf::SParen(_, _) => None
-    Surf::SAssert(_, _, _) => None
-  }
+  if item is Surf::SProgram(inner) { Some(inner) }
+  Surf::SNil { None }
+  Surf::SCons(_, _) { None }
+  Surf::ONone { None }
+  Surf::OSome(_) { None }
+  Surf::SMod(_, _, _, _) { None }
+  Surf::SUse(_, _, _, _) { None }
+  Surf::SUseName(_, _, _) { None }
+  Surf::SUseGlob(_, _) { None }
+  Surf::SUseGroup(_, _, _) { None }
+  Surf::SEnum(_, _, _, _, _, _) { None }
+  Surf::SCtor(_, _, _, _) { None }
+  Surf::SField(_, _, _) { None }
+  Surf::SFn(_, _, _, _, _, _, _, _) { None }
+  Surf::SImpl(_, _, _, _) { None }
+  Surf::SExtern(_, _, _, _, _, _, _) { None }
+  Surf::SParam(_, _, _, _, _) { None }
+  Surf::SBlock(_, _, _) { None }
+  Surf::SBinding(_, _, _, _, _) { None }
+  Surf::SBinder(_, _, _, _) { None }
+  Surf::SArm(_, _, _) { None }
+  Surf::SPatWild(_) { None }
+  Surf::SPatVar(_, _) { None }
+  Surf::SPatCtor(_, _, _) { None }
+  Surf::SVar(_, _) { None }
+  Surf::SPath(_, _) { None }
+  Surf::SNum(_, _) { None }
+  Surf::SNumU32(_, _) { None }
+  Surf::SStr(_, _) { None }
+  Surf::SBytes(_, _) { None }
+  Surf::SType(_, _) { None }
+  Surf::SProp(_) { None }
+  Surf::SFnType(_, _, _) { None }
+  Surf::SFnLam(_, _, _) { None }
+  Surf::SApp(_, _, _, _) { None }
+  Surf::SMethod(_, _, _, _, _, _) { None }
+  Surf::SBin(_, _, _, _) { None }
+  Surf::SMatch(_, _, _) { None }
+  Surf::SEq(_, _, _) { None }
+  Surf::SRefl(_) { None }
+  Surf::SAscribe(_, _, _) { None }
+  Surf::SParen(_, _) { None }
+  Surf::SAssert(_, _, _) { None }
 }
 
 pub fn parse_items_until_end(
@@ -262,24 +200,24 @@ pub fn parse_items_until_end(
   prefix: String,
   acc: List[Surf]
 ): Result[Parsed[List[Surf]], ParseError] {
-  match fuel == 0u32 {
-    True => Err(ParseError::OutOfFuel)
-    False => match skip_newlines(item_fuel, tokens) {
-      Err(e) => Err(e)
-      Ok(after_newlines) => match at(after_newlines, Tag::TEof) {
-        True => Ok(Parsed::P(list_reverse[Surf](acc, Nil), after_newlines))
-        False => match parse_item(item_fuel, test_mode, False, after_newlines, prefix) {
-          Err(e) => Err(e)
-          Ok(Parsed::P(item, rest)) => match program_contents(item) {
-            None => parse_items_until_end(fuel - 1u32, item_fuel, test_mode, rest, prefix, Cons(item, acc))
-            Some(inner) => parse_items_until_end(
-              fuel - 1u32,
-              item_fuel,
-              test_mode,
-              rest,
-              prefix,
-              surface::to_list(1000, inner).reverse().append(acc)
-            )
+  if fuel == 0u32 { Err(ParseError::OutOfFuel) }
+  else {
+    if skip_newlines(item_fuel, tokens) is Err(e) { Err(e) }
+    Ok(after_newlines) {
+      if at(after_newlines, Tag::TEof) { Ok(Parsed::P(list_reverse[Surf](acc, Nil), after_newlines)) }
+      else {
+        if parse_item(item_fuel, test_mode, False, after_newlines, prefix) is Err(e) { Err(e) }
+        Ok(Parsed::P(item, rest)) {
+          if program_contents(item) is None { parse_items_until_end(fuel - 1u32, item_fuel, test_mode, rest, prefix, Cons(item, acc)) }
+          Some(inner) {
+            parse_items_until_end(
+                          fuel - 1u32,
+                          item_fuel,
+                          test_mode,
+                          rest,
+                          prefix,
+                          surface::to_list(1000, inner).reverse().append(acc)
+                        )
           }
         }
       }
@@ -295,26 +233,26 @@ pub fn parse_items_until_brace(
   prefix: String,
   acc: List[Surf]
 ): Result[Parsed[Surf], ParseError] {
-  match fuel == 0u32 {
-    True => Err(ParseError::OutOfFuel)
-    False => match skip_newlines(item_fuel, tokens) {
-      Err(e) => Err(e)
-      Ok(after_newlines) => match at(after_newlines, Tag::TRBrace) {
-        True => Ok(Parsed::P(surf_of_list(list_reverse[Surf](acc, Nil)), advance(after_newlines)))
-        False => match at(after_newlines, Tag::TEof) {
-          True => Err(ParseError::Unexpected)
-          False => match parse_item(item_fuel, test_mode, False, after_newlines, prefix) {
-            Err(e) => Err(e)
-            Ok(Parsed::P(item, rest)) => match program_contents(item) {
-              None => parse_items_until_brace(fuel - 1u32, item_fuel, test_mode, rest, prefix, Cons(item, acc))
-              Some(inner) => parse_items_until_brace(
-                fuel - 1u32,
-                item_fuel,
-                test_mode,
-                rest,
-                prefix,
-                surface::to_list(1000, inner).reverse().append(acc)
-              )
+  if fuel == 0u32 { Err(ParseError::OutOfFuel) }
+  else {
+    if skip_newlines(item_fuel, tokens) is Err(e) { Err(e) }
+    Ok(after_newlines) {
+      if at(after_newlines, Tag::TRBrace) { Ok(Parsed::P(surf_of_list(list_reverse[Surf](acc, Nil)), advance(after_newlines))) }
+      else {
+        if at(after_newlines, Tag::TEof) { Err(ParseError::Unexpected) }
+        else {
+          if parse_item(item_fuel, test_mode, False, after_newlines, prefix) is Err(e) { Err(e) }
+          Ok(Parsed::P(item, rest)) {
+            if program_contents(item) is None { parse_items_until_brace(fuel - 1u32, item_fuel, test_mode, rest, prefix, Cons(item, acc)) }
+            Some(inner) {
+              parse_items_until_brace(
+                              fuel - 1u32,
+                              item_fuel,
+                              test_mode,
+                              rest,
+                              prefix,
+                              surface::to_list(1000, inner).reverse().append(acc)
+                            )
             }
           }
         }

@@ -32,63 +32,53 @@ pub enum ParseError {
 /// The innermost position wins when several layers wrap the same failure,
 /// so `parse_span` searches for the deepest `At`.
 pub fn located(span: Span, e: ParseError): ParseError {
-  match e {
-    At(_, _) => e
-    InFiles(_, _) => e
-    OutOfFuel => ParseError::At(span, e)
-    Unexpected => ParseError::At(span, e)
-    Message(_) => ParseError::At(span, e)
-    Lex(_) => ParseError::At(span, e)
-  }
+  if e is At(_, _) { e }
+  InFiles(_, _) { e }
+  OutOfFuel { ParseError::At(span, e) }
+  Unexpected { ParseError::At(span, e) }
+  Message(_) { ParseError::At(span, e) }
+  Lex(_) { ParseError::At(span, e) }
 }
 
 pub fn parse_span(e: ParseError): Option[Span] {
-  match e {
-    At(span, inner) => match parse_span(inner) {
-      Some(found) => Some(found)
-      None => Some(span)
-    }
-    InFiles(_, inner) => parse_span(inner)
-    OutOfFuel => None
-    Unexpected => None
-    Message(_) => None
-    Lex(_) => None
+  if e is At(span, inner) {
+    if parse_span(inner) is Some(found) { Some(found) }
+    None { Some(span) }
   }
+  InFiles(_, inner) { parse_span(inner) }
+  OutOfFuel { None }
+  Unexpected { None }
+  Message(_) { None }
+  Lex(_) { None }
 }
 
 /// A one-line description of a parse failure, without a prefix or position.
 pub fn parse_message(e: ParseError): String {
-  match e {
-    OutOfFuel => "parser ran out of fuel"
-    Unexpected => "unexpected token"
-    Message(msg) => msg
-    At(_, inner) => parse_message(inner)
-    InFiles(_, inner) => parse_message(inner)
-    Lex(err) => lex_message(err)
-  }
+  if e is OutOfFuel { "parser ran out of fuel" }
+  Unexpected { "unexpected token" }
+  Message(msg) { msg }
+  At(_, inner) { parse_message(inner) }
+  InFiles(_, inner) { parse_message(inner) }
+  Lex(err) { lex_message(err) }
 }
 
 pub fn parse_files(e: ParseError): List[String] {
-  match e {
-    InFiles(files, _) => files
-    At(_, inner) => parse_files(inner)
-    OutOfFuel => Nil
-    Unexpected => Nil
-    Message(_) => Nil
-    Lex(_) => Nil
-  }
+  if e is InFiles(files, _) { files }
+  At(_, inner) { parse_files(inner) }
+  OutOfFuel { Nil }
+  Unexpected { Nil }
+  Message(_) { Nil }
+  Lex(_) { Nil }
 }
 
 fn lex_message(e: lexer::LexError): String {
-  match e {
-    lexer::LexError::At(_, inner) => lex_message(inner)
-    lexer::LexError::OutOfFuel => "lexer ran out of fuel"
-    lexer::LexError::Unexpected => "unexpected character"
-    lexer::LexError::BadUtf8 => "invalid UTF-8 in a string"
-    lexer::LexError::BadNumber => "invalid numeric literal"
-    lexer::LexError::Unterminated => "unterminated literal or comment"
-    lexer::LexError::BadEscape => "invalid escape sequence"
-  }
+  if e is lexer::LexError::At(_, inner) { lex_message(inner) }
+  lexer::LexError::OutOfFuel { "lexer ran out of fuel" }
+  lexer::LexError::Unexpected { "unexpected character" }
+  lexer::LexError::BadUtf8 { "invalid UTF-8 in a string" }
+  lexer::LexError::BadNumber { "invalid numeric literal" }
+  lexer::LexError::Unterminated { "unterminated literal or comment" }
+  lexer::LexError::BadEscape { "invalid escape sequence" }
 }
 
 pub enum Parsed[A: Type] {
