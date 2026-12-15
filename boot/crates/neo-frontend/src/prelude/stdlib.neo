@@ -14,34 +14,21 @@ pub enum Map[K: Type, V: Type] {
 }
 
 pub fn nat_cmp(a: Nat, b: Nat): Ordering {
-  match nat_lt(a, b) {
-    True => Less
-    False => match nat_eq(a, b) {
-      True => Equal
-      False => Greater
-    }
-  }
+  if nat_lt(a, b) { Less } else { if nat_eq(a, b) { Equal } else { Greater } }
 }
 
 pub fn nat_max(a: Nat, b: Nat): Nat {
-  match nat_le(a, b) {
-    True => b
-    False => a
-  }
+  if nat_le(a, b) { b } else { a }
 }
 
 pub fn list_reverse[T: Type](xs: List[T], acc: List[T]): List[T] {
-  match xs {
-    Nil => acc
-    Cons(x, rest) => list_reverse(rest, Cons(x, acc))
-  }
+  if xs is Nil { acc }
+  Cons(x, rest) { list_reverse(rest, Cons(x, acc)) }
 }
 
 pub fn map_height[K: Type, V: Type](tree: MapTree[K, V]): Nat {
-  match tree {
-    Tip => Zero
-    Bin(h, _, _, _, _) => h
-  }
+  if tree is Tip { Zero }
+  Bin(h, _, _, _, _) { h }
 }
 
 pub fn map_node[K: Type, V: Type](
@@ -65,42 +52,42 @@ pub fn map_balance[K: Type, V: Type](
   left: MapTree[K, V],
   right: MapTree[K, V]
 ): MapTree[K, V] {
-  match nat_gt(map_height(left), nat_add(map_height(right), 1)) {
-    True => match left {
-      Tip => map_node(key, value, left, right)
-      Bin(_, lk, lv, ll, lr) => match nat_ge(map_height(ll), map_height(lr)) {
-        True => map_node(lk, lv, ll, map_node(key, value, lr, right))
-        False => match lr {
-          Tip => map_node(key, value, left, right)
-          Bin(_, rk, rv, rl, rr) =>
-            map_node(
-              rk,
-              rv,
-              map_node(lk, lv, ll, rl),
-              map_node(key, value, rr, right)
-            )
+  if nat_gt(map_height(left), nat_add(map_height(right), 1)) {
+    if left is Tip { map_node(key, value, left, right) }
+    Bin(_, lk, lv, ll, lr) {
+      if nat_ge(map_height(ll), map_height(lr)) { map_node(lk, lv, ll, map_node(key, value, lr, right)) }
+      else {
+        if lr is Tip { map_node(key, value, left, right) }
+        Bin(_, rk, rv, rl, rr) {
+          map_node(
+                        rk,
+                        rv,
+                        map_node(lk, lv, ll, rl),
+                        map_node(key, value, rr, right)
+                      )
         }
       }
     }
-    False => match nat_gt(map_height(right), nat_add(map_height(left), 1)) {
-      True => match right {
-        Tip => map_node(key, value, left, right)
-        Bin(_, rk, rv, rl, rr) => match nat_ge(map_height(rr), map_height(rl)) {
-          True => map_node(rk, rv, map_node(key, value, left, rl), rr)
-          False => match rl {
-            Tip => map_node(key, value, left, right)
-            Bin(_, lk, lv, ll, lr) =>
-              map_node(
-                lk,
-                lv,
-                map_node(key, value, left, ll),
-                map_node(rk, rv, lr, rr)
-              )
+  }
+  else {
+    if nat_gt(map_height(right), nat_add(map_height(left), 1)) {
+      if right is Tip { map_node(key, value, left, right) }
+      Bin(_, rk, rv, rl, rr) {
+        if nat_ge(map_height(rr), map_height(rl)) { map_node(rk, rv, map_node(key, value, left, rl), rr) }
+        else {
+          if rl is Tip { map_node(key, value, left, right) }
+          Bin(_, lk, lv, ll, lr) {
+            map_node(
+                            lk,
+                            lv,
+                            map_node(key, value, left, ll),
+                            map_node(rk, rv, lr, rr)
+                          )
           }
         }
       }
-      False => map_node(key, value, left, right)
     }
+    else { map_node(key, value, left, right) }
   }
 }
 
@@ -109,13 +96,11 @@ pub fn map_get[K: Type, V: Type](
   tree: MapTree[K, V],
   key: K
 ): Option[V] {
-  match tree {
-    Tip => None
-    Bin(_, k, v, left, right) => match compare(key, k) {
-      Less => map_get(compare, left, key)
-      Equal => Some(v)
-      Greater => map_get(compare, right, key)
-    }
+  if tree is Tip { None }
+  Bin(_, k, v, left, right) {
+    if compare(key, k) is Less { map_get(compare, left, key) }
+    Equal { Some(v) }
+    Greater { map_get(compare, right, key) }
   }
 }
 
@@ -125,13 +110,11 @@ pub fn map_insert[K: Type, V: Type](
   key: K,
   value: V
 ): MapTree[K, V] {
-  match tree {
-    Tip => map_node(key, value, Tip, Tip)
-    Bin(_, k, v, left, right) => match compare(key, k) {
-      Less => map_balance(k, v, map_insert(compare, left, key, value), right)
-      Equal => map_node(key, value, left, right)
-      Greater => map_balance(k, v, left, map_insert(compare, right, key, value))
-    }
+  if tree is Tip { map_node(key, value, Tip, Tip) }
+  Bin(_, k, v, left, right) {
+    if compare(key, k) is Less { map_balance(k, v, map_insert(compare, left, key, value), right) }
+    Equal { map_node(key, value, left, right) }
+    Greater { map_balance(k, v, left, map_insert(compare, right, key, value)) }
   }
 }
 
@@ -140,10 +123,8 @@ pub fn map_empty[K: Type, V: Type](compare: fn(K, K) -> Ordering): Map[K, V] {
 }
 
 pub fn map_size[K: Type, V: Type](tree: MapTree[K, V]): Nat {
-  match tree {
-    Tip => Zero
-    Bin(_, _, _, left, right) => Succ(nat_add(map_size(left), map_size(right)))
-  }
+  if tree is Tip { Zero }
+  Bin(_, _, _, left, right) { Succ(nat_add(map_size(left), map_size(right))) }
 }
 
 impl Nat {
@@ -154,13 +135,7 @@ impl Nat {
 
 impl U32 {
   pub fn cmp(self: U32, other: U32): Ordering {
-    match self < other {
-      True => Less
-      False => match self == other {
-        True => Equal
-        False => Greater
-      }
-    }
+    if self < other { Less } else { if self == other { Equal } else { Greater } }
   }
 
   pub fn to_byte(self: U32): Bytes {
@@ -170,24 +145,18 @@ impl U32 {
 
 impl[T: Type] List[T] {
   pub fn is_empty(self: List[T]): Bool {
-    match self {
-      Nil => True
-      Cons(_, _) => False
-    }
+    if self is Nil { True }
+    Cons(_, _) { False }
   }
 
   pub fn len(self: List[T]): Nat {
-    match self {
-      Nil => Zero
-      Cons(_, rest) => Succ(rest.len())
-    }
+    if self is Nil { Zero }
+    Cons(_, rest) { Succ(rest.len()) }
   }
 
   pub fn append(self: List[T], other: List[T]): List[T] {
-    match self {
-      Nil => other
-      Cons(x, rest) => Cons(x, rest.append(other))
-    }
+    if self is Nil { other }
+    Cons(x, rest) { Cons(x, rest.append(other)) }
   }
 
   pub fn reverse(self: List[T]): List[T] {
@@ -232,45 +201,31 @@ impl[T: Type, n: Nat] Array[T, n] {
   }
 
   pub fn get(self: &Array[T, n], index: U32): Option[T] {
-    match index < array_length(self) {
-      True => Some(array_get(self, index))
-      False => None
-    }
+    if index < array_length(self) { Some(array_get(self, index)) } else { None }
   }
 
   pub fn set(self: &mut Array[T, n], index: U32, value: T): Option[Unit] {
-    match index < array_length(self) {
-      True => Some(array_set(self, index, value))
-      False => None
-    }
+    if index < array_length(self) { Some(array_set(self, index, value)) } else { None }
   }
 }
 
 impl[K: Type, V: Type] Map[K, V] {
   pub fn get(self: Map[K, V], key: K): Option[V] {
-    match self {
-      Map::New(compare, tree) => map_get(compare, tree, key)
-    }
+    if self is Map::New(compare, tree) { map_get(compare, tree, key) }
   }
 
   pub fn insert(self: Map[K, V], key: K, value: V): Map[K, V] {
-    match self {
-      Map::New(compare, tree) => Map::New(compare, map_insert(compare, tree, key, value))
-    }
+    if self is Map::New(compare, tree) { Map::New(compare, map_insert(compare, tree, key, value)) }
   }
 
   pub fn size(self: Map[K, V]): Nat {
-    match self {
-      Map::New(_, tree) => map_size(tree)
-    }
+    if self is Map::New(_, tree) { map_size(tree) }
   }
 
   pub fn is_empty(self: Map[K, V]): Bool {
-    match self {
-      Map::New(_, tree) => match tree {
-        Tip => True
-        Bin(_, _, _, _, _) => False
-      }
+    if self is Map::New(_, tree) {
+      if tree is Tip { True }
+      Bin(_, _, _, _, _) { False }
     }
   }
 }
