@@ -159,69 +159,55 @@ pub fn gen_bytes_to_str(
   env: List[U32],
   next: U32
 ): Result[Gen, LowerError] {
-  match codegen::gen_prim::bts_tags(ctors) {
-    None => Err(LErCtorMissing)
-    Some(tags) => match tags {
-      BtsTags::BT(ok_tag, err_tag, invalid_tag) => match args {
-        Cons(arg, Nil) => match codegen::gen_app::gen(fuel, arg, ctors, entries, lits, tag_base, env, next, False) {
-          Err(e) => Err(e)
-          Ok(arg_gen) => match arg_gen {
-            Gen::G(arg_code, n1) => {
-              let bytes = n1
-              let code = n1 + 1u32
-              let save = codegen::emit::code_append(arg_code, codegen::literals::code_chunk(codegen::ops::local_set(bytes)))
-              let check = codegen::ops::local_get(bytes).concat(codegen::ops::call(runtime::utf8_index(codegen::emit::runtime_base()))).concat(codegen::ops::local_set(code))
-              let ok_code = codegen::gen_prim::bts_ctor_code(ok_tag, codegen::ops::local_get(bytes), n1 + 2u32)
-              let invalid_field = codegen::ops::local_get(code).concat(codegen::ops::i32_const(1u32)).concat(runtime::sub())
-              let invalid_code = codegen::gen_prim::bts_ctor_code(invalid_tag, invalid_field, n1 + 2u32)
-              let err_code = codegen::gen_prim::bts_ctor_code(err_tag, invalid_code, n1 + 3u32)
-              let test = codegen::ops::local_get(code).concat(runtime::eqz()).concat(runtime::if_i32())
-              Ok(Gen::G(codegen::emit::code_append(codegen::emit::code_append(codegen::emit::code_append(codegen::emit::code_append(codegen::emit::code_append(codegen::emit::code_append(save, codegen::literals::code_chunk(check)), codegen::literals::code_chunk(test)), codegen::literals::code_chunk(ok_code)), codegen::literals::code_chunk(runtime::else_())), codegen::literals::code_chunk(err_code)), codegen::literals::code_chunk(runtime::end_())), n1 + 4u32))
-            }
+  if codegen::gen_prim::bts_tags(ctors) is None { Err(LErCtorMissing) }
+  Some(tags) {
+    if tags is BtsTags::BT(ok_tag, err_tag, invalid_tag) {
+      if args is Cons(arg, Nil) {
+        if codegen::gen_app::gen(fuel, arg, ctors, entries, lits, tag_base, env, next, False) is Err(e) { Err(e) }
+        Ok(arg_gen) {
+          if arg_gen is Gen::G(arg_code, n1) {
+            {
+                          let bytes = n1
+                          let code = n1 + 1u32
+                          let save = codegen::emit::code_append(arg_code, codegen::literals::code_chunk(codegen::ops::local_set(bytes)))
+                          let check = codegen::ops::local_get(bytes).concat(codegen::ops::call(runtime::utf8_index(codegen::emit::runtime_base()))).concat(codegen::ops::local_set(code))
+                          let ok_code = codegen::gen_prim::bts_ctor_code(ok_tag, codegen::ops::local_get(bytes), n1 + 2u32)
+                          let invalid_field = codegen::ops::local_get(code).concat(codegen::ops::i32_const(1u32)).concat(runtime::sub())
+                          let invalid_code = codegen::gen_prim::bts_ctor_code(invalid_tag, invalid_field, n1 + 2u32)
+                          let err_code = codegen::gen_prim::bts_ctor_code(err_tag, invalid_code, n1 + 3u32)
+                          let test = codegen::ops::local_get(code).concat(runtime::eqz()).concat(runtime::if_i32())
+                          Ok(Gen::G(codegen::emit::code_append(codegen::emit::code_append(codegen::emit::code_append(codegen::emit::code_append(codegen::emit::code_append(codegen::emit::code_append(save, codegen::literals::code_chunk(check)), codegen::literals::code_chunk(test)), codegen::literals::code_chunk(ok_code)), codegen::literals::code_chunk(runtime::else_())), codegen::literals::code_chunk(err_code)), codegen::literals::code_chunk(runtime::end_())), n1 + 4u32))
+                        }
           }
         }
-        Nil => Err(LErCallArity)
-        Cons(_, Cons(_, _)) => Err(LErCallArity)
       }
+      Nil { Err(LErCallArity) }
+      Cons(_, Cons(_, _)) { Err(LErCallArity) }
     }
   }
 }
 
 /// Compile a test program: `#[test]` functions are retained and marked.
 pub fn compile_source_tests(fuel: U32, bytes: Bytes): Result[Bytes, LowerError] {
-  match elab::elab_program_lowered_tests(bytes) {
-    Err(e) => Err(LErElab(e))
-    Ok(program) => match region_begin() {
-      Unit => match program {
-        elab::ProgramElab::PElab(sig_list, _, defs, ctors) => codegen::driver::compile_defs(fuel, defs, codegen::build::build_ctors(ctors), sig_list)
-      }
-    }
-  }
+  if elab::elab_program_lowered_tests(bytes) is Err(e) { Err(LErElab(e)) }
+  Ok(program) { if region_begin() is Unit { if program is elab::ProgramElab::PElab(sig_list, _, defs, ctors) { codegen::driver::compile_defs(fuel, defs, codegen::build::build_ctors(ctors), sig_list) } } }
 }
 
 /// Elaborate `bytes` and lower the resulting top-level functions to a wasm
 /// core module. Every function is exported under its source name.
 pub fn compile_source(fuel: U32, bytes: Bytes): Result[Bytes, LowerError] {
-  match elab::elab_program_lowered(bytes) {
-    Err(e) => Err(LErElab(e))
-    Ok(program) => match region_begin() {
-      Unit => match program {
-        elab::ProgramElab::PElab(sig_list, _, defs, ctors) => codegen::driver::compile_defs(fuel, defs, codegen::build::build_ctors(ctors), sig_list)
-      }
-    }
-  }
+  if elab::elab_program_lowered(bytes) is Err(e) { Err(LErElab(e)) }
+  Ok(program) { if region_begin() is Unit { if program is elab::ProgramElab::PElab(sig_list, _, defs, ctors) { codegen::driver::compile_defs(fuel, defs, codegen::build::build_ctors(ctors), sig_list) } } }
 }
 
 /// A one-line description of a code generation failure, without a prefix.
 pub fn lower_message(e: LowerError): String {
-  match e {
-    LErElab(err) => elab::error_report(err)
-    LErOutOfFuel => "code generation ran out of fuel"
-    LErUnsupported => "unsupported construct for code generation"
-    LErUnbound => "unbound name in code generation"
-    LErCallArity => "call arity mismatch"
-    LErNoEntry => "missing `main` function"
-    LErCtorMissing => "missing constructor in code generation"
-    LErMissingName(name) => "missing name `".concat(name).concat("`")
-  }
+  if e is LErElab(err) { elab::error_report(err) }
+  LErOutOfFuel { "code generation ran out of fuel" }
+  LErUnsupported { "unsupported construct for code generation" }
+  LErUnbound { "unbound name in code generation" }
+  LErCallArity { "call arity mismatch" }
+  LErNoEntry { "missing `main` function" }
+  LErCtorMissing { "missing constructor in code generation" }
+  LErMissingName(name) { "missing name `".concat(name).concat("`") }
 }

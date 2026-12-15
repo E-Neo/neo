@@ -25,28 +25,26 @@ fn first_core_payload_end(): U32 {
 
 /// A one-line description of a shell splicing failure, without a prefix.
 pub fn splice_message(e: SpliceError): String {
-  match e {
-    SpliceError::BadHeader => "invalid component shell"
-    SpliceError::NoCore => "component shell has no core module"
-  }
+  if e is SpliceError::BadHeader { "invalid component shell" }
+  SpliceError::NoCore { "component shell has no core module" }
 }
 
 pub fn splice(shell: Bytes, core: Bytes): Result[Bytes, SpliceError] {
-  match shell.length() < first_core_payload_end() {
-    True => Err(BadHeader)
-    False => match shell.get(first_core_id_at()) == 1u32 {
-      False => Err(BadHeader)
-      True => {
-        let prefix = shell.slice(0u32, first_core_id_at())
-        let suffix = shell.slice(first_core_payload_end(), shell.length())
-        Ok(
-          prefix
-            .concat(1u32.to_byte())
-            .concat(wasm::uleb_bytes(core.length()))
-            .concat(core)
-            .concat(suffix)
-        )
-      }
+  if shell.length() < first_core_payload_end() { Err(BadHeader) }
+  else {
+    if shell.get(first_core_id_at()) == 1u32 {
+      {
+              let prefix = shell.slice(0u32, first_core_id_at())
+              let suffix = shell.slice(first_core_payload_end(), shell.length())
+              Ok(
+                prefix
+                  .concat(1u32.to_byte())
+                  .concat(wasm::uleb_bytes(core.length()))
+                  .concat(core)
+                  .concat(suffix)
+              )
+            }
     }
+    else { Err(BadHeader) }
   }
 }

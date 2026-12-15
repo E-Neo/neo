@@ -32,58 +32,48 @@ pub fn code_append(left: Code, right: Code): Code {
 }
 
 pub fn code_chunks(code: Code, acc: List[Bytes]): List[Bytes] {
-  match code {
-    Code::CNil => acc
-    Code::CChunk(bytes) => Cons(bytes, acc)
-    Code::CApp(left, right) => code_chunks(left, code_chunks(right, acc))
-  }
+  if code is Code::CNil { acc }
+  Code::CChunk(bytes) { Cons(bytes, acc) }
+  Code::CApp(left, right) { code_chunks(left, code_chunks(right, acc)) }
 }
 
 pub fn list_count(items: List[Bytes]): U32 {
-  match items {
-    Nil => 0u32
-    Cons(_, rest) => 1u32 + list_count(rest)
-  }
+  if items is Nil { 0u32 }
+  Cons(_, rest) { 1u32 + list_count(rest) }
 }
 
 pub fn list_take(count: U32, items: List[Bytes]): List[Bytes] {
-  match count == 0u32 {
-    True => Nil
-    False => match items {
-      Nil => Nil
-      Cons(item, rest) => Cons(item, list_take(count - 1u32, rest))
-    }
+  if count == 0u32 { Nil }
+  else {
+    if items is Nil { Nil }
+    Cons(item, rest) { Cons(item, list_take(count - 1u32, rest)) }
   }
 }
 
 pub fn list_drop(count: U32, items: List[Bytes]): List[Bytes] {
-  match count == 0u32 {
-    True => items
-    False => match items {
-      Nil => Nil
-      Cons(_, rest) => list_drop(count - 1u32, rest)
-    }
+  if count == 0u32 { items }
+  else {
+    if items is Nil { Nil }
+    Cons(_, rest) { list_drop(count - 1u32, rest) }
   }
 }
 
 pub fn join_fallback(items: List[Bytes]): Bytes {
-  match items {
-    Nil => b""
-    Cons(item, rest) => item.concat(join_fallback(rest))
-  }
+  if items is Nil { b"" }
+  Cons(item, rest) { item.concat(join_fallback(rest)) }
 }
 
 /// Balanced concatenation keeps rendering near O(n log n) instead of O(n^2).
 pub fn code_join_chunks(fuel: Nat, items: List[Bytes]): Bytes {
-  match fuel {
-    Zero => join_fallback(items)
-    Succ(k) => match items {
-      Nil => b""
-      Cons(item, Nil) => item
-      Cons(_, _) => {
-        let half = list_count(items) / 2u32
-        code_join_chunks(k, list_take(half, items)).concat(code_join_chunks(k, list_drop(half, items)))
-      }
+  if fuel is Zero { join_fallback(items) }
+  Succ(k) {
+    if items is Nil { b"" }
+    Cons(item, Nil) { item }
+    Cons(_, _) {
+      {
+              let half = list_count(items) / 2u32
+              code_join_chunks(k, list_take(half, items)).concat(code_join_chunks(k, list_drop(half, items)))
+            }
     }
   }
 }
@@ -93,28 +83,24 @@ pub fn render_code(code: Code): Bytes {
 }
 
 pub fn lifts_append(left: List[Lift], right: List[Lift]): List[Lift] {
-  match left {
-    Nil => right
-    Cons(item, rest) => Cons(item, lifts_append(rest, right))
-  }
+  if left is Nil { right }
+  Cons(item, rest) { Cons(item, lifts_append(rest, right)) }
 }
 
 pub fn mk_app(head: core::Tm, args: List[core::Tm]): core::Tm {
-  match args {
-    Nil => head
-    Cons(arg, rest) => mk_app(core::Tm::App(head, arg), rest)
-  }
+  if args is Nil { head }
+  Cons(arg, rest) { mk_app(core::Tm::App(head, arg), rest) }
 }
 
 pub fn cap_args(fuel: U32, count: U32, acc: List[core::Tm]): List[core::Tm] {
-  match fuel == 0u32 {
-    True => acc
-    False => match count == 0u32 {
-      True => acc
-      False => cap_args(fuel - 1u32, count - 1u32, Cons(
-        core::Tm::Var(count - 1u32),
-        acc
-      ))
+  if fuel == 0u32 { acc }
+  else {
+    if count == 0u32 { acc }
+    else {
+      cap_args(fuel - 1u32, count - 1u32, Cons(
+              core::Tm::Var(count - 1u32),
+              acc
+            ))
     }
   }
 }

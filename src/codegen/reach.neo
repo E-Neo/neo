@@ -4,98 +4,100 @@ use super::io
 use super::wasm
 
 pub fn name_in(names: List[String], name: String): Bool {
-  match names {
-    Nil => False
-    Cons(other, rest) => match other == name {
-      True => True
-      False => name_in(rest, name)
-    }
-  }
+  if names is Nil { False }
+  Cons(other, rest) { if other == name { True } else { name_in(rest, name) } }
 }
 
 pub fn find_def_body(defs: List[elab::GlobalDef], name: String): Option[core::Tm] {
-  match defs {
-    Nil => None
-    Cons(def, rest) => match def {
-      elab::GlobalDef::GDef(other, _, body, _) => match other == name {
-        True => Some(body)
-        False => find_def_body(rest, name)
-      }
-    }
-  }
+  if defs is Nil { None }
+  Cons(def, rest) { if def is elab::GlobalDef::GDef(other, _, body, _) { if other == name { Some(body) } else { find_def_body(rest, name) } } }
 }
 
 pub fn collect_consts_tm(fuel: U32, tm: core::Tm, acc: List[String]): List[String] {
-  match fuel == 0u32 {
-    True => acc
-    False => match tm {
-      core::Tm::Const(name) => Cons(name, acc)
-      core::Tm::TNil => acc
-      core::Tm::TCons(head, tail) => collect_consts_tm(
-        fuel - 1u32,
-        tail,
-        collect_consts_tm(fuel - 1u32, head, acc)
-      )
-      core::Tm::Var(_) => acc
-      core::Tm::Ty(_) => acc
-      core::Tm::PropTy => acc
-      core::Tm::Ind(_, args) => collect_consts_tm(fuel - 1u32, args, acc)
-      core::Tm::Ctor(_, _, args) => collect_consts_tm(fuel - 1u32, args, acc)
-      core::Tm::Pi(_, dom, cod) => collect_consts_tm(
-        fuel - 1u32,
-        cod,
-        collect_consts_tm(fuel - 1u32, dom, acc)
-      )
-      core::Tm::Lam(_, dom, body) => collect_consts_tm(
-        fuel - 1u32,
-        body,
-        collect_consts_tm(fuel - 1u32, dom, acc)
-      )
-      core::Tm::App(f, a) => collect_consts_tm(
-        fuel - 1u32,
-        a,
-        collect_consts_tm(fuel - 1u32, f, acc)
-      )
-      core::Tm::Match(scrut, branches) => collect_consts_tm(
-        fuel - 1u32,
-        branches,
-        collect_consts_tm(fuel - 1u32, scrut, acc)
-      )
-      core::Tm::TBrNil => acc
-      core::Tm::TBrCons(_, _, body, rest) => collect_consts_tm(
-        fuel - 1u32,
-        rest,
-        collect_consts_tm(fuel - 1u32, body, acc)
-      )
-      core::Tm::Eq(a, b) => collect_consts_tm(
-        fuel - 1u32,
-        b,
-        collect_consts_tm(fuel - 1u32, a, acc)
-      )
-      core::Tm::ReflTm(a) => collect_consts_tm(fuel - 1u32, a, acc)
-      core::Tm::J(a, b, c, d, e, f) => collect_consts_tm(
-        fuel - 1u32,
-        f,
-        collect_consts_tm(
-          fuel - 1u32,
-          e,
-          collect_consts_tm(
-            fuel - 1u32,
-            d,
-            collect_consts_tm(
+  if fuel == 0u32 { acc }
+  else {
+    if tm is core::Tm::Const(name) { Cons(name, acc) }
+    core::Tm::TNil { acc }
+    core::Tm::TCons(head, tail) {
+      collect_consts_tm(
               fuel - 1u32,
-              c,
+              tail,
+              collect_consts_tm(fuel - 1u32, head, acc)
+            )
+    }
+    core::Tm::Var(_) { acc }
+    core::Tm::Ty(_) { acc }
+    core::Tm::PropTy { acc }
+    core::Tm::Ind(_, args) { collect_consts_tm(fuel - 1u32, args, acc) }
+    core::Tm::Ctor(_, _, args) { collect_consts_tm(fuel - 1u32, args, acc) }
+    core::Tm::Pi(_, dom, cod) {
+      collect_consts_tm(
+              fuel - 1u32,
+              cod,
+              collect_consts_tm(fuel - 1u32, dom, acc)
+            )
+    }
+    core::Tm::Lam(_, dom, body) {
+      collect_consts_tm(
+              fuel - 1u32,
+              body,
+              collect_consts_tm(fuel - 1u32, dom, acc)
+            )
+    }
+    core::Tm::App(f, a) {
+      collect_consts_tm(
+              fuel - 1u32,
+              a,
+              collect_consts_tm(fuel - 1u32, f, acc)
+            )
+    }
+    core::Tm::Match(scrut, branches) {
+      collect_consts_tm(
+              fuel - 1u32,
+              branches,
+              collect_consts_tm(fuel - 1u32, scrut, acc)
+            )
+    }
+    core::Tm::TBrNil { acc }
+    core::Tm::TBrCons(_, _, body, rest) {
+      collect_consts_tm(
+              fuel - 1u32,
+              rest,
+              collect_consts_tm(fuel - 1u32, body, acc)
+            )
+    }
+    core::Tm::Eq(a, b) {
+      collect_consts_tm(
+              fuel - 1u32,
+              b,
+              collect_consts_tm(fuel - 1u32, a, acc)
+            )
+    }
+    core::Tm::ReflTm(a) { collect_consts_tm(fuel - 1u32, a, acc) }
+    core::Tm::J(a, b, c, d, e, f) {
+      collect_consts_tm(
+              fuel - 1u32,
+              f,
               collect_consts_tm(
                 fuel - 1u32,
-                b,
-                collect_consts_tm(fuel - 1u32, a, acc)
+                e,
+                collect_consts_tm(
+                  fuel - 1u32,
+                  d,
+                  collect_consts_tm(
+                    fuel - 1u32,
+                    c,
+                    collect_consts_tm(
+                      fuel - 1u32,
+                      b,
+                      collect_consts_tm(fuel - 1u32, a, acc)
+                    )
+                  )
+                )
               )
             )
-          )
-        )
-      )
-      core::Tm::NatLit(_) => acc
     }
+    core::Tm::NatLit(_) { acc }
   }
 }
 
@@ -105,20 +107,20 @@ pub fn reach_names(
   work: List[String],
   reach: List[String]
 ): List[String] {
-  match fuel == 0u32 {
-    True => reach
-    False => match work {
-      Nil => reach
-      Cons(name, rest) => match name_in(reach, name) {
-        True => reach_names(fuel - 1u32, defs, rest, reach)
-        False => match find_def_body(defs, name) {
-          None => reach_names(fuel - 1u32, defs, rest, reach)
-          Some(body) => reach_names(
-            fuel - 1u32,
-            defs,
-            collect_consts_tm(fuel - 1u32, body, rest),
-            Cons(name, reach)
-          )
+  if fuel == 0u32 { reach }
+  else {
+    if work is Nil { reach }
+    Cons(name, rest) {
+      if name_in(reach, name) { reach_names(fuel - 1u32, defs, rest, reach) }
+      else {
+        if find_def_body(defs, name) is None { reach_names(fuel - 1u32, defs, rest, reach) }
+        Some(body) {
+          reach_names(
+                      fuel - 1u32,
+                      defs,
+                      collect_consts_tm(fuel - 1u32, body, rest),
+                      Cons(name, reach)
+                    )
         }
       }
     }
@@ -129,27 +131,20 @@ pub fn filter_defs(
   defs: List[elab::GlobalDef],
   reach: List[String]
 ): List[elab::GlobalDef] {
-  match defs {
-    Nil => Nil
-    Cons(def, rest) => match def {
-      elab::GlobalDef::GDef(name, _, _, _) => match name_in(reach, name) {
-        True => Cons(def, filter_defs(rest, reach))
-        False => filter_defs(rest, reach)
-      }
-    }
-  }
+  if defs is Nil { Nil }
+  Cons(def, rest) { if def is elab::GlobalDef::GDef(name, _, _, _) { if name_in(reach, name) { Cons(def, filter_defs(rest, reach)) } else { filter_defs(rest, reach) } } }
 }
 
 pub fn reachable_defs(
   fuel: U32,
   defs: List[elab::GlobalDef]
 ): List[elab::GlobalDef] {
-  match find_def_body(defs, "main") {
-    None => defs
-    Some(_) => {
-      let reach = reach_names(fuel, defs, Cons("main", Nil), Nil)
-      filter_defs(defs, reach)
-    }
+  if find_def_body(defs, "main") is None { defs }
+  Some(_) {
+    {
+          let reach = reach_names(fuel, defs, Cons("main", Nil), Nil)
+          filter_defs(defs, reach)
+        }
   }
 }
 
