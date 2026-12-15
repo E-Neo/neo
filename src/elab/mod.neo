@@ -56,67 +56,52 @@ pub enum ElabError {
 /// Attach `span` to an error that does not have a position yet. The
 /// innermost position wins: a failure already located is left untouched.
 pub fn locate(span: Span, e: ElabError): ElabError {
-  match e {
-    Located(_, _) => e
-    InFiles(_, _) => e
-    Parse(_) => e
-    OutOfFuel => ElabError::Located(span, e)
-    Kernel(_) => ElabError::Located(span, e)
-    Unsupported => ElabError::Located(span, e)
-    Termination(_) => ElabError::Located(span, e)
-    Positivity(_) => ElabError::Located(span, e)
-    Trace(_) => ElabError::Located(span, e)
-    Message(_) => ElabError::Located(span, e)
-  }
+  if e is Located(_, _) { e }
+  InFiles(_, _) { e }
+  Parse(_) { e }
+  OutOfFuel { ElabError::Located(span, e) }
+  Kernel(_) { ElabError::Located(span, e) }
+  Unsupported { ElabError::Located(span, e) }
+  Termination(_) { ElabError::Located(span, e) }
+  Positivity(_) { ElabError::Located(span, e) }
+  Trace(_) { ElabError::Located(span, e) }
+  Message(_) { ElabError::Located(span, e) }
 }
 
 pub fn error_position(e: ElabError): Option[Span] {
-  match e {
-    Located(span, inner) => match span.is_none() {
-      True => error_position(inner)
-      False => Some(span)
-    }
-    InFiles(_, inner) => error_position(inner)
-    Parse(err) => parser::parse_span(err)
-    OutOfFuel => None
-    Kernel(_) => None
-    Unsupported => None
-    Termination(_) => None
-    Positivity(_) => None
-    Trace(_) => None
-    Message(_) => None
-  }
+  if e is Located(span, inner) { if span.is_none() { error_position(inner) } else { Some(span) } }
+  InFiles(_, inner) { error_position(inner) }
+  Parse(err) { parser::parse_span(err) }
+  OutOfFuel { None }
+  Kernel(_) { None }
+  Unsupported { None }
+  Termination(_) { None }
+  Positivity(_) { None }
+  Trace(_) { None }
+  Message(_) { None }
 }
 
 fn file_name(fuel: U32, id: U32, files: List[String]): String {
-  match fuel == 0u32 {
-    True => ""
-    False => match files {
-      Nil => ""
-      Cons(name, rest) => match id == 0u32 {
-        True => name
-        False => file_name(fuel - 1u32, id - 1u32, rest)
-      }
-    }
+  if fuel == 0u32 { "" }
+  else {
+    if files is Nil { "" }
+    Cons(name, rest) { if id == 0u32 { name } else { file_name(fuel - 1u32, id - 1u32, rest) } }
   }
 }
 
 fn position_text(span: Span, files: List[String]): String {
-  match span {
-    Span::SNone => ""
-    Span::SByte(pos) => "byte ".concat(core::show::show_u32(20u32, pos))
-    Span::SAt(file, line, col) => {
-      let place = (
-        core::show::show_u32(20u32, line)
-          .concat(":")
-          .concat(core::show::show_u32(20u32, col))
-      )
-      let name = file_name(1000u32, file, files)
-      match name == "" {
-        True => place
-        False => name.concat(":").concat(place)
-      }
-    }
+  if span is Span::SNone { "" }
+  Span::SByte(pos) { "byte ".concat(core::show::show_u32(20u32, pos)) }
+  Span::SAt(file, line, col) {
+    {
+          let place = (
+            core::show::show_u32(20u32, line)
+              .concat(":")
+              .concat(core::show::show_u32(20u32, col))
+          )
+          let name = file_name(1000u32, file, files)
+          if name == "" { place } else { name.concat(":").concat(place) }
+        }
   }
 }
 
@@ -213,47 +198,43 @@ pub fn enum_ctor_sigs(
   globals: fn(String) -> Option[core::EnumInfo],
   enum_name: String
 ): List[CtorSig] {
-  match globals(enum_name) {
-    Some(core::EnumInfo::EnumData(_, num_params, _, _, ctors)) => elab::enums::ctors_to_sigs(
-      enum_name,
-      num_params,
-      ctors
-    )
-    Some(core::EnumInfo::FnData(_, _, _)) => Nil
-    None => Nil
+  if globals(enum_name) is Some(core::EnumInfo::EnumData(_, num_params, _, _, ctors)) {
+    elab::enums::ctors_to_sigs(
+          enum_name,
+          num_params,
+          ctors
+        )
   }
+  Some(core::EnumInfo::FnData(_, _, _)) { Nil }
+  None { Nil }
 }
 
 pub fn ctors_for_domain(
   globals: fn(String) -> Option[core::EnumInfo],
   dom: core::Val
 ): List[CtorSig] {
-  match dom {
-    core::Val::VInd(enum_name, _) => match globals(enum_name) {
-      Some(_) => enum_ctor_sigs(globals, enum_name)
-      None => elab::prelude::prelude_ctor_sigs()
-    }
-    core::Val::VNil => elab::prelude::prelude_ctor_sigs()
-    core::Val::VCons(_, _) => elab::prelude::prelude_ctor_sigs()
-    core::Val::VVar(_) => elab::prelude::prelude_ctor_sigs()
-    core::Val::VConst(_) => elab::prelude::prelude_ctor_sigs()
-    core::Val::VType(_) => elab::prelude::prelude_ctor_sigs()
-    core::Val::VProp => elab::prelude::prelude_ctor_sigs()
-    core::Val::VCtor(_, _, _) => elab::prelude::prelude_ctor_sigs()
-    core::Val::VPi(_, _, _, _) => elab::prelude::prelude_ctor_sigs()
-    core::Val::VLam(_, _, _, _) => elab::prelude::prelude_ctor_sigs()
-    core::Val::VApp(_, _) => elab::prelude::prelude_ctor_sigs()
-    core::Val::VError(_) => elab::prelude::prelude_ctor_sigs()
+  if dom is core::Val::VInd(enum_name, _) {
+    if globals(enum_name) is Some(_) { enum_ctor_sigs(globals, enum_name) }
+    None { elab::prelude::prelude_ctor_sigs() }
   }
+  core::Val::VNil { elab::prelude::prelude_ctor_sigs() }
+  core::Val::VCons(_, _) { elab::prelude::prelude_ctor_sigs() }
+  core::Val::VVar(_) { elab::prelude::prelude_ctor_sigs() }
+  core::Val::VConst(_) { elab::prelude::prelude_ctor_sigs() }
+  core::Val::VType(_) { elab::prelude::prelude_ctor_sigs() }
+  core::Val::VProp { elab::prelude::prelude_ctor_sigs() }
+  core::Val::VCtor(_, _, _) { elab::prelude::prelude_ctor_sigs() }
+  core::Val::VPi(_, _, _, _) { elab::prelude::prelude_ctor_sigs() }
+  core::Val::VLam(_, _, _, _) { elab::prelude::prelude_ctor_sigs() }
+  core::Val::VApp(_, _) { elab::prelude::prelude_ctor_sigs() }
+  core::Val::VError(_) { elab::prelude::prelude_ctor_sigs() }
 }
 
 pub fn elab_source(bytes: Bytes): Result[FnElab, ElabError] {
-  match entry::parse_source(bytes) {
-    Err(_) => Err(Unsupported)
-    Ok(surf) => match elab::signature::first_fn(surface::program_items(surf)) {
-      Some(function) => elab::signature::elab_fn(1000, prelude_only_globals, function)
-      None => Err(Unsupported)
-    }
+  if entry::parse_source(bytes) is Err(_) { Err(Unsupported) }
+  Ok(surf) {
+    if elab::signature::first_fn(surface::program_items(surf)) is Some(function) { elab::signature::elab_fn(1000, prelude_only_globals, function) }
+    None { Err(Unsupported) }
   }
 }
 
@@ -266,59 +247,59 @@ pub fn merge_programs(
   programs: List[Surf],
   acc: List[Surf]
 ): Surf {
-  match fuel == 0u32 {
-    True => Surf::SProgram(elab::defs::surf_list(list_reverse[Surf](acc, Nil)))
-    False => match programs {
-      Nil => Surf::SProgram(elab::defs::surf_list(list_reverse[Surf](acc, Nil)))
-      Cons(program, rest) => match program {
-        Surf::SProgram(items) => merge_programs(
-          fuel - 1u32,
-          rest,
-          surface::to_list(1000, items).reverse().append(acc)
-        )
-        Surf::SNil => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SCons(_, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::ONone => merge_programs(fuel - 1u32, rest, acc)
-        Surf::OSome(_) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SMod(_, _, _, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SUse(_, _, _, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SUseName(_, _, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SUseGlob(_, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SUseGroup(_, _, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SEnum(_, _, _, _, _, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SCtor(_, _, _, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SField(_, _, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SFn(_, _, _, _, _, _, _, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SImpl(_, _, _, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SExtern(_, _, _, _, _, _, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SParam(_, _, _, _, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SBlock(_, _, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SBinding(_, _, _, _, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SBinder(_, _, _, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SArm(_, _, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SPatWild(_) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SPatVar(_, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SPatCtor(_, _, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SVar(_, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SPath(_, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SNum(_, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SNumU32(_, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SStr(_, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SBytes(_, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SType(_, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SProp(_) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SFnType(_, _, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SFnLam(_, _, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SApp(_, _, _, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SMethod(_, _, _, _, _, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SBin(_, _, _, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SMatch(_, _, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SEq(_, _, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SRefl(_) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SAscribe(_, _, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SParen(_, _) => merge_programs(fuel - 1u32, rest, acc)
-        Surf::SAssert(_, _, _) => merge_programs(fuel - 1u32, rest, acc)
+  if fuel == 0u32 { Surf::SProgram(elab::defs::surf_list(list_reverse[Surf](acc, Nil))) }
+  else {
+    if programs is Nil { Surf::SProgram(elab::defs::surf_list(list_reverse[Surf](acc, Nil))) }
+    Cons(program, rest) {
+      if program is Surf::SProgram(items) {
+        merge_programs(
+                  fuel - 1u32,
+                  rest,
+                  surface::to_list(1000, items).reverse().append(acc)
+                )
       }
+      Surf::SNil { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SCons(_, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::ONone { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::OSome(_) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SMod(_, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SUse(_, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SUseName(_, _, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SUseGlob(_, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SUseGroup(_, _, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SEnum(_, _, _, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SCtor(_, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SField(_, _, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SFn(_, _, _, _, _, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SImpl(_, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SExtern(_, _, _, _, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SParam(_, _, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SBlock(_, _, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SBinding(_, _, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SBinder(_, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SArm(_, _, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SPatWild(_) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SPatVar(_, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SPatCtor(_, _, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SVar(_, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SPath(_, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SNum(_, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SNumU32(_, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SStr(_, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SBytes(_, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SType(_, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SProp(_) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SFnType(_, _, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SFnLam(_, _, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SApp(_, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SMethod(_, _, _, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SBin(_, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SMatch(_, _, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SEq(_, _, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SRefl(_) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SAscribe(_, _, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SParen(_, _) { merge_programs(fuel - 1u32, rest, acc) }
+      Surf::SAssert(_, _, _) { merge_programs(fuel - 1u32, rest, acc) }
     }
   }
 }
@@ -332,29 +313,26 @@ pub fn elab_surf_lowered(surf: Surf): Result[ProgramElab, ElabError] {
 }
 
 pub fn is_nat_prelude_name(name: String): Bool {
-  match name.length() >= 4u32 {
-    True => name.slice(0u32, 4u32) == "nat_"
-    False => False
-  }
+  if name.length() >= 4u32 { name.slice(0u32, 4u32) == "nat_" } else { False }
 }
 
 fn elab_from_surf(lowered: Bool, surf: Surf): Result[ProgramElab, ElabError] {
   let begun = region_begin()
-  match elab_surf_by(lowered, surf) {
-    Err(e) => Err(e)
-    Ok(first) => match first {
-      PElab(_, _, defs, _) => match elab::program::nat_closure(
-        100u32,
-        elab::program::scan_nat_defs(defs, Nil),
-        Nil
-      ) {
-        Nil => Ok(first)
-        Cons(name, rest) => match elab::program::nat_combined_surf(Cons(name, rest), surf) {
-          Err(e) => Err(e)
-          Ok(combined) => {
-            let begun_again = region_begin()
-            elab_surf_by(lowered, combined)
-          }
+  if elab_surf_by(lowered, surf) is Err(e) { Err(e) }
+  Ok(first) {
+    if first is PElab(_, _, defs, _) {
+      if elab::program::nat_closure(
+              100u32,
+              elab::program::scan_nat_defs(defs, Nil),
+              Nil
+            ) is Nil { Ok(first) }
+      Cons(name, rest) {
+        if elab::program::nat_combined_surf(Cons(name, rest), surf) is Err(e) { Err(e) }
+        Ok(combined) {
+          {
+                      let begun_again = region_begin()
+                      elab_surf_by(lowered, combined)
+                    }
         }
       }
     }
@@ -362,195 +340,157 @@ fn elab_from_surf(lowered: Bool, surf: Surf): Result[ProgramElab, ElabError] {
 }
 
 fn elab_surf_by(lowered: Bool, surf: Surf): Result[ProgramElab, ElabError] {
-  match lowered {
-    True => elab_surf_lowered(surf)
-    False => elab_surf(surf)
-  }
+  if lowered { elab_surf_lowered(surf) } else { elab_surf(surf) }
 }
 
 fn with_files(
   files: List[String],
   r: Result[ProgramElab, ElabError]
 ): Result[ProgramElab, ElabError] {
-  match r {
-    Ok(program) => Ok(program)
-    Err(e) => Err(InFiles(files, e))
-  }
+  if r is Ok(program) { Ok(program) }
+  Err(e) { Err(InFiles(files, e)) }
 }
 
 pub fn elab_program(bytes: Bytes): Result[ProgramElab, ElabError] {
-  match entry::parse_source_files(bytes) {
-    Err(e) => Err(Parse(e))
-    Ok(parser::Source::Src(surf, files)) => with_files(files, elab_from_surf(False, surf))
-  }
+  if entry::parse_source_files(bytes) is Err(e) { Err(Parse(e)) }
+  Ok(parser::Source::Src(surf, files)) { with_files(files, elab_from_surf(False, surf)) }
 }
 
 pub fn elab_program_lowered_tests(bytes: Bytes): Result[ProgramElab, ElabError] {
-  match entry::parse_source_tests(bytes) {
-    Err(e) => Err(Parse(e))
-    Ok(parser::Source::Src(surf, files)) => with_files(files, elab_from_surf(True, surf))
-  }
+  if entry::parse_source_tests(bytes) is Err(e) { Err(Parse(e)) }
+  Ok(parser::Source::Src(surf, files)) { with_files(files, elab_from_surf(True, surf)) }
 }
 
 pub fn elab_program_lowered(bytes: Bytes): Result[ProgramElab, ElabError] {
-  match entry::parse_source_files(bytes) {
-    Err(e) => Err(Parse(e))
-    Ok(parser::Source::Src(surf, files)) => with_files(files, elab_from_surf(True, surf))
-  }
+  if entry::parse_source_files(bytes) is Err(e) { Err(Parse(e)) }
+  Ok(parser::Source::Src(surf, files)) { with_files(files, elab_from_surf(True, surf)) }
 }
 
 pub fn dump_program(bytes: Bytes): Result[String, ElabError] {
-  match entry::parse_source(bytes) {
-    Err(_) => Err(Unsupported)
-    Ok(surf) => match elab_surf(surf) {
-      Err(e) => Err(e)
-      Ok(PElab(_, defs, _, _)) => Ok(elab::dump::dump_defs(1000, defs, ""))
-    }
+  if entry::parse_source(bytes) is Err(_) { Err(Unsupported) }
+  Ok(surf) {
+    if elab_surf(surf) is Err(e) { Err(e) }
+    Ok(PElab(_, defs, _, _)) { Ok(elab::dump::dump_defs(1000, defs, "")) }
   }
 }
 
 pub fn simple_patterns(fuel: U32, pats: List[Surf]): Bool {
-  match fuel == 0u32 {
-    True => False
-    False => match pats {
-      Nil => True
-      Cons(Surf::SPatVar(_, _), rest) => simple_patterns(fuel - 1u32, rest)
-      Cons(Surf::SPatWild(_), rest) => simple_patterns(fuel - 1u32, rest)
-      Cons(_, _) => False
-    }
+  if fuel == 0u32 { False }
+  else {
+    if pats is Nil { True }
+    Cons(Surf::SPatVar(_, _), rest) { simple_patterns(fuel - 1u32, rest) }
+    Cons(Surf::SPatWild(_), rest) { simple_patterns(fuel - 1u32, rest) }
+    Cons(_, _) { False }
   }
 }
 
 pub fn verdict(bytes: Bytes): U32 {
-  match elab_program(bytes) {
-    Ok(_) => 1u32
-    Err(_) => 0u32
-  }
+  if elab_program(bytes) is Ok(_) { 1u32 }
+  Err(_) { 0u32 }
 }
 
 pub fn error_code(e: ElabError): U32 {
-  match e {
-    OutOfFuel => 1u32
-    Unsupported => 2u32
-    Termination(_) => 3u32
-    Positivity(_) => 4u32
-    Trace(_) => 14u32
-    Message(_) => 16u32
-    Parse(_) => 15u32
-    Located(_, inner) => error_code(inner)
-    InFiles(_, inner) => error_code(inner)
-    Kernel(UnknownEnum) => 5u32
-    Kernel(UnknownCtor) => 6u32
-    Kernel(NotExhaustive) => 7u32
-    Kernel(BadBranch) => 8u32
-    Kernel(TypeMismatch) => 9u32
-    Kernel(NotType) => 10u32
-    Kernel(NotFunction) => 11u32
-    Kernel(Unbound) => 12u32
-    Kernel(_) => 13u32
-  }
+  if e is OutOfFuel { 1u32 }
+  Unsupported { 2u32 }
+  Termination(_) { 3u32 }
+  Positivity(_) { 4u32 }
+  Trace(_) { 14u32 }
+  Message(_) { 16u32 }
+  Parse(_) { 15u32 }
+  Located(_, inner) { error_code(inner) }
+  InFiles(_, inner) { error_code(inner) }
+  Kernel(UnknownEnum) { 5u32 }
+  Kernel(UnknownCtor) { 6u32 }
+  Kernel(NotExhaustive) { 7u32 }
+  Kernel(BadBranch) { 8u32 }
+  Kernel(TypeMismatch) { 9u32 }
+  Kernel(NotType) { 10u32 }
+  Kernel(NotFunction) { 11u32 }
+  Kernel(Unbound) { 12u32 }
+  Kernel(_) { 13u32 }
 }
 
 fn kernel_message(e: core::KernelError): String {
-  match e {
-    core::KernelError::OutOfFuel => "kernel ran out of fuel"
-    core::KernelError::Unbound => "unbound name"
-    core::KernelError::NotFunction => "expected a function"
-    core::KernelError::NotType => "expected a type"
-    core::KernelError::TypeMismatch => "type mismatch"
-    core::KernelError::Unsupported => "unsupported kernel term"
-    core::KernelError::UnknownEnum => "unknown enum"
-    core::KernelError::UnknownCtor => "unknown constructor"
-    core::KernelError::NotExhaustive => "conditional is not exhaustive"
-    core::KernelError::BadBranch => "match branch has the wrong constructor"
-    core::KernelError::BadEnum => "invalid enum declaration"
-    core::KernelError::LargeElimination => "cannot eliminate this proposition into a type"
-  }
+  if e is core::KernelError::OutOfFuel { "kernel ran out of fuel" }
+  core::KernelError::Unbound { "unbound name" }
+  core::KernelError::NotFunction { "expected a function" }
+  core::KernelError::NotType { "expected a type" }
+  core::KernelError::TypeMismatch { "type mismatch" }
+  core::KernelError::Unsupported { "unsupported kernel term" }
+  core::KernelError::UnknownEnum { "unknown enum" }
+  core::KernelError::UnknownCtor { "unknown constructor" }
+  core::KernelError::NotExhaustive { "conditional is not exhaustive" }
+  core::KernelError::BadBranch { "match branch has the wrong constructor" }
+  core::KernelError::BadEnum { "invalid enum declaration" }
+  core::KernelError::LargeElimination { "cannot eliminate this proposition into a type" }
 }
 
 fn termination_message(e: core::TerminationError): String {
-  match e {
-    core::TerminationError::NotDecreasing => "recursive call does not decrease"
-    core::TerminationError::TooDeep => "recursion is too deep"
-  }
+  if e is core::TerminationError::NotDecreasing { "recursive call does not decrease" }
+  core::TerminationError::TooDeep { "recursion is too deep" }
 }
 
 fn positivity_message(e: core::PositivityError): String {
-  match e {
-    core::PositivityError::Negative => "enum has a negative occurrence"
-    core::PositivityError::Nested => "enum is a nested inductive"
-    core::PositivityError::Unknown => "enum failed the positivity check"
-  }
+  if e is core::PositivityError::Negative { "enum has a negative occurrence" }
+  core::PositivityError::Nested { "enum is a nested inductive" }
+  core::PositivityError::Unknown { "enum failed the positivity check" }
 }
 
 /// A one-line description of an elaboration failure, without a prefix.
 pub fn error_message(e: ElabError): String {
-  match e {
-    OutOfFuel => "elaboration ran out of fuel"
-    Unsupported => "unsupported language construct"
-    Termination(err) => "termination check failed: ".concat(termination_message(err))
-    Positivity(err) => "positivity check failed: ".concat(positivity_message(err))
-    Trace(at) => "elaboration failed in ".concat(at)
-    Message(msg) => msg
-    Parse(err) => parser::parse_message(err)
-    Located(_, inner) => error_message(inner)
-    InFiles(_, inner) => error_message(inner)
-    Kernel(err) => kernel_message(err)
-  }
+  if e is OutOfFuel { "elaboration ran out of fuel" }
+  Unsupported { "unsupported language construct" }
+  Termination(err) { "termination check failed: ".concat(termination_message(err)) }
+  Positivity(err) { "positivity check failed: ".concat(positivity_message(err)) }
+  Trace(at) { "elaboration failed in ".concat(at) }
+  Message(msg) { msg }
+  Parse(err) { parser::parse_message(err) }
+  Located(_, inner) { error_message(inner) }
+  InFiles(_, inner) { error_message(inner) }
+  Kernel(err) { kernel_message(err) }
 }
 
 /// A one-line report: `file:line:col: message` when the failure carries a
 /// position, the bare message otherwise.
 pub fn error_report(e: ElabError): String {
-  match e {
-    InFiles(files, inner) => match error_position(inner) {
-      Some(span) => position_text(span, files).concat(": ").concat(error_message(inner))
-      None => error_message(inner)
-    }
-    Located(_, inner) => error_message(inner)
-    Parse(err) => match parser::parse_span(err) {
-      Some(span) => (
-        position_text(span, parser::parse_files(err))
-          .concat(": ")
-          .concat(parser::parse_message(err))
-      )
-      None => parser::parse_message(err)
-    }
-    OutOfFuel => error_message(ElabError::OutOfFuel)
-    Kernel(err) => error_message(ElabError::Kernel(err))
-    Unsupported => error_message(ElabError::Unsupported)
-    Termination(err) => error_message(ElabError::Termination(err))
-    Positivity(err) => error_message(ElabError::Positivity(err))
-    Trace(at) => error_message(ElabError::Trace(at))
-    Message(msg) => msg
+  if e is InFiles(files, inner) {
+    if error_position(inner) is Some(span) { position_text(span, files).concat(": ").concat(error_message(inner)) }
+    None { error_message(inner) }
   }
+  Located(_, inner) { error_message(inner) }
+  Parse(err) {
+    if parser::parse_span(err) is Some(span) {
+      (
+              position_text(span, parser::parse_files(err))
+                .concat(": ")
+                .concat(parser::parse_message(err))
+            )
+    }
+    None { parser::parse_message(err) }
+  }
+  OutOfFuel { error_message(ElabError::OutOfFuel) }
+  Kernel(err) { error_message(ElabError::Kernel(err)) }
+  Unsupported { error_message(ElabError::Unsupported) }
+  Termination(err) { error_message(ElabError::Termination(err)) }
+  Positivity(err) { error_message(ElabError::Positivity(err)) }
+  Trace(at) { error_message(ElabError::Trace(at)) }
+  Message(msg) { msg }
 }
 
 pub fn verdict_code(bytes: Bytes): U32 {
-  match elab_program(bytes) {
-    Ok(_) => 0u32
-    Err(e) => error_code(e)
-  }
+  if elab_program(bytes) is Ok(_) { 0u32 }
+  Err(e) { error_code(e) }
 }
 
 pub fn dump_text(bytes: Bytes): String {
-  match dump_program(bytes) {
-    Ok(text) => text
-    Err(_) => ""
-  }
+  if dump_program(bytes) is Ok(text) { text }
+  Err(_) { "" }
 }
 
 pub fn sigs_select(fuel: U32, name: String, sigs: List[GlobalSig], acc: List[GlobalSig]): List[GlobalSig] {
-  match fuel == 0u32 {
-    True => list_reverse[GlobalSig](acc, Nil)
-    False => match sigs {
-      Nil => list_reverse[GlobalSig](acc, Nil)
-      Cons(sig, rest) => match sig {
-        GSig(other, _, _, _, _) => match other == name {
-          True => sigs_select(fuel - 1u32, name, rest, Cons(sig, acc))
-          False => sigs_select(fuel - 1u32, name, rest, acc)
-        }
-      }
-    }
+  if fuel == 0u32 { list_reverse[GlobalSig](acc, Nil) }
+  else {
+    if sigs is Nil { list_reverse[GlobalSig](acc, Nil) }
+    Cons(sig, rest) { if sig is GSig(other, _, _, _, _) { if other == name { sigs_select(fuel - 1u32, name, rest, Cons(sig, acc)) } else { sigs_select(fuel - 1u32, name, rest, acc) } } }
   }
 }

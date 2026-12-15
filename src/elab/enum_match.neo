@@ -24,68 +24,79 @@ pub fn elab_enum_match(
   arms: List[Surf]
 ): Result[core::Tm, ElabError] {
   let infos = elab::patterns::ctor_items(ctors)
-  match elab::cols::arms_to_rows(1000, infos, arms, names, Nil) {
-    Err(e) => Err(e)
-    Ok(rows) => match elab::cols::rows_have_catch_all(1000, rows, infos) {
-      False => match_branches(
-        fuel,
-        globals,
-        ctor_sigs,
-        ctx,
-        own,
-        expected,
-        params,
-        scrut_ty,
-        scrut_tm,
-        infos,
-        rows
-      )
-      True => match rows {
-        Nil => match_branches(
-          fuel,
-          globals,
-          ctor_sigs,
-          ctx,
-          own,
-          expected,
-          params,
-          scrut_ty,
-          scrut_tm,
-          infos,
-          rows
-        )
-        Cons(_, rest) => match rest {
-          Nil => match core::eval::quote(10000, core::apply::ctx_len(ctx), scrut_ty) {
-          Err(e) => Err(ElabError::Kernel(e))
-          Ok(ty_tm) => {
-            let inner_ctx: List[core::Val] = Cons(scrut_ty, ctx)
-            let inner_names: List[String] = Cons("_", names)
-            match elab::cols::arms_to_rows(1000, infos, arms, inner_names, Nil) {
-              Err(e) => Err(e)
-              Ok(inner_rows) => match elab::cols::compile_cols(
-                fuel,
-                globals,
-                ctor_sigs,
-                inner_ctx,
-                own,
-                Cons(MatCol::PatCol(scrut_ty, 0u32), Nil),
-                inner_rows,
-                expected
-              ) {
-                Err(e) => Err(e)
-                Ok(expr) => Ok(core::Tm::App(
-                  core::Tm::Lam("_", ty_tm, expr),
-                  scrut_tm
-                ))
-              }
-            }
+  if elab::cols::arms_to_rows(1000, infos, arms, names, Nil) is Err(e) { Err(e) }
+  Ok(rows) {
+    if elab::cols::rows_have_catch_all(1000, rows, infos) {
+      if rows is Nil {
+        match_branches(
+                  fuel,
+                  globals,
+                  ctor_sigs,
+                  ctx,
+                  own,
+                  expected,
+                  params,
+                  scrut_ty,
+                  scrut_tm,
+                  infos,
+                  rows
+                )
+      }
+      Cons(_, rest) {
+        if rest is Nil {
+          if core::eval::quote(10000, core::apply::ctx_len(ctx), scrut_ty) is Err(e) { Err(ElabError::Kernel(e)) }
+          Ok(ty_tm) {
+            {
+                        let inner_ctx: List[core::Val] = Cons(scrut_ty, ctx)
+                        let inner_names: List[String] = Cons("_", names)
+                        if elab::cols::arms_to_rows(1000, infos, arms, inner_names, Nil) is Err(e) { Err(e) }
+                        Ok(inner_rows) {
+                          if elab::cols::compile_cols(
+                                          fuel,
+                                          globals,
+                                          ctor_sigs,
+                                          inner_ctx,
+                                          own,
+                                          Cons(MatCol::PatCol(scrut_ty, 0u32), Nil),
+                                          inner_rows,
+                                          expected
+                                        ) is Err(e) { Err(e) }
+                          Ok(expr) {
+                            Ok(core::Tm::App(
+                                              core::Tm::Lam("_", ty_tm, expr),
+                                              scrut_tm
+                                            ))
+                          }
+                        }
+                      }
           }
         }
-          Cons(_, _) => match elab::cols::rows_catch_all_last(1000, infos, rows) {
-            False => Err(ElabError::Message(
-              "a wildcard arm must be the last arm of a conditional"
-            ))
-            True => match_branches(
+        Cons(_, _) {
+          if elab::cols::rows_catch_all_last(1000, infos, rows) {
+            match_branches(
+                          fuel,
+                          globals,
+                          ctor_sigs,
+                          ctx,
+                          own,
+                          expected,
+                          params,
+                          scrut_ty,
+                          scrut_tm,
+                          infos,
+                          rows
+                        )
+          }
+          else {
+            Err(ElabError::Message(
+                          "a wildcard arm must be the last arm of a conditional"
+                        ))
+          }
+        }
+      }
+    }
+    else {
+      match_branches(
               fuel,
               globals,
               ctor_sigs,
@@ -98,9 +109,6 @@ pub fn elab_enum_match(
               infos,
               rows
             )
-          }
-        }
-      }
     }
   }
 }
@@ -118,7 +126,7 @@ fn match_branches(
   infos: List[core::CtorInfo],
   rows: List[MatRow]
 ): Result[core::Tm, ElabError] {
-  match elab::cols::branches_for_ctors(
+  if elab::cols::branches_for_ctors(
     fuel,
     globals,
     elab::cols::enum_name_of(scrut_ty),
@@ -133,8 +141,6 @@ fn match_branches(
     rows,
     expected,
     elab::cols::scrut_level(ctx, scrut_tm)
-  ) {
-    Err(e) => Err(e)
-    Ok(branches) => Ok(core::Tm::Match(scrut_tm, branches))
-  }
+  ) is Err(e) { Err(e) }
+  Ok(branches) { Ok(core::Tm::Match(scrut_tm, branches)) }
 }
