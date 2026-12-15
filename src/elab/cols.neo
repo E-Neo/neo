@@ -347,22 +347,37 @@ pub fn branches_one(
     core::CtorInfo::CtorData(ctor_name, _, ctor_index, _, num_fields, ctor_ty) => {
       let live = elab::patterns::rows_for_ctor(1000, rows, ctor_name, num_fields, index, all_infos, ctor_sigs, Nil)
       match live {
-        Nil => branches_for_ctors(
+        Nil => match core::refine::refine_constructor(
           fuel,
           globals,
           enum_name,
-          ctor_sigs,
-          ctx,
-          own,
-          rest,
-          index,
+          ctor_index,
           params,
-          all_infos,
-          rest_infos,
-          rows,
-          expected,
-          scrut
-        )
+          ctx
+        ) {
+          Err(e) => Err(ElabError::Kernel(e))
+          Ok(core::Refinement::RImpossible) => branches_for_ctors(
+            fuel,
+            globals,
+            enum_name,
+            ctor_sigs,
+            ctx,
+            own,
+            rest,
+            index,
+            params,
+            all_infos,
+            rest_infos,
+            rows,
+            expected,
+            scrut
+          )
+          Ok(_) => Err(ElabError::Message(
+            "conditional is not exhaustive: missing constructor `"
+              .concat(elab::enums::short_path_name(ctor_name))
+              .concat("`; add an `else` branch")
+          ))
+        }
         Cons(_, _) => branches_live(
           fuel,
           globals,
@@ -534,18 +549,27 @@ pub fn rows_have_catch_all(
   }
 }
 
-pub fn rows_allowed(
+/// Whether the only non-constructor row is the last row. The matrix compiler
+/// hands a catch-all row to every constructor group, so a catch-all in any
+/// other position would silently drop the rows that follow it.
+pub fn rows_catch_all_last(
   fuel: U32,
-  rows: List[MatRow],
-  infos: List[core::CtorInfo]
+  infos: List[core::CtorInfo],
+  rows: List[MatRow]
 ): Bool {
-  match rows_have_catch_all(fuel, rows, infos) {
-    False => True
-    True => match rows {
+  match fuel == 0u32 {
+    True => False
+    False => match rows {
       Nil => True
-      Cons(_, rest) => match rest {
-        Nil => True
-        Cons(_, _) => False
+      Cons(MatRow::PatRow(pats, _, _), rest) => match pats {
+        Nil => rows_catch_all_last(fuel - 1u32, infos, rest)
+        Cons(pat, _) => match elab::patterns::pat_is_field_ctor(pat, infos) {
+          True => rows_catch_all_last(fuel - 1u32, infos, rest)
+          False => match rest {
+            Nil => True
+            Cons(_, _) => False
+          }
+        }
       }
     }
   }

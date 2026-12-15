@@ -13,6 +13,12 @@ pub enum Tok {
     TypeAlias,
     Extern,
     Fn,
+    If,
+    Else,
+    Is,
+    And,
+    Or,
+    Bang,
     Impl,
     Let,
     Match,
@@ -148,6 +154,11 @@ pub fn lex_in_file(src: &str, file: u32) -> Result<Vec<Token>> {
                 "extern" => Tok::Extern,
                 "fn" => Tok::Fn,
                 "impl" => Tok::Impl,
+                "if" => Tok::If,
+                "else" => Tok::Else,
+                "is" => Tok::Is,
+                "and" => Tok::And,
+                "or" => Tok::Or,
                 "let" => Tok::Let,
                 "match" => Tok::Match,
                 "mod" => Tok::Mod,
@@ -418,7 +429,11 @@ pub fn lex_in_file(src: &str, file: u32) -> Result<Vec<Token>> {
                     advance(&mut i, &mut line, &mut col);
                     out.push(Token { tok: Tok::Ne, span });
                 } else {
-                    return Err(Error::at(span, "unexpected character '!'"));
+                    advance(&mut i, &mut line, &mut col);
+                    out.push(Token {
+                        tok: Tok::Bang,
+                        span,
+                    });
                 }
             }
             _ => {

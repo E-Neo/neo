@@ -3658,7 +3658,7 @@ fn elab_match(
                 Pattern::Ctor(_, _, aspan) => {
                     return Err(Error::at(
                         *aspan,
-                        "match: a constructor pattern requires an enum value",
+                        "a constructor pattern requires an enum value",
                     ));
                 }
             }
@@ -3683,7 +3683,7 @@ fn elab_match(
         _ => {
             return Err(Error::at(
                 span,
-                "match: the scrutinee is not an enum value or an equality proof",
+                "the tested value is not an enum or an equality proof",
             ));
         }
     };
@@ -3736,6 +3736,16 @@ fn elab_match(
         return Ok((tm, ty));
     }
 
+    // A trailing wildcard arm is a fallback that applies to every
+    // constructor group. It must be last: earlier wildcards would make the
+    // arms after them unreachable.
+    let (arms, fallback) =
+        if arms.len() > 1 && matches!(arms[arms.len() - 1].pattern, Pattern::Wild(..)) {
+            (&arms[..arms.len() - 1], Some(&arms[arms.len() - 1]))
+        } else {
+            (arms, None)
+        };
+
     // Group arms by constructor, preserving source order inside each group.
     // Multiple arms for one constructor are allowed; the matrix compiler
     // below decides which of them applies.
@@ -3765,10 +3775,16 @@ fn elab_match(
                 }
                 groups[idx].push(arm);
             }
+            Pattern::Wild(wspan) => {
+                return Err(Error::at(
+                    *wspan,
+                    "a wildcard arm must be the last arm of a conditional",
+                ));
+            }
             _ => {
                 return Err(Error::at(
                     arm.span,
-                    "match arms must use constructor patterns (or a single variable pattern)",
+                    "a conditional arm must use a constructor pattern (or a single variable pattern)",
                 ));
             }
         }
@@ -3777,11 +3793,11 @@ fn elab_match(
     // impossible constructors are accepted but their bodies are not checked,
     // because no value of this scrutinee type can use them.
     for (i, group) in groups.iter().enumerate() {
-        if group.is_empty() && refinements[i].possible {
+        if group.is_empty() && refinements[i].possible && fallback.is_none() {
             return Err(Error::at(
                 span,
                 format!(
-                    "match is not exhaustive: missing constructor `{}`",
+                    "conditional is not exhaustive: missing constructor `{}`; add an `else` branch",
                     info.ctors[i].name
                 ),
             ));
@@ -3809,7 +3825,10 @@ fn elab_match(
                     globals,
                     ctx,
                     &target,
-                    &groups[idx],
+                    GroupArms {
+                        arms: &groups[idx],
+                        fallback,
+                    },
                     Some(&motive_v),
                     Some(exp),
                     span,
@@ -3831,8 +3850,18 @@ fn elab_match(
                     ctor,
                     refinement: &refinements[idx],
                 };
-                let (body, body_ty) =
-                    compile_ctor_group(globals, ctx, &target, &groups[idx], None, None, span)?;
+                let (body, body_ty) = compile_ctor_group(
+                    globals,
+                    ctx,
+                    &target,
+                    GroupArms {
+                        arms: &groups[idx],
+                        fallback,
+                    },
+                    None,
+                    None,
+                    span,
+                )?;
                 let body_ty =
                     body_ty.ok_or_else(|| Error::new("internal: missing inferred branch type"))?;
                 match &inferred {
@@ -3841,7 +3870,7 @@ fn elab_match(
                         if !conv_ty(globals, ctx.level(), t, &body_ty) {
                             return Err(Error::at(
                                 span,
-                                "match arms have different result types; add an expected type",
+                                "conditional arms have different result types; add an expected type",
                             ));
                         }
                     }
@@ -3851,7 +3880,7 @@ fn elab_match(
             let rt = inferred.ok_or_else(|| {
                 Error::at(
                     span,
-                    "cannot infer the result type of a match with no reachable branches; add an expected type",
+                    "cannot infer the result type of a conditional with no reachable branches; add an expected type",
                 )
             })?;
             let dom = quote(globals, ctx.level(), &scrut_ty);
@@ -3985,6 +4014,13 @@ struct CtorTarget<'a> {
     refinement: &'a check::CtorRefinement,
 }
 
+/// The rows of one constructor group: the arms that name the constructor,
+/// plus the validated trailing wildcard fallback, if any.
+struct GroupArms<'a, 'b> {
+    arms: &'a [&'b Arm],
+    fallback: Option<&'b Arm>,
+}
+
 /// Compile the arms for one constructor of the outer match. All arms in the
 /// group have the same outer constructor; their subpatterns form a matrix over
 /// that constructor's fields.
@@ -3992,7 +4028,7 @@ fn compile_ctor_group(
     globals: &Globals,
     ctx: &Ctx,
     target: &CtorTarget<'_>,
-    arms: &[&Arm],
+    group: GroupArms<'_, '_>,
     motive_v: Option<&V>,
     expected: Option<&V>,
     span: Span,
@@ -4014,14 +4050,21 @@ fn compile_ctor_group(
             }
         })
         .collect();
-    let mut rows = Vec::with_capacity(arms.len());
-    for arm in arms {
+    let mut rows = Vec::with_capacity(group.arms.len());
+    for arm in group.arms {
         let Pattern::Ctor(_, subpats, _) = &arm.pattern else {
             return Err(Error::new("internal: expected a constructor pattern"));
         };
         rows.push(MatchRow {
             pats: subpats.clone(),
             arm,
+            bindings: Vec::new(),
+        });
+    }
+    if let Some(fallback) = group.fallback {
+        rows.push(MatchRow {
+            pats: vec![Pattern::Wild(fallback.span); ctor.num_fields],
+            arm: fallback,
             bindings: Vec::new(),
         });
     }
@@ -4097,7 +4140,7 @@ fn elab_matrix<'a>(
         let row = rows.first().ok_or_else(|| {
             Error::at(
                 span,
-                "match is not exhaustive: some nested value has no matching pattern",
+                "conditional is not exhaustive: some nested pattern is not covered; add an `else` branch",
             )
         })?;
         return elab_row_body(globals, ctx, row, expected);
@@ -4184,7 +4227,7 @@ fn elab_matrix<'a>(
                 Pattern::Ctor(_, _, pat_span) => {
                     return Err(Error::at(
                         *pat_span,
-                        "match: a constructor pattern requires an enum value",
+                        "a constructor pattern requires an enum value",
                     ));
                 }
             }
@@ -4192,7 +4235,7 @@ fn elab_matrix<'a>(
         if new_rows.is_empty() {
             return Err(Error::at(
                 span,
-                "match is not exhaustive: some nested value has no matching pattern",
+                "conditional is not exhaustive: some nested pattern is not covered; add an `else` branch",
             ));
         }
         return elab_matrix(globals, ctx, &new_columns, &new_rows, expected, span);
@@ -4207,7 +4250,7 @@ fn elab_matrix<'a>(
             _ => {
                 return Err(Error::at(
                     span,
-                    "match: a constructor pattern requires an enum value",
+                    "a constructor pattern requires an enum value",
                 ));
             }
         };
@@ -4246,7 +4289,7 @@ fn elab_matrix<'a>(
                 Pattern::Tup(_, pat_span) => {
                     return Err(Error::at(
                         *pat_span,
-                        "match: a tuple pattern requires a tuple value",
+                        "a tuple pattern requires a tuple value",
                     ));
                 }
                 Pattern::Var(name, _) => {
@@ -4282,7 +4325,7 @@ fn elab_matrix<'a>(
         _ => {
             return Err(Error::at(
                 span,
-                "match: a constructor pattern requires an enum value",
+                "a constructor pattern requires an enum value",
             ));
         }
     };
@@ -4379,7 +4422,7 @@ fn elab_matrix<'a>(
                         if !conv_ty(globals, branch.ctx.level(), t, &body_ty) {
                             return Err(Error::at(
                                 span,
-                                "match arms have different result types; add an expected type",
+                                "conditional arms have different result types; add an expected type",
                             ));
                         }
                     }
@@ -4396,7 +4439,7 @@ fn elab_matrix<'a>(
             let rt = inferred.ok_or_else(|| {
                 Error::at(
                     span,
-                    "cannot infer the result type of a match with no reachable branches; add an expected type",
+                    "cannot infer the result type of a conditional with no reachable branches; add an expected type",
                 )
             })?;
             let dom = quote(globals, ctx.level(), &col_ty);
@@ -4519,7 +4562,7 @@ fn specialize_ctor<'a>(
             Pattern::Tup(_, pat_span) => {
                 return Err(Error::at(
                     *pat_span,
-                    "match: a tuple pattern requires a tuple value",
+                    "a tuple pattern requires a tuple value",
                 ));
             }
             Pattern::Var(name, _) => {
@@ -4610,7 +4653,7 @@ fn normalize_pattern_column(
             let Some(info) = &info else {
                 return Err(Error::at(
                     *span,
-                    "match: a constructor pattern requires an enum value",
+                    "a constructor pattern requires an enum value",
                 ));
             };
             let ctor = info
@@ -4699,7 +4742,10 @@ fn instantiate(tm: &RcTm, arg: &RcTm) -> RcTm {
 fn non_exhaustive_ctor(span: Span, ctor: &str) -> Error {
     Error::at(
         span,
-        format!("match is not exhaustive: missing constructor `{}`", ctor),
+        format!(
+            "conditional is not exhaustive: missing constructor `{}`; add an `else` branch",
+            ctor
+        ),
     )
 }
 

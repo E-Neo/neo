@@ -1277,6 +1277,7 @@ impl Parser {
                 Ok(Expr::Block(b))
             }
             Tok::Match => self.parse_match(),
+            Tok::If => self.parse_if(),
             Tok::Fn => self.parse_fn_expr(),
             _ => Err(Error::at(self.peek().span, "expected an expression")),
         }
@@ -1325,6 +1326,235 @@ impl Parser {
             }
         }
         Ok(Expr::Match(Box::new(scrut), arms, span))
+    }
+
+    /// The ultimate conditional: `if <cond> { ... } else { ... }`, with the
+    /// MLscript-style split form `if x is A { ... } B { ... } else { ... }`.
+    /// Conditions are lowered to ordinary matches before resolution, so the
+    /// elaborator and kernel keep their existing exhaustiveness checking.
+    fn parse_if(&mut self) -> Result<Expr> {
+        let span = self.peek().span;
+        self.expect(&Tok::If, "expected `if`")?;
+        self.skip_newlines();
+        let saved_literals = self.record_literals;
+        self.record_literals = false;
+        let head = self.parse_cond();
+        self.record_literals = saved_literals;
+        let head = head?;
+        self.skip_newlines();
+        let then_expr = self.parse_if_block()?;
+        match split_head(&head) {
+            Some((subject, pattern, guard)) => {
+                let mut clauses = vec![Clause {
+                    pattern,
+                    guard,
+                    body: then_expr,
+                }];
+                loop {
+                    let before = self.pos;
+                    self.skip_newlines();
+                    if self.at(&Tok::Else) {
+                        break;
+                    }
+                    if self.at(&Tok::Eof) || self.at(&Tok::RBrace) {
+                        self.pos = before;
+                        break;
+                    }
+                    match self.parse_clause()? {
+                        Some(clause) => clauses.push(clause),
+                        None => {
+                            self.pos = before;
+                            break;
+                        }
+                    }
+                }
+                let else_expr = if self.at(&Tok::Else) {
+                    self.advance();
+                    self.skip_newlines();
+                    Some(self.parse_if_block()?)
+                } else {
+                    None
+                };
+                match clauses.last() {
+                    Some(last) if else_expr.is_none() && last.guard.is_some() => {
+                        return Err(Error::at(
+                            last.pattern.span(),
+                            "the last clause has a guard, so the conditional is not \
+                             exhaustive; add an `else` branch",
+                        ));
+                    }
+                    _ => {}
+                }
+                lower_chain(clauses, else_expr, span, &subject)
+            }
+            None => {
+                self.skip_newlines();
+                self.expect(&Tok::Else, "a conditional test needs an `else` branch")?;
+                self.skip_newlines();
+                let else_expr = if self.at(&Tok::If) {
+                    self.parse_if()?
+                } else {
+                    self.parse_if_block()?
+                };
+                Ok(lower_cond(&head, then_expr, else_expr, span))
+            }
+        }
+    }
+
+    fn parse_if_block(&mut self) -> Result<Expr> {
+        Ok(Expr::Block(self.parse_block()?))
+    }
+
+    /// One continuation clause of a split conditional: `<pattern> [and <cond>] { ... }`.
+    /// Returns `None` when the tokens do not form a clause, in which case the
+    /// parser position is restored and the conditional ends.
+    fn parse_clause(&mut self) -> Result<Option<Clause>> {
+        let saved = self.pos;
+        let pattern = match self.parse_pattern() {
+            Ok(pattern) => pattern,
+            Err(_) => {
+                self.pos = saved;
+                return Ok(None);
+            }
+        };
+        if is_irrefutable_pattern(&pattern) {
+            self.pos = saved;
+            return Ok(None);
+        }
+        self.skip_newlines();
+        let guard = if self.at(&Tok::And) {
+            self.advance();
+            self.skip_newlines();
+            match self.parse_cond() {
+                Ok(cond) => Some(cond),
+                Err(e) => {
+                    self.pos = saved;
+                    return Err(e);
+                }
+            }
+        } else {
+            None
+        };
+        self.skip_newlines();
+        if !self.at(&Tok::LBrace) {
+            self.pos = saved;
+            return Ok(None);
+        }
+        let body = self.parse_if_block()?;
+        Ok(Some(Clause {
+            pattern,
+            guard,
+            body,
+        }))
+    }
+
+    fn parse_cond(&mut self) -> Result<Cond> {
+        self.parse_cond_or()
+    }
+
+    fn parse_cond_or(&mut self) -> Result<Cond> {
+        let mut lhs = self.parse_cond_and()?;
+        loop {
+            self.skip_newlines();
+            if !self.at(&Tok::Or) {
+                return Ok(lhs);
+            }
+            self.advance();
+            self.skip_newlines();
+            let rhs = self.parse_cond_and()?;
+            lhs = Cond::Or(Box::new(lhs), Box::new(rhs));
+        }
+    }
+
+    fn parse_cond_and(&mut self) -> Result<Cond> {
+        let mut lhs = self.parse_cond_atom()?;
+        loop {
+            self.skip_newlines();
+            if !self.at(&Tok::And) {
+                return Ok(lhs);
+            }
+            self.advance();
+            self.skip_newlines();
+            let rhs = self.parse_cond_atom()?;
+            lhs = Cond::And(Box::new(lhs), Box::new(rhs));
+        }
+    }
+
+    fn parse_cond_atom(&mut self) -> Result<Cond> {
+        let span = self.peek().span;
+        if self.at(&Tok::Bang) {
+            self.advance();
+            self.skip_newlines();
+            let inner = self.parse_cond_atom()?;
+            if cond_has_binding(&inner) {
+                return Err(Error::at(span, "`!` cannot negate a `let` binding"));
+            }
+            return Ok(Cond::Not(Box::new(inner), span));
+        }
+        if self.at(&Tok::LParen) {
+            let saved = self.pos;
+            self.advance();
+            self.skip_newlines();
+            if let Ok(inner) = self.parse_cond() {
+                self.skip_newlines();
+                if self.at(&Tok::RParen) {
+                    self.advance();
+                    self.skip_newlines();
+                    if self.at(&Tok::LBrace) || self.at(&Tok::And) || self.at(&Tok::Or) {
+                        return Ok(inner);
+                    }
+                }
+            }
+            self.pos = saved;
+        }
+        if self.at(&Tok::Let) {
+            self.advance();
+            let name = self.expect_ident("expected a name after `let`")?;
+            let ty = if self.at(&Tok::Colon) {
+                self.advance();
+                self.skip_newlines();
+                Some(self.parse_annotation()?)
+            } else {
+                None
+            };
+            self.expect(&Tok::Eq, "expected `=` after the binding name")?;
+            self.skip_newlines();
+            let value = self.parse_expr()?;
+            self.skip_newlines();
+            if !self.at(&Tok::And) {
+                return Err(Error::at(
+                    span,
+                    "a `let` binding in a condition must be followed by `and`",
+                ));
+            }
+            return Ok(Cond::Atom {
+                kind: Box::new(CondAtom::Let { name, ty, value }),
+                span,
+            });
+        }
+        let subject = self.parse_expr()?;
+        self.skip_newlines();
+        if self.at(&Tok::Is) {
+            self.advance();
+            self.skip_newlines();
+            let pattern = self.parse_pattern()?;
+            validate_is_pattern(&pattern)?;
+            Ok(Cond::Atom {
+                kind: Box::new(CondAtom::Test {
+                    subject,
+                    pattern: Some(pattern),
+                }),
+                span,
+            })
+        } else {
+            Ok(Cond::Atom {
+                kind: Box::new(CondAtom::Test {
+                    subject,
+                    pattern: None,
+                }),
+                span,
+            })
+        }
     }
 
     fn parse_pattern(&mut self) -> Result<Pattern> {
@@ -1438,6 +1668,255 @@ impl Parser {
             _ => Err(Error::at(self.peek().span, msg)),
         }
     }
+}
+
+/// A parsed condition of the ultimate conditional. Lowering happens before
+/// resolution; `Cond` never reaches the elaborator.
+#[derive(Clone)]
+enum Cond {
+    Atom { kind: Box<CondAtom>, span: Span },
+    Not(Box<Cond>, Span),
+    And(Box<Cond>, Box<Cond>),
+    Or(Box<Cond>, Box<Cond>),
+}
+
+#[derive(Clone)]
+enum CondAtom {
+    Test {
+        subject: Expr,
+        pattern: Option<Pattern>,
+    },
+    Let {
+        name: String,
+        ty: Option<Expr>,
+        value: Expr,
+    },
+}
+
+/// One continuation clause of a split conditional.
+#[derive(Clone)]
+struct Clause {
+    pattern: Pattern,
+    guard: Option<Cond>,
+    body: Expr,
+}
+
+fn is_irrefutable_pattern(pattern: &Pattern) -> bool {
+    match pattern {
+        Pattern::Wild(_) => true,
+        Pattern::Var(name, _) => !name
+            .chars()
+            .next()
+            .map(|c| c.is_uppercase())
+            .unwrap_or(false),
+        Pattern::Ctor(_, _, _) | Pattern::Tup(_, _) => false,
+    }
+}
+
+fn validate_is_pattern(pattern: &Pattern) -> Result<()> {
+    match pattern {
+        Pattern::Wild(span) => Err(Error::at(
+            *span,
+            "an `is` test needs a constructor pattern, not `_`",
+        )),
+        Pattern::Tup(_, span) => Err(Error::at(
+            *span,
+            "tuple patterns are not supported in an `is` test",
+        )),
+        Pattern::Var(_, span) if is_irrefutable_pattern(pattern) => Err(Error::at(
+            *span,
+            "a binding pattern is irrefutable; use `let` instead",
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// If the head condition starts with `subject is pattern`, split it into the
+/// shared subject, the first clause pattern, and the guards that follow it.
+fn cond_has_binding(cond: &Cond) -> bool {
+    match cond {
+        Cond::Atom { kind, .. } => matches!(**kind, CondAtom::Let { .. }),
+        Cond::Not(inner, _) => cond_has_binding(inner),
+        Cond::And(left, right) | Cond::Or(left, right) => {
+            cond_has_binding(left) || cond_has_binding(right)
+        }
+    }
+}
+
+fn split_head(cond: &Cond) -> Option<(Expr, Pattern, Option<Cond>)> {
+    match cond {
+        Cond::Atom { kind, .. } => match &**kind {
+            CondAtom::Test {
+                subject,
+                pattern: Some(pattern),
+            } => Some((subject.clone(), pattern.clone(), None)),
+            _ => None,
+        },
+        Cond::And(left, right) => match split_head(left) {
+            Some((subject, pattern, guard)) => {
+                let guard = match guard {
+                    None => (**right).clone(),
+                    Some(guard) => Cond::And(Box::new(guard), right.clone()),
+                };
+                Some((subject, pattern, Some(guard)))
+            }
+            None => None,
+        },
+        _ => None,
+    }
+}
+
+fn cond_is_var(cond_subject: &Expr) -> bool {
+    matches!(cond_subject, Expr::Var(_, _))
+}
+
+/// Lower a split conditional into a match with one arm per clause. Without a
+/// trailing `else` the match has no fallback arm, so the elaborator still
+/// checks exhaustiveness exactly as it does for a source `match`.
+fn lower_chain(
+    clauses: Vec<Clause>,
+    else_expr: Option<Expr>,
+    span: Span,
+    subject: &Expr,
+) -> Result<Expr> {
+    let has_guard = clauses.iter().any(|clause| clause.guard.is_some());
+    let needs_temp = has_guard && clauses.len() > 1 && !cond_is_var(subject);
+    let name = format!("$if{}_{}", span.line, span.col);
+    let scrut = if needs_temp {
+        Expr::Var(name.clone(), span)
+    } else {
+        subject.clone()
+    };
+    let match_expr = lower_clauses(&clauses, &scrut, else_expr, span);
+    if needs_temp {
+        let binding = Stmt::Let(Binding {
+            name,
+            ty: None,
+            value: subject.clone(),
+            span,
+            mutable: false,
+        });
+        Ok(Expr::Block(Block {
+            stmts: vec![binding],
+            tail: Box::new(match_expr),
+            span,
+        }))
+    } else {
+        Ok(match_expr)
+    }
+}
+
+fn lower_clauses(clauses: &[Clause], subject: &Expr, else_expr: Option<Expr>, span: Span) -> Expr {
+    let mut arms = Vec::with_capacity(clauses.len() + 1);
+    for (index, clause) in clauses.iter().enumerate() {
+        // Only a guarded clause needs the remaining chain as its fallback.
+        // Building it for every clause would be exponential in the number of
+        // clauses, since each suffix is itself lowered from scratch.
+        let body = match &clause.guard {
+            None => clause.body.clone(),
+            Some(guard) => {
+                let rest = if index + 1 < clauses.len() {
+                    Some(lower_clauses(
+                        &clauses[index + 1..],
+                        subject,
+                        else_expr.clone(),
+                        span,
+                    ))
+                } else {
+                    else_expr.clone()
+                };
+                match rest {
+                    Some(rest) => lower_cond(guard, clause.body.clone(), rest, span),
+                    None => clause.body.clone(),
+                }
+            }
+        };
+        arms.push(Arm {
+            pattern: clause.pattern.clone(),
+            body,
+            span: clause.pattern.span(),
+        });
+    }
+    if let Some(else_expr) = else_expr {
+        arms.push(Arm {
+            pattern: Pattern::Wild(span),
+            body: else_expr,
+            span,
+        });
+    }
+    Expr::Match(Box::new(subject.clone()), arms, span)
+}
+
+fn lower_cond(cond: &Cond, then_expr: Expr, else_expr: Expr, span: Span) -> Expr {
+    match cond {
+        Cond::Atom {
+            kind,
+            span: atom_span,
+        } => match &**kind {
+            CondAtom::Test { subject, pattern } => match pattern {
+                None => bool_match(subject.clone(), then_expr, else_expr, *atom_span),
+                Some(pattern) => Expr::Match(
+                    Box::new(subject.clone()),
+                    vec![
+                        Arm {
+                            pattern: pattern.clone(),
+                            body: then_expr,
+                            span: pattern.span(),
+                        },
+                        Arm {
+                            pattern: Pattern::Wild(span),
+                            body: else_expr,
+                            span,
+                        },
+                    ],
+                    span,
+                ),
+            },
+            CondAtom::Let { name, ty, value } => Expr::Block(Block {
+                stmts: vec![Stmt::Let(Binding {
+                    name: name.clone(),
+                    ty: ty.clone(),
+                    value: value.clone(),
+                    span: *atom_span,
+                    mutable: false,
+                })],
+                tail: Box::new(then_expr),
+                span: *atom_span,
+            }),
+        },
+        Cond::Not(inner, not_span) => lower_cond(inner, else_expr, then_expr, *not_span),
+        Cond::And(left, right) => lower_cond(
+            left,
+            lower_cond(right, then_expr.clone(), else_expr.clone(), span),
+            else_expr,
+            span,
+        ),
+        Cond::Or(left, right) => lower_cond(
+            left,
+            then_expr.clone(),
+            lower_cond(right, then_expr, else_expr, span),
+            span,
+        ),
+    }
+}
+
+fn bool_match(subject: Expr, then_expr: Expr, else_expr: Expr, span: Span) -> Expr {
+    Expr::Match(
+        Box::new(subject),
+        vec![
+            Arm {
+                pattern: Pattern::Var("True".to_string(), span),
+                body: then_expr,
+                span,
+            },
+            Arm {
+                pattern: Pattern::Var("False".to_string(), span),
+                body: else_expr,
+                span,
+            },
+        ],
+        span,
+    )
 }
 
 fn is_place(expr: &Expr) -> bool {
