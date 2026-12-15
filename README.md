@@ -14,8 +14,8 @@ All language and compiler tests live in `src/tests/` and run through the
 self-hosted `neo test` harness. The cross-compiler fixpoint and the corpus
 differential are checked by `scripts/fixpoint.sh`.
 
-The current fixpoint is **819,189 bytes** with
-`sha256 9e553816eab399b42d82422a630021be6ebc6dc4c5274c7ec8b6a0008642cdd1`.
+The current fixpoint is **818,314 bytes** with
+`sha256 57ec55641d1dcc9c1033b94f6efc46a64f7b50527d7a5931c7e54c11d596346f`.
 
 ## Layout
 

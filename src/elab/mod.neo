@@ -1,6 +1,6 @@
 use super::frontend::entry
-use super::frontend::full_parser
-use super::frontend::full_parser::ParseError
+use super::frontend::parser
+use super::frontend::parser::ParseError
 use super::frontend::position::Span
 use super::frontend::surface
 use super::frontend::surface::Surf
@@ -77,7 +77,7 @@ pub fn error_position(e: ElabError): Option[Span] {
       False => Some(span)
     }
     InFiles(_, inner) => error_position(inner)
-    Parse(err) => full_parser::parse_span(err)
+    Parse(err) => parser::parse_span(err)
     OutOfFuel => None
     Kernel(_) => None
     Unsupported => None
@@ -381,21 +381,21 @@ fn with_files(
 pub fn elab_program(bytes: Bytes): Result[ProgramElab, ElabError] {
   match entry::parse_source_files(bytes) {
     Err(e) => Err(Parse(e))
-    Ok(full_parser::Source::Src(surf, files)) => with_files(files, elab_from_surf(False, surf))
+    Ok(parser::Source::Src(surf, files)) => with_files(files, elab_from_surf(False, surf))
   }
 }
 
 pub fn elab_program_lowered_tests(bytes: Bytes): Result[ProgramElab, ElabError] {
   match entry::parse_source_tests(bytes) {
     Err(e) => Err(Parse(e))
-    Ok(full_parser::Source::Src(surf, files)) => with_files(files, elab_from_surf(True, surf))
+    Ok(parser::Source::Src(surf, files)) => with_files(files, elab_from_surf(True, surf))
   }
 }
 
 pub fn elab_program_lowered(bytes: Bytes): Result[ProgramElab, ElabError] {
   match entry::parse_source_files(bytes) {
     Err(e) => Err(Parse(e))
-    Ok(full_parser::Source::Src(surf, files)) => with_files(files, elab_from_surf(True, surf))
+    Ok(parser::Source::Src(surf, files)) => with_files(files, elab_from_surf(True, surf))
   }
 }
 
@@ -492,7 +492,7 @@ pub fn error_message(e: ElabError): String {
     Positivity(err) => "positivity check failed: ".concat(positivity_message(err))
     Trace(at) => "elaboration failed in ".concat(at)
     Message(msg) => msg
-    Parse(err) => full_parser::parse_message(err)
+    Parse(err) => parser::parse_message(err)
     Located(_, inner) => error_message(inner)
     InFiles(_, inner) => error_message(inner)
     Kernel(err) => kernel_message(err)
@@ -508,13 +508,13 @@ pub fn error_report(e: ElabError): String {
       None => error_message(inner)
     }
     Located(_, inner) => error_message(inner)
-    Parse(err) => match full_parser::parse_span(err) {
+    Parse(err) => match parser::parse_span(err) {
       Some(span) => (
-        position_text(span, full_parser::parse_files(err))
+        position_text(span, parser::parse_files(err))
           .concat(": ")
-          .concat(full_parser::parse_message(err))
+          .concat(parser::parse_message(err))
       )
-      None => full_parser::parse_message(err)
+      None => parser::parse_message(err)
     }
     OutOfFuel => error_message(ElabError::OutOfFuel)
     Kernel(err) => error_message(ElabError::Kernel(err))

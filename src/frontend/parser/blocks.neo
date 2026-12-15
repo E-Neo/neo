@@ -1,4 +1,4 @@
-use super::super::full_lexer
+use super::super::lexer
 use super::super::surface
 use super::super::surface::Surf
 use super::super::position::Span
@@ -8,7 +8,7 @@ use super::Parsed
 use super::PathResult
 use super::Tag
 use super::Source
-use super::super::full_lexer::Annotated
+use super::super::lexer::Annotated
 use super::expr::is_mut_token
 use super::expr::parse_annotation
 use super::expr::parse_expr
@@ -27,7 +27,7 @@ use super::tokens::token_code
 
 pub fn parse_pattern(
   fuel: Nat,
-  tokens: List[full_lexer::Lexeme]
+  tokens: List[lexer::Lexeme]
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
     Zero => Err(ParseError::OutOfFuel)
@@ -68,7 +68,7 @@ pub fn parse_pattern(
 
 pub fn parse_pattern_args(
   fuel: Nat,
-  tokens: List[full_lexer::Lexeme]
+  tokens: List[lexer::Lexeme]
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
     Zero => Err(ParseError::OutOfFuel)
@@ -84,7 +84,7 @@ pub fn parse_pattern_args(
 
 pub fn parse_pattern_args_loop(
   fuel: Nat,
-  tokens: List[full_lexer::Lexeme],
+  tokens: List[lexer::Lexeme],
   acc: List[Surf]
 ): Result[Parsed[Surf], ParseError] {
   match fuel {
@@ -104,7 +104,7 @@ pub fn parse_pattern_args_loop(
 
 pub fn parse_block(
   fuel: Nat,
-  tokens: List[full_lexer::Lexeme]
+  tokens: List[lexer::Lexeme]
 ): Result[Parsed[Surf], ParseError] {
   let span = lexeme_span(peek(tokens))
   match fuel {
@@ -118,7 +118,7 @@ pub fn parse_block(
 
 pub fn parse_block_items(
   fuel: Nat,
-  tokens: List[full_lexer::Lexeme],
+  tokens: List[lexer::Lexeme],
   block_span: Span,
   acc: List[Surf]
 ): Result[Parsed[Surf], ParseError] {
@@ -171,7 +171,7 @@ pub fn parse_block_items(
 
 pub fn parse_binding(
   fuel: Nat,
-  tokens: List[full_lexer::Lexeme],
+  tokens: List[lexer::Lexeme],
   block_span: Span,
   acc: List[Surf]
 ): Result[Parsed[Surf], ParseError] {
@@ -190,7 +190,7 @@ pub fn parse_binding(
 
 pub fn parse_binding_name(
   fuel: Nat,
-  tokens: List[full_lexer::Lexeme],
+  tokens: List[lexer::Lexeme],
   mutable: Bool,
   binding_span: Span,
   block_span: Span,
@@ -225,7 +225,7 @@ pub fn parse_binding_name(
 
 pub fn parse_binding_value(
   fuel: Nat,
-  tokens: List[full_lexer::Lexeme],
+  tokens: List[lexer::Lexeme],
   name: String,
   mutable: Bool,
   ty: Option[Surf],
@@ -426,21 +426,21 @@ fn assert_chain(block_span: Span, span: Span, lhs: Surf, rhs: Surf, rest: Surf):
   )
 }
 
-fn lex_failure(bytes: Bytes, e: full_lexer::LexError): ParseError {
-  match full_lexer::lex_error_pos(e) {
+fn lex_failure(bytes: Bytes, e: lexer::LexError): ParseError {
+  match lexer::lex_error_pos(e) {
     None => ParseError::Lex(e)
-    Some(pos) => match full_lexer::position_at(1000000u32, bytes, pos) {
-      full_lexer::PosInfo::PInfo(file, line, col) => {
+    Some(pos) => match lexer::position_at(1000000u32, bytes, pos) {
+      lexer::PosInfo::PInfo(file, line, col) => {
         let at = ParseError::At(
           Span::SAt(0u32, line, col),
-          ParseError::Lex(full_lexer::lex_error_inner(e))
+          ParseError::Lex(lexer::lex_error_inner(e))
         )
         match file == "" {
           True => at
           False => ParseError::InFiles(Cons(file, Nil), at)
         }
       }
-      full_lexer::PosInfo::PNone => ParseError::Lex(e)
+      lexer::PosInfo::PNone => ParseError::Lex(e)
     }
   }
 }
@@ -453,7 +453,7 @@ pub fn parse_source_mode(
   // The AST outlives the scratch regions elaboration uses, so parse into
   // persistent memory even when a failed compilation left scratch active.
   let begun = region_begin()
-  match full_lexer::lex_source_at(fuel, bytes) {
+  match lexer::lex_source_at(fuel, bytes) {
     Err(e) => Err(lex_failure(bytes, e))
     Ok(Annotated::AAnnotated(tokens, files)) => match parse_items_until_end(
       1000000u32,
