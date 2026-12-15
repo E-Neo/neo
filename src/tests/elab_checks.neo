@@ -112,22 +112,22 @@ pub fn demo_elab_ctor_rejects_bad_field(): U32 {
 }
 
 pub fn demo_elab_match_color(): U32 {
-  if elab_program(b"enum Color {\n  Red\n  Green\n  Blue\n}\n\nfn f(c: Color): U32 {\n  match c {\n    Red => 1u32\n    Green => 2u32\n    Blue => 3u32\n  }\n}\n") is Ok(_) { 1u32 }
+  if elab_program(b"enum Color {\n  Red\n  Green\n  Blue\n}\n\nfn f(c: Color): U32 {\n  if c is Red { 1u32 }\n  Green { 2u32 }\n  Blue { 3u32 }\n}\n") is Ok(_) { 1u32 }
   Err(_) { 0u32 }
 }
 
 pub fn demo_elab_match_field(): U32 {
-  if elab_program(b"enum Maybe {\n  Nothing\n  Just(U32)\n}\n\nfn f(m: Maybe): U32 {\n  match m {\n    Nothing => 0u32\n    Just(x) => x\n  }\n}\n") is Ok(_) { 1u32 }
+  if elab_program(b"enum Maybe {\n  Nothing\n  Just(U32)\n}\n\nfn f(m: Maybe): U32 {\n  if m is Nothing { 0u32 }\n  Just(x) { x }\n}\n") is Ok(_) { 1u32 }
   Err(_) { 0u32 }
 }
 
 pub fn demo_elab_match_missing(): U32 {
-  if elab_program(b"enum Color {\n  Red\n  Green\n  Blue\n}\n\nfn f(c: Color): U32 {\n  match c {\n    Red => 1u32\n  }\n}\n") is Ok(_) { 0u32 }
+  if elab_program(b"enum Color {\n  Red\n  Green\n  Blue\n}\n\nfn f(c: Color): U32 {\n  if c is Red { 1u32 }\n}\n") is Ok(_) { 0u32 }
   Err(_) { 1u32 }
 }
 
 pub fn demo_elab_match_bad_body(): U32 {
-  if elab_program(b"enum Color {\n  Red\n  Green\n  Blue\n}\n\nfn f(c: Color): U32 {\n  match c {\n    Red => True\n    Green => 1u32\n    Blue => 2u32\n  }\n}\n") is Ok(_) { 0u32 }
+  if elab_program(b"enum Color {\n  Red\n  Green\n  Blue\n}\n\nfn f(c: Color): U32 {\n  if c is Red { True }\n  Green { 1u32 }\n  Blue { 2u32 }\n}\n") is Ok(_) { 0u32 }
   Err(_) { 1u32 }
 }
 
@@ -515,7 +515,7 @@ pub fn demo_elab_borrow_params(): U32 {
 }
 
 pub fn demo_elab_nested_pattern(): U32 {
-  if elab_program(b"enum Wrap {\n  W(U32)\n}\n\nenum Pair {\n  P(Wrap, U32)\n}\n\nfn f(p: Pair): U32 {\n  match p {\n    P(W(x), y) => x + y\n  }\n}\n") is Ok(_) { 1u32 }
+  if elab_program(b"enum Wrap {\n  W(U32)\n}\n\nenum Pair {\n  P(Wrap, U32)\n}\n\nfn f(p: Pair): U32 {\n  if p is P(W(x), y) { x + y }\n}\n") is Ok(_) { 1u32 }
   Err(_) { 0u32 }
 }
 
@@ -525,7 +525,7 @@ pub fn demo_elab_module_local_ref(): U32 {
 }
 
 pub fn demo_elab_module_enum(): U32 {
-  if elab_program(b"mod m {\n  enum Color {\n    Red\n    Green\n  }\n  fn f(c: Color): Nat {\n    match c {\n      Color::Red => Zero\n      Color::Green => Succ(Zero)\n    }\n  }\n}\nfn g(): m::Color {\n  m::Color::Red\n}\n") is Ok(_) { 1u32 }
+  if elab_program(b"mod m {\n  enum Color {\n    Red\n    Green\n  }\n  fn f(c: Color): Nat {\n    if c is Color::Red { Zero }\n    Color::Green { Succ(Zero) }\n  }\n}\nfn g(): m::Color {\n  m::Color::Red\n}\n") is Ok(_) { 1u32 }
   Err(_) { 0u32 }
 }
 
@@ -627,7 +627,7 @@ pub fn demo_elab_proj_assign(): U32 {
 }
 
 pub fn demo_elab_array_assign(): U32 {
-  demo_program_ok(b"fn f(xs: List[U32]): U32 {\n  match xs.to_vec().to_array() {\n    APair(n, a) => {\n      let mut b = a\n      b[0u32] = 1u32\n      b.length()\n    }\n  }\n}\n")
+  demo_program_ok(b"fn f(xs: List[U32]): U32 {\n  if xs.to_vec().to_array() is APair(n, a) {\n    {\n          let mut b = a\n          b[0u32] = 1u32\n          b.length()\n        }\n  }\n}\n")
 }
 
 pub fn demo_elab_index_immutable_rejects(): U32 {
@@ -647,11 +647,11 @@ pub fn demo_elab_index_move_rejects(): U32 {
 }
 
 pub fn demo_elab_prop_large_elim_rejects(): U32 {
-  demo_program_rejects(b"enum Bad : Prop {\n  MkBad(Nat)\n}\n\nfn out(b: Bad): Nat {\n  match b {\n    MkBad(_) => Zero\n  }\n}\n")
+  demo_program_rejects(b"enum Bad : Prop {\n  MkBad(Nat)\n}\n\nfn out(b: Bad): Nat {\n  if b is MkBad(_) { Zero }\n}\n")
 }
 
 pub fn demo_elab_prop_singleton_accepts(): U32 {
-  demo_program_ok(b"enum Trivial : Prop {\n  MkTrivial\n}\n\nfn out(t: Trivial): Nat {\n  match t {\n    MkTrivial => Zero\n  }\n}\n")
+  demo_program_ok(b"enum Trivial : Prop {\n  MkTrivial\n}\n\nfn out(t: Trivial): Nat {\n  if t is MkTrivial { Zero }\n}\n")
 }
 
 pub fn demo_elab_field_universe_rejects(): U32 {

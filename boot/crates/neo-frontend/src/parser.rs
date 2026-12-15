@@ -1182,6 +1182,9 @@ impl Parser {
         match self.peek().tok.clone() {
             Tok::Ident(name) => {
                 let span = self.peek().span;
+                if name == "match" {
+                    return Err(Error::at(span, "`match` was replaced by `if ... is ...`"));
+                }
                 self.advance();
                 let mut segments = vec![name];
                 while self.at(&Tok::ColonColon) {
@@ -1276,56 +1279,10 @@ impl Parser {
                 let b = self.parse_block()?;
                 Ok(Expr::Block(b))
             }
-            Tok::Match => self.parse_match(),
             Tok::If => self.parse_if(),
             Tok::Fn => self.parse_fn_expr(),
             _ => Err(Error::at(self.peek().span, "expected an expression")),
         }
-    }
-
-    fn parse_match(&mut self) -> Result<Expr> {
-        let span = self.peek().span;
-        self.expect(&Tok::Match, "expected `match`")?;
-        let saved_literals = self.record_literals;
-        self.record_literals = false;
-        let scrut = self.parse_expr();
-        self.record_literals = saved_literals;
-        let scrut = scrut?;
-        self.skip_newlines();
-        self.expect(&Tok::LBrace, "expected `{` after match scrutinee")?;
-        let mut arms = Vec::new();
-        loop {
-            self.skip_newlines();
-            if self.at(&Tok::RBrace) {
-                self.advance();
-                break;
-            }
-            if self.at(&Tok::Eof) {
-                return Err(Error::at(span, "unterminated match"));
-            }
-            let aspan = self.peek().span;
-            let pattern = self.parse_pattern()?;
-            self.expect(&Tok::FatArrow, "expected `=>` after pattern")?;
-            self.skip_newlines();
-            let body = self.parse_expr()?;
-            arms.push(Arm {
-                pattern,
-                body,
-                span: aspan,
-            });
-            if self.at(&Tok::Newline) {
-                self.advance();
-            } else if self.at(&Tok::RBrace) {
-                self.advance();
-                break;
-            } else {
-                return Err(Error::at(
-                    self.peek().span,
-                    "expected a newline after match arm",
-                ));
-            }
-        }
-        Ok(Expr::Match(Box::new(scrut), arms, span))
     }
 
     /// The ultimate conditional: `if <cond> { ... } else { ... }`, with the

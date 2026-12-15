@@ -634,7 +634,7 @@ pub fn parse_atom(
       else {
         if token_code(peek(tokens)) == 0u32 {
           if parse_path(k, tokens) is Err(e) { Err(e) }
-          Ok(Parsed::P(PathResult::PathSingle(name), rest)) { if name == "Refl" { Ok(Parsed::P(Surf::SRefl(lexeme_span(peek(tokens))), rest)) } else { Ok(Parsed::P(Surf::SVar(lexeme_span(peek(tokens)), name), rest)) } }
+          Ok(Parsed::P(PathResult::PathSingle(name), rest)) { if name == "match" { Err(located(lexeme_span(peek(tokens)), ParseError::Message("`match` was replaced by `if ... is ...`"))) } else { if name == "Refl" { Ok(Parsed::P(Surf::SRefl(lexeme_span(peek(tokens))), rest)) } else { Ok(Parsed::P(Surf::SVar(lexeme_span(peek(tokens)), name), rest)) } } }
           Ok(Parsed::P(PathResult::PathMulti(name), rest)) { Ok(Parsed::P(Surf::SPath(lexeme_span(peek(tokens)), name), rest)) }
         }
         else {
@@ -707,7 +707,7 @@ pub fn parse_atom(
                           }
                         }
                       }
-                      else { if token_code(peek(tokens)) == 40u32 { parse_block(k, tokens) } else { if at(tokens, Tag::TIf) { cond::parse_if(k, tokens) } else { if token_code(peek(tokens)) == 11u32 { parse_match(k, tokens) } else { if token_code(peek(tokens)) == 8u32 { parse_fn_expr(k, tokens, in_type) } else { Err(ParseError::Unexpected) } } } } }
+                      else { if token_code(peek(tokens)) == 40u32 { parse_block(k, tokens) } else { if at(tokens, Tag::TIf) { cond::parse_if(k, tokens) } else { if token_code(peek(tokens)) == 8u32 { parse_fn_expr(k, tokens, in_type) } else { Err(ParseError::Unexpected) } } } }
                     }
                   }
                 }
@@ -747,86 +747,3 @@ pub fn parse_assert_eq(
   }
 }
 
-pub fn parse_match(
-  fuel: Nat,
-  tokens: List[lexer::Lexeme]
-): Result[Parsed[Surf], ParseError] {
-  let span = lexeme_span(peek(tokens))
-  if fuel is Zero { Err(ParseError::OutOfFuel) }
-  Succ(k) {
-    if expect(tokens, Tag::TMatch) is Err(e) { Err(e) }
-    Ok(after_match) {
-      if parse_expr(k, after_match) is Err(e) { Err(e) }
-      Ok(Parsed::P(scrut, rest)) {
-        if skip_newlines(k, rest) is Err(e) { Err(e) }
-        Ok(after_newlines) {
-          if expect(after_newlines, Tag::TLBrace) is Err(e) { Err(e) }
-          Ok(after_brace) { parse_arms(k, after_brace, span, scrut, Nil) }
-        }
-      }
-    }
-  }
-}
-
-pub fn parse_arms(
-  fuel: Nat,
-  tokens: List[lexer::Lexeme],
-  match_span: Span,
-  scrut: Surf,
-  acc: List[Surf]
-): Result[Parsed[Surf], ParseError] {
-  if fuel is Zero { Err(ParseError::OutOfFuel) }
-  Succ(k) {
-    if skip_newlines(k, tokens) is Err(e) { Err(e) }
-    Ok(after_newlines) {
-      if at(after_newlines, Tag::TRBrace) {
-        Ok(Parsed::P(
-                  Surf::SMatch(match_span, scrut, surf_of_list(list_reverse[Surf](acc, Nil))),
-                  advance(after_newlines)
-                ))
-      }
-      else {
-        if at(after_newlines, Tag::TEof) { Err(ParseError::Unexpected) }
-        else {
-          if parse_pattern(k, after_newlines) is Err(e) { Err(e) }
-          Ok(Parsed::P(pattern, rest)) {
-            if expect(rest, Tag::TFatArrow) is Err(e) { Err(e) }
-            Ok(after_arrow) {
-              if skip_newlines(k, after_arrow) is Err(e) { Err(e) }
-              Ok(body_tokens) {
-                if parse_expr(k, body_tokens) is Err(e) { Err(e) }
-                Ok(Parsed::P(body, after_body)) {
-                  if at(after_body, Tag::TNewline) {
-                    parse_arms(
-                                          k,
-                                          advance(after_body),
-                                          match_span,
-                                          scrut,
-                                          Cons(Surf::SArm(lexeme_span(peek(after_newlines)), pattern, body), acc)
-                                        )
-                  }
-                  else {
-                    if at(after_body, Tag::TRBrace) {
-                      Ok(Parsed::P(
-                                              Surf::SMatch(
-                                                match_span,
-                                                scrut,
-                                                surf_of_list(list_reverse[Surf](
-                                                  Cons(Surf::SArm(lexeme_span(peek(after_newlines)), pattern, body), acc),
-                                                  Nil
-                                                ))
-                                              ),
-                                              advance(after_body)
-                                            ))
-                    }
-                    else { Err(ParseError::Unexpected) }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-}
