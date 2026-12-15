@@ -219,6 +219,57 @@ pub fn push(own: Vec[U32], entry: U32): Unit {
   table.push(entry)
 }
 
+fn copy_list(fuel: U32, own: Vec[U32], index: U32, acc: List[U32]): List[U32] {
+  match fuel == 0u32 {
+    True => list_reverse[U32](acc, Nil)
+    False => copy_list(fuel - 1u32, own, index + 1u32, Cons(get(own, index), acc))
+  }
+}
+
+/// An independent copy of the table, used to snapshot branch state.
+pub fn snapshot(own: Vec[U32]): Vec[U32] {
+  copy_list(own.length(), own, 0u32, Nil).to_vec()
+}
+
+fn restore_loop(fuel: U32, own: Vec[U32], snap: Vec[U32], index: U32): Unit {
+  match fuel == 0u32 {
+    True => Unit
+    False => {
+      set(own, index, snap.get(index))
+      restore_loop(fuel - 1u32, own, snap, index + 1u32)
+    }
+  }
+}
+
+/// Replace the table contents with the snapshot's entries and length.
+pub fn restore(own: Vec[U32], snap: Vec[U32]): Unit {
+  let len = snap.length()
+  pad(10000u32, own, len)
+  restore_loop(len, own, snap, 0u32)
+  truncate(own, len)
+}
+
+fn union_loop(fuel: U32, dst: Vec[U32], src: Vec[U32], index: U32): Unit {
+  match fuel == 0u32 {
+    True => Unit
+    False => {
+      let bump = (src.get(index) % 2u32) * (1u32 - dst.get(index) % 2u32)
+      set(dst, index, dst.get(index) + bump)
+      union_loop(fuel - 1u32, dst, src, index + 1u32)
+    }
+  }
+}
+
+/// Join moved bits from `src` into `dst` over their common prefix.
+pub fn union_moved(dst: Vec[U32], src: Vec[U32]): Unit {
+  let n = dst.length()
+  let m = src.length()
+  match (n <= m) {
+    True => union_loop(n, dst, src, 0u32)
+    False => union_loop(m, dst, src, 0u32)
+  }
+}
+
 pub fn truncate(own: Vec[U32], len: U32): Unit {
   match (len <= own.length()) {
     True => {

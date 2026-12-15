@@ -303,8 +303,56 @@ pub fn branches_for_ctors(
 ): Result[core::Tm, ElabError] {
   match fuel == 0u32 {
     True => Err(ElabError::Trace("branches_for_ctors"))
+    False => {
+      let base = elab::ownership::snapshot(own)
+      let joined = elab::ownership::snapshot(own)
+      branches_continue(
+        fuel - 1u32,
+        globals,
+        enum_name,
+        ctor_sigs,
+        ctx,
+        own,
+        rest,
+        index,
+        params,
+        all_infos,
+        infos,
+        rows,
+        expected,
+        scrut,
+        base,
+        joined
+      )
+    }
+  }
+}
+
+pub fn branches_continue(
+  fuel: U32,
+  globals: fn(String) -> Option[core::EnumInfo],
+  enum_name: String,
+  ctor_sigs: List[CtorSig],
+  ctx: List[core::Val],
+  own: Vec[U32],
+  rest: List[MatCol],
+  index: U32,
+  params: core::Val,
+  all_infos: List[core::CtorInfo],
+  infos: List[core::CtorInfo],
+  rows: List[MatRow],
+  expected: Option[core::Val],
+  scrut: Option[U32],
+  base: Vec[U32],
+  joined: Vec[U32]
+): Result[core::Tm, ElabError] {
+  match fuel == 0u32 {
+    True => Err(ElabError::Trace("branches_continue"))
     False => match infos {
-      Nil => Ok(core::Tm::TBrNil)
+      Nil => {
+        elab::ownership::restore(own, joined)
+        Ok(core::Tm::TBrNil)
+      }
       Cons(info, rest_infos) => branches_one(
         fuel - 1u32,
         globals,
@@ -320,7 +368,9 @@ pub fn branches_for_ctors(
         rest_infos,
         rows,
         expected,
-        scrut
+        scrut,
+        base,
+        joined
       )
     }
   }
@@ -341,7 +391,9 @@ pub fn branches_one(
   rest_infos: List[core::CtorInfo],
   rows: List[MatRow],
   expected: Option[core::Val],
-  scrut: Option[U32]
+  scrut: Option[U32],
+  base: Vec[U32],
+  joined: Vec[U32]
 ): Result[core::Tm, ElabError] {
   match info {
     core::CtorInfo::CtorData(ctor_name, _, ctor_index, _, num_fields, ctor_ty) => {
@@ -356,7 +408,7 @@ pub fn branches_one(
           ctx
         ) {
           Err(e) => Err(ElabError::Kernel(e))
-          Ok(core::Refinement::RImpossible) => branches_for_ctors(
+          Ok(core::Refinement::RImpossible) => branches_continue(
             fuel,
             globals,
             enum_name,
@@ -370,7 +422,9 @@ pub fn branches_one(
             rest_infos,
             rows,
             expected,
-            scrut
+            scrut,
+            base,
+            joined
           )
           Ok(_) => Err(ElabError::Message(
             "conditional is not exhaustive: missing constructor `"
@@ -396,7 +450,9 @@ pub fn branches_one(
           rest_infos,
           rows,
           expected,
-          scrut
+          scrut,
+          base,
+          joined
         )
       }
     }
@@ -421,11 +477,13 @@ pub fn branches_live(
   rest_infos: List[core::CtorInfo],
   rows: List[MatRow],
   expected: Option[core::Val],
-  scrut: Option[U32]
+  scrut: Option[U32],
+  base: Vec[U32],
+  joined: Vec[U32]
 ): Result[core::Tm, ElabError] {
   match core::refine::refine_constructor(fuel, globals, enum_name, ctor_index, params, ctx) {
     Err(e) => Err(ElabError::Kernel(e))
-    Ok(core::Refinement::RImpossible) => branches_for_ctors(
+    Ok(core::Refinement::RImpossible) => branches_continue(
       fuel,
       globals,
       enum_name,
@@ -439,9 +497,12 @@ pub fn branches_live(
       rest_infos,
       rows,
       expected,
-      scrut
+      scrut,
+      base,
+      joined
     )
     Ok(core::Refinement::RPossible(refined_ctx, fields, solutions)) => {
+      elab::ownership::restore(own, base)
       let next_ctx = list_reverse[core::Val](fields, refined_ctx)
       let next_cols = elab::patterns::cols_append(
         1000,
@@ -463,67 +524,34 @@ pub fn branches_live(
         )
       ) {
         Err(e) => Err(e)
-        Ok(body) => branches_tail(
-          fuel,
-          globals,
-          enum_name,
-          ctor_sigs,
-          ctx,
-          own,
-          rest,
-          index,
-          params,
-          all_infos,
-          ctor_index,
-          num_fields,
-          body,
-          rest_infos,
-          rows,
-          expected,
-          scrut
-        )
+        Ok(body) => {
+          let after = elab::ownership::snapshot(own)
+          elab::ownership::union_moved(joined, after)
+          elab::ownership::restore(own, base)
+          match branches_continue(
+            fuel,
+            globals,
+            enum_name,
+            ctor_sigs,
+            ctx,
+            own,
+            rest,
+            index,
+            params,
+            all_infos,
+            rest_infos,
+            rows,
+            expected,
+            scrut,
+            base,
+            joined
+          ) {
+            Err(e) => Err(e)
+            Ok(rest_tm) => Ok(core::Tm::TBrCons(ctor_index, num_fields, body, rest_tm))
+          }
+        }
       }
     }
-  }
-}
-
-pub fn branches_tail(
-  fuel: U32,
-  globals: fn(String) -> Option[core::EnumInfo],
-  enum_name: String,
-  ctor_sigs: List[CtorSig],
-  ctx: List[core::Val],
-  own: Vec[U32],
-  rest: List[MatCol],
-  index: U32,
-  params: core::Val,
-  all_infos: List[core::CtorInfo],
-  ctor_index: U32,
-  num_fields: U32,
-  body: core::Tm,
-  rest_infos: List[core::CtorInfo],
-  rows: List[MatRow],
-  expected: Option[core::Val],
-  scrut: Option[U32]
-): Result[core::Tm, ElabError] {
-  match branches_for_ctors(
-    fuel,
-    globals,
-    enum_name,
-    ctor_sigs,
-    ctx,
-    own,
-    rest,
-    index,
-    params,
-    all_infos,
-    rest_infos,
-    rows,
-    expected,
-    scrut
-  ) {
-    Err(e) => Err(e)
-    Ok(rest_tm) => Ok(core::Tm::TBrCons(ctor_index, num_fields, body, rest_tm))
   }
 }
 

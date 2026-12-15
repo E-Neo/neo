@@ -3806,6 +3806,7 @@ fn elab_match(
 
     let expected = expected.cloned();
     let mut bodies: Vec<Option<RcTm>> = vec![None; info.ctors.len()];
+    let mut joined_moved = ctx.moved.clone();
     let (motive, motive_v) = match &expected {
         Some(exp) => {
             let motive = build_motive(globals, ctx, &scrut_tm, &scrut_ty, exp);
@@ -3821,7 +3822,7 @@ fn elab_match(
                     ctor,
                     refinement: &refinements[idx],
                 };
-                let (body, _) = compile_ctor_group(
+                let (body, _, moved) = compile_ctor_group(
                     globals,
                     ctx,
                     &target,
@@ -3833,6 +3834,7 @@ fn elab_match(
                     Some(exp),
                     span,
                 )?;
+                union_moved_bits(&mut joined_moved, &moved);
                 bodies[idx] = Some(body);
             }
             (motive, motive_v)
@@ -3850,7 +3852,7 @@ fn elab_match(
                     ctor,
                     refinement: &refinements[idx],
                 };
-                let (body, body_ty) = compile_ctor_group(
+                let (body, body_ty, moved) = compile_ctor_group(
                     globals,
                     ctx,
                     &target,
@@ -3862,6 +3864,7 @@ fn elab_match(
                     None,
                     span,
                 )?;
+                union_moved_bits(&mut joined_moved, &moved);
                 let body_ty =
                     body_ty.ok_or_else(|| Error::new("internal: missing inferred branch type"))?;
                 match &inferred {
@@ -3890,6 +3893,7 @@ fn elab_match(
             (motive, motive_v)
         }
     };
+    ctx.moved = joined_moved;
 
     let mut branches = Vec::with_capacity(info.ctors.len());
     for (idx, ctor) in info.ctors.iter().enumerate() {
@@ -4021,6 +4025,15 @@ struct GroupArms<'a, 'b> {
     fallback: Option<&'b Arm>,
 }
 
+/// Union branch move bits into the enclosing context's accumulated state.
+/// Only the outer context's levels are joined; branch-local binders live past
+/// the end of `joined` and are discarded with the branch.
+fn union_moved_bits(joined: &mut [bool], branch: &[bool]) {
+    for (dst, src) in joined.iter_mut().zip(branch.iter()) {
+        *dst |= *src;
+    }
+}
+
 /// Compile the arms for one constructor of the outer match. All arms in the
 /// group have the same outer constructor; their subpatterns form a matrix over
 /// that constructor's fields.
@@ -4032,7 +4045,7 @@ fn compile_ctor_group(
     motive_v: Option<&V>,
     expected: Option<&V>,
     span: Span,
-) -> Result<(RcTm, Option<V>)> {
+) -> Result<(RcTm, Option<V>, Vec<bool>)> {
     let ctor = target.ctor;
     let refinement = target.refinement;
     let names: Vec<String> = (0..ctor.num_fields).map(|j| format!("_f{}", j)).collect();
@@ -4117,6 +4130,7 @@ fn compile_ctor_group(
         } else {
             None
         },
+        branch.ctx.moved,
     ))
 }
 
@@ -4340,6 +4354,7 @@ fn elab_matrix<'a>(
         .collect::<Result<_>>()?;
     let column_tm = quote(globals, ctx.level(), &column.value);
     let column_value = column.value.clone();
+    let mut joined_moved = ctx.moved.clone();
 
     let (motive, motive_v, mut bodies) = match expected {
         Some(exp) => {
@@ -4378,6 +4393,7 @@ fn elab_matrix<'a>(
                     Some(&branch_ty),
                     span,
                 )?;
+                union_moved_bits(&mut joined_moved, &branch.ctx.moved);
                 let body = substitute_field_solutions(
                     globals,
                     branch.ctx.level(),
@@ -4416,6 +4432,7 @@ fn elab_matrix<'a>(
                     None,
                     span,
                 )?;
+                union_moved_bits(&mut joined_moved, &branch.ctx.moved);
                 match &inferred {
                     None => inferred = Some(body_ty),
                     Some(t) => {
@@ -4449,6 +4466,7 @@ fn elab_matrix<'a>(
             (motive, motive_v, bodies)
         }
     };
+    ctx.moved = joined_moved;
 
     let mut branches = Vec::with_capacity(info.ctors.len());
     for (idx, ctor) in info.ctors.iter().enumerate() {
@@ -4703,6 +4721,7 @@ fn elab_row_body<'a>(
         ),
         None => elab_infer(globals, &mut body_ctx, &row.arm.body)?,
     };
+    union_moved_bits(&mut ctx.moved, &body_ctx.moved);
     let body = strip_bindings(globals, body_ctx.level(), &row.bindings, body);
     let body_ty = if expected.is_some() {
         body_ty
