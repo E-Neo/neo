@@ -6,162 +6,76 @@ use super::PositivityError
 use super::Tm
 
 pub fn contains_enum(name: String, tm: Tm): Bool {
-  match tm {
-    Tm::Var(_) => False
-    Tm::Const(_) => False
-    Tm::Ty(_) => False
-    Tm::PropTy => False
-    Tm::NatLit(_) => False
-    Tm::TNil => False
-    Tm::TBrNil => False
-    Tm::TCons(head, tail) => match contains_enum(name, head) {
-      True => True
-      False => contains_enum(name, tail)
-    }
-    Tm::Ind(enum_name, args) => match enum_name == name {
-      True => True
-      False => contains_enum(name, args)
-    }
-    Tm::Ctor(_, _, args) => contains_enum(name, args)
-    Tm::Pi(_, dom, cod) => match contains_enum(name, dom) {
-      True => True
-      False => contains_enum(name, cod)
-    }
-    Tm::Lam(_, dom, body) => match contains_enum(name, dom) {
-      True => True
-      False => contains_enum(name, body)
-    }
-    Tm::App(f, a) => match contains_enum(name, f) {
-      True => True
-      False => contains_enum(name, a)
-    }
-    Tm::Match(scrut, branches) => match contains_enum(name, scrut) {
-      True => True
-      False => contains_enum(name, branches)
-    }
-    Tm::TBrCons(_, _, body, rest) => match contains_enum(name, body) {
-      True => True
-      False => contains_enum(name, rest)
-    }
-    Tm::Eq(lhs, rhs) => match contains_enum(name, lhs) {
-      True => True
-      False => contains_enum(name, rhs)
-    }
-    Tm::ReflTm(value) => contains_enum(name, value)
-    Tm::J(a, b, c, d, e, f) => match contains_enum(name, a) {
-      True => True
-      False => match contains_enum(name, b) {
-        True => True
-        False => match contains_enum(name, c) {
-          True => True
-          False => match contains_enum(name, d) {
-            True => True
-            False => match contains_enum(name, e) {
-              True => True
-              False => contains_enum(name, f)
-            }
-          }
-        }
-      }
-    }
-  }
+  if tm is Tm::Var(_) { False }
+  Tm::Const(_) { False }
+  Tm::Ty(_) { False }
+  Tm::PropTy { False }
+  Tm::NatLit(_) { False }
+  Tm::TNil { False }
+  Tm::TBrNil { False }
+  Tm::TCons(head, tail) { if contains_enum(name, head) { True } else { contains_enum(name, tail) } }
+  Tm::Ind(enum_name, args) { if enum_name == name { True } else { contains_enum(name, args) } }
+  Tm::Ctor(_, _, args) { contains_enum(name, args) }
+  Tm::Pi(_, dom, cod) { if contains_enum(name, dom) { True } else { contains_enum(name, cod) } }
+  Tm::Lam(_, dom, body) { if contains_enum(name, dom) { True } else { contains_enum(name, body) } }
+  Tm::App(f, a) { if contains_enum(name, f) { True } else { contains_enum(name, a) } }
+  Tm::Match(scrut, branches) { if contains_enum(name, scrut) { True } else { contains_enum(name, branches) } }
+  Tm::TBrCons(_, _, body, rest) { if contains_enum(name, body) { True } else { contains_enum(name, rest) } }
+  Tm::Eq(lhs, rhs) { if contains_enum(name, lhs) { True } else { contains_enum(name, rhs) } }
+  Tm::ReflTm(value) { contains_enum(name, value) }
+  Tm::J(a, b, c, d, e, f) { if contains_enum(name, a) { True } else { if contains_enum(name, b) { True } else { if contains_enum(name, c) { True } else { if contains_enum(name, d) { True } else { if contains_enum(name, e) { True } else { contains_enum(name, f) } } } } } }
 }
 
 pub fn check_field_domain(name: String, dom: Tm): Result[Unit, PositivityError] {
-  match dom {
-    Tm::Ind(enum_name, args) => match enum_name == name {
-      True => match contains_enum(name, args) {
-        True => Err(PositivityError::Nested)
-        False => Ok(Unit)
-      }
-      False => match contains_enum(name, dom) {
-        True => Err(PositivityError::Nested)
-        False => Ok(Unit)
-      }
-    }
-    Tm::Pi(_, inner_dom, cod) => match contains_enum(name, inner_dom) {
-      True => Err(PositivityError::Negative)
-      False => check_field_domain(name, cod)
-    }
-    Tm::Var(_) => Ok(Unit)
-    Tm::Const(_) => Ok(Unit)
-    Tm::Ty(_) => Ok(Unit)
-    Tm::PropTy => Ok(Unit)
-    Tm::NatLit(_) => Ok(Unit)
-    Tm::TNil => Ok(Unit)
-    Tm::TCons(_, _) => match contains_enum(name, dom) {
-      True => Err(PositivityError::Nested)
-      False => Ok(Unit)
-    }
-    Tm::Ctor(_, _, _) => match contains_enum(name, dom) {
-      True => Err(PositivityError::Nested)
-      False => Ok(Unit)
-    }
-    Tm::Lam(_, inner_dom, body) => match contains_enum(name, inner_dom) {
-      True => Err(PositivityError::Negative)
-      False => check_field_domain(name, body)
-    }
-    Tm::App(_, _) => match contains_enum(name, dom) {
-      True => Err(PositivityError::Nested)
-      False => Ok(Unit)
-    }
-    Tm::Match(_, _) => match contains_enum(name, dom) {
-      True => Err(PositivityError::Nested)
-      False => Ok(Unit)
-    }
-    Tm::TBrNil => Ok(Unit)
-    Tm::TBrCons(_, _, _, _) => match contains_enum(name, dom) {
-      True => Err(PositivityError::Nested)
-      False => Ok(Unit)
-    }
-    Tm::Eq(_, _) => match contains_enum(name, dom) {
-      True => Err(PositivityError::Nested)
-      False => Ok(Unit)
-    }
-    Tm::ReflTm(_) => match contains_enum(name, dom) {
-      True => Err(PositivityError::Nested)
-      False => Ok(Unit)
-    }
-    Tm::J(_, _, _, _, _, _) => match contains_enum(name, dom) {
-      True => Err(PositivityError::Nested)
-      False => Ok(Unit)
-    }
-  }
+  if dom is Tm::Ind(enum_name, args) { if enum_name == name { if contains_enum(name, args) { Err(PositivityError::Nested) } else { Ok(Unit) } } else { if contains_enum(name, dom) { Err(PositivityError::Nested) } else { Ok(Unit) } } }
+  Tm::Pi(_, inner_dom, cod) { if contains_enum(name, inner_dom) { Err(PositivityError::Negative) } else { check_field_domain(name, cod) } }
+  Tm::Var(_) { Ok(Unit) }
+  Tm::Const(_) { Ok(Unit) }
+  Tm::Ty(_) { Ok(Unit) }
+  Tm::PropTy { Ok(Unit) }
+  Tm::NatLit(_) { Ok(Unit) }
+  Tm::TNil { Ok(Unit) }
+  Tm::TCons(_, _) { if contains_enum(name, dom) { Err(PositivityError::Nested) } else { Ok(Unit) } }
+  Tm::Ctor(_, _, _) { if contains_enum(name, dom) { Err(PositivityError::Nested) } else { Ok(Unit) } }
+  Tm::Lam(_, inner_dom, body) { if contains_enum(name, inner_dom) { Err(PositivityError::Negative) } else { check_field_domain(name, body) } }
+  Tm::App(_, _) { if contains_enum(name, dom) { Err(PositivityError::Nested) } else { Ok(Unit) } }
+  Tm::Match(_, _) { if contains_enum(name, dom) { Err(PositivityError::Nested) } else { Ok(Unit) } }
+  Tm::TBrNil { Ok(Unit) }
+  Tm::TBrCons(_, _, _, _) { if contains_enum(name, dom) { Err(PositivityError::Nested) } else { Ok(Unit) } }
+  Tm::Eq(_, _) { if contains_enum(name, dom) { Err(PositivityError::Nested) } else { Ok(Unit) } }
+  Tm::ReflTm(_) { if contains_enum(name, dom) { Err(PositivityError::Nested) } else { Ok(Unit) } }
+  Tm::J(_, _, _, _, _, _) { if contains_enum(name, dom) { Err(PositivityError::Nested) } else { Ok(Unit) } }
 }
 
 pub fn check_ctor_positivity(name: String, ty: Tm): Result[Unit, PositivityError] {
-  match ty {
-    Tm::Pi(_, dom, cod) => match check_field_domain(name, dom) {
-      Ok(Unit) => check_ctor_positivity(name, cod)
-      Err(e) => Err(e)
-    }
-    Tm::Var(_) => Ok(Unit)
-    Tm::Const(_) => Ok(Unit)
-    Tm::Ty(_) => Ok(Unit)
-    Tm::PropTy => Ok(Unit)
-    Tm::TNil => Ok(Unit)
-    Tm::TCons(_, _) => Ok(Unit)
-    Tm::Ind(_, _) => Ok(Unit)
-    Tm::Ctor(_, _, _) => Ok(Unit)
-    Tm::Lam(_, _, _) => Ok(Unit)
-    Tm::App(_, _) => Ok(Unit)
-    Tm::Match(_, _) => Ok(Unit)
-    Tm::TBrNil => Ok(Unit)
-    Tm::TBrCons(_, _, _, _) => Ok(Unit)
-    Tm::Eq(_, _) => Ok(Unit)
-    Tm::ReflTm(_) => Ok(Unit)
-    Tm::J(_, _, _, _, _, _) => Ok(Unit)
-    Tm::NatLit(_) => Ok(Unit)
+  if ty is Tm::Pi(_, dom, cod) {
+    if check_field_domain(name, dom) is Ok(Unit) { check_ctor_positivity(name, cod) }
+    Err(e) { Err(e) }
   }
+  Tm::Var(_) { Ok(Unit) }
+  Tm::Const(_) { Ok(Unit) }
+  Tm::Ty(_) { Ok(Unit) }
+  Tm::PropTy { Ok(Unit) }
+  Tm::TNil { Ok(Unit) }
+  Tm::TCons(_, _) { Ok(Unit) }
+  Tm::Ind(_, _) { Ok(Unit) }
+  Tm::Ctor(_, _, _) { Ok(Unit) }
+  Tm::Lam(_, _, _) { Ok(Unit) }
+  Tm::App(_, _) { Ok(Unit) }
+  Tm::Match(_, _) { Ok(Unit) }
+  Tm::TBrNil { Ok(Unit) }
+  Tm::TBrCons(_, _, _, _) { Ok(Unit) }
+  Tm::Eq(_, _) { Ok(Unit) }
+  Tm::ReflTm(_) { Ok(Unit) }
+  Tm::J(_, _, _, _, _, _) { Ok(Unit) }
+  Tm::NatLit(_) { Ok(Unit) }
 }
 
 pub fn check_ctors_positivity(name: String, ctors: CtorList): Result[Unit, PositivityError] {
-  match ctors {
-    CtorList::CNil => Ok(Unit)
-    CtorList::CCons(CtorInfo::CtorData(_, _, _, _, _, ty), rest) => match check_ctor_positivity(name, ty) {
-      Ok(Unit) => check_ctors_positivity(name, rest)
-      Err(e) => Err(e)
-    }
+  if ctors is CtorList::CNil { Ok(Unit) }
+  CtorList::CCons(CtorInfo::CtorData(_, _, _, _, _, ty), rest) {
+    if check_ctor_positivity(name, ty) is Ok(Unit) { check_ctors_positivity(name, rest) }
+    Err(e) { Err(e) }
   }
 }
 
@@ -169,9 +83,7 @@ pub fn check_positivity(
   globals: fn(String) -> Option[EnumInfo],
   name: String
 ): Result[Unit, PositivityError] {
-  match globals(name) {
-    Some(EnumInfo::EnumData(_, _, _, _, ctors)) => check_ctors_positivity(name, ctors)
-    Some(EnumInfo::FnData(_, _, _)) => Err(PositivityError::Unknown)
-    None => Err(PositivityError::Unknown)
-  }
+  if globals(name) is Some(EnumInfo::EnumData(_, _, _, _, ctors)) { check_ctors_positivity(name, ctors) }
+  Some(EnumInfo::FnData(_, _, _)) { Err(PositivityError::Unknown) }
+  None { Err(PositivityError::Unknown) }
 }

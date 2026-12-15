@@ -16,12 +16,10 @@ pub enum EnumWalk {
 /// larger than the enum. A proposition may store data; it just cannot be
 /// eliminated into a type.
 pub fn fits_universe(enum_sort: Sort, member_sort: Sort): Bool {
-  match enum_sort {
-    Sort::SProp => True
-    Sort::SType(level) => match member_sort {
-      Sort::SProp => True
-      Sort::SType(member_level) => member_level <= level
-    }
+  if enum_sort is Sort::SProp { True }
+  Sort::SType(level) {
+    if member_sort is Sort::SProp { True }
+    Sort::SType(member_level) { member_level <= level }
   }
 }
 
@@ -31,10 +29,8 @@ fn sort_of_tm(
   ctx: List[Val],
   tm: Tm
 ): Result[Sort, KernelError] {
-  match kernel::core::infer::infer(fuel, globals, ctx, tm) {
-    Err(e) => Err(e)
-    Ok(ty) => kernel::core::infer::infer_sort(fuel, globals, ctx, ty)
-  }
+  if kernel::core::infer::infer(fuel, globals, ctx, tm) is Err(e) { Err(e) }
+  Ok(ty) { kernel::core::infer::infer_sort(fuel, globals, ctx, ty) }
 }
 
 fn eval_in_ctx(fuel: U32, ctx: List[Val], tm: Tm): Result[Val, KernelError] {
@@ -42,28 +38,26 @@ fn eval_in_ctx(fuel: U32, ctx: List[Val], tm: Tm): Result[Val, KernelError] {
 }
 
 pub fn tm_spine_len(fuel: U32, tm: Tm): U32 {
-  match fuel == 0u32 {
-    True => 0u32
-    False => match tm {
-      Tm::TNil => 0u32
-      Tm::TCons(_, rest) => 1u32 + tm_spine_len(fuel - 1u32, rest)
-      Tm::Var(_) => 0u32
-      Tm::Const(_) => 0u32
-      Tm::Ty(_) => 0u32
-      Tm::PropTy => 0u32
-      Tm::Ind(_, _) => 0u32
-      Tm::Ctor(_, _, _) => 0u32
-      Tm::Pi(_, _, _) => 0u32
-      Tm::Lam(_, _, _) => 0u32
-      Tm::App(_, _) => 0u32
-      Tm::Match(_, _) => 0u32
-      Tm::TBrNil => 0u32
-      Tm::TBrCons(_, _, _, _) => 0u32
-      Tm::Eq(_, _) => 0u32
-      Tm::ReflTm(_) => 0u32
-      Tm::J(_, _, _, _, _, _) => 0u32
-      Tm::NatLit(_) => 0u32
-    }
+  if fuel == 0u32 { 0u32 }
+  else {
+    if tm is Tm::TNil { 0u32 }
+    Tm::TCons(_, rest) { 1u32 + tm_spine_len(fuel - 1u32, rest) }
+    Tm::Var(_) { 0u32 }
+    Tm::Const(_) { 0u32 }
+    Tm::Ty(_) { 0u32 }
+    Tm::PropTy { 0u32 }
+    Tm::Ind(_, _) { 0u32 }
+    Tm::Ctor(_, _, _) { 0u32 }
+    Tm::Pi(_, _, _) { 0u32 }
+    Tm::Lam(_, _, _) { 0u32 }
+    Tm::App(_, _) { 0u32 }
+    Tm::Match(_, _) { 0u32 }
+    Tm::TBrNil { 0u32 }
+    Tm::TBrCons(_, _, _, _) { 0u32 }
+    Tm::Eq(_, _) { 0u32 }
+    Tm::ReflTm(_) { 0u32 }
+    Tm::J(_, _, _, _, _, _) { 0u32 }
+    Tm::NatLit(_) { 0u32 }
   }
 }
 
@@ -74,42 +68,42 @@ fn walk_params(
   ctx: List[Val],
   ty: Tm
 ): Result[EnumWalk, KernelError] {
-  match fuel == 0u32 {
-    True => Err(KernelError::OutOfFuel)
-    False => match remaining == 0u32 {
-      True => Ok(EnumWalk::EParams(ctx, ty))
-      False => match ty {
-        Tm::Pi(_, dom, cod) => match sort_of_tm(fuel - 1u32, globals, ctx, dom) {
-          Err(e) => Err(e)
-          Ok(_) => match eval_in_ctx(fuel - 1u32, ctx, dom) {
-            Err(e) => Err(e)
-            Ok(value) => walk_params(
-              fuel - 1u32,
-              globals,
-              remaining - 1u32,
-              Cons(value, ctx),
-              cod
-            )
+  if fuel == 0u32 { Err(KernelError::OutOfFuel) }
+  else {
+    if remaining == 0u32 { Ok(EnumWalk::EParams(ctx, ty)) }
+    else {
+      if ty is Tm::Pi(_, dom, cod) {
+        if sort_of_tm(fuel - 1u32, globals, ctx, dom) is Err(e) { Err(e) }
+        Ok(_) {
+          if eval_in_ctx(fuel - 1u32, ctx, dom) is Err(e) { Err(e) }
+          Ok(value) {
+            walk_params(
+                          fuel - 1u32,
+                          globals,
+                          remaining - 1u32,
+                          Cons(value, ctx),
+                          cod
+                        )
           }
         }
-        Tm::TNil => Err(KernelError::BadEnum)
-        Tm::TCons(_, _) => Err(KernelError::BadEnum)
-        Tm::Var(_) => Err(KernelError::BadEnum)
-        Tm::Const(_) => Err(KernelError::BadEnum)
-        Tm::Ty(_) => Err(KernelError::BadEnum)
-        Tm::PropTy => Err(KernelError::BadEnum)
-        Tm::Ind(_, _) => Err(KernelError::BadEnum)
-        Tm::Ctor(_, _, _) => Err(KernelError::BadEnum)
-        Tm::Lam(_, _, _) => Err(KernelError::BadEnum)
-        Tm::App(_, _) => Err(KernelError::BadEnum)
-        Tm::Match(_, _) => Err(KernelError::BadEnum)
-        Tm::TBrNil => Err(KernelError::BadEnum)
-        Tm::TBrCons(_, _, _, _) => Err(KernelError::BadEnum)
-        Tm::Eq(_, _) => Err(KernelError::BadEnum)
-        Tm::ReflTm(_) => Err(KernelError::BadEnum)
-        Tm::J(_, _, _, _, _, _) => Err(KernelError::BadEnum)
-        Tm::NatLit(_) => Err(KernelError::BadEnum)
       }
+      Tm::TNil { Err(KernelError::BadEnum) }
+      Tm::TCons(_, _) { Err(KernelError::BadEnum) }
+      Tm::Var(_) { Err(KernelError::BadEnum) }
+      Tm::Const(_) { Err(KernelError::BadEnum) }
+      Tm::Ty(_) { Err(KernelError::BadEnum) }
+      Tm::PropTy { Err(KernelError::BadEnum) }
+      Tm::Ind(_, _) { Err(KernelError::BadEnum) }
+      Tm::Ctor(_, _, _) { Err(KernelError::BadEnum) }
+      Tm::Lam(_, _, _) { Err(KernelError::BadEnum) }
+      Tm::App(_, _) { Err(KernelError::BadEnum) }
+      Tm::Match(_, _) { Err(KernelError::BadEnum) }
+      Tm::TBrNil { Err(KernelError::BadEnum) }
+      Tm::TBrCons(_, _, _, _) { Err(KernelError::BadEnum) }
+      Tm::Eq(_, _) { Err(KernelError::BadEnum) }
+      Tm::ReflTm(_) { Err(KernelError::BadEnum) }
+      Tm::J(_, _, _, _, _, _) { Err(KernelError::BadEnum) }
+      Tm::NatLit(_) { Err(KernelError::BadEnum) }
     }
   }
 }
@@ -123,57 +117,52 @@ fn walk_fields(
   ty: Tm,
   all_props: Bool
 ): Result[EnumWalk, KernelError] {
-  match fuel == 0u32 {
-    True => Err(KernelError::OutOfFuel)
-    False => match remaining == 0u32 {
-      True => Ok(EnumWalk::EFields(ctx, ty, all_props))
-      False => match ty {
-        Tm::Pi(_, dom, cod) => match sort_of_tm(fuel - 1u32, globals, ctx, dom) {
-          Err(e) => Err(e)
-          Ok(field_sort) => match fits_universe(enum_sort, field_sort) {
-            False => Err(KernelError::BadEnum)
-            True => match eval_in_ctx(fuel - 1u32, ctx, dom) {
-              Err(e) => Err(e)
-              Ok(value) => {
-                let field_prop: Bool = match field_sort {
-                  Sort::SProp => True
-                  Sort::SType(_) => False
-                }
-                let next_props: Bool = match all_props {
-                  True => field_prop
-                  False => False
-                }
-                walk_fields(
-                  fuel - 1u32,
-                  globals,
-                  enum_sort,
-                  remaining - 1u32,
-                  Cons(value, ctx),
-                  cod,
-                  next_props
-                )
-              }
+  if fuel == 0u32 { Err(KernelError::OutOfFuel) }
+  else {
+    if remaining == 0u32 { Ok(EnumWalk::EFields(ctx, ty, all_props)) }
+    else {
+      if ty is Tm::Pi(_, dom, cod) {
+        if sort_of_tm(fuel - 1u32, globals, ctx, dom) is Err(e) { Err(e) }
+        Ok(field_sort) {
+          if fits_universe(enum_sort, field_sort) {
+            if eval_in_ctx(fuel - 1u32, ctx, dom) is Err(e) { Err(e) }
+            Ok(value) {
+              {
+                              let field_prop: Bool = if field_sort is Sort::SProp { True }
+                              Sort::SType(_) { False }
+                              let next_props: Bool = if all_props { field_prop } else { False }
+                              walk_fields(
+                                fuel - 1u32,
+                                globals,
+                                enum_sort,
+                                remaining - 1u32,
+                                Cons(value, ctx),
+                                cod,
+                                next_props
+                              )
+                            }
             }
           }
+          else { Err(KernelError::BadEnum) }
         }
-        Tm::TNil => Err(KernelError::BadEnum)
-        Tm::TCons(_, _) => Err(KernelError::BadEnum)
-        Tm::Var(_) => Err(KernelError::BadEnum)
-        Tm::Const(_) => Err(KernelError::BadEnum)
-        Tm::Ty(_) => Err(KernelError::BadEnum)
-        Tm::PropTy => Err(KernelError::BadEnum)
-        Tm::Ind(_, _) => Err(KernelError::BadEnum)
-        Tm::Ctor(_, _, _) => Err(KernelError::BadEnum)
-        Tm::Lam(_, _, _) => Err(KernelError::BadEnum)
-        Tm::App(_, _) => Err(KernelError::BadEnum)
-        Tm::Match(_, _) => Err(KernelError::BadEnum)
-        Tm::TBrNil => Err(KernelError::BadEnum)
-        Tm::TBrCons(_, _, _, _) => Err(KernelError::BadEnum)
-        Tm::Eq(_, _) => Err(KernelError::BadEnum)
-        Tm::ReflTm(_) => Err(KernelError::BadEnum)
-        Tm::J(_, _, _, _, _, _) => Err(KernelError::BadEnum)
-        Tm::NatLit(_) => Err(KernelError::BadEnum)
       }
+      Tm::TNil { Err(KernelError::BadEnum) }
+      Tm::TCons(_, _) { Err(KernelError::BadEnum) }
+      Tm::Var(_) { Err(KernelError::BadEnum) }
+      Tm::Const(_) { Err(KernelError::BadEnum) }
+      Tm::Ty(_) { Err(KernelError::BadEnum) }
+      Tm::PropTy { Err(KernelError::BadEnum) }
+      Tm::Ind(_, _) { Err(KernelError::BadEnum) }
+      Tm::Ctor(_, _, _) { Err(KernelError::BadEnum) }
+      Tm::Lam(_, _, _) { Err(KernelError::BadEnum) }
+      Tm::App(_, _) { Err(KernelError::BadEnum) }
+      Tm::Match(_, _) { Err(KernelError::BadEnum) }
+      Tm::TBrNil { Err(KernelError::BadEnum) }
+      Tm::TBrCons(_, _, _, _) { Err(KernelError::BadEnum) }
+      Tm::Eq(_, _) { Err(KernelError::BadEnum) }
+      Tm::ReflTm(_) { Err(KernelError::BadEnum) }
+      Tm::J(_, _, _, _, _, _) { Err(KernelError::BadEnum) }
+      Tm::NatLit(_) { Err(KernelError::BadEnum) }
     }
   }
 }
@@ -185,34 +174,29 @@ fn check_indices(
   ctx: List[Val],
   indices: Tm
 ): Result[Unit, KernelError] {
-  match fuel == 0u32 {
-    True => Err(KernelError::OutOfFuel)
-    False => match indices {
-      Tm::TNil => Ok(Unit)
-      Tm::TCons(index, rest) => match sort_of_tm(fuel - 1u32, globals, ctx, index) {
-        Err(e) => Err(e)
-        Ok(index_sort) => match fits_universe(enum_sort, index_sort) {
-          False => Err(KernelError::BadEnum)
-          True => check_indices(fuel - 1u32, globals, enum_sort, ctx, rest)
-        }
-      }
-      Tm::Var(_) => Err(KernelError::BadEnum)
-      Tm::Const(_) => Err(KernelError::BadEnum)
-      Tm::Ty(_) => Err(KernelError::BadEnum)
-      Tm::PropTy => Err(KernelError::BadEnum)
-      Tm::Ind(_, _) => Err(KernelError::BadEnum)
-      Tm::Ctor(_, _, _) => Err(KernelError::BadEnum)
-      Tm::Pi(_, _, _) => Err(KernelError::BadEnum)
-      Tm::Lam(_, _, _) => Err(KernelError::BadEnum)
-      Tm::App(_, _) => Err(KernelError::BadEnum)
-      Tm::Match(_, _) => Err(KernelError::BadEnum)
-      Tm::TBrNil => Err(KernelError::BadEnum)
-      Tm::TBrCons(_, _, _, _) => Err(KernelError::BadEnum)
-      Tm::Eq(_, _) => Err(KernelError::BadEnum)
-      Tm::ReflTm(_) => Err(KernelError::BadEnum)
-      Tm::J(_, _, _, _, _, _) => Err(KernelError::BadEnum)
-      Tm::NatLit(_) => Err(KernelError::BadEnum)
+  if fuel == 0u32 { Err(KernelError::OutOfFuel) }
+  else {
+    if indices is Tm::TNil { Ok(Unit) }
+    Tm::TCons(index, rest) {
+      if sort_of_tm(fuel - 1u32, globals, ctx, index) is Err(e) { Err(e) }
+      Ok(index_sort) { if fits_universe(enum_sort, index_sort) { check_indices(fuel - 1u32, globals, enum_sort, ctx, rest) } else { Err(KernelError::BadEnum) } }
     }
+    Tm::Var(_) { Err(KernelError::BadEnum) }
+    Tm::Const(_) { Err(KernelError::BadEnum) }
+    Tm::Ty(_) { Err(KernelError::BadEnum) }
+    Tm::PropTy { Err(KernelError::BadEnum) }
+    Tm::Ind(_, _) { Err(KernelError::BadEnum) }
+    Tm::Ctor(_, _, _) { Err(KernelError::BadEnum) }
+    Tm::Pi(_, _, _) { Err(KernelError::BadEnum) }
+    Tm::Lam(_, _, _) { Err(KernelError::BadEnum) }
+    Tm::App(_, _) { Err(KernelError::BadEnum) }
+    Tm::Match(_, _) { Err(KernelError::BadEnum) }
+    Tm::TBrNil { Err(KernelError::BadEnum) }
+    Tm::TBrCons(_, _, _, _) { Err(KernelError::BadEnum) }
+    Tm::Eq(_, _) { Err(KernelError::BadEnum) }
+    Tm::ReflTm(_) { Err(KernelError::BadEnum) }
+    Tm::J(_, _, _, _, _, _) { Err(KernelError::BadEnum) }
+    Tm::NatLit(_) { Err(KernelError::BadEnum) }
   }
 }
 
@@ -225,51 +209,49 @@ fn check_ctor(
   num_fields: U32,
   ty: Tm
 ): Result[Bool, KernelError] {
-  match walk_params(fuel, globals, num_params, Nil, ty) {
-    Err(e) => Err(e)
-    Ok(EnumWalk::EParams(ctx, rest)) => match walk_fields(
-      fuel,
-      globals,
-      enum_sort,
-      num_fields,
-      ctx,
-      rest,
-      True
-    ) {
-      Err(e) => Err(e)
-      Ok(EnumWalk::EParams(_, _)) => Err(KernelError::BadEnum)
-      Ok(EnumWalk::EFields(field_ctx, result, all_props)) => match result {
-        Tm::Ind(result_name, args) => match result_name == enum_name {
-          False => Err(KernelError::BadEnum)
-          True => match tm_spine_len(1000000u32, args) == num_params {
-            False => Err(KernelError::BadEnum)
-            True => match check_indices(fuel, globals, enum_sort, field_ctx, args) {
-              Err(e) => Err(e)
-              Ok(Unit) => Ok(all_props)
-            }
+  if walk_params(fuel, globals, num_params, Nil, ty) is Err(e) { Err(e) }
+  Ok(EnumWalk::EParams(ctx, rest)) {
+    if walk_fields(
+          fuel,
+          globals,
+          enum_sort,
+          num_fields,
+          ctx,
+          rest,
+          True
+        ) is Err(e) { Err(e) }
+    Ok(EnumWalk::EParams(_, _)) { Err(KernelError::BadEnum) }
+    Ok(EnumWalk::EFields(field_ctx, result, all_props)) {
+      if result is Tm::Ind(result_name, args) {
+        if result_name == enum_name {
+          if tm_spine_len(1000000u32, args) == num_params {
+            if check_indices(fuel, globals, enum_sort, field_ctx, args) is Err(e) { Err(e) }
+            Ok(Unit) { Ok(all_props) }
           }
+          else { Err(KernelError::BadEnum) }
         }
-        Tm::TNil => Err(KernelError::BadEnum)
-        Tm::TCons(_, _) => Err(KernelError::BadEnum)
-        Tm::Var(_) => Err(KernelError::BadEnum)
-        Tm::Const(_) => Err(KernelError::BadEnum)
-        Tm::Ty(_) => Err(KernelError::BadEnum)
-        Tm::PropTy => Err(KernelError::BadEnum)
-        Tm::Ctor(_, _, _) => Err(KernelError::BadEnum)
-        Tm::Pi(_, _, _) => Err(KernelError::BadEnum)
-        Tm::Lam(_, _, _) => Err(KernelError::BadEnum)
-        Tm::App(_, _) => Err(KernelError::BadEnum)
-        Tm::Match(_, _) => Err(KernelError::BadEnum)
-        Tm::TBrNil => Err(KernelError::BadEnum)
-        Tm::TBrCons(_, _, _, _) => Err(KernelError::BadEnum)
-        Tm::Eq(_, _) => Err(KernelError::BadEnum)
-        Tm::ReflTm(_) => Err(KernelError::BadEnum)
-        Tm::J(_, _, _, _, _, _) => Err(KernelError::BadEnum)
-        Tm::NatLit(_) => Err(KernelError::BadEnum)
+        else { Err(KernelError::BadEnum) }
       }
+      Tm::TNil { Err(KernelError::BadEnum) }
+      Tm::TCons(_, _) { Err(KernelError::BadEnum) }
+      Tm::Var(_) { Err(KernelError::BadEnum) }
+      Tm::Const(_) { Err(KernelError::BadEnum) }
+      Tm::Ty(_) { Err(KernelError::BadEnum) }
+      Tm::PropTy { Err(KernelError::BadEnum) }
+      Tm::Ctor(_, _, _) { Err(KernelError::BadEnum) }
+      Tm::Pi(_, _, _) { Err(KernelError::BadEnum) }
+      Tm::Lam(_, _, _) { Err(KernelError::BadEnum) }
+      Tm::App(_, _) { Err(KernelError::BadEnum) }
+      Tm::Match(_, _) { Err(KernelError::BadEnum) }
+      Tm::TBrNil { Err(KernelError::BadEnum) }
+      Tm::TBrCons(_, _, _, _) { Err(KernelError::BadEnum) }
+      Tm::Eq(_, _) { Err(KernelError::BadEnum) }
+      Tm::ReflTm(_) { Err(KernelError::BadEnum) }
+      Tm::J(_, _, _, _, _, _) { Err(KernelError::BadEnum) }
+      Tm::NatLit(_) { Err(KernelError::BadEnum) }
     }
-    Ok(EnumWalk::EFields(_, _, _)) => Err(KernelError::BadEnum)
   }
+  Ok(EnumWalk::EFields(_, _, _)) { Err(KernelError::BadEnum) }
 }
 
 fn check_ctor_list(
@@ -283,60 +265,50 @@ fn check_ctor_list(
   count: U32,
   first: Bool
 ): Result[Bool, KernelError] {
-  match fuel == 0u32 {
-    True => Err(KernelError::OutOfFuel)
-    False => match ctors {
-      CtorList::CNil => {
-        let eliminable: Bool = match enum_sort {
-          Sort::SProp => match count == 0u32 {
-            True => True
-            False => match count == 1u32 {
-              True => first
-              False => False
+  if fuel == 0u32 { Err(KernelError::OutOfFuel) }
+  else {
+    if ctors is CtorList::CNil {
+      {
+              let eliminable: Bool = if enum_sort is Sort::SProp { if count == 0u32 { True } else { if count == 1u32 { first } else { False } } }
+              Sort::SType(_) { False }
+              Ok(eliminable)
+            }
+    }
+    CtorList::CCons(CtorInfo::CtorData(_, ctor_enum, ctor_index, ctor_params, num_fields, ty), rest) {
+      if ctor_enum == enum_name {
+        if ctor_index == index {
+          if ctor_params == num_params {
+            if check_ctor(
+                            fuel - 1u32,
+                            globals,
+                            enum_name,
+                            enum_sort,
+                            num_params,
+                            num_fields,
+                            ty
+                          ) is Err(e) { Err(e) }
+            Ok(ctor_ok) {
+              {
+                                let next_first = if count == 0u32 { ctor_ok } else { first }
+                                check_ctor_list(
+                                  fuel - 1u32,
+                                  globals,
+                                  enum_name,
+                                  enum_sort,
+                                  num_params,
+                                  rest,
+                                  index + 1u32,
+                                  count + 1u32,
+                                  next_first
+                                )
+                              }
             }
           }
-          Sort::SType(_) => False
+          else { Err(KernelError::BadEnum) }
         }
-        Ok(eliminable)
+        else { Err(KernelError::BadEnum) }
       }
-      CtorList::CCons(CtorInfo::CtorData(_, ctor_enum, ctor_index, ctor_params, num_fields, ty), rest) =>
-        match ctor_enum == enum_name {
-          False => Err(KernelError::BadEnum)
-          True => match ctor_index == index {
-            False => Err(KernelError::BadEnum)
-            True => match ctor_params == num_params {
-              False => Err(KernelError::BadEnum)
-              True => match check_ctor(
-                fuel - 1u32,
-                globals,
-                enum_name,
-                enum_sort,
-                num_params,
-                num_fields,
-                ty
-              ) {
-                Err(e) => Err(e)
-                Ok(ctor_ok) => {
-                  let next_first = match count == 0u32 {
-                    True => ctor_ok
-                    False => first
-                  }
-                  check_ctor_list(
-                    fuel - 1u32,
-                    globals,
-                    enum_name,
-                    enum_sort,
-                    num_params,
-                    rest,
-                    index + 1u32,
-                    count + 1u32,
-                    next_first
-                  )
-                }
-              }
-            }
-          }
-        }
+      else { Err(KernelError::BadEnum) }
     }
   }
 }
@@ -350,22 +322,22 @@ pub fn check_enum(
   globals: fn(String) -> Option[EnumInfo],
   name: String
 ): Result[Bool, KernelError] {
-  match fuel == 0u32 {
-    True => Err(KernelError::OutOfFuel)
-    False => match globals(name) {
-      Some(EnumInfo::EnumData(_, num_params, sort, _, ctors)) => check_ctor_list(
-        fuel - 1u32,
-        globals,
-        name,
-        sort,
-        num_params,
-        ctors,
-        0u32,
-        0u32,
-        False
-      )
-      Some(EnumInfo::FnData(_, _, _)) => Err(KernelError::UnknownEnum)
-      None => Err(KernelError::UnknownEnum)
+  if fuel == 0u32 { Err(KernelError::OutOfFuel) }
+  else {
+    if globals(name) is Some(EnumInfo::EnumData(_, num_params, sort, _, ctors)) {
+      check_ctor_list(
+              fuel - 1u32,
+              globals,
+              name,
+              sort,
+              num_params,
+              ctors,
+              0u32,
+              0u32,
+              False
+            )
     }
+    Some(EnumInfo::FnData(_, _, _)) { Err(KernelError::UnknownEnum) }
+    None { Err(KernelError::UnknownEnum) }
   }
 }
