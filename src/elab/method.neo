@@ -9,7 +9,30 @@ use super::CtorSig
 use super::ElabError
 
 pub fn method_prim(type_name: String, method: String): Option[String] {
-  if type_name == "String" { if method == "length" { Some("str_length") } else { if method == "slice" { Some("str_slice") } else { if method == "concat" { Some("str_concat") } else { if method == "to_bytes" { Some("str_to_bytes") } else { None } } } } } else { if type_name == "Bytes" { if method == "length" { Some("bytes_length") } else { if method == "slice" { Some("bytes_slice") } else { if method == "concat" { Some("bytes_concat") } else { if method == "get" { Some("bytes_get") } else { None } } } } } else { if type_name == "U32" { if method == "to_byte" { Some("bytes_from_u32") } else { None } } else { None } } }
+  if type_name == "String" {
+    if method == "length" { Some("str_length") }
+    else if method == "slice" { Some("str_slice") }
+    else if method == "concat" { Some("str_concat") }
+    else if method == "to_bytes" { Some("str_to_bytes") }
+    else { None }
+  }
+  else if type_name == "Bytes" {
+    if method == "length" { Some("bytes_length") }
+    else if method == "slice" { Some("bytes_slice") }
+    else if method == "concat" { Some("bytes_concat") }
+    else if method == "get" { Some("bytes_get") }
+    else { None }
+  }
+  else if type_name == "U32" {
+    if method == "to_byte" { Some("bytes_from_u32") }
+    else if method == "cmp" { Some("u32_cmp") }
+    else { None }
+  }
+  else if type_name == "Nat" {
+    if method == "cmp" { Some("nat_cmp") }
+    else { None }
+  }
+  else { None }
 }
 
 pub fn elab_method_expr(
@@ -312,7 +335,10 @@ pub fn array_method_head(
   type_args: core::Val,
   ctx: List[core::Val]
 ): Result[Option[core::Tm], ElabError] {
-  if method == "length" { array_method_apply("array_length", type_args, ctx) } else { if method == "get" { array_method_apply("array_get_option", type_args, ctx) } else { Ok(None) } }
+  if method == "length" { array_method_apply("array_length", type_args, ctx) }
+  else if method == "get" { array_method_apply("array_get_option", type_args, ctx) }
+  else if method == "set" { array_method_apply("array_set_option", type_args, ctx) }
+  else { Ok(None) }
 }
 
 pub fn array_method_apply(
@@ -353,11 +379,49 @@ pub fn array_method_apply(
 pub fn user_method_head(
   globals: fn(String) -> Option[core::EnumInfo],
   type_name: String,
-  method: String
+  method: String,
+  type_args: core::Val,
+  ctx: List[core::Val]
 ): Result[Option[core::Tm], ElabError] {
   let name = resolve::paths::method_global(type_name, method)
-  if globals(name) is Some(_) { Ok(Some(core::Tm::Const(name))) }
+  if globals(name) is Some(_) {
+    if method_type_app(1000u32, core::Tm::Const(name), type_args, ctx) is Err(e) { Err(e) }
+    Ok(tm) { Ok(Some(tm)) }
+  }
   None { Ok(None) }
+}
+
+/// Apply an impl's type parameters to its method. A user method global takes
+/// the target's type arguments first, then the receiver and the explicit
+/// arguments, mirroring the signature produced by `impl` flattening.
+fn method_type_app(
+  fuel: U32,
+  acc: core::Tm,
+  type_args: core::Val,
+  ctx: List[core::Val]
+): Result[core::Tm, ElabError] {
+  if fuel == 0u32 { Err(ElabError::Trace("method_type_app")) }
+  else {
+    if type_args is core::Val::VCons(first, rest) {
+      if core::eval::quote(
+            10000u32,
+            core::apply::ctx_len(ctx),
+            first
+          ) is Err(e) { Err(ElabError::Kernel(e)) }
+      Ok(arg_tm) { method_type_app(fuel - 1u32, core::Tm::App(acc, arg_tm), rest, ctx) }
+    }
+    core::Val::VNil { Ok(acc) }
+    core::Val::VVar(_) { Ok(acc) }
+    core::Val::VConst(_) { Ok(acc) }
+    core::Val::VType(_) { Ok(acc) }
+    core::Val::VProp { Ok(acc) }
+    core::Val::VInd(_, _) { Ok(acc) }
+    core::Val::VCtor(_, _, _) { Ok(acc) }
+    core::Val::VPi(_, _, _, _) { Ok(acc) }
+    core::Val::VLam(_, _, _, _) { Ok(acc) }
+    core::Val::VApp(_, _) { Ok(acc) }
+    core::Val::VError(e) { Err(ElabError::Kernel(e)) }
+  }
 }
 
 pub fn method_head(
@@ -368,7 +432,7 @@ pub fn method_head(
   ctx: List[core::Val]
 ): Result[Option[core::Tm], ElabError] {
   if method_prim(type_name, method) is Some(prim) { Ok(Some(core::Tm::Const(prim))) }
-  None { if type_name == "List" { if method == "len" { list_method_head("list_len", type_args, ctx) } else { if method == "is_empty" { list_method_head("list_is_empty", type_args, ctx) } else { if method == "append" { list_method_head("list_append", type_args, ctx) } else { if method == "reverse" { list_method_head("list_reverse_method", type_args, ctx) } else { if method == "to_vec" { list_method_head("vec_from_list", type_args, ctx) } else { Ok(None) } } } } } } else { if type_name == "Result" { Ok(None) } else { if type_name == "Option" { Ok(None) } else { if type_name == "String" { if method == "is_empty" { Ok(Some(core::Tm::Const("string_is_empty"))) } else { Ok(None) } } else { if type_name == "Bytes" { if method == "to_str" { Ok(Some(core::Tm::Const("bytes_to_str"))) } else { Ok(None) } } else { if type_name == "Vec" { vec_method_head(method, type_args, ctx) } else { if type_name == "Array" { array_method_head(method, type_args, ctx) } else { user_method_head(globals, type_name, method) } } } } } } } }
+  None { if type_name == "List" { if method == "len" { list_method_head("list_len", type_args, ctx) } else { if method == "is_empty" { list_method_head("list_is_empty", type_args, ctx) } else { if method == "append" { list_method_head("list_append", type_args, ctx) } else { if method == "reverse" { list_method_head("list_reverse_method", type_args, ctx) } else { if method == "to_vec" { list_method_head("vec_from_list", type_args, ctx) } else { Ok(None) } } } } } } else { if type_name == "Result" { Ok(None) } else { if type_name == "Option" { Ok(None) } else { if type_name == "String" { if method == "is_empty" { Ok(Some(core::Tm::Const("string_is_empty"))) } else { Ok(None) } } else { if type_name == "Bytes" { if method == "to_str" { Ok(Some(core::Tm::Const("bytes_to_str"))) } else { Ok(None) } } else { if type_name == "Vec" { vec_method_head(method, type_args, ctx) } else { if type_name == "Array" { array_method_head(method, type_args, ctx) } else { user_method_head(globals, type_name, method, type_args, ctx) } } } } } } } }
 }
 
 pub fn list_method_head(

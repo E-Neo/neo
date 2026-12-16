@@ -11,6 +11,7 @@ use super::paths::target_name
 
 pub fn flatten_impl_methods(
   fuel: Nat,
+  impl_params: Surf,
   target: Surf,
   methods: List[Surf],
   decls: List[String],
@@ -30,11 +31,16 @@ pub fn flatten_impl_methods(
                     module,
                     short_name(target_name(target)).concat("_").concat(name)
                   )
-                  let flat = Surf::SFn(span, ns, module, qualified, is_pub, params, ret, body)
+                  let all_params = surf_append(
+                    impl_params,
+                    params
+                  )
+                  let flat = Surf::SFn(span, ns, module, qualified, is_pub, all_params, ret, body)
                   if resolve_item(k, module, decls, keys, aliases, flat, headers_only) is Err(e) { Err(e) }
                   Ok(resolved) {
                     flatten_impl_methods(
                                   k,
+                                  impl_params,
                                   target,
                                   rest,
                                   decls,
@@ -92,6 +98,15 @@ pub fn flatten_impl_methods(
       Surf::SAssert(_, _, _) { Err(Unit) }
     }
   }
+}
+
+fn surf_of_items(values: List[Surf]): Surf {
+  if values is Nil { Surf::SNil }
+  Cons(value, rest) { Surf::SCons(value, surf_of_items(rest)) }
+}
+
+pub fn surf_append(left: Surf, right: Surf): Surf {
+  surf_of_items(surface::to_list(1000, left).append(surface::to_list(1000, right)))
 }
 
 pub fn short_name(value: String): String {
