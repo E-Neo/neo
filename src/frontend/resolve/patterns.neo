@@ -12,8 +12,78 @@ use super::impls::first_segment
 use super::impls::join_path
 use super::impls::resolve_member
 use super::impls::rest_path
+use super::paths::parent_path
+use super::paths::resolve_drop_prefix
+use super::paths::resolve_starts_with
+
+/// Resolve a `super::` or `self::` path against a flattened module prefix.
+/// Returns `None` when the path is already relative to the current module.
+fn relative_path(fuel: Nat, module: String, path: String): Option[String] {
+  if fuel is Zero { None }
+  Succ(k) {
+    if resolve_starts_with(path, "super::") {
+      relative_path(
+        k,
+        parent_path(module),
+        resolve_drop_prefix(path, "super::")
+      )
+    }
+    else {
+      if resolve_starts_with(path, "self::") {
+        {
+                  let rest = resolve_drop_prefix(path, "self::")
+                  if module == "" { if rest == "" { Some("") } else { Some(rest) } }
+                  else { if rest == "" { Some(module) } else { Some(join_path(module, rest)) } }
+                }
+      }
+      else {
+        if module == "" { Some(path) }
+        else {
+          if path == "" { Some(module) } else { Some(join_path(module, path)) }
+        }
+      }
+    }
+  }
+}
+
+fn resolve_absolute_path(
+  path: String,
+  decls: List[String],
+  keys: List[CtorKey]
+): String {
+  if resolve_member(path, decls) { path }
+  else {
+    if find_ctor_path(path, keys) is Some(full) { full }
+    None {
+      if find_ctor_full(1000, path, keys) is Some(full) { full }
+      None { path }
+    }
+  }
+}
 
 pub fn resolve_path(
+  module: String,
+  path: String,
+  decls: List[String],
+  keys: List[CtorKey],
+  aliases: List[Alias]
+): String {
+  if resolve_starts_with(path, "super::") {
+    if relative_path(1000, module, path) is Some(abs) { resolve_absolute_path(abs, decls, keys) }
+    None { path }
+  }
+  else {
+    if resolve_starts_with(path, "self::") {
+      if relative_path(1000, module, path) is Some(abs) { resolve_absolute_path(abs, decls, keys) }
+      None { path }
+    }
+    else {
+      resolve_plain_path(module, path, decls, keys, aliases)
+    }
+  }
+}
+
+fn resolve_plain_path(
   module: String,
   path: String,
   decls: List[String],
