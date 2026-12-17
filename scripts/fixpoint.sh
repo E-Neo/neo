@@ -111,6 +111,173 @@ else
   fi
 fi
 
+echo "fixpoint: formatter and linter"
+fmt_root="$work/fmt-root"
+mkdir -p "$fmt_root"
+cp -a src "$fmt_root/src"
+fmt_status=0
+run_guest "$work/s2.wasm" fmt "$fmt_root/src" \
+  >"$work/fmt-corpus.log" 2>&1 || fmt_status=$?
+if [[ "$fmt_status" -ne 0 ]]; then
+  fail "S2 failed to format the compiler source"
+  sed 's/^/  /' "$work/fmt-corpus.log" >&2
+else
+  check_status=0
+  run_guest "$work/s2.wasm" fmt --check "$fmt_root/src" \
+    >"$work/fmt-check.log" 2>&1 || check_status=$?
+  if [[ "$check_status" -ne 0 ]]; then
+    fail "formatted source is not idempotent"
+    sed 's/^/  /' "$work/fmt-check.log" >&2
+  fi
+  while IFS= read -r file; do
+    lines="$(wc -l <"$file")"
+    if (( lines > 1000 )); then
+      fail "formatted $file has $lines lines (limit 1000)"
+    fi
+  done < <(find "$fmt_root/src" -type f -name '*.neo' | sort)
+
+  if ! run_guest "$work/s2.wasm" build "$fmt_root/src/driver.neo" \
+    -o "$work/fmt-driver.wasm" >"$work/fmt-build.log" 2>&1; then
+    fail "S2 failed to compile the formatted compiler source"
+    sed 's/^/  /' "$work/fmt-build.log" >&2
+  fi
+  test_build_status=0
+  run_guest "$work/s2.wasm" test "$fmt_root" \
+    -o "$work/fmt-tests.wasm" >"$work/fmt-test-build.log" 2>&1 || test_build_status=$?
+  if [[ "$test_build_status" -ne 0 ]]; then
+    fail "S2 failed to compile the formatted test suite"
+    sed 's/^/  /' "$work/fmt-test-build.log" >&2
+  else
+    test_run_status=0
+    wasmtime "$work/fmt-tests.wasm" >"$work/fmt-test-run.log" 2>&1 || test_run_status=$?
+    if [[ "$test_run_status" -ne 0 ]]; then
+      fail "the formatted test suite failed"
+      sed 's/^/  /' "$work/fmt-test-run.log" >&2
+    fi
+  fi
+
+  before_hash="$(find "$fmt_root/src" -type f -name '*.neo' \
+    -exec sha256sum {} + | sort | sha256sum)"
+  lint_status=0
+  run_guest "$work/s2.wasm" lint "$fmt_root/src" \
+    >"$work/lint-corpus.out" 2>"$work/lint-corpus.err" || lint_status=$?
+  after_hash="$(find "$fmt_root/src" -type f -name '*.neo' \
+    -exec sha256sum {} + | sort | sha256sum)"
+  if [[ "$lint_status" -ne 1 ]]; then
+    fail "S2 lint exited with status $lint_status on the compiler source, expected 1"
+  fi
+  if [[ "$before_hash" != "$after_hash" ]]; then
+    fail "lint modified files during the whole-source run"
+  fi
+  while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+    if [[ "$line" == *": nested-else-if: "* || "$line" == *": redundant-block: "* ]]; then
+      continue
+    fi
+    if [[ ! "$line" =~ ^.*:[0-9]+:[0-9]+:\ .+$ ]]; then
+      fail "unexpected lint output: $line"
+      break
+    fi
+  done <"$work/lint-corpus.err"
+  if ! grep -q "bytes_literal_non_ascii.neo:.*invalid escape sequence" \
+    "$work/lint-corpus.err"; then
+    fail "lint did not report the parse error in a rejected corpus file"
+  fi
+fi
+
+fixture="$work/fmt-fixture"
+mkdir -p "$fixture/sub"
+printf 'fn f(): U32 {\n\t1u32\n}\n' >"$fixture/a.neo"
+printf 'fn g(): U32 {\n  let a = 1u32\n  if a == 1u32 { 1u32 } else { if a == 2u32 { 2u32 } else { 3u32 } }\n}\n' >"$fixture/sub/b.neo"
+printf 'keep me\n' >"$fixture/ignored.txt"
+
+dirty_status=0
+run_guest "$work/s2.wasm" fmt --check "$fixture" \
+  >"$work/dirty.out" 2>"$work/dirty.err" || dirty_status=$?
+if [[ "$dirty_status" -ne 1 ]]; then
+  fail "fmt --check on an unformatted directory exited $dirty_status, expected 1"
+fi
+if ! grep -q "needs formatting" "$work/dirty.err"; then
+  fail "fmt --check did not report a file that needs formatting"
+fi
+
+if ! run_guest "$work/s2.wasm" fmt "$fixture" >"$work/fmt-fixture.log" 2>&1; then
+  fail "fmt failed on the directory fixture"
+  sed 's/^/  /' "$work/fmt-fixture.log" >&2
+fi
+clean_status=0
+run_guest "$work/s2.wasm" fmt --check "$fixture" \
+  >"$work/clean.out" 2>"$work/clean.err" || clean_status=$?
+if [[ "$clean_status" -ne 0 ]]; then
+  fail "fmt --check failed after formatting the directory fixture"
+  sed 's/^/  /' "$work/clean.err" >&2
+fi
+if [[ "$(cat "$fixture/ignored.txt")" != "keep me" ]]; then
+  fail "directory traversal modified a non-.neo file"
+fi
+if ! grep -q "else if" "$fixture/sub/b.neo"; then
+  fail "directory traversal did not format a nested file"
+fi
+run_guest "$work/s2.wasm" fmt --stdout "$fixture/a.neo" \
+  >"$work/stdout.neo" 2>"$work/stdout.err"
+if ! cmp -s "$work/stdout.neo" "$fixture/a.neo"; then
+  fail "fmt --stdout does not match the formatted file"
+fi
+
+if ! run_guest "$work/s2.wasm" lint "$fixture/a.neo" \
+  >"$work/lint-clean.out" 2>"$work/lint-clean.err"; then
+  fail "lint rejected the clean fixture"
+fi
+
+printf 'fn f(a: Bool): U32 {\n  if a { 1u32 } else { if a { 2u32 } else { 3u32 } }\n}\n' \
+  >"$work/lint-dirty.neo"
+lint_dirty_status=0
+run_guest "$work/s2.wasm" lint "$work/lint-dirty.neo" \
+  >"$work/lint-dirty.out" 2>"$work/lint-dirty.err" || lint_dirty_status=$?
+if [[ "$lint_dirty_status" -ne 1 ]]; then
+  fail "lint on a finding exited $lint_dirty_status, expected 1"
+fi
+if ! grep -q ":2:17: nested-else-if:" "$work/lint-dirty.err"; then
+  fail "lint did not report the nested else-if location"
+fi
+
+printf 'fn bad( {\n' >"$work/lint-bad.neo"
+lint_bad_status=0
+run_guest "$work/s2.wasm" lint "$work/lint-bad.neo" \
+  >"$work/lint-bad.out" 2>"$work/lint-bad.err" || lint_bad_status=$?
+if [[ "$lint_bad_status" -ne 1 ]]; then
+  fail "lint on a parse error exited $lint_bad_status, expected 1"
+fi
+if ! grep -q "lint-bad.neo:1:" "$work/lint-bad.err"; then
+  fail "lint did not report the parse error location"
+fi
+
+printf 'fn bad(): U32 {\n' >"$work/fmt-bad.neo"
+fmt_bad_status=0
+run_guest "$work/s2.wasm" fmt "$work/fmt-bad.neo" \
+  >"$work/fmt-bad.out" 2>"$work/fmt-bad.err" || fmt_bad_status=$?
+if [[ "$fmt_bad_status" -ne 1 ]]; then
+  fail "fmt on unbalanced input exited $fmt_bad_status, expected 1"
+fi
+
+for tool in fmt lint; do
+  missing_status=0
+  run_guest "$work/s2.wasm" "$tool" "$work/missing.neo" \
+    >"$work/missing-$tool.out" 2>"$work/missing-$tool.err" || missing_status=$?
+  if [[ "$missing_status" -ne 1 ]]; then
+    fail "$tool on a missing path exited $missing_status, expected 1"
+  fi
+  if ! has_message "could not read" "$work/missing-$tool.err"; then
+    fail "$tool did not explain the missing path"
+  fi
+  usage_status=0
+  run_guest "$work/s2.wasm" "$tool" \
+    >"$work/usage-$tool.out" 2>"$work/usage-$tool.err" || usage_status=$?
+  if [[ "$usage_status" -ne 1 ]]; then
+    fail "$tool without paths exited $usage_status, expected 1"
+  fi
+done
+
 echo "fixpoint: corpus differential"
 while IFS=$'\t' read -r path verdict message _; do
   [[ -z "$path" ]] && continue

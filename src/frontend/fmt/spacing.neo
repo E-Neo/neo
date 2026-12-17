@@ -1,0 +1,259 @@
+// Spacing and indentation-independent line-break analysis.
+use super::scan
+
+pub enum Prefs {
+  PMeta(Vec[U32], Vec[U32])
+}
+
+fn is_atom(p: String, p_word: Bool): Bool {
+  if p_word { True }
+  else if p == ")" { True }
+  else if p == "]" { True }
+  else { p == "}" }
+}
+
+fn amp_prefix(vec: Vec[scan::Tok], amp_index: U32): Bool {
+  if amp_index == 0u32 { True }
+  else {
+    let before = vec.get(amp_index - 1u32)
+    if scan::is_comment(before) { True }
+    else {
+      let text = scan::token_text(before)
+      if is_atom(text, scan::is_word(before)) { False } else { True }
+    }
+  }
+}
+
+pub fn gap_space(vec: Vec[scan::Tok], index: U32): U32 {
+  if index == 0u32 { 0u32 }
+  else {
+    let prev = vec.get(index - 1u32)
+    let cur = vec.get(index)
+    let p = scan::token_text(prev)
+    let c = scan::token_text(cur)
+    let pw = scan::is_word(prev)
+    if scan::is_comment(prev) { 0u32 }
+    else if scan::is_comment(cur) { 1u32 }
+    else if c == "," { 0u32 }
+    else if c == ";" { 0u32 }
+    else if c == ")" { 0u32 }
+    else if c == "]" { 0u32 }
+    else if c == "}" {
+      if p == "{" { 0u32 } else { 1u32 }
+    }
+    else if p == "(" { 0u32 }
+    else if p == "[" { 0u32 }
+    else if p == "#" { 0u32 }
+    else if p == "." { 0u32 }
+    else if c == "." { 0u32 }
+    else if p == "::" { 0u32 }
+    else if c == "::" { 0u32 }
+    else if c == ":" { 0u32 }
+    else if p == ":" { 1u32 }
+    else if c == "{" {
+      if p == "::" { 0u32 } else { 1u32 }
+    }
+    else if p == "{" { 1u32 }
+    else if p == "," { 1u32 }
+    else if p == "!" { 0u32 }
+    else if p == "&" {
+      if amp_prefix(vec, index - 1u32) { 0u32 } else { 1u32 }
+    }
+    else if c == "(" {
+      if p == "if" { 1u32 }
+      else if p == "and" { 1u32 }
+      else if p == "or" { 1u32 }
+      else if p == "is" { 1u32 }
+      else if p == "else" { 1u32 }
+      else if is_atom(p, pw) { 0u32 }
+      else { 1u32 }
+    }
+    else if c == "[" {
+      if is_atom(p, pw) { 0u32 } else { 1u32 }
+    }
+    else if c == "!" {
+      if p == "(" { 0u32 }
+      else if p == "[" { 0u32 }
+      else if p == "!" { 0u32 }
+      else { 1u32 }
+    }
+    else { 1u32 }
+  }
+}
+
+fn soft_after(p: String): Bool {
+  if p == "=" { True }
+  else if p == "->" { True }
+  else if p == "=>" { True }
+  else if p == "," { True }
+  else if p == ":" { True }
+  else if p == "+" { True }
+  else if p == "-" { True }
+  else if p == "*" { True }
+  else if p == "/" { True }
+  else if p == "%" { True }
+  else if p == "==" { True }
+  else if p == "!=" { True }
+  else if p == "<" { True }
+  else if p == "<=" { True }
+  else if p == ">" { True }
+  else if p == ">=" { True }
+  else if p == "&" { True }
+  else if p == "|" { True }
+  else if p == "^" { True }
+  else if p == "<<" { True }
+  else if p == ">>" { True }
+  else if p == "!" { True }
+  else if p == "if" { True }
+  else if p == "is" { True }
+  else if p == "and" { True }
+  else if p == "or" { True }
+  else if p == "else" { True }
+  else if p == "{" { True }
+  else if p == "(" { True }
+  else { p == "[" }
+}
+
+fn soft_pair(p: String, c: String): Bool {
+  if p == "{" { True }
+  else if c == "}" { True }
+  else if c == "{" { True }
+  else if c == "else" { True }
+  else if c == "is" { True }
+  else if c == "and" { True }
+  else if c == "or" { True }
+  else { soft_after(p) }
+}
+
+fn gap_is_hard(
+  vec: Vec[scan::Tok],
+  index: U32,
+  paren: U32,
+  bracket: U32,
+  use_depth: U32
+): Bool {
+  if paren > 0u32 { False }
+  else if bracket > 0u32 { False }
+  else if use_depth > 0u32 { False }
+  else {
+    let prev = vec.get(index - 1u32)
+    let cur = vec.get(index)
+    if scan::token_line(cur) <= scan::token_line(prev) { False }
+    else if scan::is_comment(prev) { True }
+    else if scan::is_comment(cur) { True }
+    else {
+      let p = scan::token_text(prev)
+      let c = scan::token_text(cur)
+      if soft_pair(p, c) { False } else { True }
+    }
+  }
+}
+
+pub fn build_hard(
+  fuel: U32,
+  vec: Vec[scan::Tok],
+  count: U32,
+  index: U32,
+  paren: U32,
+  bracket: U32,
+  braces: List[Bool],
+  use_depth: U32,
+  hard: Vec[Bool]
+): Vec[Bool] {
+  if fuel == 0u32 { hard }
+  else {
+    if index >= count { hard }
+    else {
+      let hard_here: Bool = if index == 0u32 { False } else { gap_is_hard(vec, index, paren, bracket, use_depth) }
+      let mut next_hard = hard
+      next_hard.set(index, hard_here)
+      let text = scan::token_text(vec.get(index))
+      let prev_text = if index == 0u32 { "" } else { scan::token_text(vec.get(index - 1u32)) }
+      if text == "(" {
+        build_hard(fuel - 1u32, vec, count, index + 1u32, paren + 1u32, bracket, braces, use_depth, next_hard)
+      }
+      else if text == ")" {
+        let p = if paren == 0u32 { 0u32 } else { paren - 1u32 }
+        build_hard(fuel - 1u32, vec, count, index + 1u32, p, bracket, braces, use_depth, next_hard)
+      }
+      else if text == "[" {
+        build_hard(fuel - 1u32, vec, count, index + 1u32, paren, bracket + 1u32, braces, use_depth, next_hard)
+      }
+      else if text == "]" {
+        let b = if bracket == 0u32 { 0u32 } else { bracket - 1u32 }
+        build_hard(fuel - 1u32, vec, count, index + 1u32, paren, b, braces, use_depth, next_hard)
+      }
+      else if text == "{" {
+        let is_use = prev_text == "::"
+        if is_use {
+          build_hard(fuel - 1u32, vec, count, index + 1u32, paren, bracket, Cons(True, braces), use_depth + 1u32, next_hard)
+        }
+        else {
+          build_hard(fuel - 1u32, vec, count, index + 1u32, paren, bracket, Cons(False, braces), use_depth, next_hard)
+        }
+      }
+      else if text == "}" {
+        if braces is Cons(was_use, rest) {
+          let d = if was_use {
+            if use_depth == 0u32 { 0u32 } else { use_depth - 1u32 }
+          }
+          else { use_depth }
+          build_hard(fuel - 1u32, vec, count, index + 1u32, paren, bracket, rest, d, next_hard)
+        }
+        else { build_hard(fuel - 1u32, vec, count, index + 1u32, paren, bracket, braces, use_depth, next_hard) }
+      }
+      else {
+        build_hard(fuel - 1u32, vec, count, index + 1u32, paren, bracket, braces, use_depth, next_hard)
+      }
+    }
+  }
+}
+
+pub fn build_cum(
+  fuel: U32,
+  vec: Vec[scan::Tok],
+  count: U32,
+  index: U32,
+  cum: Vec[U32]
+): Vec[U32] {
+  if fuel == 0u32 { cum }
+  else {
+    if index >= count { cum }
+    else {
+      let mut next = cum
+      let text = scan::token_text(vec.get(index))
+      next.set(index + 1u32, next.get(index) + gap_space(vec, index) + text.length())
+      build_cum(fuel - 1u32, vec, count, index + 1u32, next)
+    }
+  }
+}
+
+pub fn build_prefixes(
+  fuel: U32,
+  vec: Vec[scan::Tok],
+  count: U32,
+  index: U32,
+  hard: Vec[Bool],
+  hard_pref: Vec[U32],
+  comm_pref: Vec[U32]
+): Prefs {
+  if fuel == 0u32 { Prefs::PMeta(hard_pref, comm_pref) }
+  else {
+    if index >= count { Prefs::PMeta(hard_pref, comm_pref) }
+    else {
+      let mut hp = hard_pref
+      let mut cp = comm_pref
+      if index == 0u32 {
+        hp.set(0u32, 0u32)
+      }
+      else {
+        let add_hard = if hard.get(index) { 1u32 } else { 0u32 }
+        hp.set(index, hp.get(index - 1u32) + add_hard)
+      }
+      let add_comm = if scan::is_comment(vec.get(index)) { 1u32 } else { 0u32 }
+      cp.set(index + 1u32, cp.get(index) + add_comm)
+      build_prefixes(fuel - 1u32, vec, count, index + 1u32, hard, hp, cp)
+    }
+  }
+}
+

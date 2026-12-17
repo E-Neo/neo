@@ -1,0 +1,422 @@
+// Safe canonicalization of `else { if ... }` into `else if ...`.
+use super::scan
+//
+// The Stage 1 parser accepts `else if` after an ordinary conditional head and
+// rejects it after a split-head (`if subject is pattern ...`) chain. A
+// conditional is only flattened when the owning head has no `is` test and the
+// entire else block is a single ordinary conditional.
+
+use list_reverse
+
+pub enum FlatSite {
+  FS(U32, U32)
+}
+
+fn zeros(fuel: U32, count: U32, acc: List[U32]): List[U32] {
+  if fuel == 0u32 { acc }
+  else {
+    if count == 0u32 { acc }
+    else { zeros(fuel - 1u32, count - 1u32, Cons(0u32, acc)) }
+  }
+}
+
+fn flags(fuel: U32, count: U32, acc: List[Bool]): List[Bool] {
+  if fuel == 0u32 { acc }
+  else {
+    if count == 0u32 { acc }
+    else { flags(fuel - 1u32, count - 1u32, Cons(False, acc)) }
+  }
+}
+
+fn is_open(text: String): Bool {
+  if text == "{" { True } else if text == "(" { True } else { text == "[" }
+}
+
+fn is_close(text: String): Bool {
+  if text == "}" { True } else if text == ")" { True } else { text == "]" }
+}
+
+fn closes(open_text: String, close_text: String): Bool {
+  if open_text == "{" { close_text == "}" }
+  else if open_text == "(" { close_text == ")" }
+  else { close_text == "]" }
+}
+
+fn vec_to_list(fuel: U32, vec: Vec[U32], index: U32, acc: List[U32]): List[U32] {
+  if fuel == 0u32 { list_reverse[U32](acc, Nil) }
+  else if index >= vec.length() { list_reverse[U32](acc, Nil) }
+  else { vec_to_list(fuel - 1u32, vec, index + 1u32, Cons(vec.get(index), acc)) }
+}
+
+fn match_delims(
+  fuel: U32,
+  vec: Vec[scan::Tok],
+  count: U32,
+  index: U32,
+  stack: List[U32],
+  matches: Vec[U32]
+): Result[List[U32], String] {
+  if fuel == 0u32 { Err("formatter ran out of fuel") }
+  else if index >= count {
+    if stack is Nil { Ok(vec_to_list(100000u32, matches, 0u32, Nil)) } else { Err("unbalanced delimiters in source") }
+  }
+  else {
+    let text = scan::token_text(vec.get(index))
+    if is_open(text) {
+      match_delims(fuel - 1u32, vec, count, index + 1u32, Cons(index, stack), matches)
+    }
+    else if is_close(text) {
+      if stack is Cons(open, rest) {
+        if closes(scan::token_text(vec.get(open)), text) {
+          let mut next = matches
+          next.set(open, index)
+          next.set(index, open)
+          match_delims(fuel - 1u32, vec, count, index + 1u32, rest, next)
+        }
+        else { Err("mismatched delimiters in source") }
+      }
+      else { Err("unbalanced delimiters in source") }
+    }
+    else { match_delims(fuel - 1u32, vec, count, index + 1u32, stack, matches) }
+  }
+}
+
+fn next_visible(fuel: U32, vec: Vec[scan::Tok], start: U32, limit: U32): U32 {
+  if fuel == 0u32 { limit }
+  else if start >= limit { limit }
+  else {
+    if scan::is_comment(vec.get(start)) { next_visible(fuel - 1u32, vec, start + 1u32, limit) }
+    else { start }
+  }
+}
+
+fn find_block_open(
+  fuel: U32,
+  vec: Vec[scan::Tok],
+  matches: Vec[U32],
+  index: U32,
+  limit: U32
+): Option[U32] {
+  if fuel == 0u32 { None }
+  else if index >= limit { None }
+  else {
+    let tok = vec.get(index)
+    if scan::is_comment(tok) { find_block_open(fuel - 1u32, vec, matches, index + 1u32, limit) }
+    else {
+      let text = scan::token_text(tok)
+      if text == "{" { Some(index) }
+      else if text == "(" {
+        let close = matches.get(index)
+        if close > index { find_block_open(fuel - 1u32, vec, matches, close + 1u32, limit) }
+        else { None }
+      }
+      else if text == "[" {
+        let close = matches.get(index)
+        if close > index { find_block_open(fuel - 1u32, vec, matches, close + 1u32, limit) }
+        else { None }
+      }
+      else { find_block_open(fuel - 1u32, vec, matches, index + 1u32, limit) }
+    }
+  }
+}
+
+// Skip a normal `if`/`else if`/`else` expression starting at `start`, returning
+// the index of the closing outer brace when the expression exactly fills the
+// block. Split-head clauses and extra statements are rejected.
+fn if_end(
+  fuel: U32,
+  vec: Vec[scan::Tok],
+  matches: Vec[U32],
+  start: U32,
+  limit: U32
+): Option[U32] {
+  if fuel == 0u32 { None }
+  else if start >= limit { None }
+  else {
+    let tok = vec.get(start)
+    if scan::is_comment(tok) { if_end(fuel - 1u32, vec, matches, start + 1u32, limit) }
+    else if scan::token_text(tok) == "if" {
+      if find_block_open(fuel, vec, matches, start + 1u32, limit) is Some(open) {
+        let close = matches.get(open)
+        if close <= open { None }
+        else {
+          let after = next_visible(fuel, vec, close + 1u32, limit)
+          if after == limit { Some(limit) }
+          else {
+            let t = vec.get(after)
+            if scan::token_text(t) == "else" {
+              let q = next_visible(fuel, vec, after + 1u32, limit)
+              if q >= limit { None }
+              else {
+                let qt = vec.get(q)
+                let qtext = scan::token_text(qt)
+                if qtext == "if" { if_end(fuel - 1u32, vec, matches, q, limit) }
+                else if qtext == "{" {
+                  let c2 = matches.get(q)
+                  if c2 <= q { None }
+                  else {
+                    let after2 = next_visible(fuel, vec, c2 + 1u32, limit)
+                    if after2 == limit { Some(limit) } else { None }
+                  }
+                }
+                else { None }
+              }
+            }
+            else { None }
+          }
+        }
+      }
+      else { None }
+    }
+    else { None }
+  }
+}
+
+fn contains_is(
+  fuel: U32,
+  vec: Vec[scan::Tok],
+  index: U32,
+  limit: U32
+): Bool {
+  if fuel == 0u32 { True }
+  else if index >= limit { False }
+  else {
+    let tok = vec.get(index)
+    if scan::is_comment(tok) { contains_is(fuel - 1u32, vec, index + 1u32, limit) }
+    else if scan::token_text(tok) == "is" { True }
+    else { contains_is(fuel - 1u32, vec, index + 1u32, limit) }
+  }
+}
+
+// The token immediately before an `else` must close the owning then-block, and
+// the owning `if` head is ordinary when none of the tokens from `if` to that
+// block contain an `is` test.
+fn owner_is_split(
+  fuel: U32,
+  vec: Vec[scan::Tok],
+  matches: Vec[U32],
+  else_index: U32
+): Bool {
+  if fuel == 0u32 { True }
+  else if else_index == 0u32 { True }
+  else {
+    let prev = next_prev(fuel, vec, else_index - 1u32)
+    if prev >= else_index { True }
+    else {
+      let tok = vec.get(prev)
+      if scan::token_text(tok) != "}" { True }
+      else {
+        let open = matches.get(prev)
+        if open >= prev { True }
+        else { scan_owner(fuel, vec, matches, open, open) }
+      }
+    }
+  }
+}
+
+fn next_prev(fuel: U32, vec: Vec[scan::Tok], index: U32): U32 {
+  if fuel == 0u32 { index }
+  else {
+    if scan::is_comment(vec.get(index)) {
+      if index == 0u32 { 0u32 } else { next_prev(fuel - 1u32, vec, index - 1u32) }
+    }
+    else { index }
+  }
+}
+
+fn scan_owner(
+  fuel: U32,
+  vec: Vec[scan::Tok],
+  matches: Vec[U32],
+  pos: U32,
+  condition_limit: U32
+): Bool {
+  if fuel == 0u32 { True }
+  else if pos == 0u32 { True }
+  else {
+    let idx = prev_index(fuel, vec, pos - 1u32)
+    if idx >= pos { True }
+    else {
+      let tok = vec.get(idx)
+      let text = scan::token_text(tok)
+      if text == "if" { contains_is(fuel, vec, idx + 1u32, condition_limit) }
+      else if is_close(text) {
+        let open = matches.get(idx)
+        if open < idx { scan_owner(fuel - 1u32, vec, matches, open, condition_limit) }
+        else { True }
+      }
+      else { scan_owner(fuel - 1u32, vec, matches, idx, condition_limit) }
+    }
+  }
+}
+
+fn prev_index(fuel: U32, vec: Vec[scan::Tok], index: U32): U32 {
+  if fuel == 0u32 { index }
+  else {
+    if scan::is_comment(vec.get(index)) {
+      if index == 0u32 { 0u32 } else { prev_index(fuel - 1u32, vec, index - 1u32) }
+    }
+    else { index }
+  }
+}
+
+fn contains_comment(
+  fuel: U32,
+  vec: Vec[scan::Tok],
+  index: U32,
+  limit: U32
+): Bool {
+  if fuel == 0u32 { True }
+  else if index >= limit { False }
+  else if index >= vec.length() { False }
+  else {
+    if scan::is_comment(vec.get(index)) { True }
+    else { contains_comment(fuel - 1u32, vec, index + 1u32, limit) }
+  }
+}
+
+fn maybe_drop(
+  vec: Vec[scan::Tok],
+  matches: Vec[U32],
+  else_index: U32,
+  open: U32,
+  close: U32,
+  inner: U32,
+  drops: Vec[Bool]
+): Vec[Bool] {
+  if if_end(4000u32, vec, matches, inner, close) is Some(_) {
+    if !contains_comment(4000u32, vec, else_index, close + 1u32) {
+      if !owner_is_split(4000u32, vec, matches, else_index) {
+      let mut next = drops
+      next.set(open, True)
+      next.set(close, True)
+        next
+      }
+      else { drops }
+    }
+    else { drops }
+  }
+  else { drops }
+}
+
+fn find_drops(
+  fuel: U32,
+  vec: Vec[scan::Tok],
+  matches: Vec[U32],
+  count: U32,
+  index: U32,
+  drops: Vec[Bool]
+): Vec[Bool] {
+  if fuel == 0u32 { drops }
+  else if index >= count { drops }
+  else {
+    let tok = vec.get(index)
+    if scan::is_word(tok) {
+      if scan::token_text(tok) == "else" {
+        let mut next = drops
+        let j = next_visible(1000u32, vec, index + 1u32, count)
+        if j < count {
+          if scan::token_text(vec.get(j)) == "{" {
+            let k = matches.get(j)
+            if k > j {
+              let m = next_visible(1000u32, vec, j + 1u32, k)
+              if m < k {
+                if scan::token_text(vec.get(m)) == "if" {
+                  let dropped = maybe_drop(vec, matches, index, j, k, m, next)
+                  find_drops(fuel - 1u32, vec, matches, count, index + 1u32, dropped)
+                }
+                else { find_drops(fuel - 1u32, vec, matches, count, index + 1u32, next) }
+              }
+              else { find_drops(fuel - 1u32, vec, matches, count, index + 1u32, next) }
+            }
+            else { find_drops(fuel - 1u32, vec, matches, count, index + 1u32, next) }
+          }
+          else { find_drops(fuel - 1u32, vec, matches, count, index + 1u32, next) }
+        }
+        else { find_drops(fuel - 1u32, vec, matches, count, index + 1u32, next) }
+      }
+      else { find_drops(fuel - 1u32, vec, matches, count, index + 1u32, drops) }
+    }
+    else { find_drops(fuel - 1u32, vec, matches, count, index + 1u32, drops) }
+  }
+}
+
+fn collect(
+  list: List[scan::Tok],
+  drops: Vec[Bool],
+  index: U32,
+  acc: List[scan::Tok]
+): List[scan::Tok] {
+  if list is Nil { list_reverse[scan::Tok](acc, Nil) }
+  Cons(tok, rest) {
+    if drops.get(index) { collect(rest, drops, index + 1u32, acc) }
+    else { collect(rest, drops, index + 1u32, Cons(tok, acc)) }
+  }
+}
+
+pub fn token_matches(tokens: List[scan::Tok]): Result[List[U32], String] {
+  let vec = tokens.to_vec()
+  let count = vec.length()
+  let matches0 = zeros(100000u32, count, Nil).to_vec()
+  match_delims(count * 4u32 + 100u32, vec, count, 0u32, Nil, matches0)
+}
+
+fn collect_sites(
+  fuel: U32,
+  vec: Vec[scan::Tok],
+  drops: Vec[Bool],
+  count: U32,
+  index: U32,
+  acc: List[FlatSite]
+): List[FlatSite] {
+  if fuel == 0u32 { list_reverse[FlatSite](acc, Nil) }
+  else if index >= count { list_reverse[FlatSite](acc, Nil) }
+  else {
+    let tok = vec.get(index)
+    if scan::is_word(tok) {
+      if scan::token_text(tok) == "else" {
+        let j = next_visible(1000u32, vec, index + 1u32, count)
+        if j < count {
+          if drops.get(j) {
+            collect_sites(
+              fuel - 1u32,
+              vec,
+              drops,
+              count,
+              index + 1u32,
+              Cons(FlatSite::FS(scan::token_line(tok), scan::token_col(tok)), acc)
+            )
+          }
+          else { collect_sites(fuel - 1u32, vec, drops, count, index + 1u32, acc) }
+        }
+        else { collect_sites(fuel - 1u32, vec, drops, count, index + 1u32, acc) }
+      }
+      else { collect_sites(fuel - 1u32, vec, drops, count, index + 1u32, acc) }
+    }
+    else { collect_sites(fuel - 1u32, vec, drops, count, index + 1u32, acc) }
+  }
+}
+
+pub fn find_flat_sites(tokens: List[scan::Tok]): Result[List[FlatSite], String] {
+  let vec = tokens.to_vec()
+  let count = vec.length()
+  if token_matches(tokens) is Err(e) { Err(e) }
+  Ok(matches_list) {
+    let matches = matches_list.to_vec()
+    let drops0 = flags(100000u32, count, Nil).to_vec()
+    let drops = find_drops(count * 4u32 + 100u32, vec, matches, count, 0u32, drops0)
+    Ok(collect_sites(count * 2u32 + 100u32, vec, drops, count, 0u32, Nil))
+  }
+}
+
+pub fn flatten(tokens: List[scan::Tok]): Result[List[scan::Tok], String] {
+  let vec = tokens.to_vec()
+  let count = vec.length()
+  if token_matches(tokens) is Err(e) { Err(e) }
+  Ok(matches_list) {
+    let matches = matches_list.to_vec()
+    let drops0 = flags(100000u32, count, Nil).to_vec()
+    let drops = find_drops(count * 4u32 + 100u32, vec, matches, count, 0u32, drops0)
+    Ok(collect(tokens, drops, 0u32, Nil))
+  }
+}

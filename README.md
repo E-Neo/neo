@@ -14,8 +14,8 @@ All language and compiler tests live in `src/tests/` and run through the
 self-hosted `neo test` harness. The cross-compiler fixpoint and the corpus
 differential are checked by `scripts/fixpoint.sh`.
 
-The current fixpoint is **844,528 bytes** with
-`sha256 4874db3420a757392e6f8458f2ebb3332b85408f4c1885196eb4523f4a397cc0`.
+The current fixpoint is **909,990 bytes** with
+`sha256 6463132ce22888952c7ca7358d72b3bd7e8cac70227d1942da21d7a8ac18b9f4`.
 
 ## Layout
 
@@ -76,8 +76,10 @@ bash scripts/fixpoint.sh
 This builds Stage 0 and Stage 1, requires S2 and S3 to be byte-identical, runs
 the whole corpus through Stage 0, S2, and S3, requires all three to agree on
 the expected verdict, checks Stage 0's rejection message, validates accepted
-output, and enforces the 1000-line limit on every Neo source file. The corpus
-manifest is `path<TAB>verdict` or `path<TAB>reject<TAB>message`.
+output, exercises `neo fmt` and `neo lint` over the whole compiler source and
+directory fixtures, recompiles and runs the formatted test suite, and enforces
+the 1000-line limit on every Neo source file. The corpus manifest is
+`path<TAB>verdict` or `path<TAB>reject<TAB>message`.
 
 Run the Neo test suite:
 
@@ -92,6 +94,25 @@ under wasmtime's defaults.
 `assert_eq` reports the failing test and source location, and every test still
 runs. A `U32` or `Ok(U32)` result from `main` becomes the process exit status;
 the value itself is never printed.
+
+## Formatting and linting
+
+The self-hosted compiler includes a canonical formatter and a parse-based
+linter. Both accept `.neo` files and directories (directories are traversed
+recursively; only `.neo` files are processed by directory walks):
+
+```sh
+neo fmt [--check] [--stdout] <path>...
+neo lint <path>...
+```
+
+`neo fmt` prints the formatted program to stdout with `--stdout`, checks
+whether inputs are already canonical with `--check`, and otherwise rewrites
+files in place. `neo lint` never writes files; it reports findings and parse
+errors on stderr. Diagnostics and findings go to stderr, and a nonzero status
+is returned when a file needs formatting under `--check`, when lint reports a
+finding or parse error, or when an input cannot be processed.
+
 
 ## Requirements
 

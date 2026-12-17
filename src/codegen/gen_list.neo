@@ -414,6 +414,56 @@ pub fn gen_do_stream(
   Cons(_, _) { Err(LowerError::LErCallArity) }
 }
 
+pub fn gen_do_dir_list(
+  fuel: U32,
+  args: List[core::Tm],
+  ctors: List[CtorEntry],
+  entries: List[FnEntry],
+  lits: List[LitEntry],
+  tag_base: U32,
+  env: List[U32],
+  next: U32
+): Result[Gen, LowerError] {
+  if args is Cons(path, Nil) {
+    if codegen::gen_app::gen(fuel - 1u32, path, ctors, entries, lits, tag_base, env, next, False) is Err(e) { Err(e) }
+    Ok(compiled) {
+      if compiled is Gen::G(path_code, next_one) {
+        if ctor_index_named(ctors, "Ok") is Err(e) { Err(e) }
+        Ok(ok_idx) {
+          if ctor_index_named(ctors, "Err") is Err(e) { Err(e) }
+          Ok(err_idx) {
+            if codegen::gen_prim::ctor_tag(ctors, "Nil") is None { Err(LowerError::LErCtorMissing) }
+            Some(nil_tag) {
+              if codegen::gen_prim::ctor_tag(ctors, "Cons") is None { Err(LowerError::LErCtorMissing) }
+              Some(cons_tag) {
+                if io_error_cells(ctors, tag_base) is Err(e) { Err(e) }
+                Ok(cells) {
+                  Ok(Gen::G(
+                                codegen::emit::code_append(
+                                  path_code,
+                                  codegen::literals::code_chunk(
+                                    codegen::ops::i32_const(ok_idx)
+                                      .concat(codegen::ops::i32_const(err_idx))
+                                      .concat(codegen::ops::i32_const(codegen::gen_core::tag_cell(tag_base, nil_tag)))
+                                      .concat(codegen::ops::i32_const(cons_tag))
+                                      .concat(cells)
+                                      .concat(codegen::ops::call(io::dir_list_index()))
+                                  )
+                                ),
+                                next_one
+                              ))
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  Nil { Err(LowerError::LErCallArity) }
+  Cons(_, _) { Err(LowerError::LErCallArity) }
+}
+
 pub fn gen_do(
   fuel: U32,
   name: String,
@@ -463,6 +513,6 @@ pub fn gen_do(
       Nil { Err(LowerError::LErCallArity) }
       Cons(_, _) { Err(LowerError::LErCallArity) }
     }
-    else { if name == "do:file::read" { gen_do_read(fuel, args, ctors, entries, lits, tag_base, env, next) } else { if name == "do:file::write" { gen_do_write(fuel, args, ctors, entries, lits, tag_base, env, next) } else { if name == "do:stdout::write" { gen_do_stream(fuel, args, ctors, entries, lits, tag_base, env, next, io::stream_write_index()) } else { if name == "do:stderr::write" { gen_do_stream(fuel, args, ctors, entries, lits, tag_base, env, next, io::stream_write_err_index()) } else { Err(LowerError::LErMissingName(name)) } } } } }
+    else { if name == "do:file::read" { gen_do_read(fuel, args, ctors, entries, lits, tag_base, env, next) } else { if name == "do:file::write" { gen_do_write(fuel, args, ctors, entries, lits, tag_base, env, next) } else { if name == "do:dir::list" { gen_do_dir_list(fuel, args, ctors, entries, lits, tag_base, env, next) } else { if name == "do:stdout::write" { gen_do_stream(fuel, args, ctors, entries, lits, tag_base, env, next, io::stream_write_index()) } else { if name == "do:stderr::write" { gen_do_stream(fuel, args, ctors, entries, lits, tag_base, env, next, io::stream_write_err_index()) } else { Err(LowerError::LErMissingName(name)) } } } } } } 
   }
 }
