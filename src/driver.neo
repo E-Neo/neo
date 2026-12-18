@@ -6,831 +6,933 @@ mod codegen;
 use list_reverse
 
 fn stop(message: String): IO[Result[U32, IoError]] {
-  IO::bind(
-    stderr::write(message.concat("\n")),
-    fn(_done: Result[Unit, IoError]) => IO::pure(Ok(1u32))
-  )
+    IO::bind(
+        stderr::write(message.concat("\n")),
+        fn(_done: Result[Unit, IoError]) => IO::pure(Ok(1u32))
+    )
 }
 
-fn fail(message: String): IO[Result[U32, IoError]] {
-  stop("error: ".concat(message))
-}
+fn fail(message: String): IO[Result[U32, IoError]] { stop("error: ".concat(message)) }
 
 fn say(message: String): IO[Result[U32, IoError]] {
-  IO::bind(
-    stdout::write(message),
-    fn(_done: Result[Unit, IoError]) => IO::pure(Ok(0u32))
-  )
+    IO::bind(stdout::write(message), fn(_done: Result[Unit, IoError]) => IO::pure(Ok(0u32)))
 }
 
 fn help_text(): String {
-  "neo 0.1.0 - a dependently typed language for WASI 0.2\n\nUsage:\n  neo <file.neo>\n  neo build <file.neo> [-o out.wasm]\n  neo test [root] [-o out.wasm]\n  neo fmt [--check] [--stdout] <path>...\n  neo lint <path>...\n\nOptions:\n  -h, --help     show this help\n  -V, --version  show the version\n"
+    "neo 0.1.0 - a dependently typed language for WASI 0.2\n\nUsage:\n  neo <file.neo>\n  neo build <file.neo> [-o out.wasm]\n  neo test [root] [-o out.wasm]\n  neo fmt [--check] [--stdout] <path>...\n  neo lint <path>...\n\nOptions:\n  -h, --help     show this help\n  -V, --version  show the version\n"
 }
 
-fn help_flag(first: String): Bool {
-  if first == "-h" { True } else { first == "--help" }
-}
+fn help_flag(first: String): Bool { if first == "-h" { True } else { first == "--help" } }
 
-fn version_flag(first: String): Bool {
-  if first == "-V" { True } else { first == "--version" }
-}
+fn version_flag(first: String): Bool { if first == "-V" { True } else { first == "--version" } }
 
 fn after_write(r: Result[Unit, IoError]): IO[Result[U32, IoError]] {
-  if r is Ok(_) { IO::pure(Ok(0u32)) }
-  Err(e) { fail("could not write the output: ".concat(frontend::loader::io_message(e))) }
+    if r is
+        Ok(_) { IO::pure(Ok(0u32)) }
+        Err(e) { fail("could not write the output: ".concat(frontend::loader::io_message(e))) }
 }
 
 fn after_spliced(
-  output: String,
-  spliced: Result[Bytes, codegen::component::SpliceError]
+    output: String,
+    spliced: Result[Bytes, codegen::component::SpliceError]
 ): IO[Result[U32, IoError]] {
-  if spliced is Err(e) { fail(codegen::component::splice_message(e)) }
-  Ok(component) { IO::bind(file::write(output, component), after_write) }
+    if spliced is
+        Err(e) { fail(codegen::component::splice_message(e)) }
+        Ok(component) { IO::bind(file::write(output, component), after_write) }
 }
 
 fn after_compiled(
-  output: String,
-  compiled: Result[Bytes, codegen::LowerError]
+    output: String,
+    compiled: Result[Bytes, codegen::LowerError]
 ): IO[Result[U32, IoError]] {
-  if compiled is Err(e) { fail(codegen::lower_message(e)) }
-  Ok(core) { after_spliced(output, codegen::component::splice(codegen::shell::shell(), core)) }
+    if compiled is
+        Err(e) { fail(codegen::lower_message(e)) }
+        Ok(core) {
+            after_spliced(output, codegen::component::splice(codegen::shell::shell(), core))
+        }
 }
 
 fn after_loaded(
-  output: String,
-  loaded: Result[Bytes, frontend::loader::LoadError]
+    output: String,
+    loaded: Result[Bytes, frontend::loader::LoadError]
 ): IO[Result[U32, IoError]] {
-  if loaded is Err(e) { fail(frontend::loader::load_message(e)) }
-  Ok(bytes) { after_compiled(output, codegen::compile_source(100000u32, bytes)) }
+    if loaded is
+        Err(e) { fail(frontend::loader::load_message(e)) }
+        Ok(bytes) { after_compiled(output, codegen::compile_source(100000u32, bytes)) }
 }
 
-fn after_read(
-  output: String,
-  source: String,
-  r: Result[Bytes, IoError]
-): IO[Result[U32, IoError]] {
-  if r is Ok(bytes) {
-    IO::bind(
-          frontend::loader::load_program(source, bytes),
-          fn(loaded: Result[Bytes, frontend::loader::LoadError]) => after_loaded(output, loaded)
-        )
-  }
-  Err(e) {
-    fail(
-          "could not read `"
-            .concat(source)
-            .concat("`: ")
-            .concat(frontend::loader::io_message(e))
-        )
-  }
+fn after_read(output: String, source: String, r: Result[Bytes, IoError]): IO[Result[U32, IoError]] {
+    if r is
+        Ok(bytes) {
+            IO::bind(
+                frontend::loader::load_program(source, bytes),
+                fn(loaded: Result[Bytes, frontend::loader::LoadError]) => after_loaded(
+                    output,
+                    loaded
+                )
+            )
+        }
+        Err(e) {
+            fail(
+                "could not read `"
+                    .concat(source)
+                    .concat("`: ")
+                    .concat(frontend::loader::io_message(e))
+            )
+        }
 }
 
 fn compile_file(source: String, output: String): IO[Result[U32, IoError]] {
-  IO::bind(
-    file::read(source),
-    fn(r: Result[Bytes, IoError]) => after_read(output, source, r)
-  )
+    IO::bind(file::read(source), fn(r: Result[Bytes, IoError]) => after_read(output, source, r))
 }
 
 fn default_output(source: String): String {
-  let len = source.length()
-  if len >= 4u32 { if source.slice(len - 4u32, len) == ".neo" { source.slice(0u32, len - 4u32).concat(".wasm") } else { source.concat(".wasm") } } else { source.concat(".wasm") }
+    let len = source.length()
+    if len >= 4u32 {
+        if source.slice(len - 4u32, len) == ".neo" {
+            source.slice(0u32, len - 4u32).concat(".wasm")
+        } else {
+            source.concat(".wasm")
+        }
+    } else {
+        source.concat(".wasm")
+    }
 }
 
 fn build_args(source: String, rest: List[String]): IO[Result[U32, IoError]] {
-  if rest is Nil { compile_file(source, default_output(source)) }
-  Cons(flag, tail) {
-    if flag == "-o" {
-      if tail is Cons(output, Nil) { compile_file(source, output) }
-      Cons(_, _) { stop("usage: neo build <source> [-o <output>]") }
-      Nil { stop("usage: neo build <source> [-o <output>]") }
-    }
-    else { stop("usage: neo build <source> [-o <output>]") }
-  }
+    if rest is
+        Nil { compile_file(source, default_output(source)) }
+        Cons(flag, tail) {
+            if flag == "-o" {
+                if tail is
+                    Cons(output, Nil) { compile_file(source, output) }
+                    Cons(_, _) { stop("usage: neo build <source> [-o <output>]") }
+                    Nil { stop("usage: neo build <source> [-o <output>]") }
+            } else {
+                stop("usage: neo build <source> [-o <output>]")
+            }
+        }
 }
 
 fn test_path(root: String, tail: String): String {
-  if root == "" { tail } else { root.concat("/").concat(tail) }
+    if root == "" { tail } else { root.concat("/").concat(tail) }
 }
 
-fn test_usage(): IO[Result[U32, IoError]] {
-  stop("usage: neo test [root] [-o <output>]")
-}
+fn test_usage(): IO[Result[U32, IoError]] { stop("usage: neo test [root] [-o <output>]") }
 
-fn quote(text: String): String {
-  "\"".concat(text).concat("\"")
-}
+fn quote(text: String): String { "\"".concat(text).concat("\"") }
 
 fn test_list(tests: List[String]): String {
-  if tests is Nil { "Nil" }
-  Cons(name, rest) {
-    (
-          "Cons(TestEntry::E("
-            .concat(quote(name))
-            .concat(", fn(_u: Unit) => ")
-            .concat(name)
-            .concat("()), ")
-            .concat(test_list(rest))
-            .concat(")")
-        )
-  }
+    if tests is
+        Nil { "Nil" }
+        Cons(name, rest) {
+            (
+                "Cons(TestEntry::E("
+                    .concat(quote(name))
+                    .concat(", fn(_u: Unit) => ")
+                    .concat(name)
+                    .concat("()), ")
+                    .concat(test_list(rest))
+                    .concat(")")
+            )
+        }
 }
 
 fn file_list(files: List[String]): String {
-  if files is Nil { "Nil" }
-  Cons(name, rest) {
-    (
-          "Cons(".concat(quote(name)).concat(", ").concat(file_list(rest)).concat(")")
-        )
-  }
+    if files is
+        Nil { "Nil" }
+        Cons(name, rest) {
+            ("Cons(".concat(quote(name)).concat(", ").concat(file_list(rest)).concat(")"))
+        }
 }
 
 fn take_names(fuel: U32, count: U32, names: List[String], acc: List[String]): List[String] {
-  if fuel == 0u32 { list_reverse[String](acc, Nil) }
-  else {
-    if count == 0u32 { list_reverse[String](acc, Nil) }
-    else {
-      if names is Nil { list_reverse[String](acc, Nil) }
-      Cons(name, rest) { take_names(fuel - 1u32, count - 1u32, rest, Cons(name, acc)) }
+    if fuel == 0u32 {
+        list_reverse[String](acc, Nil)
+    } else if count == 0u32 {
+        list_reverse[String](acc, Nil)
+    } else {
+        if names is
+            Nil { list_reverse[String](acc, Nil) }
+            Cons(name, rest) { take_names(fuel - 1u32, count - 1u32, rest, Cons(name, acc)) }
     }
-  }
 }
 
 fn drop_names(fuel: U32, count: U32, names: List[String]): List[String] {
-  if fuel == 0u32 { names }
-  else {
-    if count == 0u32 { names }
-    else {
-      if names is Nil { Nil }
-      Cons(_, rest) { drop_names(fuel - 1u32, count - 1u32, rest) }
+    if fuel == 0u32 {
+        names
+    } else if count == 0u32 {
+        names
+    } else {
+        if names is
+            Nil { Nil }
+            Cons(_, rest) { drop_names(fuel - 1u32, count - 1u32, rest) }
     }
-  }
 }
 
 fn chunk_decls(fuel: U32, tests: List[String], index: U32, acc: String): String {
-  if fuel == 0u32 { acc }
-  else {
-    if tests is Nil { acc }
-    Cons(_, _) {
-      {
-              let chunk = take_names(1000u32, 40u32, tests, Nil)
-              chunk_decls(
-                fuel - 1u32,
-                drop_names(1000u32, 40u32, tests),
-                index + 1u32,
-                acc
-                  .concat("fn __neo_chunk")
-                  .concat(kernel::core::show::show_u32(20u32, index))
-                  .concat("(): List[TestEntry] {\n  ")
-                  .concat(test_list(chunk))
-                  .concat("\n}\n\n")
-              )
+    if fuel == 0u32 {
+        acc
+    } else {
+        if tests is
+            Nil { acc }
+            Cons(_, _) {
+                let chunk = take_names(1000u32, 40u32, tests, Nil)
+                chunk_decls(
+                    fuel - 1u32,
+                    drop_names(1000u32, 40u32, tests),
+                    index + 1u32,
+                    acc
+                        .concat("fn __neo_chunk")
+                        .concat(kernel::core::show::show_u32(20u32, index))
+                        .concat("(): List[TestEntry] {\n  ")
+                        .concat(test_list(chunk))
+                        .concat("\n}\n\n")
+                )
             }
     }
-  }
 }
 
 fn chunk_calls(fuel: U32, tests: List[String], index: U32): String {
-  if fuel == 0u32 { "Nil" }
-  else {
-    if tests is Nil { "Nil" }
-    Cons(_, _) {
-      (
-              "__neo_chunk"
-                .concat(kernel::core::show::show_u32(20u32, index))
-                .concat("().append(")
-                .concat(chunk_calls(fuel - 1u32, drop_names(1000u32, 40u32, tests), index + 1u32))
-                .concat(")")
-            )
+    if fuel == 0u32 {
+        "Nil"
+    } else {
+        if tests is
+            Nil { "Nil" }
+            Cons(_, _) {
+                (
+                    "__neo_chunk"
+                        .concat(kernel::core::show::show_u32(20u32, index))
+                        .concat("().append(")
+                        .concat(
+                        chunk_calls(fuel - 1u32, drop_names(1000u32, 40u32, tests), index + 1u32)
+                    )
+                        .concat(")")
+                )
+            }
     }
-  }
 }
 
 fn test_registry(tests: List[String], files: List[String]): String {
-  (
-    "\nfn __neo_files(): List[String] {\n  "
-      .concat(file_list(files))
-      .concat("\n}\n\n")
-      .concat(chunk_decls(1000u32, tests, 0u32, ""))
-      .concat("fn __neo_tests(): List[TestEntry] {\n  ")
-      .concat(chunk_calls(1000u32, tests, 0u32))
-      .concat("\n}\n\nfn main(): IO[U32] {\n  __neo_main()\n}\n")
-  )
+    (
+        "\nfn __neo_files(): List[String] {\n  "
+            .concat(file_list(files))
+            .concat("\n}\n\n")
+            .concat(chunk_decls(1000u32, tests, 0u32, ""))
+            .concat("fn __neo_tests(): List[TestEntry] {\n  ")
+            .concat(chunk_calls(1000u32, tests, 0u32))
+            .concat("\n}\n\nfn main(): IO[U32] {\n  __neo_main()\n}\n")
+    )
 }
 
 fn after_test_harness(
-  output: String,
-  expanded: Bytes,
-  tests: List[String],
-  files: List[String],
-  harness_path: String,
-  r: Result[Bytes, IoError]
+    output: String,
+    expanded: Bytes,
+    tests: List[String],
+    files: List[String],
+    harness_path: String,
+    r: Result[Bytes, IoError]
 ): IO[Result[U32, IoError]] {
-  if r is Err(e) { fail("could not read the test harness: ".concat(frontend::loader::io_message(e))) }
-  Ok(harness) {
-    {
-          // The harness is prepended outside the loader, so mark its origin here;
-          // otherwise its lines are attributed to the first loaded module.
-          let harness_source = (b"//@file "
-            .concat(harness_path.to_bytes())
-            .concat(b"\n")
-            .concat(harness))
-          let combined = (harness_source
-            .concat(b"\n")
-            .concat(expanded)
-            .concat(test_registry(tests, Cons(harness_path, files)).to_bytes()))
-          after_compiled_tests(output, codegen::compile_source_tests(100000u32, combined))
+    if r is
+        Err(e) {
+            fail("could not read the test harness: ".concat(frontend::loader::io_message(e)))
         }
-  }
+        Ok(harness) {
+            // The harness is prepended outside the loader, so mark its origin here;
+            // otherwise its lines are attributed to the first loaded module.
+            let harness_source = (
+                b"//@file ".concat(harness_path.to_bytes()).concat(b"\n").concat(harness)
+            )
+            let combined = (
+                harness_source
+                    .concat(b"\n")
+                    .concat(expanded)
+                    .concat(test_registry(tests, Cons(harness_path, files)).to_bytes())
+            )
+            after_compiled_tests(output, codegen::compile_source_tests(100000u32, combined))
+        }
 }
 
 fn after_test_parse(
-  root: String,
-  output: String,
-  expanded: Bytes,
-  r: Result[frontend::parser::Source, frontend::parser::ParseError]
+    root: String,
+    output: String,
+    expanded: Bytes,
+    r: Result[frontend::parser::Source, frontend::parser::ParseError]
 ): IO[Result[U32, IoError]] {
-  if r is Err(e) { fail(elab::error_report(elab::ElabError::Parse(e))) }
-  Ok(frontend::parser::Source::Src(surf, files)) {
-    {
-          let tests = frontend::testplan::collect_tests(frontend::surface::program_items(surf), Nil)
-          let harness = test_path(root, "src/tests/harness.neo")
-          IO::bind(
-            file::read(harness),
-            fn(read_result: Result[Bytes, IoError]) => after_test_harness(
-              output,
-              expanded,
-              tests,
-              files,
-              harness,
-              read_result
+    if r is
+        Err(e) { fail(elab::error_report(elab::ElabError::Parse(e))) }
+        Ok(frontend::parser::Source::Src(surf, files)) {
+            let tests = frontend::testplan::collect_tests(
+                frontend::surface::program_items(surf),
+                Nil
             )
-          )
+            let harness = test_path(root, "src/tests/harness.neo")
+            IO::bind(
+                file::read(harness),
+                fn(read_result: Result[Bytes, IoError]) => after_test_harness(
+                    output,
+                    expanded,
+                    tests,
+                    files,
+                    harness,
+                    read_result
+                )
+            )
         }
-  }
 }
 
 fn after_test_load(
-  root: String,
-  output: String,
-  expanded: Result[Bytes, frontend::loader::LoadError]
+    root: String,
+    output: String,
+    expanded: Result[Bytes, frontend::loader::LoadError]
 ): IO[Result[U32, IoError]] {
-  if expanded is Err(e) { fail(frontend::loader::load_message(e)) }
-  Ok(bytes) { after_test_parse(root, output, bytes, frontend::entry::parse_source_tests(bytes)) }
+    if expanded is
+        Err(e) { fail(frontend::loader::load_message(e)) }
+        Ok(bytes) {
+            after_test_parse(root, output, bytes, frontend::entry::parse_source_tests(bytes))
+        }
 }
 
 fn after_test_read(
-  root: String,
-  source: String,
-  output: String,
-  r: Result[Bytes, IoError]
+    root: String,
+    source: String,
+    output: String,
+    r: Result[Bytes, IoError]
 ): IO[Result[U32, IoError]] {
-  if r is Err(e) {
-    fail(
-          "could not read `"
-            .concat(source)
-            .concat("`: ")
-            .concat(frontend::loader::io_message(e))
-        )
-  }
-  Ok(bytes) {
-    IO::bind(
-          frontend::loader::load_program(source, bytes),
-          fn(loaded: Result[Bytes, frontend::loader::LoadError]) => after_test_load(root, output, loaded)
-        )
-  }
+    if r is
+        Err(e) {
+            fail(
+                "could not read `"
+                    .concat(source)
+                    .concat("`: ")
+                    .concat(frontend::loader::io_message(e))
+            )
+        }
+        Ok(bytes) {
+            IO::bind(
+                frontend::loader::load_program(source, bytes),
+                fn(loaded: Result[Bytes, frontend::loader::LoadError]) => after_test_load(
+                    root,
+                    output,
+                    loaded
+                )
+            )
+        }
 }
 
 fn test_run(root: String, output: String): IO[Result[U32, IoError]] {
-  let source = test_path(root, "src/tests_main.neo")
-  IO::bind(
-    file::read(source),
-    fn(r: Result[Bytes, IoError]) => after_test_read(root, source, output, r)
-  )
+    let source = test_path(root, "src/tests_main.neo")
+    IO::bind(
+        file::read(source),
+        fn(r: Result[Bytes, IoError]) => after_test_read(root, source, output, r)
+    )
 }
 
 fn after_test_args(rest: List[String]): IO[Result[U32, IoError]] {
-  if rest is Nil { test_run("", "test.wasm") }
-  Cons(first, tail) {
-    if first == "-o" {
-      if tail is Cons(output, Nil) { test_run("", output) }
-      Cons(_, _) { test_usage() }
-      Nil { test_usage() }
-    }
-    else {
-      if tail is Nil { test_run(first, "test.wasm") }
-      Cons(flag, out_tail) {
-        if flag == "-o" {
-          if out_tail is Cons(output, Nil) { test_run(first, output) }
-          Cons(_, _) { test_usage() }
-          Nil { test_usage() }
+    if rest is
+        Nil { test_run("", "test.wasm") }
+        Cons(first, tail) {
+            if first == "-o" {
+                if tail is
+                    Cons(output, Nil) { test_run("", output) }
+                    Cons(_, _) { test_usage() }
+                    Nil { test_usage() }
+            } else {
+                if tail is
+                    Nil { test_run(first, "test.wasm") }
+                    Cons(flag, out_tail) {
+                        if flag == "-o" {
+                            if out_tail is
+                                Cons(output, Nil) { test_run(first, output) }
+                                Cons(_, _) { test_usage() }
+                                Nil { test_usage() }
+                        } else {
+                            test_usage()
+                        }
+                    }
+            }
         }
-        else { test_usage() }
-      }
-    }
-  }
 }
 
 fn after_compiled_tests(
-  output: String,
-  compiled: Result[Bytes, codegen::LowerError]
+    output: String,
+    compiled: Result[Bytes, codegen::LowerError]
 ): IO[Result[U32, IoError]] {
-  if compiled is Err(e) { fail(codegen::lower_message(e)) }
-  Ok(core) { after_spliced(output, codegen::component::splice(codegen::shell::shell(), core)) }
+    if compiled is
+        Err(e) { fail(codegen::lower_message(e)) }
+        Ok(core) {
+            after_spliced(output, codegen::component::splice(codegen::shell::shell(), core))
+        }
 }
 
+fn fmt_usage(): IO[Result[U32, IoError]] { stop("usage: neo fmt [--check] [--stdout] <path>...") }
 
-fn fmt_usage(): IO[Result[U32, IoError]] {
-  stop("usage: neo fmt [--check] [--stdout] <path>...")
-}
-
-fn lint_usage(): IO[Result[U32, IoError]] {
-  stop("usage: neo lint <path>...")
-}
+fn lint_usage(): IO[Result[U32, IoError]] { stop("usage: neo lint <path>...") }
 
 fn ends_with(text: String, suffix: String): Bool {
-  let len = text.length()
-  let slen = suffix.length()
-  if len < slen { False }
-  else { text.slice(len - slen, len) == suffix }
+    let len = text.length()
+    let slen = suffix.length()
+    if len < slen { False } else { text.slice(len - slen, len) == suffix }
 }
 
-fn has_neo_suffix(path: String): Bool {
-  ends_with(path, ".neo")
-}
+fn has_neo_suffix(path: String): Bool { ends_with(path, ".neo") }
 
-fn has_slash_suffix(path: String): Bool {
-  ends_with(path, "/")
-}
+fn has_slash_suffix(path: String): Bool { ends_with(path, "/") }
 
 fn trim_trailing_slash(fuel: U32, path: String): String {
-  if fuel == 0u32 { path }
-  else if path.length() <= 1u32 { path }
-  else if has_slash_suffix(path) {
-    trim_trailing_slash(fuel - 1u32, path.slice(0u32, path.length() - 1u32))
-  }
-  else { path }
+    if fuel == 0u32 {
+        path
+    } else if path.length() <= 1u32 {
+        path
+    } else if has_slash_suffix(path) {
+        trim_trailing_slash(fuel - 1u32, path.slice(0u32, path.length() - 1u32))
+    } else {
+        path
+    }
 }
 
 fn str_lt_at(fuel: U32, a: Bytes, b: Bytes, index: U32, limit: U32): Bool {
-  if fuel == 0u32 { False }
-  else if index >= limit { a.length() < b.length() }
-  else {
-    let x = a.get(index)
-    let y = b.get(index)
-    if x < y { True }
-    else if x > y { False }
-    else { str_lt_at(fuel - 1u32, a, b, index + 1u32, limit) }
-  }
+    if fuel == 0u32 {
+        False
+    } else if index >= limit {
+        a.length() < b.length()
+    } else {
+        let x = a.get(index)
+        let y = b.get(index)
+        if x < y {
+            True
+        } else if x > y {
+            False
+        } else {
+            str_lt_at(fuel - 1u32, a, b, index + 1u32, limit)
+        }
+    }
 }
 
 fn str_lt(a: String, b: String): Bool {
-  let ab = a.to_bytes()
-  let bb = b.to_bytes()
-  let al = ab.length()
-  let bl = bb.length()
-  let limit = if al < bl { al } else { bl }
-  str_lt_at(100000u32, ab, bb, 0u32, limit)
+    let ab = a.to_bytes()
+    let bb = b.to_bytes()
+    let al = ab.length()
+    let bl = bb.length()
+    let limit = if al < bl { al } else { bl }
+    str_lt_at(100000u32, ab, bb, 0u32, limit)
 }
 
 fn insert_path(path: String, sorted: List[String]): List[String] {
-  if sorted is Nil { Cons(path, Nil) }
-  Cons(head, rest) {
-    if path == head { sorted }
-    else if str_lt(path, head) { Cons(path, sorted) }
-    else { Cons(head, insert_path(path, rest)) }
-  }
+    if sorted is
+        Nil { Cons(path, Nil) }
+        Cons(head, rest) {
+            if path == head {
+                sorted
+            } else if str_lt(path, head) {
+                Cons(path, sorted)
+            } else {
+                Cons(head, insert_path(path, rest))
+            }
+        }
 }
 
 fn sort_paths(paths: List[String], acc: List[String]): List[String] {
-  if paths is Nil { acc }
-  Cons(path, rest) { sort_paths(rest, insert_path(path, acc)) }
+    if paths is
+        Nil { acc }
+        Cons(path, rest) { sort_paths(rest, insert_path(path, acc)) }
 }
 
 fn bytes_starts_at(fuel: U32, a: Bytes, b: Bytes, index: U32, limit: U32): Bool {
-  if fuel == 0u32 { True }
-  else if index >= limit { True }
-  else if a.get(index) == b.get(index) {
-    bytes_starts_at(fuel - 1u32, a, b, index + 1u32, limit)
-  }
-  else { False }
+    if fuel == 0u32 {
+        True
+    } else if index >= limit {
+        True
+    } else if a.get(index) == b.get(index) {
+        bytes_starts_at(fuel - 1u32, a, b, index + 1u32, limit)
+    } else {
+        False
+    }
 }
 
 fn starts_with(text: String, prefix: String): Bool {
-  let tb = text.to_bytes()
-  let pb = prefix.to_bytes()
-  let plen = pb.length()
-  if tb.length() < plen { False }
-  else { bytes_starts_at(100000u32, tb, pb, 0u32, plen) }
+    let tb = text.to_bytes()
+    let pb = prefix.to_bytes()
+    let plen = pb.length()
+    if tb.length() < plen { False } else { bytes_starts_at(100000u32, tb, pb, 0u32, plen) }
 }
 
 fn join_entry(parent: String, entry: String): String {
-  let base = trim_trailing_slash(1000u32, parent)
-  let prefix = if base == "/" { "/" } else { base.concat("/") }
-  if starts_with(entry, prefix) { entry }
-  else if base == "/" { "/".concat(entry) }
-  else { base.concat("/").concat(entry) }
+    let base = trim_trailing_slash(1000u32, parent)
+    let prefix = if base == "/" { "/" } else { base.concat("/") }
+    if starts_with(entry, prefix) {
+        entry
+    } else if base == "/" {
+        "/".concat(entry)
+    } else {
+        base.concat("/").concat(entry)
+    }
 }
 
 fn list_error(path: String, e: IoError): String {
-  "could not list `".concat(path).concat("`: ").concat(frontend::loader::io_message(e))
+    "could not list `".concat(path).concat("`: ").concat(frontend::loader::io_message(e))
 }
 
 fn walk_entry(
-  fuel: U32,
-  parent: String,
-  entry: String,
-  acc: List[String]
+    fuel: U32,
+    parent: String,
+    entry: String,
+    acc: List[String]
 ): IO[Result[List[String], String]] {
-  let full = join_entry(parent, entry)
-  if fuel == 0u32 { IO::pure(Err("directory traversal ran out of fuel")) }
-  else if has_slash_suffix(entry) {
-    IO::bind(
-      dir::list(trim_trailing_slash(1000u32, full)),
-      fn(r: Result[List[String], IoError]) => after_walk_dir(fuel - 1u32, full, acc, r)
-    )
-  }
-  else if has_neo_suffix(full) { IO::pure(Ok(Cons(full, acc))) }
-  else {
-    IO::bind(
-      dir::list(full),
-      fn(r: Result[List[String], IoError]) => after_walk_unknown(fuel - 1u32, full, acc, r)
-    )
-  }
+    let full = join_entry(parent, entry)
+    if fuel == 0u32 {
+        IO::pure(Err("directory traversal ran out of fuel"))
+    } else if has_slash_suffix(entry) {
+        IO::bind(
+            dir::list(trim_trailing_slash(1000u32, full)),
+            fn(r: Result[List[String], IoError]) => after_walk_dir(fuel - 1u32, full, acc, r)
+        )
+    } else if has_neo_suffix(full) {
+        IO::pure(Ok(Cons(full, acc)))
+    } else {
+        IO::bind(
+            dir::list(full),
+            fn(r: Result[List[String], IoError]) => after_walk_unknown(fuel - 1u32, full, acc, r)
+        )
+    }
 }
 
 fn after_walk_unknown(
-  fuel: U32,
-  entry: String,
-  acc: List[String],
-  r: Result[List[String], IoError]
+    fuel: U32,
+    entry: String,
+    acc: List[String],
+    r: Result[List[String], IoError]
 ): IO[Result[List[String], String]] {
-  if r is Err(_) { IO::pure(Ok(acc)) }
-  Ok(entries) { walk_entries(fuel, entry, entries, acc) }
+    if r is
+        Err(_) { IO::pure(Ok(acc)) }
+        Ok(entries) { walk_entries(fuel, entry, entries, acc) }
 }
 
 fn after_walk_dir(
-  fuel: U32,
-  entry: String,
-  acc: List[String],
-  r: Result[List[String], IoError]
+    fuel: U32,
+    entry: String,
+    acc: List[String],
+    r: Result[List[String], IoError]
 ): IO[Result[List[String], String]] {
-  if r is Err(e) { IO::pure(Err(list_error(entry, e))) }
-  Ok(entries) { walk_entries(fuel, entry, entries, acc) }
+    if r is
+        Err(e) { IO::pure(Err(list_error(entry, e))) }
+        Ok(entries) { walk_entries(fuel, entry, entries, acc) }
 }
 
 fn after_walk_entry(
-  fuel: U32,
-  parent: String,
-  rest: List[String],
-  r: Result[List[String], String]
+    fuel: U32,
+    parent: String,
+    rest: List[String],
+    r: Result[List[String], String]
 ): IO[Result[List[String], String]] {
-  if r is Err(e) { IO::pure(Err(e)) }
-  Ok(acc) { walk_entries(fuel, parent, rest, acc) }
+    if r is
+        Err(e) { IO::pure(Err(e)) }
+        Ok(acc) { walk_entries(fuel, parent, rest, acc) }
 }
 
 fn walk_entries(
-  fuel: U32,
-  parent: String,
-  entries: List[String],
-  acc: List[String]
+    fuel: U32,
+    parent: String,
+    entries: List[String],
+    acc: List[String]
 ): IO[Result[List[String], String]] {
-  if fuel == 0u32 { IO::pure(Err("directory traversal ran out of fuel")) }
-  else if entries is Nil { IO::pure(Ok(acc)) }
-  Cons(entry, rest) {
-    IO::bind(
-      walk_entry(fuel - 1u32, parent, entry, acc),
-      fn(r: Result[List[String], String]) => after_walk_entry(fuel - 1u32, parent, rest, r)
-    )
-  }
+    if fuel == 0u32 {
+        IO::pure(Err("directory traversal ran out of fuel"))
+    } else if entries is
+        Nil {
+            IO::pure(Ok(acc))
+        }
+        Cons(entry, rest) {
+            IO::bind(
+                walk_entry(fuel - 1u32, parent, entry, acc),
+                fn(r: Result[List[String], String]) => after_walk_entry(
+                    fuel - 1u32,
+                    parent,
+                    rest,
+                    r
+                )
+            )
+        }
 }
 
-fn after_expand(
-  path: String,
-  r: Result[List[String], IoError]
-): IO[Result[List[String], String]] {
-  if r is Err(_) { IO::pure(Ok(Cons(path, Nil))) }
-  Ok(entries) { walk_entries(1000000u32, path, entries, Nil) }
+fn after_expand(path: String, r: Result[List[String], IoError]): IO[Result[List[String], String]] {
+    if r is
+        Err(_) { IO::pure(Ok(Cons(path, Nil))) }
+        Ok(entries) { walk_entries(1000000u32, path, entries, Nil) }
 }
 
 fn expand_path(path: String): IO[Result[List[String], String]] {
-  IO::bind(
-    dir::list(trim_trailing_slash(1000u32, path)),
-    fn(r: Result[List[String], IoError]) => after_expand(path, r)
-  )
+    IO::bind(
+        dir::list(trim_trailing_slash(1000u32, path)),
+        fn(r: Result[List[String], IoError]) => after_expand(path, r)
+    )
 }
 
 fn after_expand_paths(
-  fuel: U32,
-  rest: List[String],
-  acc: List[String],
-  r: Result[List[String], String]
+    fuel: U32,
+    rest: List[String],
+    acc: List[String],
+    r: Result[List[String], String]
 ): IO[Result[List[String], String]] {
-  if r is Err(e) { IO::pure(Err(e)) }
-  Ok(found) { expand_paths(fuel, rest, found.append(acc)) }
+    if r is
+        Err(e) { IO::pure(Err(e)) }
+        Ok(found) { expand_paths(fuel, rest, found.append(acc)) }
 }
 
 fn expand_paths(
-  fuel: U32,
-  paths: List[String],
-  acc: List[String]
+    fuel: U32,
+    paths: List[String],
+    acc: List[String]
 ): IO[Result[List[String], String]] {
-  if fuel == 0u32 { IO::pure(Err("directory traversal ran out of fuel")) }
-  else if paths is Nil { IO::pure(Ok(sort_paths(acc, Nil))) }
-  Cons(path, rest) {
-    IO::bind(
-      expand_path(path),
-      fn(r: Result[List[String], String]) => after_expand_paths(fuel - 1u32, rest, acc, r)
-    )
-  }
+    if fuel == 0u32 {
+        IO::pure(Err("directory traversal ran out of fuel"))
+    } else if paths is
+        Nil {
+            IO::pure(Ok(sort_paths(acc, Nil)))
+        }
+        Cons(path, rest) {
+            IO::bind(
+                expand_path(path),
+                fn(r: Result[List[String], String]) => after_expand_paths(fuel - 1u32, rest, acc, r)
+            )
+        }
 }
 
 fn after_fmt_read(
-  source: String,
-  check: Bool,
-  to_stdout: Bool,
-  r: Result[Bytes, IoError]
+    source: String,
+    check: Bool,
+    to_stdout: Bool,
+    r: Result[Bytes, IoError]
 ): IO[Result[U32, IoError]] {
-  if r is Err(e) {
-    fail("could not read `".concat(source).concat("`: ").concat(frontend::loader::io_message(e)))
-  }
-  Ok(bytes) {
-    if frontend::fmt::layout::format_source(bytes) is Err(e) {
-      fail(source.concat(": ").concat(e))
-    }
-    Ok(text) {
-      let output = text.to_bytes()
-      if to_stdout { say(text) }
-      else if check {
-        if output == bytes { IO::pure(Ok(0u32)) }
-        else {
-          IO::bind(
-            stderr::write(source.concat(": needs formatting\n")),
-            fn(_done: Result[Unit, IoError]) => IO::pure(Ok(1u32))
-          )
+    if r is
+        Err(e) {
+            fail(
+                "could not read `"
+                    .concat(source)
+                    .concat("`: ")
+                    .concat(frontend::loader::io_message(e))
+            )
         }
-      }
-      else { IO::bind(file::write(source, output), after_write) }
-    }
-  }
+        Ok(bytes) {
+            if frontend::fmt::layout::format_source(bytes) is
+                Err(e) {
+                    fail(source.concat(": ").concat(e))
+                }
+                Ok(text) {
+                    let output = text.to_bytes()
+                    if to_stdout {
+                        say(text)
+                    } else if check {
+                        if output == bytes {
+                            IO::pure(Ok(0u32))
+                        } else {
+                            IO::bind(
+                                stderr::write(source.concat(": needs formatting\n")),
+                                fn(_done: Result[Unit, IoError]) => IO::pure(Ok(1u32))
+                            )
+                        }
+                    } else {
+                        IO::bind(file::write(source, output), after_write)
+                    }
+                }
+        }
 }
 
 fn fmt_file(source: String, check: Bool, to_stdout: Bool): IO[Result[U32, IoError]] {
-  IO::bind(
-    file::read(source),
-    fn(r: Result[Bytes, IoError]) => after_fmt_read(source, check, to_stdout, r)
-  )
+    IO::bind(
+        file::read(source),
+        fn(r: Result[Bytes, IoError]) => after_fmt_read(source, check, to_stdout, r)
+    )
 }
 
-fn merge_status(first: U32, second: U32): U32 {
-  if first == 0u32 { second } else { 1u32 }
-}
+fn merge_status(first: U32, second: U32): U32 { if first == 0u32 { second } else { 1u32 } }
 
 fn after_fmt_one(
-  fuel: U32,
-  rest: List[String],
-  check: Bool,
-  to_stdout: Bool,
-  status: U32,
-  r: Result[U32, IoError]
+    fuel: U32,
+    rest: List[String],
+    check: Bool,
+    to_stdout: Bool,
+    status: U32,
+    r: Result[U32, IoError]
 ): IO[Result[U32, IoError]] {
-  if r is Err(e) { IO::pure(Err(e)) }
-  Ok(code) { fmt_files(fuel, rest, check, to_stdout, merge_status(status, code)) }
+    if r is
+        Err(e) { IO::pure(Err(e)) }
+        Ok(code) { fmt_files(fuel, rest, check, to_stdout, merge_status(status, code)) }
 }
 
 fn fmt_files(
-  fuel: U32,
-  files: List[String],
-  check: Bool,
-  to_stdout: Bool,
-  status: U32
+    fuel: U32,
+    files: List[String],
+    check: Bool,
+    to_stdout: Bool,
+    status: U32
 ): IO[Result[U32, IoError]] {
-  if fuel == 0u32 { fail("too many files to format") }
-  else if files is Nil { IO::pure(Ok(status)) }
-  Cons(path, rest) {
-    IO::bind(
-      fmt_file(path, check, to_stdout),
-      fn(r: Result[U32, IoError]) => after_fmt_one(fuel - 1u32, rest, check, to_stdout, status, r)
-    )
-  }
+    if fuel == 0u32 {
+        fail("too many files to format")
+    } else if files is
+        Nil {
+            IO::pure(Ok(status))
+        }
+        Cons(path, rest) {
+            IO::bind(
+                fmt_file(path, check, to_stdout),
+                fn(r: Result[U32, IoError]) => after_fmt_one(
+                    fuel - 1u32,
+                    rest,
+                    check,
+                    to_stdout,
+                    status,
+                    r
+                )
+            )
+        }
 }
 
 fn after_fmt_paths(
-  r: Result[List[String], String],
-  check: Bool,
-  to_stdout: Bool
+    r: Result[List[String], String],
+    check: Bool,
+    to_stdout: Bool
 ): IO[Result[U32, IoError]] {
-  if r is Err(e) { fail(e) }
-  Ok(files) { fmt_files(1000000u32, files, check, to_stdout, 0u32) }
+    if r is
+        Err(e) { fail(e) }
+        Ok(files) { fmt_files(1000000u32, files, check, to_stdout, 0u32) }
 }
 
-fn fmt_paths(
-  paths: List[String],
-  check: Bool,
-  to_stdout: Bool
-): IO[Result[U32, IoError]] {
-  IO::bind(
-    expand_paths(1000000u32, paths, Nil),
-    fn(r: Result[List[String], String]) => after_fmt_paths(r, check, to_stdout)
-  )
+fn fmt_paths(paths: List[String], check: Bool, to_stdout: Bool): IO[Result[U32, IoError]] {
+    IO::bind(
+        expand_paths(1000000u32, paths, Nil),
+        fn(r: Result[List[String], String]) => after_fmt_paths(r, check, to_stdout)
+    )
 }
 
 fn take_path_args(args: List[String], acc: List[String]): List[String] {
-  if args is Nil { acc }
-  Cons(arg, rest) { take_path_args(rest, Cons(arg, acc)) }
+    if args is
+        Nil { acc }
+        Cons(arg, rest) { take_path_args(rest, Cons(arg, acc)) }
 }
 
 fn fmt_args_loop(
-  args: List[String],
-  check: Bool,
-  to_stdout: Bool,
-  paths: List[String]
+    args: List[String],
+    check: Bool,
+    to_stdout: Bool,
+    paths: List[String]
 ): IO[Result[U32, IoError]] {
-  if args is Nil {
-    if paths is Nil { fmt_usage() }
-    else { fmt_paths(list_reverse[String](paths, Nil), check, to_stdout) }
-  }
-  Cons(arg, tail) {
-    if arg == "--check" { fmt_args_loop(tail, True, to_stdout, paths) }
-    else if arg == "--stdout" { fmt_args_loop(tail, check, True, paths) }
-    else if arg == "--" { fmt_paths(take_path_args(tail, paths), check, to_stdout) }
-    else { fmt_args_loop(tail, check, to_stdout, Cons(arg, paths)) }
-  }
+    if args is
+        Nil {
+            if paths is
+                Nil {
+                    fmt_usage()
+                }
+            else {
+                fmt_paths(list_reverse[String](paths, Nil), check, to_stdout)
+            }
+        }
+        Cons(arg, tail) {
+            if arg == "--check" {
+                fmt_args_loop(tail, True, to_stdout, paths)
+            } else if arg == "--stdout" {
+                fmt_args_loop(tail, check, True, paths)
+            } else if arg == "--" {
+                fmt_paths(take_path_args(tail, paths), check, to_stdout)
+            } else {
+                fmt_args_loop(tail, check, to_stdout, Cons(arg, paths))
+            }
+        }
 }
 
 fn fmt_args(rest: List[String], check: Bool, to_stdout: Bool): IO[Result[U32, IoError]] {
-  fmt_args_loop(rest, check, to_stdout, Nil)
+    fmt_args_loop(rest, check, to_stdout, Nil)
 }
 
 fn lint_parse_report(source: String, e: frontend::parser::ParseError): String {
-  let message = frontend::parser::parse_message(e)
-  if frontend::parser::parse_span(e) is Some(span) {
-    if span is frontend::position::Span::SAt(_, line, col) {
-      (
-        source
-          .concat(":")
-          .concat(kernel::core::show::show_u32(20u32, line))
-          .concat(":")
-          .concat(kernel::core::show::show_u32(20u32, col))
-          .concat(": ")
-          .concat(message)
-      )
+    let message = frontend::parser::parse_message(e)
+    if frontend::parser::parse_span(e) is
+        Some(span) {
+            if span is
+                frontend::position::Span::SAt(_, line, col) {
+                    (
+                        source
+                            .concat(":")
+                            .concat(kernel::core::show::show_u32(20u32, line))
+                            .concat(":")
+                            .concat(kernel::core::show::show_u32(20u32, col))
+                            .concat(": ")
+                            .concat(message)
+                    )
+                }
+            else {
+                source.concat(": ").concat(message)
+            }
+        }
+    else {
+        source.concat(": ").concat(message)
     }
-    else { source.concat(": ").concat(message) }
-  }
-  else { source.concat(": ").concat(message) }
 }
 
 fn finding_text(source: String, f: frontend::fmt::lint::Finding): String {
-  if f is frontend::fmt::lint::Finding::Fnd(line, col, message) {
-    (
-      source
-        .concat(":")
-        .concat(kernel::core::show::show_u32(20u32, line))
-        .concat(":")
-        .concat(kernel::core::show::show_u32(20u32, col))
-        .concat(": ")
-        .concat(message)
-        .concat("\n")
-    )
-  }
-  else { "" }
+    if f is
+        frontend::fmt::lint::Finding::Fnd(line, col, message) {
+            (
+                source
+                    .concat(":")
+                    .concat(kernel::core::show::show_u32(20u32, line))
+                    .concat(":")
+                    .concat(kernel::core::show::show_u32(20u32, col))
+                    .concat(": ")
+                    .concat(message)
+                    .concat("\n")
+            )
+        }
+    else {
+        ""
+    }
 }
 
-fn findings_text(
-  source: String,
-  findings: List[frontend::fmt::lint::Finding]
-): String {
-  if findings is Nil { "" }
-  Cons(f, rest) { finding_text(source, f).concat(findings_text(source, rest)) }
+fn findings_text(source: String, findings: List[frontend::fmt::lint::Finding]): String {
+    if findings is
+        Nil { "" }
+        Cons(f, rest) { finding_text(source, f).concat(findings_text(source, rest)) }
 }
 
 fn after_lint_scan(
-  source: String,
-  r: Result[List[frontend::fmt::lint::Finding], String]
+    source: String,
+    r: Result[List[frontend::fmt::lint::Finding], String]
 ): IO[Result[U32, IoError]] {
-  if r is Err(e) { fail(source.concat(": ").concat(e)) }
-  Ok(findings) {
-    if findings is Nil { IO::pure(Ok(0u32)) }
-    else {
-      IO::bind(
-        stderr::write(findings_text(source, findings)),
-        fn(_done: Result[Unit, IoError]) => IO::pure(Ok(1u32))
-      )
-    }
-  }
+    if r is
+        Err(e) { fail(source.concat(": ").concat(e)) }
+        Ok(findings) {
+            if findings is
+                Nil {
+                    IO::pure(Ok(0u32))
+                }
+            else {
+                IO::bind(
+                    stderr::write(findings_text(source, findings)),
+                    fn(_done: Result[Unit, IoError]) => IO::pure(Ok(1u32))
+                )
+            }
+        }
 }
 
 fn after_lint_parse(
-  source: String,
-  bytes: Bytes,
-  r: Result[frontend::surface::Surf, frontend::parser::ParseError]
+    source: String,
+    bytes: Bytes,
+    r: Result[frontend::surface::Surf, frontend::parser::ParseError]
 ): IO[Result[U32, IoError]] {
-  if r is Err(e) {
-    IO::bind(
-      stderr::write(lint_parse_report(source, e).concat("\n")),
-      fn(_done: Result[Unit, IoError]) => IO::pure(Ok(1u32))
-    )
-  }
-  Ok(_surf) { after_lint_scan(source, frontend::fmt::lint::lint_source(bytes)) }
+    if r is
+        Err(e) {
+            IO::bind(
+                stderr::write(lint_parse_report(source, e).concat("\n")),
+                fn(_done: Result[Unit, IoError]) => IO::pure(Ok(1u32))
+            )
+        }
+        Ok(_surf) { after_lint_scan(source, frontend::fmt::lint::lint_source(bytes)) }
 }
 
 fn after_lint_read(source: String, r: Result[Bytes, IoError]): IO[Result[U32, IoError]] {
-  if r is Err(e) {
-    fail("could not read `".concat(source).concat("`: ").concat(frontend::loader::io_message(e)))
-  }
-  Ok(bytes) { after_lint_parse(source, bytes, frontend::entry::parse_source(bytes)) }
+    if r is
+        Err(e) {
+            fail(
+                "could not read `"
+                    .concat(source)
+                    .concat("`: ")
+                    .concat(frontend::loader::io_message(e))
+            )
+        }
+        Ok(bytes) { after_lint_parse(source, bytes, frontend::entry::parse_source(bytes)) }
 }
 
 fn lint_file(source: String): IO[Result[U32, IoError]] {
-  IO::bind(
-    file::read(source),
-    fn(r: Result[Bytes, IoError]) => after_lint_read(source, r)
-  )
+    IO::bind(file::read(source), fn(r: Result[Bytes, IoError]) => after_lint_read(source, r))
 }
 
 fn after_lint_one(
-  fuel: U32,
-  rest: List[String],
-  status: U32,
-  r: Result[U32, IoError]
+    fuel: U32,
+    rest: List[String],
+    status: U32,
+    r: Result[U32, IoError]
 ): IO[Result[U32, IoError]] {
-  if r is Err(e) { IO::pure(Err(e)) }
-  Ok(code) { lint_files(fuel, rest, merge_status(status, code)) }
+    if r is
+        Err(e) { IO::pure(Err(e)) }
+        Ok(code) { lint_files(fuel, rest, merge_status(status, code)) }
 }
 
-fn lint_files(
-  fuel: U32,
-  files: List[String],
-  status: U32
-): IO[Result[U32, IoError]] {
-  if fuel == 0u32 { fail("too many files to lint") }
-  else if files is Nil { IO::pure(Ok(status)) }
-  Cons(path, rest) {
-    IO::bind(
-      lint_file(path),
-      fn(r: Result[U32, IoError]) => after_lint_one(fuel - 1u32, rest, status, r)
-    )
-  }
+fn lint_files(fuel: U32, files: List[String], status: U32): IO[Result[U32, IoError]] {
+    if fuel == 0u32 { fail("too many files to lint") } else if files is
+        Nil { IO::pure(Ok(status)) }
+        Cons(path, rest) {
+            IO::bind(
+                lint_file(path),
+                fn(r: Result[U32, IoError]) => after_lint_one(fuel - 1u32, rest, status, r)
+            )
+        }
 }
 
 fn after_lint_paths(r: Result[List[String], String]): IO[Result[U32, IoError]] {
-  if r is Err(e) { fail(e) }
-  Ok(files) { lint_files(1000000u32, files, 0u32) }
+    if r is
+        Err(e) { fail(e) }
+        Ok(files) { lint_files(1000000u32, files, 0u32) }
 }
 
 fn lint_args_loop(args: List[String], paths: List[String]): IO[Result[U32, IoError]] {
-  if args is Nil {
-    if paths is Nil { lint_usage() }
-    else {
-      IO::bind(
-        expand_paths(1000000u32, list_reverse[String](paths, Nil), Nil),
-        after_lint_paths
-      )
-    }
-  }
-  Cons(arg, tail) {
-    if arg == "--" { after_path_list(take_path_args(tail, paths)) }
-    else { lint_args_loop(tail, Cons(arg, paths)) }
-  }
+    if args is
+        Nil {
+            if paths is
+                Nil {
+                    lint_usage()
+                }
+            else {
+                IO::bind(
+                    expand_paths(1000000u32, list_reverse[String](paths, Nil), Nil),
+                    after_lint_paths
+                )
+            }
+        }
+        Cons(arg, tail) {
+            if arg == "--" {
+                after_path_list(take_path_args(tail, paths))
+            } else {
+                lint_args_loop(tail, Cons(arg, paths))
+            }
+        }
 }
 
 fn after_path_list(paths: List[String]): IO[Result[U32, IoError]] {
-  if paths is Nil { lint_usage() }
-  else {
-    IO::bind(expand_paths(1000000u32, paths, Nil), after_lint_paths)
-  }
+    if paths is
+        Nil {
+            lint_usage()
+        }
+    else {
+        IO::bind(expand_paths(1000000u32, paths, Nil), after_lint_paths)
+    }
 }
 
-fn lint_args(rest: List[String]): IO[Result[U32, IoError]] {
-  lint_args_loop(rest, Nil)
-}
+fn lint_args(rest: List[String]): IO[Result[U32, IoError]] { lint_args_loop(rest, Nil) }
 
 fn after_args(args: List[String]): IO[Result[U32, IoError]] {
-  if args is Nil { stop("usage: neo <source>") }
-  Cons(first, rest) {
-    if help_flag(first) { say(help_text()) }
-    else {
-      if version_flag(first) { say("neo 0.1.0\n") }
-      else {
-        if first == "build" {
-          if rest is Nil { stop("usage: neo build <source> [-o <output>]") }
-          Cons(source, tail) { build_args(source, tail) }
+    if args is
+        Nil { stop("usage: neo <source>") }
+        Cons(first, rest) {
+            if help_flag(first) {
+                say(help_text())
+            } else if version_flag(first) {
+                say("neo 0.1.0\n")
+            } else if first == "build" {
+                if rest is
+                    Nil { stop("usage: neo build <source> [-o <output>]") }
+                    Cons(source, tail) { build_args(source, tail) }
+            } else if first == "test" {
+                after_test_args(rest)
+            } else if first == "fmt" {
+                fmt_args(rest, False, False)
+            } else if first == "lint" {
+                lint_args(rest)
+            } else {
+                if rest is
+                    Nil { compile_file(first, default_output(first)) }
+                    Cons(_, _) { stop("usage: neo <source>") }
+            }
         }
-        else {
-          if first == "test" { after_test_args(rest) }
-          else if first == "fmt" { fmt_args(rest, False, False) }
-          else if first == "lint" { lint_args(rest) }
-          else {
-            if rest is Nil { compile_file(first, default_output(first)) }
-            Cons(_, _) { stop("usage: neo <source>") }
-          }
-        }
-      }
-    }
-  }
 }
 
-fn main(): IO[Result[U32, IoError]] {
-  IO::bind(env::args(), after_args)
-}
+fn main(): IO[Result[U32, IoError]] { IO::bind(env::args(), after_args) }

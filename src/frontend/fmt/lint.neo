@@ -8,132 +8,155 @@ use list_reverse
 use super::scan
 use super::flatten
 
-pub enum Finding {
-  Fnd(U32, U32, String)
-}
+pub enum Finding { Fnd(U32, U32, String) }
 
 fn next_visible(fuel: U32, vec: Vec[scan::Tok], start: U32, limit: U32): U32 {
-  if fuel == 0u32 { limit }
-  else if start >= limit { limit }
-  else {
-    if scan::is_comment(vec.get(start)) { next_visible(fuel - 1u32, vec, start + 1u32, limit) }
-    else { start }
-  }
+    if fuel == 0u32 {
+        limit
+    } else if start >= limit {
+        limit
+    } else if scan::is_comment(vec.get(start)) {
+        next_visible(fuel - 1u32, vec, start + 1u32, limit)
+    } else {
+        start
+    }
 }
 
-fn redundant_at(
-  vec: Vec[scan::Tok],
-  matches: Vec[U32],
-  open: U32,
-  close: U32
-): Bool {
-  if close <= open + 1u32 { False }
-  else {
-    let first = next_visible(1000u32, vec, open + 1u32, close)
-    if first >= close { False }
-    else if scan::token_text(vec.get(first)) != "{" { False }
-    else {
-      let inner_close = matches.get(first)
-      if inner_close <= first { False }
-      else {
-        let after = next_visible(1000u32, vec, inner_close + 1u32, close)
-        after == close
-      }
+fn redundant_at(vec: Vec[scan::Tok], matches: Vec[U32], open: U32, close: U32): Bool {
+    if close <= open + 1u32 {
+        False
+    } else {
+        let first = next_visible(1000u32, vec, open + 1u32, close)
+        if first >= close {
+            False
+        } else if scan::token_text(vec.get(first)) != "{" {
+            False
+        } else {
+            let inner_close = matches.get(first)
+            if inner_close <= first {
+                False
+            } else {
+                let after = next_visible(1000u32, vec, inner_close + 1u32, close)
+                after == close
+            }
+        }
     }
-  }
 }
 
 fn collect_redundant(
-  fuel: U32,
-  vec: Vec[scan::Tok],
-  matches: Vec[U32],
-  count: U32,
-  index: U32,
-  acc: List[Finding]
+    fuel: U32,
+    vec: Vec[scan::Tok],
+    matches: Vec[U32],
+    count: U32,
+    index: U32,
+    acc: List[Finding]
 ): List[Finding] {
-  if fuel == 0u32 { acc }
-  else if index >= count { acc }
-  else {
-    let tok = vec.get(index)
-    if scan::token_text(tok) == "{" {
-      let close = matches.get(index)
-      if redundant_at(vec, matches, index, close) {
-        let f = Finding::Fnd(
-          scan::token_line(tok),
-          scan::token_col(tok),
-          "redundant-block: block contains only another block"
-        )
-        collect_redundant(fuel - 1u32, vec, matches, count, index + 1u32, Cons(f, acc))
-      }
-      else { collect_redundant(fuel - 1u32, vec, matches, count, index + 1u32, acc) }
+    if fuel == 0u32 {
+        acc
+    } else if index >= count {
+        acc
+    } else {
+        let tok = vec.get(index)
+        if scan::token_text(tok) == "{" {
+            let close = matches.get(index)
+            if redundant_at(vec, matches, index, close) {
+                let f = Finding::Fnd(
+                    scan::token_line(tok),
+                    scan::token_col(tok),
+                    "redundant-block: block contains only another block"
+                )
+                collect_redundant(fuel - 1u32, vec, matches, count, index + 1u32, Cons(f, acc))
+            } else {
+                collect_redundant(fuel - 1u32, vec, matches, count, index + 1u32, acc)
+            }
+        } else {
+            collect_redundant(fuel - 1u32, vec, matches, count, index + 1u32, acc)
+        }
     }
-    else { collect_redundant(fuel - 1u32, vec, matches, count, index + 1u32, acc) }
-  }
 }
 
 fn finding_line(f: Finding): U32 {
-  if f is Finding::Fnd(line, _, _) { line } else { 0u32 }
+    if f is
+        Finding::Fnd(line, _, _) { line }
+    else { 0u32 }
 }
 
 fn finding_col(f: Finding): U32 {
-  if f is Finding::Fnd(_, col, _) { col } else { 0u32 }
+    if f is
+        Finding::Fnd(_, col, _) { col }
+    else { 0u32 }
 }
 
 fn finding_text(f: Finding): String {
-  if f is Finding::Fnd(_, _, text) { text } else { "" }
+    if f is
+        Finding::Fnd(_, _, text) { text }
+    else { "" }
 }
 
 fn comes_before(a: Finding, b: Finding): Bool {
-  let al = finding_line(a)
-  let bl = finding_line(b)
-  if al < bl { True }
-  else if al > bl { False }
-  else { finding_col(a) < finding_col(b) }
+    let al = finding_line(a)
+    let bl = finding_line(b)
+    if al < bl { True } else if al > bl { False } else { finding_col(a) < finding_col(b) }
 }
 
 fn insert_finding(f: Finding, sorted: List[Finding]): List[Finding] {
-  if sorted is Nil { Cons(f, Nil) }
-  Cons(g, rest) {
-    if comes_before(f, g) { Cons(f, sorted) }
-    else { Cons(g, insert_finding(f, rest)) }
-  }
+    if sorted is
+        Nil { Cons(f, Nil) }
+        Cons(g, rest) {
+            if comes_before(f, g) { Cons(f, sorted) } else { Cons(g, insert_finding(f, rest)) }
+        }
 }
 
 fn sort_findings(list: List[Finding], acc: List[Finding]): List[Finding] {
-  if list is Nil { acc }
-  Cons(f, rest) { sort_findings(rest, insert_finding(f, acc)) }
+    if list is
+        Nil { acc }
+        Cons(f, rest) { sort_findings(rest, insert_finding(f, acc)) }
 }
 
 fn flat_findings(sites: List[flatten::FlatSite], acc: List[Finding]): List[Finding] {
-  if sites is Nil { acc }
-  Cons(site, rest) {
-    let f = if site is flatten::FlatSite::FS(line, col) {
-      Finding::Fnd(
-        line,
-        col,
-        "nested-else-if: flatten `else { if ... }` into `else if ...`"
-      )
-    }
-    else { Finding::Fnd(0u32, 0u32, "") }
-    flat_findings(rest, Cons(f, acc))
-  }
+    if sites is
+        Nil { acc }
+        Cons(site, rest) {
+            let f = if site is
+                flatten::FlatSite::FS(line, col) {
+                    Finding::Fnd(
+                        line,
+                        col,
+                        "nested-else-if: flatten `else { if ... }` into `else if ...`"
+                    )
+                }
+            else {
+                Finding::Fnd(0u32, 0u32, "")
+            }
+            flat_findings(rest, Cons(f, acc))
+        }
 }
 
 pub fn lint_source(bytes: Bytes): Result[List[Finding], String] {
-  if scan::scan_source(bytes) is Err(e) { Err(e) }
-  Ok(tokens) {
-    let vec = tokens.to_vec()
-    let count = vec.length()
-    let matches0 = flatten::token_matches(tokens)
-    if matches0 is Err(e) { Err(e) }
-    Ok(matches_list) {
-      let matches = matches_list.to_vec()
-      if flatten::find_flat_sites(tokens) is Err(e) { Err(e) }
-      Ok(sites) {
-        let redundant = collect_redundant(count * 2u32 + 100u32, vec, matches, count, 0u32, Nil)
-        let nested = flat_findings(sites, Nil)
-        Ok(sort_findings(redundant.append(nested), Nil))
-      }
-    }
-  }
+    if scan::scan_source(bytes) is
+        Err(e) { Err(e) }
+        Ok(tokens) {
+            let vec = tokens.to_vec()
+            let count = vec.length()
+            let matches0 = flatten::token_matches(tokens)
+            if matches0 is
+                Err(e) { Err(e) }
+                Ok(matches_list) {
+                    let matches = matches_list.to_vec()
+                    if flatten::find_flat_sites(tokens) is
+                        Err(e) { Err(e) }
+                        Ok(sites) {
+                            let redundant = collect_redundant(
+                                count * 2u32 + 100u32,
+                                vec,
+                                matches,
+                                count,
+                                0u32,
+                                Nil
+                            )
+                            let nested = flat_findings(sites, Nil)
+                            Ok(sort_findings(redundant.append(nested), Nil))
+                        }
+                }
+        }
 }

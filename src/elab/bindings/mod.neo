@@ -1,0 +1,424 @@
+use super::super::frontend::entry
+use super::super::frontend::position::Span
+use super::super::frontend::surface
+use super::super::frontend::surface::Surf
+use super::super::frontend::resolve
+use super::super::kernel::core
+use list_reverse
+use super::CtorSig
+use super::ElabError
+use super::ImplicitApplied
+use super::locate
+use self::check::elab_check_inner
+
+pub mod check;
+
+pub fn finish_binding_check(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    ctors: List[CtorSig],
+    ctx: List[core::Val],
+    names: List[String],
+    own: Vec[U32],
+    rest: List[Surf],
+    tail: Surf,
+    name: String,
+    entry: U32,
+    ty_val: core::Val,
+    value_tm: core::Tm,
+    expected: core::Val
+): Result[core::Tm, ElabError] {
+    if core::eval::quote(10000, core::apply::ctx_len(ctx), ty_val) is
+        Err(e) {
+            Err(ElabError::Kernel(e))
+        }
+        Ok(ty_tm) {
+            let base = own.length()
+            elab::ownership::push(own, entry)
+            let result: Result[core::Tm, ElabError] = if elab_bindings_check(
+                fuel,
+                globals,
+                ctors,
+                Cons(ty_val, ctx),
+                Cons(name, names),
+                own,
+                rest,
+                tail,
+                expected
+            ) is
+                Err(e) {
+                    Err(e)
+                }
+                Ok(body_tm) { Ok(core::Tm::App(core::Tm::Lam(name, ty_tm, body_tm), value_tm)) }
+            elab::ownership::truncate(own, base)
+            result
+        }
+}
+
+pub fn elab_bindings_check(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    ctors: List[CtorSig],
+    ctx: List[core::Val],
+    names: List[String],
+    own: Vec[U32],
+    bindings: List[Surf],
+    tail: Surf,
+    expected: core::Val
+): Result[core::Tm, ElabError] {
+    if fuel == 0u32 {
+        Err(ElabError::Trace("elab_bindings_check"))
+    } else {
+        if bindings is
+            Nil {
+                elab_check(fuel - 1u32, globals, ctors, ctx, names, own, tail, expected)
+            }
+            Cons(binding, rest) {
+                if binding is
+                    Surf::SBinding(_, name, mutable, ty_surf, value) {
+                        if elab::types::as_option(ty_surf) is
+                            Some(annotation) {
+                                if elab::types::elab_type(
+                                    fuel - 1u32,
+                                    ctx,
+                                    names,
+                                    annotation
+                                ) is
+                                    Err(e) {
+                                        Err(e)
+                                    }
+                                    Ok(ty_tm) {
+                                        if elab::types::elab_eval(ctx, ty_tm) is
+                                            Err(e) { Err(e) }
+                                            Ok(ty_val) {
+                                                if elab::expr::elab_consumed_check(
+                                                    fuel - 1u32,
+                                                    globals,
+                                                    elab::ctors_for_domain(globals, ty_val),
+                                                    ctx,
+                                                    names,
+                                                    own,
+                                                    value,
+                                                    ty_val
+                                                ) is
+                                                    Err(e) {
+                                                        Err(e)
+                                                    }
+                                                    Ok(value_tm) {
+                                                        finish_binding_check(
+                                                            fuel - 1u32,
+                                                            globals,
+                                                            ctors,
+                                                            ctx,
+                                                            names,
+                                                            own,
+                                                            rest,
+                                                            tail,
+                                                            name,
+                                                            elab::ownership::binding_entry(mutable),
+                                                            ty_val,
+                                                            value_tm,
+                                                            expected
+                                                        )
+                                                    }
+                                            }
+                                    }
+                            }
+                            None {
+                                if elab::expr::is_bare_numeral(value) {
+                                    Err(ElabError::Unsupported)
+                                } else {
+                                    if elab::expr::elab_consumed_value(
+                                        fuel - 1u32,
+                                        globals,
+                                        ctx,
+                                        names,
+                                        own,
+                                        value
+                                    ) is
+                                        Err(e) {
+                                            Err(e)
+                                        }
+                                        Ok(value_tm) {
+                                            if core::infer::infer(
+                                                10000,
+                                                globals,
+                                                ctx,
+                                                value_tm
+                                            ) is
+                                                Err(e) {
+                                                    Err(ElabError::Kernel(e))
+                                                }
+                                                Ok(ty_val) {
+                                                    finish_binding_check(
+                                                        fuel - 1u32,
+                                                        globals,
+                                                        ctors,
+                                                        ctx,
+                                                        names,
+                                                        own,
+                                                        rest,
+                                                        tail,
+                                                        name,
+                                                        elab::ownership::binding_entry(mutable),
+                                                        ty_val,
+                                                        value_tm,
+                                                        expected
+                                                    )
+                                                }
+                                        }
+                                }
+                            }
+                    }
+                    Surf::SNil { Err(ElabError::Unsupported) }
+                    Surf::SCons(_, _) { Err(ElabError::Unsupported) }
+                    Surf::ONone { Err(ElabError::Unsupported) }
+                    Surf::OSome(_) { Err(ElabError::Unsupported) }
+                    Surf::SProgram(_) { Err(ElabError::Unsupported) }
+                    Surf::SMod(_, _, _, _) { Err(ElabError::Unsupported) }
+                    Surf::SUse(_, _, _, _) { Err(ElabError::Unsupported) }
+                    Surf::SUseName(_, _, _) { Err(ElabError::Unsupported) }
+                    Surf::SUseGlob(_, _) { Err(ElabError::Unsupported) }
+                    Surf::SUseGroup(_, _, _) { Err(ElabError::Unsupported) }
+                    Surf::SEnum(_, _, _, _, _, _) { Err(ElabError::Unsupported) }
+                    Surf::SCtor(_, _, _, _) { Err(ElabError::Unsupported) }
+                    Surf::SField(_, _, _) { Err(ElabError::Unsupported) }
+                    Surf::SFn(_, _, _, _, _, _, _, _) { Err(ElabError::Unsupported) }
+                    Surf::SImpl(_, _, _, _) { Err(ElabError::Unsupported) }
+                    Surf::SExtern(_, _, _, _, _, _, _) { Err(ElabError::Unsupported) }
+                    Surf::SParam(_, _, _, _, _) { Err(ElabError::Unsupported) }
+                    Surf::SBlock(_, _, _) { Err(ElabError::Unsupported) }
+                    Surf::SBinder(_, _, _, _) { Err(ElabError::Unsupported) }
+                    Surf::SArm(_, _, _) { Err(ElabError::Unsupported) }
+                    Surf::SPatWild(_) { Err(ElabError::Unsupported) }
+                    Surf::SPatVar(_, _) { Err(ElabError::Unsupported) }
+                    Surf::SPatCtor(_, _, _) { Err(ElabError::Unsupported) }
+                    Surf::SVar(_, _) { Err(ElabError::Unsupported) }
+                    Surf::SPath(_, _) { Err(ElabError::Unsupported) }
+                    Surf::SNum(_, _) { Err(ElabError::Unsupported) }
+                    Surf::SNumU32(_, _) { Err(ElabError::Unsupported) }
+                    Surf::SStr(_, _) { Err(ElabError::Unsupported) }
+                    Surf::SBytes(_, _) { Err(ElabError::Unsupported) }
+                    Surf::SType(_, _) { Err(ElabError::Unsupported) }
+                    Surf::SProp(_) { Err(ElabError::Unsupported) }
+                    Surf::SFnType(_, _, _) { Err(ElabError::Unsupported) }
+                    Surf::SFnLam(_, _, _) { Err(ElabError::Unsupported) }
+                    Surf::SApp(_, _, _, _) { Err(ElabError::Unsupported) }
+                    Surf::SMethod(_, _, _, _, _, _) { Err(ElabError::Unsupported) }
+                    Surf::SBin(_, _, _, _) { Err(ElabError::Unsupported) }
+                    Surf::SMatch(_, _, _) { Err(ElabError::Unsupported) }
+                    Surf::SEq(_, _, _) { Err(ElabError::Unsupported) }
+                    Surf::SRefl(_) { Err(ElabError::Unsupported) }
+                    Surf::SAscribe(_, _, _) { Err(ElabError::Unsupported) }
+                    Surf::SParen(_, _) { Err(ElabError::Unsupported) }
+                    Surf::SAssert(_, _, _) { Err(ElabError::Unsupported) }
+            }
+    }
+}
+
+pub fn elab_check_fallback(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    ctors: List[CtorSig],
+    ctx: List[core::Val],
+    names: List[String],
+    own: Vec[U32],
+    surf: Surf,
+    expected: core::Val
+): Result[core::Tm, ElabError] {
+    if fuel == 0u32 {
+        Err(ElabError::Trace("elab_check_fallback"))
+    } else {
+        if elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, surf) is
+            Err(e) { Err(e) }
+            Ok(tm) {
+                if core::check::check(10000, globals, ctx, tm, expected) is
+                    Err(e) {
+                        Err(ElabError::Kernel(e))
+                    }
+                    Ok(Unit) { Ok(tm) }
+            }
+    }
+}
+
+pub fn expected_is_u32(value: core::Val): Bool {
+    if value is
+        core::Val::VInd(name, _) { name == "U32" }
+        core::Val::VNil { False }
+        core::Val::VCons(_, _) { False }
+        core::Val::VVar(_) { False }
+        core::Val::VConst(_) { False }
+        core::Val::VType(_) { False }
+        core::Val::VProp { False }
+        core::Val::VCtor(_, _, _) { False }
+        core::Val::VPi(_, _, _, _) { False }
+        core::Val::VLam(_, _, _, _) { False }
+        core::Val::VApp(_, _) { False }
+        core::Val::VError(_) { False }
+}
+
+pub fn expected_is_nat(value: core::Val): Bool {
+    if value is
+        core::Val::VInd(name, _) { name == "Nat" }
+        core::Val::VNil { False }
+        core::Val::VCons(_, _) { False }
+        core::Val::VVar(_) { False }
+        core::Val::VConst(_) { False }
+        core::Val::VType(_) { False }
+        core::Val::VProp { False }
+        core::Val::VCtor(_, _, _) { False }
+        core::Val::VPi(_, _, _, _) { False }
+        core::Val::VLam(_, _, _, _) { False }
+        core::Val::VApp(_, _) { False }
+        core::Val::VError(_) { False }
+}
+
+/// Checks `IO::bind` against its expected `IO` type so the continuation body
+/// sees the result type it must produce. Without this, a polymorphic
+/// constructor such as `Ok(...)` in the continuation cannot infer its type
+/// arguments.
+fn elab_bind_check(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    ctors: List[CtorSig],
+    ctx: List[core::Val],
+    names: List[String],
+    own: Vec[U32],
+    args: List[Surf],
+    expected: core::Val
+): Result[core::Tm, ElabError] {
+    if args is
+        Cons(m, Cons(kk, Nil)) {
+            if elab::method::io_ty_arg(expected) is
+                Err(_) {
+                    elab_bind_fallback(fuel, globals, ctx, names, own, args, expected)
+                }
+                Ok(b_val) {
+                    if core::eval::quote(10000, core::apply::ctx_len(ctx), b_val) is
+                        Err(e) {
+                            Err(ElabError::Kernel(e))
+                        }
+                        Ok(b_tm) {
+                            if elab::app::elab_expr(
+                                fuel - 1u32,
+                                globals,
+                                ctx,
+                                names,
+                                own,
+                                m
+                            ) is
+                                Err(e) {
+                                    Err(e)
+                                }
+                                Ok(m_tm) {
+                                    if core::infer::infer(10000, globals, ctx, m_tm) is
+                                        Err(e) {
+                                            Err(ElabError::Kernel(e))
+                                        }
+                                        Ok(m_ty) {
+                                            if elab::method::io_ty_arg(m_ty) is
+                                                Err(e) { Err(e) }
+                                                Ok(a_val) {
+                                                    if core::eval::quote(
+                                                        10000,
+                                                        core::apply::ctx_len(ctx),
+                                                        a_val
+                                                    ) is
+                                                        Err(e) {
+                                                            Err(ElabError::Kernel(e))
+                                                        }
+                                                        Ok(a_tm) {
+                                                            if elab_check(
+                                                                fuel - 1u32,
+                                                                globals,
+                                                                ctors,
+                                                                ctx,
+                                                                names,
+                                                                own,
+                                                                kk,
+                                                                bind_cont_type(ctx, a_val, b_tm)
+                                                            ) is
+                                                                Err(e) {
+                                                                    Err(e)
+                                                                }
+                                                                Ok(k_tm) {
+                                                                    Ok(
+                                                                        bind_io_term(
+                                                                            a_tm,
+                                                                            b_tm,
+                                                                            m_tm,
+                                                                            k_tm
+                                                                        )
+                                                                    )
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+        Cons(_, _) { Err(ElabError::Unsupported) }
+        Nil { Err(ElabError::Unsupported) }
+}
+
+fn bind_cont_type(ctx: List[core::Val], a_val: core::Val, b_tm: core::Tm): core::Val {
+    core::Val::VPi(
+        "x",
+        a_val,
+        core::Tm::Ind(
+            "IO",
+            core::Tm::TCons(core::infer::tm_shift(100000u32, 1u32, 0u32, b_tm), core::Tm::TNil)
+        ),
+        core::apply::ctx_env(ctx)
+    )
+}
+
+fn bind_io_term(a_tm: core::Tm, b_tm: core::Tm, m_tm: core::Tm, k_tm: core::Tm): core::Tm {
+    core::Tm::Ctor(
+        "IO",
+        1u32,
+        core::Tm::TCons(
+            a_tm,
+            core::Tm::TCons(b_tm, core::Tm::TCons(m_tm, core::Tm::TCons(k_tm, core::Tm::TNil)))
+        )
+    )
+}
+
+fn elab_bind_fallback(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    ctx: List[core::Val],
+    names: List[String],
+    own: Vec[U32],
+    args: List[Surf],
+    expected: core::Val
+): Result[core::Tm, ElabError] {
+    if elab::method::elab_io_call(fuel, globals, ctx, names, own, "IO::bind", args) is
+        Err(e) {
+            Err(e)
+        }
+        Ok(io_tm) {
+            if core::check::check(10000, globals, ctx, io_tm, expected) is
+                Err(e) {
+                    Err(ElabError::Kernel(e))
+                }
+                Ok(Unit) { Ok(io_tm) }
+        }
+}
+
+pub fn elab_check(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    ctors: List[CtorSig],
+    ctx: List[core::Val],
+    names: List[String],
+    own: Vec[U32],
+    surf: Surf,
+    expected: core::Val
+): Result[core::Tm, ElabError] {
+    let span = surface::span_of(surf)
+    if elab_check_inner(fuel, globals, ctors, ctx, names, own, surf, expected) is
+        Ok(tm) { Ok(tm) }
+        Err(e) { Err(locate(span, e)) }
+}

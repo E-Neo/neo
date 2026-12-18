@@ -19,329 +19,395 @@ use super::paths::resolve_starts_with
 /// Resolve a `super::` or `self::` path against a flattened module prefix.
 /// Returns `None` when the path is already relative to the current module.
 fn relative_path(fuel: Nat, module: String, path: String): Option[String] {
-  if fuel is Zero { None }
-  Succ(k) {
-    if resolve_starts_with(path, "super::") {
-      relative_path(
-        k,
-        parent_path(module),
-        resolve_drop_prefix(path, "super::")
-      )
-    }
-    else {
-      if resolve_starts_with(path, "self::") {
-        {
-                  let rest = resolve_drop_prefix(path, "self::")
-                  if module == "" { if rest == "" { Some("") } else { Some(rest) } }
-                  else { if rest == "" { Some(module) } else { Some(join_path(module, rest)) } }
+    if fuel is
+        Zero { None }
+        Succ(k) {
+            if resolve_starts_with(path, "super::") {
+                relative_path(k, parent_path(module), resolve_drop_prefix(path, "super::"))
+            } else if resolve_starts_with(path, "self::") {
+                let rest = resolve_drop_prefix(path, "self::")
+                if module == "" {
+                    if rest == "" { Some("") } else { Some(rest) }
+                } else if rest == "" {
+                    Some(module)
+                } else {
+                    Some(join_path(module, rest))
                 }
-      }
-      else {
-        if module == "" { Some(path) }
-        else {
-          if path == "" { Some(module) } else { Some(join_path(module, path)) }
+            } else if module == "" {
+                Some(path)
+            } else if path == "" {
+                Some(module)
+            } else {
+                Some(join_path(module, path))
+            }
         }
-      }
-    }
-  }
 }
 
-fn resolve_absolute_path(
-  path: String,
-  decls: List[String],
-  keys: List[CtorKey]
-): String {
-  if resolve_member(path, decls) { path }
-  else {
-    if find_ctor_path(path, keys) is Some(full) { full }
-    None {
-      if find_ctor_full(1000, path, keys) is Some(full) { full }
-      None { path }
+fn resolve_absolute_path(path: String, decls: List[String], keys: List[CtorKey]): String {
+    if resolve_member(path, decls) {
+        path
+    } else {
+        if find_ctor_path(path, keys) is
+            Some(full) { full }
+            None {
+                if find_ctor_full(1000, path, keys) is
+                    Some(full) { full }
+                    None { path }
+            }
     }
-  }
 }
 
 pub fn resolve_path(
-  module: String,
-  path: String,
-  decls: List[String],
-  keys: List[CtorKey],
-  aliases: List[Alias]
+    module: String,
+    path: String,
+    decls: List[String],
+    keys: List[CtorKey],
+    aliases: List[Alias]
 ): String {
-  if resolve_starts_with(path, "super::") {
-    if relative_path(1000, module, path) is Some(abs) { resolve_absolute_path(abs, decls, keys) }
-    None { path }
-  }
-  else {
-    if resolve_starts_with(path, "self::") {
-      if relative_path(1000, module, path) is Some(abs) { resolve_absolute_path(abs, decls, keys) }
-      None { path }
+    if resolve_starts_with(path, "super::") {
+        if relative_path(1000, module, path) is
+            Some(abs) {
+                resolve_absolute_path(abs, decls, keys)
+            }
+            None { path }
+    } else if resolve_starts_with(path, "self::") {
+        if relative_path(1000, module, path) is
+            Some(abs) {
+                resolve_absolute_path(abs, decls, keys)
+            }
+            None { path }
+    } else {
+        resolve_plain_path(module, path, decls, keys, aliases)
     }
-    else {
-      resolve_plain_path(module, path, decls, keys, aliases)
-    }
-  }
 }
 
 fn resolve_plain_path(
-  module: String,
-  path: String,
-  decls: List[String],
-  keys: List[CtorKey],
-  aliases: List[Alias]
+    module: String,
+    path: String,
+    decls: List[String],
+    keys: List[CtorKey],
+    aliases: List[Alias]
 ): String {
-  if find_alias(module, path, aliases) is Some(target) { target }
-  None {
-    {
-          let first = first_segment(path)
-          let rest = rest_path(path)
-          if find_alias(module, first, aliases) is Some(target) { if rest == "" { target } else { target.concat("::").concat(rest) } }
-          None {
-            if resolve_member(path, decls) { path }
-            else {
-              {
-                          let joined = join_path(module, path)
-                          if resolve_member(joined, decls) { joined }
-                          else {
-                            if find_ctor_full(1000, joined, keys) is Some(full) { full }
-                            None {
-                              if find_ctor_path(path, keys) is Some(full) { full }
-                              None { path }
-                            }
-                          }
+    if find_alias(module, path, aliases) is
+        Some(target) { target }
+        None {
+            let first = first_segment(path)
+            let rest = rest_path(path)
+            if find_alias(module, first, aliases) is
+                Some(target) {
+                    if rest == "" { target } else { target.concat("::").concat(rest) }
+                }
+                None {
+                    if resolve_member(path, decls) {
+                        path
+                    } else {
+                        let joined = join_path(module, path)
+                        if resolve_member(joined, decls) {
+                            joined
+                        } else {
+                            if find_ctor_full(1000, joined, keys) is
+                                Some(full) { full }
+                                None {
+                                    if find_ctor_path(path, keys) is
+                                        Some(full) { full }
+                                        None { path }
+                                }
                         }
-            }
-          }
+                    }
+                }
         }
-  }
 }
 
 pub fn resolve_binders(
-  fuel: Nat,
-  module: String,
-  bound: List[String],
-  decls: List[String],
-  keys: List[CtorKey],
-  aliases: List[Alias],
-  binders: List[Surf],
-  acc: List[Surf],
-  names: List[String]
+    fuel: Nat,
+    module: String,
+    bound: List[String],
+    decls: List[String],
+    keys: List[CtorKey],
+    aliases: List[Alias],
+    binders: List[Surf],
+    acc: List[Surf],
+    names: List[String]
 ): Result[Resolved, Unit] {
-  if fuel is Zero { Err(Unit) }
-  Succ(k) {
-    if binders is Nil { Ok(Resolved::ResEntry(resolve_surf_list(1000, list_reverse[Surf](acc, Nil)), list_reverse[String](names, Nil))) }
-    Cons(binder, rest) {
-      if binder is Surf::SBinder(span, name, ty, implicit) {
-        if resolve_surf(k, module, bound, decls, keys, aliases, ty) is Err(e) { Err(e) }
-        Ok(Resolved::ResEntry(ty2, _)) {
-          resolve_binders(
-                      k,
-                      module,
-                      Cons(name, bound),
-                      decls,
-                      keys,
-                      aliases,
-                      rest,
-                      Cons(Surf::SBinder(span, name, ty2, implicit), acc),
-                      Cons(name, names)
+    if fuel is
+        Zero { Err(Unit) }
+        Succ(k) {
+            if binders is
+                Nil {
+                    Ok(
+                        Resolved::ResEntry(
+                            resolve_surf_list(1000, list_reverse[Surf](acc, Nil)),
+                            list_reverse[String](names, Nil)
+                        )
                     )
+                }
+                Cons(binder, rest) {
+                    if binder is
+                        Surf::SBinder(span, name, ty, implicit) {
+                            if resolve_surf(k, module, bound, decls, keys, aliases, ty) is
+                                Err(e) { Err(e) }
+                                Ok(Resolved::ResEntry(ty2, _)) {
+                                    resolve_binders(
+                                        k,
+                                        module,
+                                        Cons(name, bound),
+                                        decls,
+                                        keys,
+                                        aliases,
+                                        rest,
+                                        Cons(Surf::SBinder(span, name, ty2, implicit), acc),
+                                        Cons(name, names)
+                                    )
+                                }
+                        }
+                        Surf::SParam(span, name, ty, implicit, mode) {
+                            if resolve_surf(k, module, bound, decls, keys, aliases, ty) is
+                                Err(e) { Err(e) }
+                                Ok(Resolved::ResEntry(ty2, _)) {
+                                    resolve_binders(
+                                        k,
+                                        module,
+                                        Cons(name, bound),
+                                        decls,
+                                        keys,
+                                        aliases,
+                                        rest,
+                                        Cons(Surf::SParam(span, name, ty2, implicit, mode), acc),
+                                        Cons(name, names)
+                                    )
+                                }
+                        }
+                        Surf::SNil { Err(Unit) }
+                        Surf::SCons(_, _) { Err(Unit) }
+                        Surf::ONone { Err(Unit) }
+                        Surf::OSome(_) { Err(Unit) }
+                        Surf::SProgram(_) { Err(Unit) }
+                        Surf::SMod(_, _, _, _) { Err(Unit) }
+                        Surf::SUse(_, _, _, _) { Err(Unit) }
+                        Surf::SUseName(_, _, _) { Err(Unit) }
+                        Surf::SUseGlob(_, _) { Err(Unit) }
+                        Surf::SUseGroup(_, _, _) { Err(Unit) }
+                        Surf::SEnum(_, _, _, _, _, _) { Err(Unit) }
+                        Surf::SCtor(_, _, _, _) { Err(Unit) }
+                        Surf::SField(_, _, _) { Err(Unit) }
+                        Surf::SFn(_, _, _, _, _, _, _, _) { Err(Unit) }
+                        Surf::SImpl(_, _, _, _) { Err(Unit) }
+                        Surf::SExtern(_, _, _, _, _, _, _) { Err(Unit) }
+                        Surf::SBlock(_, _, _) { Err(Unit) }
+                        Surf::SBinding(_, _, _, _, _) { Err(Unit) }
+                        Surf::SArm(_, _, _) { Err(Unit) }
+                        Surf::SPatWild(_) { Err(Unit) }
+                        Surf::SPatVar(_, _) { Err(Unit) }
+                        Surf::SPatCtor(_, _, _) { Err(Unit) }
+                        Surf::SVar(_, _) { Err(Unit) }
+                        Surf::SPath(_, _) { Err(Unit) }
+                        Surf::SNum(_, _) { Err(Unit) }
+                        Surf::SNumU32(_, _) { Err(Unit) }
+                        Surf::SStr(_, _) { Err(Unit) }
+                        Surf::SBytes(_, _) { Err(Unit) }
+                        Surf::SType(_, _) { Err(Unit) }
+                        Surf::SProp(_) { Err(Unit) }
+                        Surf::SFnType(_, _, _) { Err(Unit) }
+                        Surf::SFnLam(_, _, _) { Err(Unit) }
+                        Surf::SApp(_, _, _, _) { Err(Unit) }
+                        Surf::SMethod(_, _, _, _, _, _) { Err(Unit) }
+                        Surf::SBin(_, _, _, _) { Err(Unit) }
+                        Surf::SMatch(_, _, _) { Err(Unit) }
+                        Surf::SEq(_, _, _) { Err(Unit) }
+                        Surf::SRefl(_) { Err(Unit) }
+                        Surf::SAscribe(_, _, _) { Err(Unit) }
+                        Surf::SParen(_, _) { Err(Unit) }
+                        Surf::SAssert(_, _, _) { Err(Unit) }
+                }
         }
-      }
-      Surf::SParam(span, name, ty, implicit, mode) {
-        if resolve_surf(k, module, bound, decls, keys, aliases, ty) is Err(e) { Err(e) }
-        Ok(Resolved::ResEntry(ty2, _)) {
-          resolve_binders(
-                      k,
-                      module,
-                      Cons(name, bound),
-                      decls,
-                      keys,
-                      aliases,
-                      rest,
-                      Cons(Surf::SParam(span, name, ty2, implicit, mode), acc),
-                      Cons(name, names)
-                    )
-        }
-      }
-      Surf::SNil { Err(Unit) }
-      Surf::SCons(_, _) { Err(Unit) }
-      Surf::ONone { Err(Unit) }
-      Surf::OSome(_) { Err(Unit) }
-      Surf::SProgram(_) { Err(Unit) }
-      Surf::SMod(_, _, _, _) { Err(Unit) }
-      Surf::SUse(_, _, _, _) { Err(Unit) }
-      Surf::SUseName(_, _, _) { Err(Unit) }
-      Surf::SUseGlob(_, _) { Err(Unit) }
-      Surf::SUseGroup(_, _, _) { Err(Unit) }
-      Surf::SEnum(_, _, _, _, _, _) { Err(Unit) }
-      Surf::SCtor(_, _, _, _) { Err(Unit) }
-      Surf::SField(_, _, _) { Err(Unit) }
-      Surf::SFn(_, _, _, _, _, _, _, _) { Err(Unit) }
-      Surf::SImpl(_, _, _, _) { Err(Unit) }
-      Surf::SExtern(_, _, _, _, _, _, _) { Err(Unit) }
-      Surf::SBlock(_, _, _) { Err(Unit) }
-      Surf::SBinding(_, _, _, _, _) { Err(Unit) }
-      Surf::SArm(_, _, _) { Err(Unit) }
-      Surf::SPatWild(_) { Err(Unit) }
-      Surf::SPatVar(_, _) { Err(Unit) }
-      Surf::SPatCtor(_, _, _) { Err(Unit) }
-      Surf::SVar(_, _) { Err(Unit) }
-      Surf::SPath(_, _) { Err(Unit) }
-      Surf::SNum(_, _) { Err(Unit) }
-      Surf::SNumU32(_, _) { Err(Unit) }
-      Surf::SStr(_, _) { Err(Unit) }
-      Surf::SBytes(_, _) { Err(Unit) }
-      Surf::SType(_, _) { Err(Unit) }
-      Surf::SProp(_) { Err(Unit) }
-      Surf::SFnType(_, _, _) { Err(Unit) }
-      Surf::SFnLam(_, _, _) { Err(Unit) }
-      Surf::SApp(_, _, _, _) { Err(Unit) }
-      Surf::SMethod(_, _, _, _, _, _) { Err(Unit) }
-      Surf::SBin(_, _, _, _) { Err(Unit) }
-      Surf::SMatch(_, _, _) { Err(Unit) }
-      Surf::SEq(_, _, _) { Err(Unit) }
-      Surf::SRefl(_) { Err(Unit) }
-      Surf::SAscribe(_, _, _) { Err(Unit) }
-      Surf::SParen(_, _) { Err(Unit) }
-      Surf::SAssert(_, _, _) { Err(Unit) }
-    }
-  }
 }
 
 pub fn resolve_pattern(
-  fuel: Nat,
-  module: String,
-  bound: List[String],
-  decls: List[String],
-  keys: List[CtorKey],
-  aliases: List[Alias],
-  pat: Surf
+    fuel: Nat,
+    module: String,
+    bound: List[String],
+    decls: List[String],
+    keys: List[CtorKey],
+    aliases: List[Alias],
+    pat: Surf
 ): Result[Resolved, Unit] {
-  if fuel is Zero { Err(Unit) }
-  Succ(k) {
-    if pat is Surf::SPatCtor(span, name, args) {
-      {
-              let full = if find_alias(module, first_segment(name), aliases) is Some(target) { if rest_path(name) == "" { target } else { target.concat("::").concat(rest_path(name)) } }
-              None {
-                if find_ctor_path(name, keys) is Some(full) { full }
-                None { name }
-              }
-              if resolve_patterns(k, module, bound, decls, keys, aliases, surface::to_list(1000, args), Nil, Nil) is Err(e) { Err(e) }
-              Ok(Resolved::ResEntry(args2, vars)) {
-                Ok(Resolved::ResEntry(
-                            Surf::SPatCtor(span, full, args2),
-                            vars
-                          ))
-              }
-            }
-    }
-    Surf::SPatVar(_, name) { Ok(Resolved::ResEntry(pat, Cons(name, Nil))) }
-    Surf::SPatWild(_) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SNil { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SCons(_, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::ONone { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::OSome(_) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SProgram(_) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SMod(_, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SUse(_, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SUseName(_, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SUseGlob(_, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SUseGroup(_, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SEnum(_, _, _, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SCtor(_, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SField(_, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SFn(_, _, _, _, _, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SImpl(_, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SExtern(_, _, _, _, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SParam(_, _, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SBlock(_, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SBinding(_, _, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SBinder(_, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SArm(_, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SVar(_, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SPath(_, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SNum(_, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SNumU32(_, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SStr(_, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SBytes(_, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SType(_, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SProp(_) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SFnType(_, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SFnLam(_, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SApp(_, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SMethod(_, _, _, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SBin(_, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SMatch(_, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SEq(_, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SRefl(_) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SAscribe(_, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SParen(_, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-    Surf::SAssert(_, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
-  }
+    if fuel is
+        Zero { Err(Unit) }
+        Succ(k) {
+            if pat is
+                Surf::SPatCtor(span, name, args) {
+                    let full = if find_alias(module, first_segment(name), aliases) is
+                        Some(target) {
+                            if rest_path(name) == "" {
+                                target
+                            } else {
+                                target.concat("::").concat(rest_path(name))
+                            }
+                        }
+                        None {
+                            if find_ctor_path(name, keys) is
+                                Some(full) { full }
+                                None { name }
+                        }
+                    if resolve_patterns(
+                        k,
+                        module,
+                        bound,
+                        decls,
+                        keys,
+                        aliases,
+                        surface::to_list(1000, args),
+                        Nil,
+                        Nil
+                    ) is
+                        Err(e) {
+                            Err(e)
+                        }
+                        Ok(Resolved::ResEntry(args2, vars)) {
+                            Ok(Resolved::ResEntry(Surf::SPatCtor(span, full, args2), vars))
+                        }
+                }
+                Surf::SPatVar(_, name) { Ok(Resolved::ResEntry(pat, Cons(name, Nil))) }
+                Surf::SPatWild(_) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SNil { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SCons(_, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::ONone { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::OSome(_) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SProgram(_) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SMod(_, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SUse(_, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SUseName(_, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SUseGlob(_, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SUseGroup(_, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SEnum(_, _, _, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SCtor(_, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SField(_, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SFn(_, _, _, _, _, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SImpl(_, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SExtern(_, _, _, _, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SParam(_, _, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SBlock(_, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SBinding(_, _, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SBinder(_, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SArm(_, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SVar(_, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SPath(_, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SNum(_, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SNumU32(_, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SStr(_, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SBytes(_, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SType(_, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SProp(_) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SFnType(_, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SFnLam(_, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SApp(_, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SMethod(_, _, _, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SBin(_, _, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SMatch(_, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SEq(_, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SRefl(_) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SAscribe(_, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SParen(_, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+                Surf::SAssert(_, _, _) { Ok(Resolved::ResEntry(pat, Nil)) }
+        }
 }
 
 pub fn resolve_patterns(
-  fuel: Nat,
-  module: String,
-  bound: List[String],
-  decls: List[String],
-  keys: List[CtorKey],
-  aliases: List[Alias],
-  pats: List[Surf],
-  acc: List[Surf],
-  vars: List[String]
+    fuel: Nat,
+    module: String,
+    bound: List[String],
+    decls: List[String],
+    keys: List[CtorKey],
+    aliases: List[Alias],
+    pats: List[Surf],
+    acc: List[Surf],
+    vars: List[String]
 ): Result[Resolved, Unit] {
-  if fuel is Zero { Err(Unit) }
-  Succ(k) {
-    if pats is Nil { Ok(Resolved::ResEntry(resolve_surf_list(1000, list_reverse[Surf](acc, Nil)), list_reverse[String](vars, Nil))) }
-    Cons(pat, rest) {
-      if resolve_pattern(k, module, bound, decls, keys, aliases, pat) is Err(e) { Err(e) }
-      Ok(Resolved::ResEntry(pat2, vs)) {
-        resolve_patterns(
-                  k,
-                  module,
-                  append_list(vs, bound),
-                  decls,
-                  keys,
-                  aliases,
-                  rest,
-                  Cons(pat2, acc),
-                  append_list(vs, vars)
-                )
-      }
-    }
-  }
+    if fuel is
+        Zero { Err(Unit) }
+        Succ(k) {
+            if pats is
+                Nil {
+                    Ok(
+                        Resolved::ResEntry(
+                            resolve_surf_list(1000, list_reverse[Surf](acc, Nil)),
+                            list_reverse[String](vars, Nil)
+                        )
+                    )
+                }
+                Cons(pat, rest) {
+                    if resolve_pattern(k, module, bound, decls, keys, aliases, pat) is
+                        Err(e) { Err(e) }
+                        Ok(Resolved::ResEntry(pat2, vs)) {
+                            resolve_patterns(
+                                k,
+                                module,
+                                append_list(vs, bound),
+                                decls,
+                                keys,
+                                aliases,
+                                rest,
+                                Cons(pat2, acc),
+                                append_list(vs, vars)
+                            )
+                        }
+                }
+        }
 }
 
 pub fn append_list(left: List[String], right: List[String]): List[String] {
-  if left is Nil { right }
-  Cons(head, tail) { Cons(head, append_list(tail, right)) }
+    if left is
+        Nil { right }
+        Cons(head, tail) { Cons(head, append_list(tail, right)) }
 }
 
 pub fn resolve_surf_list(fuel: Nat, items: List[Surf]): Surf {
-  if fuel is Zero { Surf::SNil }
-  Succ(k) {
-    if items is Nil { Surf::SNil }
-    Cons(item, rest) { Surf::SCons(item, resolve_surf_list(k, rest)) }
-  }
+    if fuel is
+        Zero { Surf::SNil }
+        Succ(k) {
+            if items is
+                Nil { Surf::SNil }
+                Cons(item, rest) { Surf::SCons(item, resolve_surf_list(k, rest)) }
+        }
 }
 
 pub fn resolve_list(
-  fuel: Nat,
-  module: String,
-  bound: List[String],
-  decls: List[String],
-  keys: List[CtorKey],
-  aliases: List[Alias],
-  items: List[Surf],
-  acc: List[Surf]
+    fuel: Nat,
+    module: String,
+    bound: List[String],
+    decls: List[String],
+    keys: List[CtorKey],
+    aliases: List[Alias],
+    items: List[Surf],
+    acc: List[Surf]
 ): Result[Resolved, Unit] {
-  if fuel is Zero { Err(Unit) }
-  Succ(k) {
-    if items is Nil { Ok(Resolved::ResEntry(resolve_surf_list(1000, list_reverse[Surf](acc, Nil)), Nil)) }
-    Cons(item, rest) {
-      if resolve_surf(k, module, bound, decls, keys, aliases, item) is Err(e) { Err(e) }
-      Ok(Resolved::ResEntry(item2, _)) { resolve_list(k, module, bound, decls, keys, aliases, rest, Cons(item2, acc)) }
-    }
-  }
+    if fuel is
+        Zero { Err(Unit) }
+        Succ(k) {
+            if items is
+                Nil {
+                    Ok(
+                        Resolved::ResEntry(
+                            resolve_surf_list(1000, list_reverse[Surf](acc, Nil)),
+                            Nil
+                        )
+                    )
+                }
+                Cons(item, rest) {
+                    if resolve_surf(k, module, bound, decls, keys, aliases, item) is
+                        Err(e) { Err(e) }
+                        Ok(Resolved::ResEntry(item2, _)) {
+                            resolve_list(
+                                k,
+                                module,
+                                bound,
+                                decls,
+                                keys,
+                                aliases,
+                                rest,
+                                Cons(item2, acc)
+                            )
+                        }
+                }
+        }
 }

@@ -8,284 +8,342 @@ use list_reverse
 // Rust-side loader.
 
 pub enum LoadError {
-  LParse
-  LIo(String, IoError)
+    LParse
+    LIo(String, IoError)
 }
 
-pub enum ModuleSource {
-  MSrc(String, String, Bytes)
-}
+pub enum ModuleSource { MSrc(String, String, Bytes) }
 
 pub enum ModLine {
-  MNone
-  MSome(String)
+    MNone
+    MSome(String)
 }
 
 fn parent_dir(fuel: U32, path: String, index: U32, last: U32, found: Bool): String {
-  if fuel == 0u32 { "" } else { if index >= path.length() { if found { path.slice(0u32, last) } else { "" } } else { if path.to_bytes().get(index) == 47u32 { parent_dir(fuel - 1u32, path, index + 1u32, index, True) } else { parent_dir(fuel - 1u32, path, index + 1u32, last, found) } } }
+    if fuel == 0u32 {
+        ""
+    } else if index >= path.length() {
+        if found { path.slice(0u32, last) } else { "" }
+    } else if path.to_bytes().get(index) == 47u32 {
+        parent_dir(fuel - 1u32, path, index + 1u32, index, True)
+    } else {
+        parent_dir(fuel - 1u32, path, index + 1u32, last, found)
+    }
 }
 
 fn is_space(byte: U32): Bool {
-  if byte == 32u32 { True } else { if byte == 9u32 { True } else { byte == 13u32 } }
+    if byte == 32u32 { True } else if byte == 9u32 { True } else { byte == 13u32 }
 }
 
 fn skip_ws(fuel: U32, line: Bytes, index: U32): U32 {
-  if fuel == 0u32 { index } else { if index >= line.length() { index } else { if is_space(line.get(index)) { skip_ws(fuel - 1u32, line, index + 1u32) } else { index } } }
+    if fuel == 0u32 {
+        index
+    } else if index >= line.length() {
+        index
+    } else if is_space(line.get(index)) {
+        skip_ws(fuel - 1u32, line, index + 1u32)
+    } else {
+        index
+    }
 }
 
 fn skip_ws_back(fuel: U32, line: Bytes, index: U32): U32 {
-  if fuel == 0u32 { index } else { if index == 0u32 { 0u32 } else { if is_space(line.get(index - 1u32)) { skip_ws_back(fuel - 1u32, line, index - 1u32) } else { index } } }
+    if fuel == 0u32 {
+        index
+    } else if index == 0u32 {
+        0u32
+    } else if is_space(line.get(index - 1u32)) {
+        skip_ws_back(fuel - 1u32, line, index - 1u32)
+    } else {
+        index
+    }
 }
 
 fn starts_at(bytes: Bytes, offset: U32, prefix: Bytes): Bool {
-  if offset + prefix.length() <= bytes.length() { bytes.slice(offset, offset + prefix.length()) == prefix } else { False }
+    if offset + prefix.length() <= bytes.length() {
+        bytes.slice(offset, offset + prefix.length()) == prefix
+    } else {
+        False
+    }
 }
 
 fn ident_byte(byte: U32): Bool {
-  if byte == 95u32 { True } else { if byte >= 97u32 { byte <= 122u32 } else { if byte >= 65u32 { byte <= 90u32 } else { if byte >= 48u32 { byte <= 57u32 } else { False } } } }
+    if byte == 95u32 {
+        True
+    } else if byte >= 97u32 {
+        byte <= 122u32
+    } else if byte >= 65u32 {
+        byte <= 90u32
+    } else if byte >= 48u32 {
+        byte <= 57u32
+    } else {
+        False
+    }
 }
 
 fn ident_range(fuel: U32, line: Bytes, index: U32, end: U32): Bool {
-  if fuel == 0u32 { False } else { if index >= end { True } else { if ident_byte(line.get(index)) { ident_range(fuel - 1u32, line, index + 1u32, end) } else { False } } }
+    if fuel == 0u32 {
+        False
+    } else if index >= end {
+        True
+    } else if ident_byte(line.get(index)) {
+        ident_range(fuel - 1u32, line, index + 1u32, end)
+    } else {
+        False
+    }
 }
 
 fn mod_name(line: Bytes, offset: U32, end: U32): ModLine {
-  let start = skip_ws(1000u32, line, offset)
-  let stop = skip_ws_back(1000u32, line, end)
-  if start >= stop { ModLine::MNone }
-  else {
-    if ident_range(1000u32, line, start, stop) {
-      if line.slice(start, stop).to_str() is Err(_) { ModLine::MNone }
-      Ok(name) { ModLine::MSome(name) }
+    let start = skip_ws(1000u32, line, offset)
+    let stop = skip_ws_back(1000u32, line, end)
+    if start >= stop {
+        ModLine::MNone
+    } else if ident_range(1000u32, line, start, stop) {
+        if line.slice(start, stop).to_str() is
+            Err(_) { ModLine::MNone }
+            Ok(name) { ModLine::MSome(name) }
+    } else {
+        ModLine::MNone
     }
-    else { ModLine::MNone }
-  }
 }
 
 pub fn parse_mod_line(line: Bytes): ModLine {
-  let end = skip_ws_back(100000u32, line, line.length())
-  if end == 0u32 { ModLine::MNone }
-  else {
-    if line.get(end - 1u32) == 59u32 {
-      {
-              let start = skip_ws(100000u32, line, 0u32)
-              if starts_at(line, start, b"pub mod ") { mod_name(line, start + 8u32, end - 1u32) } else { if starts_at(line, start, b"mod ") { mod_name(line, start + 4u32, end - 1u32) } else { ModLine::MNone } }
-            }
+    let end = skip_ws_back(100000u32, line, line.length())
+    if end == 0u32 {
+        ModLine::MNone
+    } else if line.get(end - 1u32) == 59u32 {
+        let start = skip_ws(100000u32, line, 0u32)
+        if starts_at(line, start, b"pub mod ") {
+            mod_name(line, start + 8u32, end - 1u32)
+        } else if starts_at(line, start, b"mod ") {
+            mod_name(line, start + 4u32, end - 1u32)
+        } else {
+            ModLine::MNone
+        }
+    } else {
+        ModLine::MNone
     }
-    else { ModLine::MNone }
-  }
 }
 
 fn line_end(fuel: U32, bytes: Bytes, index: U32): U32 {
-  if fuel == 0u32 { bytes.length() } else { if index >= bytes.length() { bytes.length() } else { if bytes.get(index) == 10u32 { index } else { line_end(fuel - 1u32, bytes, index + 1u32) } } }
+    if fuel == 0u32 {
+        bytes.length()
+    } else if index >= bytes.length() {
+        bytes.length()
+    } else if bytes.get(index) == 10u32 {
+        index
+    } else {
+        line_end(fuel - 1u32, bytes, index + 1u32)
+    }
 }
 
 fn chunk_count(fuel: U32, chunks: List[Bytes]): U32 {
-  if fuel == 0u32 { 0u32 }
-  else {
-    if chunks is Nil { 0u32 }
-    Cons(_, rest) { 1u32 + chunk_count(fuel - 1u32, rest) }
-  }
+    if fuel == 0u32 {
+        0u32
+    } else {
+        if chunks is
+            Nil { 0u32 }
+            Cons(_, rest) { 1u32 + chunk_count(fuel - 1u32, rest) }
+    }
 }
 
 fn chunk_take(fuel: U32, chunks: List[Bytes], count: U32, acc: List[Bytes]): List[Bytes] {
-  if fuel == 0u32 { list_reverse[Bytes](acc, Nil) }
-  else {
-    if count == 0u32 { list_reverse[Bytes](acc, Nil) }
-    else {
-      if chunks is Nil { list_reverse[Bytes](acc, Nil) }
-      Cons(chunk, rest) { chunk_take(fuel - 1u32, rest, count - 1u32, Cons(chunk, acc)) }
+    if fuel == 0u32 {
+        list_reverse[Bytes](acc, Nil)
+    } else if count == 0u32 {
+        list_reverse[Bytes](acc, Nil)
+    } else {
+        if chunks is
+            Nil { list_reverse[Bytes](acc, Nil) }
+            Cons(chunk, rest) { chunk_take(fuel - 1u32, rest, count - 1u32, Cons(chunk, acc)) }
     }
-  }
 }
 
 fn chunk_drop(fuel: U32, chunks: List[Bytes], count: U32): List[Bytes] {
-  if fuel == 0u32 { chunks }
-  else {
-    if count == 0u32 { chunks }
-    else {
-      if chunks is Nil { Nil }
-      Cons(_, rest) { chunk_drop(fuel - 1u32, rest, count - 1u32) }
+    if fuel == 0u32 {
+        chunks
+    } else if count == 0u32 {
+        chunks
+    } else {
+        if chunks is
+            Nil { Nil }
+            Cons(_, rest) { chunk_drop(fuel - 1u32, rest, count - 1u32) }
     }
-  }
 }
 
 fn join_chunks(fuel: U32, chunks: List[Bytes]): Bytes {
-  if fuel == 0u32 { b"" }
-  else {
-    if chunks is Nil { b"" }
-    Cons(chunk, Nil) { chunk }
-    Cons(_, _) {
-      {
-              let total = chunk_count(10000u32, chunks)
-              let half = total / 2u32
-              join_chunks(
-                fuel - 1u32,
-                chunk_take(10000u32, chunks, half, Nil)
-              ).concat(join_chunks(
-                fuel - 1u32,
-                chunk_drop(10000u32, chunks, half)
-              ))
+    if fuel == 0u32 {
+        b""
+    } else {
+        if chunks is
+            Nil { b"" }
+            Cons(chunk, Nil) { chunk }
+            Cons(_, _) {
+                let total = chunk_count(10000u32, chunks)
+                let half = total / 2u32
+                (
+                    join_chunks(fuel - 1u32, chunk_take(10000u32, chunks, half, Nil))
+                        .concat(join_chunks(fuel - 1u32, chunk_drop(10000u32, chunks, half)))
+                )
             }
     }
-  }
 }
 
 fn after_nested_read(
-  nested: String,
-  nested_dir: String,
-  r: Result[Bytes, IoError]
+    nested: String,
+    nested_dir: String,
+    r: Result[Bytes, IoError]
 ): IO[Result[ModuleSource, LoadError]] {
-  if r is Ok(bytes) { IO::pure(Ok(ModuleSource::MSrc(nested, nested_dir, bytes))) }
-  Err(e) { IO::pure(Err(LoadError::LIo(nested, e))) }
+    if r is
+        Ok(bytes) { IO::pure(Ok(ModuleSource::MSrc(nested, nested_dir, bytes))) }
+        Err(e) { IO::pure(Err(LoadError::LIo(nested, e))) }
 }
 
 fn read_nested(dir: String, name: String): IO[Result[ModuleSource, LoadError]] {
-  let nested_dir = if dir.length() == 0u32 { name } else { dir.concat("/").concat(name) }
-  let nested = nested_dir.concat("/mod.neo")
-  IO::bind(
-    file::read(nested),
-    fn(r: Result[Bytes, IoError]) => after_nested_read(nested, nested_dir, r)
-  )
+    let nested_dir = if dir.length() == 0u32 { name } else { dir.concat("/").concat(name) }
+    let nested = nested_dir.concat("/mod.neo")
+    IO::bind(
+        file::read(nested),
+        fn(r: Result[Bytes, IoError]) => after_nested_read(nested, nested_dir, r)
+    )
 }
 
 fn after_flat_read(
-  flat: String,
-  dir: String,
-  name: String,
-  r: Result[Bytes, IoError]
+    flat: String,
+    dir: String,
+    name: String,
+    r: Result[Bytes, IoError]
 ): IO[Result[ModuleSource, LoadError]] {
-  if r is Ok(bytes) { IO::pure(Ok(ModuleSource::MSrc(flat, dir, bytes))) }
-  Err(IoError::NotFound) { read_nested(dir, name) }
-  Err(e) { IO::pure(Err(LoadError::LIo(flat, e))) }
+    if r is
+        Ok(bytes) { IO::pure(Ok(ModuleSource::MSrc(flat, dir, bytes))) }
+        Err(IoError::NotFound) { read_nested(dir, name) }
+        Err(e) { IO::pure(Err(LoadError::LIo(flat, e))) }
 }
 
 fn read_module(dir: String, name: String): IO[Result[ModuleSource, LoadError]] {
-  let flat = if dir.length() == 0u32 { name.concat(".neo") } else { dir.concat("/").concat(name).concat(".neo") }
-  IO::bind(
-    file::read(flat),
-    fn(r: Result[Bytes, IoError]) => after_flat_read(flat, dir, name, r)
-  )
+    let flat = if dir.length() == 0u32 {
+        name.concat(".neo")
+    } else {
+        dir.concat("/").concat(name).concat(".neo")
+    }
+    IO::bind(file::read(flat), fn(r: Result[Bytes, IoError]) => after_flat_read(flat, dir, name, r))
 }
 
 fn after_module_text(
-  dir: String,
-  bytes: Bytes,
-  next: U32,
-  acc: List[Bytes],
-  name: String,
-  path: String,
-  r: Result[Bytes, LoadError]
+    dir: String,
+    bytes: Bytes,
+    next: U32,
+    acc: List[Bytes],
+    name: String,
+    path: String,
+    r: Result[Bytes, LoadError]
 ): IO[Result[Bytes, LoadError]] {
-  if r is Err(e) { IO::pure(Err(e)) }
-  Ok(child) {
-    {
-          let wrapped = (b"mod "
-            .concat(name.to_bytes())
-            .concat(b" {\n")
-            .concat(file_marker(path))
-            .concat(child)
-            .concat(b"\n}\n"))
-          expand_lines(100000u32, dir, bytes, next, Cons(wrapped, acc))
+    if r is
+        Err(e) { IO::pure(Err(e)) }
+        Ok(child) {
+            let wrapped = (
+                b"mod "
+                    .concat(name.to_bytes())
+                    .concat(b" {\n")
+                    .concat(file_marker(path))
+                    .concat(child)
+                    .concat(b"\n}\n")
+            )
+            expand_lines(100000u32, dir, bytes, next, Cons(wrapped, acc))
         }
-  }
 }
 
 fn after_module_read(
-  dir: String,
-  bytes: Bytes,
-  next: U32,
-  acc: List[Bytes],
-  name: String,
-  r: Result[ModuleSource, LoadError]
+    dir: String,
+    bytes: Bytes,
+    next: U32,
+    acc: List[Bytes],
+    name: String,
+    r: Result[ModuleSource, LoadError]
 ): IO[Result[Bytes, LoadError]] {
-  if r is Err(e) { IO::pure(Err(e)) }
-  Ok(ModuleSource::MSrc(path, child_dir, child_bytes)) {
-    IO::bind(
-          expand_text(100000u32, child_dir, child_bytes),
-          fn(child: Result[Bytes, LoadError]) => after_module_text(
-            dir,
-            bytes,
-            next,
-            acc,
-            name,
-            path,
-            child
-          )
-        )
-  }
+    if r is
+        Err(e) { IO::pure(Err(e)) }
+        Ok(ModuleSource::MSrc(path, child_dir, child_bytes)) {
+            IO::bind(
+                expand_text(100000u32, child_dir, child_bytes),
+                fn(child: Result[Bytes, LoadError]) => after_module_text(
+                    dir,
+                    bytes,
+                    next,
+                    acc,
+                    name,
+                    path,
+                    child
+                )
+            )
+        }
 }
 
 fn expand_lines(
-  fuel: U32,
-  dir: String,
-  bytes: Bytes,
-  start: U32,
-  acc: List[Bytes]
+    fuel: U32,
+    dir: String,
+    bytes: Bytes,
+    start: U32,
+    acc: List[Bytes]
 ): IO[Result[Bytes, LoadError]] {
-  if fuel == 0u32 { IO::pure(Err(LoadError::LParse)) }
-  else {
-    if start >= bytes.length() { IO::pure(Ok(join_chunks(10000u32, list_reverse[Bytes](acc, Nil)))) }
-    else {
-      {
-              let end = line_end(100000u32, bytes, start)
-              let next = if end < bytes.length() { end + 1u32 } else { end }
-              let line = bytes.slice(start, end)
-              if parse_mod_line(line) is ModLine::MNone {
-                expand_lines(
-                            fuel - 1u32,
-                            dir,
-                            bytes,
-                            next,
-                            Cons(line.concat(b"\n"), acc)
-                          )
-              }
-              ModLine::MSome(name) {
+    if fuel == 0u32 {
+        IO::pure(Err(LoadError::LParse))
+    } else if start >= bytes.length() {
+        IO::pure(Ok(join_chunks(10000u32, list_reverse[Bytes](acc, Nil))))
+    } else {
+        let end = line_end(100000u32, bytes, start)
+        let next = if end < bytes.length() { end + 1u32 } else { end }
+        let line = bytes.slice(start, end)
+        if parse_mod_line(line) is
+            ModLine::MNone {
+                expand_lines(fuel - 1u32, dir, bytes, next, Cons(line.concat(b"\n"), acc))
+            }
+            ModLine::MSome(name) {
                 IO::bind(
-                            read_module(dir, name),
-                            fn(r: Result[ModuleSource, LoadError]) => after_module_read(
-                              dir,
-                              bytes,
-                              next,
-                              acc,
-                              name,
-                              r
-                            )
-                          )
-              }
+                    read_module(dir, name),
+                    fn(r: Result[ModuleSource, LoadError]) => after_module_read(
+                        dir,
+                        bytes,
+                        next,
+                        acc,
+                        name,
+                        r
+                    )
+                )
             }
     }
-  }
 }
 
 fn expand_text(fuel: U32, dir: String, bytes: Bytes): IO[Result[Bytes, LoadError]] {
-  expand_lines(fuel, dir, bytes, 0u32, Nil)
+    expand_lines(fuel, dir, bytes, 0u32, Nil)
 }
 
 /// A one-line description of a host I/O failure, without a prefix.
 pub fn io_message(e: IoError): String {
-  if e is IoError::Closed { "stream is closed" }
-  IoError::Failed { "I/O operation failed" }
-  IoError::NotFound { "file not found" }
-  IoError::PermissionDenied { "permission denied" }
-  IoError::InvalidInput { "invalid input" }
+    if e is
+        IoError::Closed { "stream is closed" }
+        IoError::Failed { "I/O operation failed" }
+        IoError::NotFound { "file not found" }
+        IoError::PermissionDenied { "permission denied" }
+        IoError::InvalidInput { "invalid input" }
 }
 
 /// A one-line description of a module loading failure, without a prefix.
 pub fn load_message(e: LoadError): String {
-  if e is LoadError::LParse { "module expansion ran out of fuel" }
-  LoadError::LIo(path, err) { "could not read `".concat(path).concat("`: ").concat(io_message(err)) }
+    if e is
+        LoadError::LParse { "module expansion ran out of fuel" }
+        LoadError::LIo(path, err) {
+            "could not read `".concat(path).concat("`: ").concat(io_message(err))
+        }
 }
 
-fn file_marker(path: String): Bytes {
-  b"//@file ".concat(path.to_bytes()).concat(b"\n")
-}
+fn file_marker(path: String): Bytes { b"//@file ".concat(path.to_bytes()).concat(b"\n") }
 
 /// Expand every file module under the root file's directory.
 pub fn load_program(path: String, bytes: Bytes): IO[Result[Bytes, LoadError]] {
-  expand_text(
-    100000u32,
-    parent_dir(10000u32, path, 0u32, 0u32, False),
-    file_marker(path).concat(bytes)
-  )
+    expand_text(
+        100000u32,
+        parent_dir(10000u32, path, 0u32, 0u32, False),
+        file_marker(path).concat(bytes)
+    )
 }

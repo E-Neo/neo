@@ -32,737 +32,912 @@ use super::tokens::surf_of_list
 /// A condition atom. `CTest` is an expression optionally tested against a
 /// pattern; `CLet` binds a value for the rest of its conjunction.
 enum CondAtom {
-  CTest(Surf, Option[Surf])
-  CLet(String, Option[Surf], Surf)
+    CTest(Surf, Option[Surf])
+    CLet(String, Option[Surf], Surf)
 }
 
 enum Cond {
-  CAtom(Span, CondAtom)
-  CNot(Span, Cond)
-  CAnd(Cond, Cond)
-  COr(Cond, Cond)
+    CAtom(Span, CondAtom)
+    CNot(Span, Cond)
+    CAnd(Cond, Cond)
+    COr(Cond, Cond)
 }
 
 /// One continuation clause of a split conditional.
-enum Clause {
-  Cl(Surf, Option[Cond], Surf)
-}
+enum Clause { Cl(Surf, Option[Cond], Surf) }
 
 /// A split head: the shared subject, its first pattern, and the guards that
 /// follow it.
-enum Head {
-  H(Surf, Surf, Option[Cond])
-}
+enum Head { H(Surf, Surf, Option[Cond]) }
 
-pub fn parse_if(
-  fuel: Nat,
-  tokens: List[lexer::Lexeme]
-): Result[Parsed[Surf], ParseError] {
-  let span = lexeme_span(peek(tokens))
-  if fuel is Zero { Err(ParseError::OutOfFuel) }
-  Succ(k) {
-    if expect(tokens, Tag::TIf) is Err(e) { Err(e) }
-    Ok(after_if) {
-      if skip_newlines(k, after_if) is Err(e) { Err(e) }
-      Ok(after_newlines) {
-        if parse_cond(k, after_newlines) is Err(e) { Err(e) }
-        Ok(Parsed::P(head, rest)) {
-          if skip_newlines(k, rest) is Err(e) { Err(e) }
-          Ok(at_block) {
-            if parse_block(k, at_block) is Err(e) { Err(e) }
-            Ok(Parsed::P(then_block, after_then)) { finish_if(k, span, head, then_block, after_then) }
-          }
+pub fn parse_if(fuel: Nat, tokens: List[lexer::Lexeme]): Result[Parsed[Surf], ParseError] {
+    let span = lexeme_span(peek(tokens))
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if expect(tokens, Tag::TIf) is
+                Err(e) { Err(e) }
+                Ok(after_if) {
+                    if skip_newlines(k, after_if) is
+                        Err(e) { Err(e) }
+                        Ok(after_newlines) {
+                            if parse_cond(k, after_newlines) is
+                                Err(e) { Err(e) }
+                                Ok(Parsed::P(head, rest)) {
+                                    if skip_newlines(k, rest) is
+                                        Err(e) { Err(e) }
+                                        Ok(at_block) {
+                                            if parse_block(k, at_block) is
+                                                Err(e) { Err(e) }
+                                                Ok(Parsed::P(then_block, after_then)) {
+                                                    finish_if(k, span, head, then_block, after_then)
+                                                }
+                                        }
+                                }
+                        }
+                }
         }
-      }
-    }
-  }
 }
 
 fn finish_if(
-  fuel: Nat,
-  span: Span,
-  head: Cond,
-  then_block: Surf,
-  tokens: List[lexer::Lexeme]
+    fuel: Nat,
+    span: Span,
+    head: Cond,
+    then_block: Surf,
+    tokens: List[lexer::Lexeme]
 ): Result[Parsed[Surf], ParseError] {
-  if fuel is Zero { Err(ParseError::OutOfFuel) }
-  Succ(k) {
-    if split_head(head) is None { parse_else_condition(k, span, head, then_block, tokens) }
-    Some(Head::H(subject, pattern, guard)) {
-      parse_clauses(
-              k,
-              span,
-              subject,
-              Cons(Clause::Cl(pattern, guard, then_block), Nil),
-              tokens
-            )
-    }
-  }
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if split_head(head) is
+                None { parse_else_condition(k, span, head, then_block, tokens) }
+                Some(Head::H(subject, pattern, guard)) {
+                    parse_clauses(
+                        k,
+                        span,
+                        subject,
+                        Cons(Clause::Cl(pattern, guard, then_block), Nil),
+                        tokens
+                    )
+                }
+        }
 }
 
 fn parse_clauses(
-  fuel: Nat,
-  span: Span,
-  subject: Surf,
-  clauses: List[Clause],
-  tokens: List[lexer::Lexeme]
+    fuel: Nat,
+    span: Span,
+    subject: Surf,
+    clauses: List[Clause],
+    tokens: List[lexer::Lexeme]
 ): Result[Parsed[Surf], ParseError] {
-  if fuel is Zero { Err(ParseError::OutOfFuel) }
-  Succ(k) {
-    if skip_newlines(k, tokens) is Err(e) { Err(e) }
-    Ok(after) {
-      if at(after, Tag::TElse) {
-        if skip_newlines(k, advance(after)) is Err(e) { Err(e) }
-        Ok(else_tokens) {
-          if parse_block(k, else_tokens) is Err(e) { Err(e) }
-          Ok(Parsed::P(else_block, rest)) { finish_chain(k, span, subject, clauses, Some(else_block), rest) }
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if skip_newlines(k, tokens) is
+                Err(e) { Err(e) }
+                Ok(after) {
+                    if at(after, Tag::TElse) {
+                        if skip_newlines(k, advance(after)) is
+                            Err(e) { Err(e) }
+                            Ok(else_tokens) {
+                                if parse_block(k, else_tokens) is
+                                    Err(e) { Err(e) }
+                                    Ok(Parsed::P(else_block, rest)) {
+                                        finish_chain(
+                                            k,
+                                            span,
+                                            subject,
+                                            clauses,
+                                            Some(else_block),
+                                            rest
+                                        )
+                                    }
+                            }
+                    } else {
+                        if parse_clause(k, after) is
+                            Err(e) { Err(e) }
+                            Ok(None) { finish_chain(k, span, subject, clauses, None, tokens) }
+                            Ok(Some(Parsed::P(clause, rest))) {
+                                parse_clauses(k, span, subject, Cons(clause, clauses), rest)
+                            }
+                    }
+                }
         }
-      }
-      else {
-        if parse_clause(k, after) is Err(e) { Err(e) }
-        Ok(None) { finish_chain(k, span, subject, clauses, None, tokens) }
-        Ok(Some(Parsed::P(clause, rest))) { parse_clauses(k, span, subject, Cons(clause, clauses), rest) }
-      }
-    }
-  }
 }
 
 /// Try to parse one continuation clause. `None` means the tokens do not form
 /// a clause and the conditional ends at the caller's position.
 fn parse_clause(
-  fuel: Nat,
-  tokens: List[lexer::Lexeme]
+    fuel: Nat,
+    tokens: List[lexer::Lexeme]
 ): Result[Option[Parsed[Clause]], ParseError] {
-  if fuel is Zero { Err(ParseError::OutOfFuel) }
-  Succ(k) {
-    if parse_pattern(k, tokens) is Err(_) { Ok(None) }
-    Ok(Parsed::P(pattern, rest)) {
-      if is_irrefutable_pattern(pattern) { Ok(None) }
-      else {
-        if skip_newlines(k, rest) is Err(_) { Ok(None) }
-        Ok(after_newlines) {
-          if at(after_newlines, Tag::TAnd) {
-            if parse_cond(k, advance(after_newlines)) is Err(e) { Err(e) }
-            Ok(Parsed::P(guard, after_guard)) { finish_clause(k, pattern, Some(guard), after_guard) }
-          }
-          else { finish_clause(k, pattern, None, after_newlines) }
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if parse_pattern(k, tokens) is
+                Err(_) { Ok(None) }
+                Ok(Parsed::P(pattern, rest)) {
+                    if is_irrefutable_pattern(pattern) {
+                        Ok(None)
+                    } else {
+                        if skip_newlines(k, rest) is
+                            Err(_) { Ok(None) }
+                            Ok(after_newlines) {
+                                if at(after_newlines, Tag::TAnd) {
+                                    if parse_cond(k, advance(after_newlines)) is
+                                        Err(e) { Err(e) }
+                                        Ok(Parsed::P(guard, after_guard)) {
+                                            finish_clause(k, pattern, Some(guard), after_guard)
+                                        }
+                                } else {
+                                    finish_clause(k, pattern, None, after_newlines)
+                                }
+                            }
+                    }
+                }
         }
-      }
-    }
-  }
 }
 
 fn finish_clause(
-  fuel: Nat,
-  pattern: Surf,
-  guard: Option[Cond],
-  tokens: List[lexer::Lexeme]
+    fuel: Nat,
+    pattern: Surf,
+    guard: Option[Cond],
+    tokens: List[lexer::Lexeme]
 ): Result[Option[Parsed[Clause]], ParseError] {
-  if fuel is Zero { Err(ParseError::OutOfFuel) }
-  Succ(k) {
-    if skip_newlines(k, tokens) is Err(_) { Ok(None) }
-    Ok(after) {
-      if at(after, Tag::TLBrace) {
-        if parse_block(k, after) is Err(e) { Err(e) }
-        Ok(Parsed::P(block, rest)) { Ok(Some(Parsed::P(Clause::Cl(pattern, guard, block), rest))) }
-      }
-      else { Ok(None) }
-    }
-  }
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if skip_newlines(k, tokens) is
+                Err(_) { Ok(None) }
+                Ok(after) {
+                    if at(after, Tag::TLBrace) {
+                        if parse_block(k, after) is
+                            Err(e) { Err(e) }
+                            Ok(Parsed::P(block, rest)) {
+                                Ok(Some(Parsed::P(Clause::Cl(pattern, guard, block), rest)))
+                            }
+                    } else {
+                        Ok(None)
+                    }
+                }
+        }
 }
 
 fn parse_else_condition(
-  fuel: Nat,
-  span: Span,
-  head: Cond,
-  then_block: Surf,
-  tokens: List[lexer::Lexeme]
+    fuel: Nat,
+    span: Span,
+    head: Cond,
+    then_block: Surf,
+    tokens: List[lexer::Lexeme]
 ): Result[Parsed[Surf], ParseError] {
-  if fuel is Zero { Err(ParseError::OutOfFuel) }
-  Succ(k) {
-    if skip_newlines(k, tokens) is Err(e) { Err(e) }
-    Ok(after) {
-      if at(after, Tag::TElse) {
-        if skip_newlines(k, advance(after)) is Err(e) { Err(e) }
-        Ok(else_tokens) {
-          if at(else_tokens, Tag::TIf) {
-            if parse_if(k, else_tokens) is Err(e) { Err(e) }
-            Ok(Parsed::P(else_expr, rest)) {
-              if lower_cond(
-                              1000,
-                              head,
-                              then_block,
-                              else_expr,
-                              span
-                            ) is Err(e) { Err(e) }
-              Ok(lowered) { Ok(Parsed::P(lowered, rest)) }
-            }
-          }
-          else {
-            if parse_block(k, else_tokens) is Err(e) { Err(e) }
-            Ok(Parsed::P(else_block, rest)) {
-              if lower_cond(
-                              1000,
-                              head,
-                              then_block,
-                              else_block,
-                              span
-                            ) is Err(e) { Err(e) }
-              Ok(lowered) { Ok(Parsed::P(lowered, rest)) }
-            }
-          }
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if skip_newlines(k, tokens) is
+                Err(e) { Err(e) }
+                Ok(after) {
+                    if at(after, Tag::TElse) {
+                        if skip_newlines(k, advance(after)) is
+                            Err(e) { Err(e) }
+                            Ok(else_tokens) {
+                                if at(else_tokens, Tag::TIf) {
+                                    if parse_if(k, else_tokens) is
+                                        Err(e) { Err(e) }
+                                        Ok(Parsed::P(else_expr, rest)) {
+                                            if lower_cond(
+                                                1000,
+                                                head,
+                                                then_block,
+                                                else_expr,
+                                                span
+                                            ) is
+                                                Err(e) {
+                                                    Err(e)
+                                                }
+                                                Ok(lowered) { Ok(Parsed::P(lowered, rest)) }
+                                        }
+                                } else {
+                                    if parse_block(k, else_tokens) is
+                                        Err(e) { Err(e) }
+                                        Ok(Parsed::P(else_block, rest)) {
+                                            if lower_cond(
+                                                1000,
+                                                head,
+                                                then_block,
+                                                else_block,
+                                                span
+                                            ) is
+                                                Err(e) {
+                                                    Err(e)
+                                                }
+                                                Ok(lowered) { Ok(Parsed::P(lowered, rest)) }
+                                        }
+                                }
+                            }
+                    } else {
+                        Err(
+                            located(
+                                lexeme_span(peek(after)),
+                                ParseError::Message("a conditional test needs an `else` branch")
+                            )
+                        )
+                    }
+                }
         }
-      }
-      else {
-        Err(located(
-                  lexeme_span(peek(after)),
-                  ParseError::Message("a conditional test needs an `else` branch")
-                ))
-      }
-    }
-  }
 }
 
 fn finish_chain(
-  fuel: Nat,
-  span: Span,
-  subject: Surf,
-  clauses: List[Clause],
-  else_opt: Option[Surf],
-  tokens: List[lexer::Lexeme]
+    fuel: Nat,
+    span: Span,
+    subject: Surf,
+    clauses: List[Clause],
+    else_opt: Option[Surf],
+    tokens: List[lexer::Lexeme]
 ): Result[Parsed[Surf], ParseError] {
-  if fuel is Zero { Err(ParseError::OutOfFuel) }
-  Succ(k) {
-    if else_opt is Some(_) {
-      if lower_chain(
-              1000,
-              span,
-              subject,
-              list_reverse[Clause](clauses, Nil),
-              else_opt
-            ) is Err(e) { Err(e) }
-      Ok(lowered) { Ok(Parsed::P(lowered, tokens)) }
-    }
-    None {
-      if clauses is Nil {
-        if lower_chain(
-                  1000,
-                  span,
-                  subject,
-                  Nil,
-                  None
-                ) is Err(e) { Err(e) }
-        Ok(lowered) { Ok(Parsed::P(lowered, tokens)) }
-      }
-      Cons(Clause::Cl(pattern, guard, _), _) {
-        if guard is None {
-          if lower_chain(
-                      1000,
-                      span,
-                      subject,
-                      list_reverse[Clause](clauses, Nil),
-                      None
-                    ) is Err(e) { Err(e) }
-          Ok(lowered) { Ok(Parsed::P(lowered, tokens)) }
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if else_opt is
+                Some(_) {
+                    if lower_chain(
+                        1000,
+                        span,
+                        subject,
+                        list_reverse[Clause](clauses, Nil),
+                        else_opt
+                    ) is
+                        Err(e) {
+                            Err(e)
+                        }
+                        Ok(lowered) { Ok(Parsed::P(lowered, tokens)) }
+                }
+                None {
+                    if clauses is
+                        Nil {
+                            if lower_chain(1000, span, subject, Nil, None) is
+                                Err(e) { Err(e) }
+                                Ok(lowered) { Ok(Parsed::P(lowered, tokens)) }
+                        }
+                        Cons(Clause::Cl(pattern, guard, _), _) {
+                            if guard is
+                                None {
+                                    if lower_chain(
+                                        1000,
+                                        span,
+                                        subject,
+                                        list_reverse[Clause](clauses, Nil),
+                                        None
+                                    ) is
+                                        Err(e) {
+                                            Err(e)
+                                        }
+                                        Ok(lowered) { Ok(Parsed::P(lowered, tokens)) }
+                                }
+                                Some(_) {
+                                    Err(
+                                        located(
+                                            surface::span_of(pattern),
+                                            ParseError::Message(
+                                                "the last clause has a guard, so the conditional is not exhaustive; add an `else` branch"
+                                            )
+                                        )
+                                    )
+                                }
+                        }
+                }
         }
-        Some(_) {
-          Err(located(
-                      surface::span_of(pattern),
-                      ParseError::Message(
-                        "the last clause has a guard, so the conditional is not exhaustive; add an `else` branch"
-                      )
-                    ))
-        }
-      }
-    }
-  }
 }
 
-pub fn parse_cond(
-  fuel: Nat,
-  tokens: List[lexer::Lexeme]
-): Result[Parsed[Cond], ParseError] {
-  parse_cond_or(fuel, tokens)
+pub fn parse_cond(fuel: Nat, tokens: List[lexer::Lexeme]): Result[Parsed[Cond], ParseError] {
+    parse_cond_or(fuel, tokens)
 }
 
-fn parse_cond_or(
-  fuel: Nat,
-  tokens: List[lexer::Lexeme]
-): Result[Parsed[Cond], ParseError] {
-  if fuel is Zero { Err(ParseError::OutOfFuel) }
-  Succ(k) {
-    if parse_cond_and(k, tokens) is Err(e) { Err(e) }
-    Ok(Parsed::P(lhs, rest)) {
-      if skip_newlines(k, rest) is Err(e) { Err(e) }
-      Ok(after) {
-        if at(after, Tag::TOr) {
-          if skip_newlines(k, advance(after)) is Err(e) { Err(e) }
-          Ok(rhs_tokens) {
-            if parse_cond_or(k, rhs_tokens) is Err(e) { Err(e) }
-            Ok(Parsed::P(rhs, after_rhs)) { Ok(Parsed::P(Cond::COr(lhs, rhs), after_rhs)) }
-          }
+fn parse_cond_or(fuel: Nat, tokens: List[lexer::Lexeme]): Result[Parsed[Cond], ParseError] {
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if parse_cond_and(k, tokens) is
+                Err(e) { Err(e) }
+                Ok(Parsed::P(lhs, rest)) {
+                    if skip_newlines(k, rest) is
+                        Err(e) { Err(e) }
+                        Ok(after) {
+                            if at(after, Tag::TOr) {
+                                if skip_newlines(k, advance(after)) is
+                                    Err(e) { Err(e) }
+                                    Ok(rhs_tokens) {
+                                        if parse_cond_or(k, rhs_tokens) is
+                                            Err(e) { Err(e) }
+                                            Ok(Parsed::P(rhs, after_rhs)) {
+                                                Ok(Parsed::P(Cond::COr(lhs, rhs), after_rhs))
+                                            }
+                                    }
+                            } else {
+                                Ok(Parsed::P(lhs, after))
+                            }
+                        }
+                }
         }
-        else { Ok(Parsed::P(lhs, after)) }
-      }
-    }
-  }
 }
 
-fn parse_cond_and(
-  fuel: Nat,
-  tokens: List[lexer::Lexeme]
-): Result[Parsed[Cond], ParseError] {
-  if fuel is Zero { Err(ParseError::OutOfFuel) }
-  Succ(k) {
-    if parse_cond_atom(k, tokens) is Err(e) { Err(e) }
-    Ok(Parsed::P(lhs, rest)) {
-      if skip_newlines(k, rest) is Err(e) { Err(e) }
-      Ok(after) {
-        if at(after, Tag::TAnd) {
-          if skip_newlines(k, advance(after)) is Err(e) { Err(e) }
-          Ok(rhs_tokens) {
-            if parse_cond_and(k, rhs_tokens) is Err(e) { Err(e) }
-            Ok(Parsed::P(rhs, after_rhs)) { Ok(Parsed::P(Cond::CAnd(lhs, rhs), after_rhs)) }
-          }
+fn parse_cond_and(fuel: Nat, tokens: List[lexer::Lexeme]): Result[Parsed[Cond], ParseError] {
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if parse_cond_atom(k, tokens) is
+                Err(e) { Err(e) }
+                Ok(Parsed::P(lhs, rest)) {
+                    if skip_newlines(k, rest) is
+                        Err(e) { Err(e) }
+                        Ok(after) {
+                            if at(after, Tag::TAnd) {
+                                if skip_newlines(k, advance(after)) is
+                                    Err(e) { Err(e) }
+                                    Ok(rhs_tokens) {
+                                        if parse_cond_and(k, rhs_tokens) is
+                                            Err(e) { Err(e) }
+                                            Ok(Parsed::P(rhs, after_rhs)) {
+                                                Ok(Parsed::P(Cond::CAnd(lhs, rhs), after_rhs))
+                                            }
+                                    }
+                            } else {
+                                Ok(Parsed::P(lhs, after))
+                            }
+                        }
+                }
         }
-        else { Ok(Parsed::P(lhs, after)) }
-      }
-    }
-  }
 }
 
-fn parse_cond_atom(
-  fuel: Nat,
-  tokens: List[lexer::Lexeme]
-): Result[Parsed[Cond], ParseError] {
-  let span = lexeme_span(peek(tokens))
-  if fuel is Zero { Err(ParseError::OutOfFuel) }
-  Succ(k) {
-    if at(tokens, Tag::TBang) {
-      if skip_newlines(k, advance(tokens)) is Err(e) { Err(e) }
-      Ok(inner_tokens) {
-        if parse_cond_atom(k, inner_tokens) is Err(e) { Err(e) }
-        Ok(Parsed::P(inner, rest)) {
-          if cond_has_binding(inner) {
-            Err(located(
-                          span,
-                          ParseError::Message("`!` cannot negate a `let` binding")
-                        ))
-          }
-          else { Ok(Parsed::P(Cond::CNot(span, inner), rest)) }
+fn parse_cond_atom(fuel: Nat, tokens: List[lexer::Lexeme]): Result[Parsed[Cond], ParseError] {
+    let span = lexeme_span(peek(tokens))
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if at(tokens, Tag::TBang) {
+                if skip_newlines(k, advance(tokens)) is
+                    Err(e) { Err(e) }
+                    Ok(inner_tokens) {
+                        if parse_cond_atom(k, inner_tokens) is
+                            Err(e) { Err(e) }
+                            Ok(Parsed::P(inner, rest)) {
+                                if cond_has_binding(inner) {
+                                    Err(
+                                        located(
+                                            span,
+                                            ParseError::Message("`!` cannot negate a `let` binding")
+                                        )
+                                    )
+                                } else {
+                                    Ok(Parsed::P(Cond::CNot(span, inner), rest))
+                                }
+                            }
+                    }
+            } else if at(tokens, Tag::TLParen) {
+                if parse_group(k, advance(tokens)) is
+                    Err(e) { Err(e) }
+                    Ok(Some(Parsed::P(grouped, rest))) { Ok(Parsed::P(grouped, rest)) }
+                    Ok(None) { parse_subject(k, span, tokens) }
+            } else if at(tokens, Tag::TLet) {
+                parse_let_cond(k, span, advance(tokens))
+            } else {
+                parse_subject(k, span, tokens)
+            }
         }
-      }
-    }
-    else {
-      if at(tokens, Tag::TLParen) {
-        if parse_group(k, advance(tokens)) is Err(e) { Err(e) }
-        Ok(Some(Parsed::P(grouped, rest))) { Ok(Parsed::P(grouped, rest)) }
-        Ok(None) { parse_subject(k, span, tokens) }
-      }
-      else { if at(tokens, Tag::TLet) { parse_let_cond(k, span, advance(tokens)) } else { parse_subject(k, span, tokens) } }
-    }
-  }
 }
 
 /// A parenthesized condition group. The group is only taken when the matching
 /// `)` is followed by `{`, `and`, or `or`, so `if (x + 1) * 2 > 0 { ... }`
 /// still parses its parenthesized expression.
 fn parse_group(
-  fuel: Nat,
-  after_lparen: List[lexer::Lexeme]
+    fuel: Nat,
+    after_lparen: List[lexer::Lexeme]
 ): Result[Option[Parsed[Cond]], ParseError] {
-  if fuel is Zero { Err(ParseError::OutOfFuel) }
-  Succ(k) {
-    if skip_newlines(k, after_lparen) is Err(_) { Ok(None) }
-    Ok(tokens) {
-      if parse_cond(k, tokens) is Err(_) { Ok(None) }
-      Ok(Parsed::P(inner, rest)) {
-        if skip_newlines(k, rest) is Err(_) { Ok(None) }
-        Ok(after) {
-          if at(after, Tag::TRParen) {
-            if skip_newlines(k, advance(after)) is Err(_) { Ok(None) }
-            Ok(follow) { if at(follow, Tag::TLBrace) { Ok(Some(Parsed::P(inner, follow))) } else { if at(follow, Tag::TAnd) { Ok(Some(Parsed::P(inner, follow))) } else { if at(follow, Tag::TOr) { Ok(Some(Parsed::P(inner, follow))) } else { Ok(None) } } } }
-          }
-          else { Ok(None) }
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if skip_newlines(k, after_lparen) is
+                Err(_) { Ok(None) }
+                Ok(tokens) {
+                    if parse_cond(k, tokens) is
+                        Err(_) { Ok(None) }
+                        Ok(Parsed::P(inner, rest)) {
+                            if skip_newlines(k, rest) is
+                                Err(_) { Ok(None) }
+                                Ok(after) {
+                                    if at(after, Tag::TRParen) {
+                                        if skip_newlines(k, advance(after)) is
+                                            Err(_) { Ok(None) }
+                                            Ok(follow) {
+                                                if at(follow, Tag::TLBrace) {
+                                                    Ok(Some(Parsed::P(inner, follow)))
+                                                } else if at(follow, Tag::TAnd) {
+                                                    Ok(Some(Parsed::P(inner, follow)))
+                                                } else if at(follow, Tag::TOr) {
+                                                    Ok(Some(Parsed::P(inner, follow)))
+                                                } else {
+                                                    Ok(None)
+                                                }
+                                            }
+                                    } else {
+                                        Ok(None)
+                                    }
+                                }
+                        }
+                }
         }
-      }
-    }
-  }
 }
 
 fn parse_let_cond(
-  fuel: Nat,
-  span: Span,
-  tokens: List[lexer::Lexeme]
+    fuel: Nat,
+    span: Span,
+    tokens: List[lexer::Lexeme]
 ): Result[Parsed[Cond], ParseError] {
-  if fuel is Zero { Err(ParseError::OutOfFuel) }
-  Succ(k) {
-    if expect_ident(tokens) is Err(e) { Err(e) }
-    Ok(Parsed::P(name, after_name)) {
-      if at(after_name, Tag::TColon) {
-        if skip_newlines(k, advance(after_name)) is Err(e) { Err(e) }
-        Ok(ty_tokens) {
-          if parse_annotation(k, ty_tokens) is Err(e) { Err(e) }
-          Ok(Parsed::P(ty, after_ty)) { parse_let_value(k, span, name, Some(ty), after_ty) }
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if expect_ident(tokens) is
+                Err(e) { Err(e) }
+                Ok(Parsed::P(name, after_name)) {
+                    if at(after_name, Tag::TColon) {
+                        if skip_newlines(k, advance(after_name)) is
+                            Err(e) { Err(e) }
+                            Ok(ty_tokens) {
+                                if parse_annotation(k, ty_tokens) is
+                                    Err(e) { Err(e) }
+                                    Ok(Parsed::P(ty, after_ty)) {
+                                        parse_let_value(k, span, name, Some(ty), after_ty)
+                                    }
+                            }
+                    } else {
+                        parse_let_value(k, span, name, None, after_name)
+                    }
+                }
         }
-      }
-      else { parse_let_value(k, span, name, None, after_name) }
-    }
-  }
 }
 
 fn parse_let_value(
-  fuel: Nat,
-  span: Span,
-  name: String,
-  ty: Option[Surf],
-  tokens: List[lexer::Lexeme]
+    fuel: Nat,
+    span: Span,
+    name: String,
+    ty: Option[Surf],
+    tokens: List[lexer::Lexeme]
 ): Result[Parsed[Cond], ParseError] {
-  if fuel is Zero { Err(ParseError::OutOfFuel) }
-  Succ(k) {
-    if expect(tokens, Tag::TEq) is Err(e) { Err(e) }
-    Ok(after_eq) {
-      if skip_newlines(k, after_eq) is Err(e) { Err(e) }
-      Ok(value_tokens) {
-        if parse_expr(k, value_tokens) is Err(e) { Err(e) }
-        Ok(Parsed::P(value, rest)) {
-          if skip_newlines(k, rest) is Err(e) { Err(e) }
-          Ok(after) {
-            if at(after, Tag::TAnd) {
-              Ok(Parsed::P(
-                              Cond::CAtom(span, CondAtom::CLet(name, ty, value)),
-                              after
-                            ))
-            }
-            else {
-              Err(located(
-                              span,
-                              ParseError::Message(
-                                "a `let` binding in a condition must be followed by `and`"
-                              )
-                            ))
-            }
-          }
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if expect(tokens, Tag::TEq) is
+                Err(e) { Err(e) }
+                Ok(after_eq) {
+                    if skip_newlines(k, after_eq) is
+                        Err(e) { Err(e) }
+                        Ok(value_tokens) {
+                            if parse_expr(k, value_tokens) is
+                                Err(e) { Err(e) }
+                                Ok(Parsed::P(value, rest)) {
+                                    if skip_newlines(k, rest) is
+                                        Err(e) { Err(e) }
+                                        Ok(after) {
+                                            if at(after, Tag::TAnd) {
+                                                Ok(
+                                                    Parsed::P(
+                                                        Cond::CAtom(
+                                                            span,
+                                                            CondAtom::CLet(name, ty, value)
+                                                        ),
+                                                        after
+                                                    )
+                                                )
+                                            } else {
+                                                Err(
+                                                    located(
+                                                        span,
+                                                        ParseError::Message(
+                                                            "a `let` binding in a condition must be followed by `and`"
+                                                        )
+                                                    )
+                                                )
+                                            }
+                                        }
+                                }
+                        }
+                }
         }
-      }
-    }
-  }
 }
 
 fn parse_subject(
-  fuel: Nat,
-  span: Span,
-  tokens: List[lexer::Lexeme]
+    fuel: Nat,
+    span: Span,
+    tokens: List[lexer::Lexeme]
 ): Result[Parsed[Cond], ParseError] {
-  if fuel is Zero { Err(ParseError::OutOfFuel) }
-  Succ(k) {
-    if parse_expr(k, tokens) is Err(e) { Err(e) }
-    Ok(Parsed::P(subject, rest)) {
-      if skip_newlines(k, rest) is Err(e) { Err(e) }
-      Ok(after) {
-        if at(after, Tag::TIs) {
-          if skip_newlines(k, advance(after)) is Err(e) { Err(e) }
-          Ok(pattern_tokens) {
-            if parse_pattern(k, pattern_tokens) is Err(e) { Err(e) }
-            Ok(Parsed::P(pattern, after_pattern)) {
-              if validate_is_pattern(pattern) is Err(e) { Err(e) }
-              Ok(Unit) {
-                Ok(Parsed::P(
-                                    Cond::CAtom(span, CondAtom::CTest(subject, Some(pattern))),
-                                    after_pattern
-                                  ))
-              }
-            }
-          }
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if parse_expr(k, tokens) is
+                Err(e) { Err(e) }
+                Ok(Parsed::P(subject, rest)) {
+                    if skip_newlines(k, rest) is
+                        Err(e) { Err(e) }
+                        Ok(after) {
+                            if at(after, Tag::TIs) {
+                                if skip_newlines(k, advance(after)) is
+                                    Err(e) { Err(e) }
+                                    Ok(pattern_tokens) {
+                                        if parse_pattern(k, pattern_tokens) is
+                                            Err(e) { Err(e) }
+                                            Ok(Parsed::P(pattern, after_pattern)) {
+                                                if validate_is_pattern(pattern) is
+                                                    Err(e) { Err(e) }
+                                                    Ok(Unit) {
+                                                        Ok(
+                                                            Parsed::P(
+                                                                Cond::CAtom(
+                                                                    span,
+                                                                    CondAtom::CTest(
+                                                                        subject,
+                                                                        Some(pattern)
+                                                                    )
+                                                                ),
+                                                                after_pattern
+                                                            )
+                                                        )
+                                                    }
+                                            }
+                                    }
+                            } else {
+                                Ok(
+                                    Parsed::P(
+                                        Cond::CAtom(span, CondAtom::CTest(subject, None)),
+                                        after
+                                    )
+                                )
+                            }
+                        }
+                }
         }
-        else {
-          Ok(Parsed::P(
-                      Cond::CAtom(span, CondAtom::CTest(subject, None)),
-                      after
-                    ))
-        }
-      }
-    }
-  }
 }
 
 fn cond_has_binding(cond: Cond): Bool {
-  if cond is Cond::CAtom(_, CondAtom::CLet(_, _, _)) { True }
-  Cond::CAtom(_, CondAtom::CTest(_, _)) { False }
-  Cond::CNot(_, inner) { cond_has_binding(inner) }
-  Cond::CAnd(left, right) { if cond_has_binding(left) { True } else { cond_has_binding(right) } }
-  Cond::COr(left, right) { if cond_has_binding(left) { True } else { cond_has_binding(right) } }
+    if cond is
+        Cond::CAtom(_, CondAtom::CLet(_, _, _)) { True }
+        Cond::CAtom(_, CondAtom::CTest(_, _)) { False }
+        Cond::CNot(_, inner) { cond_has_binding(inner) }
+        Cond::CAnd(left, right) {
+            if cond_has_binding(left) { True } else { cond_has_binding(right) }
+        }
+        Cond::COr(left, right) {
+            if cond_has_binding(left) { True } else { cond_has_binding(right) }
+        }
 }
 
 fn split_head(head: Cond): Option[Head] {
-  if head is Cond::CAtom(_, CondAtom::CTest(subject, Some(pattern))) { Some(Head::H(subject, pattern, None)) }
-  Cond::CAnd(left, right) {
-    if split_head(left) is None { None }
-    Some(Head::H(subject, pattern, guard)) { Some(Head::H(subject, pattern, split_guard(guard, right))) }
-  }
-  else { None }
+    if head is
+        Cond::CAtom(_, CondAtom::CTest(subject, Some(pattern))) {
+            Some(Head::H(subject, pattern, None))
+        }
+        Cond::CAnd(left, right) {
+            if split_head(left) is
+                None { None }
+                Some(Head::H(subject, pattern, guard)) {
+                    Some(Head::H(subject, pattern, split_guard(guard, right)))
+                }
+        }
+    else {
+        None
+    }
 }
 
 fn split_guard(guard: Option[Cond], right: Cond): Option[Cond] {
-  if guard is None { Some(right) }
-  Some(inner) { Some(Cond::CAnd(inner, right)) }
+    if guard is
+        None { Some(right) }
+        Some(inner) { Some(Cond::CAnd(inner, right)) }
 }
 
 fn lower_cond(
-  fuel: Nat,
-  cond: Cond,
-  then_expr: Surf,
-  else_expr: Surf,
-  span: Span
+    fuel: Nat,
+    cond: Cond,
+    then_expr: Surf,
+    else_expr: Surf,
+    span: Span
 ): Result[Surf, ParseError] {
-  if fuel is Zero { Err(ParseError::OutOfFuel) }
-  Succ(k) {
-    if cond is Cond::CAtom(atom_span, CondAtom::CTest(subject, pattern)) {
-      if pattern is None { Ok(bool_match(subject, then_expr, else_expr, atom_span)) }
-      Some(pat) {
-        Ok(Surf::SMatch(
-                  atom_span,
-                  subject,
-                  surf_of_list(Cons(
-                    Surf::SArm(surface::span_of(pat), pat, then_expr),
-                    Cons(
-                      Surf::SArm(span, Surf::SPatWild(span), else_expr),
-                      Nil
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if cond is
+                Cond::CAtom(atom_span, CondAtom::CTest(subject, pattern)) {
+                    if pattern is
+                        None { Ok(bool_match(subject, then_expr, else_expr, atom_span)) }
+                        Some(pat) {
+                            Ok(
+                                Surf::SMatch(
+                                    atom_span,
+                                    subject,
+                                    surf_of_list(
+                                        Cons(
+                                            Surf::SArm(surface::span_of(pat), pat, then_expr),
+                                            Cons(
+                                                Surf::SArm(span, Surf::SPatWild(span), else_expr),
+                                                Nil
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        }
+                }
+                Cond::CAtom(atom_span, CondAtom::CLet(name, ty, value)) {
+                    Ok(
+                        Surf::SBlock(
+                            atom_span,
+                            surf_of_list(
+                                Cons(Surf::SBinding(atom_span, name, False, opt_ty(ty), value), Nil)
+                            ),
+                            then_expr
+                        )
                     )
-                  ))
-                ))
-      }
-    }
-    Cond::CAtom(atom_span, CondAtom::CLet(name, ty, value)) {
-      Ok(Surf::SBlock(
-              atom_span,
-              surf_of_list(Cons(
-                Surf::SBinding(atom_span, name, False, opt_ty(ty), value),
-                Nil
-              )),
-              then_expr
-            ))
-    }
-    Cond::CNot(not_span, inner) { lower_cond(k, inner, else_expr, then_expr, not_span) }
-    Cond::CAnd(left, right) {
-      if lower_cond(k, right, then_expr, else_expr, span) is Err(e) { Err(e) }
-      Ok(right_expr) { lower_cond(k, left, right_expr, else_expr, span) }
-    }
-    Cond::COr(left, right) {
-      if lower_cond(k, right, then_expr, else_expr, span) is Err(e) { Err(e) }
-      Ok(right_expr) { lower_cond(k, left, then_expr, right_expr, span) }
-    }
-  }
+                }
+                Cond::CNot(not_span, inner) { lower_cond(k, inner, else_expr, then_expr, not_span) }
+                Cond::CAnd(left, right) {
+                    if lower_cond(k, right, then_expr, else_expr, span) is
+                        Err(e) { Err(e) }
+                        Ok(right_expr) { lower_cond(k, left, right_expr, else_expr, span) }
+                }
+                Cond::COr(left, right) {
+                    if lower_cond(k, right, then_expr, else_expr, span) is
+                        Err(e) { Err(e) }
+                        Ok(right_expr) { lower_cond(k, left, then_expr, right_expr, span) }
+                }
+        }
 }
 
 fn opt_ty(ty: Option[Surf]): Surf {
-  if ty is None { Surf::ONone }
-  Some(value) { Surf::OSome(value) }
+    if ty is
+        None { Surf::ONone }
+        Some(value) { Surf::OSome(value) }
 }
 
 fn bool_match(subject: Surf, then_expr: Surf, else_expr: Surf, span: Span): Surf {
-  Surf::SMatch(
-    span,
-    subject,
-    surf_of_list(Cons(
-      Surf::SArm(span, Surf::SPatVar(span, "True"), then_expr),
-      Cons(
-        Surf::SArm(span, Surf::SPatVar(span, "False"), else_expr),
-        Nil
-      )
-    ))
-  )
+    Surf::SMatch(
+        span,
+        subject,
+        surf_of_list(
+            Cons(
+                Surf::SArm(span, Surf::SPatVar(span, "True"), then_expr),
+                Cons(Surf::SArm(span, Surf::SPatVar(span, "False"), else_expr), Nil)
+            )
+        )
+    )
 }
 
 fn lower_chain(
-  fuel: Nat,
-  span: Span,
-  subject: Surf,
-  clauses: List[Clause],
-  else_opt: Option[Surf]
+    fuel: Nat,
+    span: Span,
+    subject: Surf,
+    clauses: List[Clause],
+    else_opt: Option[Surf]
 ): Result[Surf, ParseError] {
-  if fuel is Zero { Err(ParseError::OutOfFuel) }
-  Succ(k) {
-    if subject_needs_temp(clauses, subject) {
-      {
-              let name = "$if".concat(core::show::show_u32(1000, span_number(span)))
-              let scrut = Surf::SVar(span, name)
-              if chain_match(k, span, scrut, clauses, else_opt) is Err(e) { Err(e) }
-              Ok(chain) {
-                Ok(Surf::SBlock(
-                            span,
-                            surf_of_list(Cons(
-                              Surf::SBinding(span, name, False, Surf::ONone, subject),
-                              Nil
-                            )),
-                            chain
-                          ))
-              }
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if subject_needs_temp(clauses, subject) {
+                let name = "$if".concat(core::show::show_u32(1000, span_number(span)))
+                let scrut = Surf::SVar(span, name)
+                if chain_match(k, span, scrut, clauses, else_opt) is
+                    Err(e) { Err(e) }
+                    Ok(chain) {
+                        Ok(
+                            Surf::SBlock(
+                                span,
+                                surf_of_list(
+                                    Cons(
+                                        Surf::SBinding(span, name, False, Surf::ONone, subject),
+                                        Nil
+                                    )
+                                ),
+                                chain
+                            )
+                        )
+                    }
+            } else {
+                chain_match(k, span, subject, clauses, else_opt)
             }
-    }
-    else { chain_match(k, span, subject, clauses, else_opt) }
-  }
+        }
 }
 
 fn chain_match(
-  fuel: Nat,
-  span: Span,
-  subject: Surf,
-  clauses: List[Clause],
-  else_opt: Option[Surf]
+    fuel: Nat,
+    span: Span,
+    subject: Surf,
+    clauses: List[Clause],
+    else_opt: Option[Surf]
 ): Result[Surf, ParseError] {
-  if fuel is Zero { Err(ParseError::OutOfFuel) }
-  Succ(k) {
-    if chain_arms(k, span, subject, clauses, else_opt, Nil) is Err(e) { Err(e) }
-    Ok(arms) { Ok(Surf::SMatch(span, subject, surf_of_list(arms))) }
-  }
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if chain_arms(k, span, subject, clauses, else_opt, Nil) is
+                Err(e) { Err(e) }
+                Ok(arms) { Ok(Surf::SMatch(span, subject, surf_of_list(arms))) }
+        }
 }
 
 fn chain_arms(
-  fuel: Nat,
-  span: Span,
-  subject: Surf,
-  clauses: List[Clause],
-  else_opt: Option[Surf],
-  acc: List[Surf]
+    fuel: Nat,
+    span: Span,
+    subject: Surf,
+    clauses: List[Clause],
+    else_opt: Option[Surf],
+    acc: List[Surf]
 ): Result[List[Surf], ParseError] {
-  if fuel is Zero { Err(ParseError::OutOfFuel) }
-  Succ(k) {
-    if clauses is Nil {
-      if else_opt is None { Ok(list_reverse[Surf](acc, Nil)) }
-      Some(else_block) {
-        Ok(list_reverse[Surf](
-                  Cons(Surf::SArm(span, Surf::SPatWild(span), else_block), acc),
-                  Nil
-                ))
-      }
-    }
-    Cons(Clause::Cl(pattern, guard, body), rest) {
-      if guard is None {
-        chain_arms(
-                  k,
-                  span,
-                  subject,
-                  rest,
-                  else_opt,
-                  Cons(Surf::SArm(surface::span_of(pattern), pattern, body), acc)
-                )
-      }
-      Some(_) {
-        if chain_tail(k, span, subject, rest, else_opt) is Err(e) { Err(e) }
-        Ok(tail) {
-          if chain_body(k, span, guard, body, tail) is Err(e) { Err(e) }
-          Ok(arm_body) {
-            chain_arms(
-                          k,
-                          span,
-                          subject,
-                          rest,
-                          else_opt,
-                          Cons(Surf::SArm(surface::span_of(pattern), pattern, arm_body), acc)
-                        )
-          }
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if clauses is
+                Nil {
+                    if else_opt is
+                        None { Ok(list_reverse[Surf](acc, Nil)) }
+                        Some(else_block) {
+                            Ok(
+                                list_reverse[Surf](
+                                    Cons(Surf::SArm(span, Surf::SPatWild(span), else_block), acc),
+                                    Nil
+                                )
+                            )
+                        }
+                }
+                Cons(Clause::Cl(pattern, guard, body), rest) {
+                    if guard is
+                        None {
+                            chain_arms(
+                                k,
+                                span,
+                                subject,
+                                rest,
+                                else_opt,
+                                Cons(Surf::SArm(surface::span_of(pattern), pattern, body), acc)
+                            )
+                        }
+                        Some(_) {
+                            if chain_tail(k, span, subject, rest, else_opt) is
+                                Err(e) { Err(e) }
+                                Ok(tail) {
+                                    if chain_body(k, span, guard, body, tail) is
+                                        Err(e) { Err(e) }
+                                        Ok(arm_body) {
+                                            chain_arms(
+                                                k,
+                                                span,
+                                                subject,
+                                                rest,
+                                                else_opt,
+                                                Cons(
+                                                    Surf::SArm(
+                                                        surface::span_of(pattern),
+                                                        pattern,
+                                                        arm_body
+                                                    ),
+                                                    acc
+                                                )
+                                            )
+                                        }
+                                }
+                        }
+                }
         }
-      }
-    }
-  }
 }
 
-
 fn chain_tail(
-  fuel: Nat,
-  span: Span,
-  subject: Surf,
-  rest: List[Clause],
-  else_opt: Option[Surf]
+    fuel: Nat,
+    span: Span,
+    subject: Surf,
+    rest: List[Clause],
+    else_opt: Option[Surf]
 ): Result[Option[Surf], ParseError] {
-  if fuel is Zero { Err(ParseError::OutOfFuel) }
-  Succ(k) {
-    if rest is Nil { Ok(else_opt) }
-    Cons(_, _) {
-      if chain_match(k, span, subject, rest, else_opt) is Err(e) { Err(e) }
-      Ok(tail_match) { Ok(Some(tail_match)) }
-    }
-  }
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if rest is
+                Nil { Ok(else_opt) }
+                Cons(_, _) {
+                    if chain_match(k, span, subject, rest, else_opt) is
+                        Err(e) { Err(e) }
+                        Ok(tail_match) { Ok(Some(tail_match)) }
+                }
+        }
 }
 
 fn chain_body(
-  fuel: Nat,
-  span: Span,
-  guard: Option[Cond],
-  body: Surf,
-  tail: Option[Surf]
+    fuel: Nat,
+    span: Span,
+    guard: Option[Cond],
+    body: Surf,
+    tail: Option[Surf]
 ): Result[Surf, ParseError] {
-  if fuel is Zero { Err(ParseError::OutOfFuel) }
-  Succ(k) {
-    if guard is None { Ok(body) }
-    Some(cond) {
-      if tail is None { Ok(body) }
-      Some(tail_expr) { lower_cond(k, cond, body, tail_expr, span) }
-    }
-  }
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if guard is
+                None { Ok(body) }
+                Some(cond) {
+                    if tail is
+                        None { Ok(body) }
+                        Some(tail_expr) { lower_cond(k, cond, body, tail_expr, span) }
+                }
+        }
 }
 
 fn subject_needs_temp(clauses: List[Clause], subject: Surf): Bool {
-  if clauses is Nil { False }
-  Cons(_, rest) {
-    if subject_is_var(subject) { False }
-    else {
-      if rest is Nil { False }
-      Cons(_, _) { clauses_have_guard(clauses) }
-    }
-  }
+    if clauses is
+        Nil { False }
+        Cons(_, rest) {
+            if subject_is_var(subject) {
+                False
+            } else {
+                if rest is
+                    Nil { False }
+                    Cons(_, _) { clauses_have_guard(clauses) }
+            }
+        }
 }
 
 fn clauses_have_guard(clauses: List[Clause]): Bool {
-  if clauses is Nil { False }
-  Cons(Clause::Cl(_, guard, _), rest) {
-    if guard is Some(_) { True }
-    None { clauses_have_guard(rest) }
-  }
+    if clauses is
+        Nil { False }
+        Cons(Clause::Cl(_, guard, _), rest) {
+            if guard is
+                Some(_) { True }
+                None { clauses_have_guard(rest) }
+        }
 }
 
 fn subject_is_var(subject: Surf): Bool {
-  if subject is Surf::SVar(_, _) { True }
-  else { False }
+    if subject is
+        Surf::SVar(_, _) { True }
+    else { False }
 }
 
 fn span_number(span: Span): U32 {
-  if span is Span::SNone { 0u32 }
-  Span::SByte(pos) { pos }
-  Span::SAt(_, line, col) { line * 10000u32 + col }
+    if span is
+        Span::SNone { 0u32 }
+        Span::SByte(pos) { pos }
+        Span::SAt(_, line, col) { line * 10000u32 + col }
 }
 
 fn is_irrefutable_pattern(pattern: Surf): Bool {
-  if pattern is Surf::SPatWild(_) { True }
-  Surf::SPatVar(_, name) { name_starts_lower(name) }
-  else { False }
+    if pattern is
+        Surf::SPatWild(_) { True }
+        Surf::SPatVar(_, name) { name_starts_lower(name) }
+    else { False }
 }
 
 fn validate_is_pattern(pattern: Surf): Result[Unit, ParseError] {
-  if pattern is Surf::SPatWild(span) {
-    Err(located(
-          span,
-          ParseError::Message("an `is` test needs a constructor pattern, not `_`")
-        ))
-  }
-  Surf::SPatVar(span, name) {
-    if name_starts_lower(name) {
-      Err(located(
-              span,
-              ParseError::Message("a binding pattern is irrefutable; use `let` instead")
-            ))
+    if pattern is
+        Surf::SPatWild(span) {
+            Err(
+                located(
+                    span,
+                    ParseError::Message("an `is` test needs a constructor pattern, not `_`")
+                )
+            )
+        }
+        Surf::SPatVar(span, name) {
+            if name_starts_lower(name) {
+                Err(
+                    located(
+                        span,
+                        ParseError::Message("a binding pattern is irrefutable; use `let` instead")
+                    )
+                )
+            } else {
+                Ok(Unit)
+            }
+        }
+    else {
+        Ok(Unit)
     }
-    else { Ok(Unit) }
-  }
-  else { Ok(Unit) }
 }
 
 fn name_starts_lower(name: String): Bool {
-  let bytes = name.to_bytes()
-  if bytes.length() == 0u32 { False } else { is_lower_byte(bytes.get(0u32)) }
+    let bytes = name.to_bytes()
+    if bytes.length() == 0u32 { False } else { is_lower_byte(bytes.get(0u32)) }
 }
 
-fn is_lower_byte(byte: U32): Bool {
-  if byte >= 97u32 { byte <= 122u32 } else { False }
-}
+fn is_lower_byte(byte: U32): Bool { if byte >= 97u32 { byte <= 122u32 } else { False } }

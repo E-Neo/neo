@@ -1,0 +1,527 @@
+// Chain and conditional-chain layout analysis.
+use super::scan
+use super::layout_support::Frame
+use super::layout_support::first_visible
+use super::layout_support::flat_width
+use super::layout_support::repeat_flags
+use super::layout_support::indent_cols
+use super::layout_pattern::split_head_end
+
+pub fn chain_expired(index: U32, frames: List[Frame]): Bool {
+    if frames is
+        Cons(Frame::FDot(end, _, _), _) {
+            index > end
+        }
+    else {
+        if frames is
+            Cons(Frame::FClose(end, _), _) { index > end }
+        else { False }
+    }
+}
+
+fn is_chain_stop(text: String): Bool {
+    if text == "=" {
+        True
+    } else if text == "=>" {
+        True
+    } else if text == "->" {
+        True
+    } else if text == "," {
+        True
+    } else if text == ";" {
+        True
+    } else if text == ":" {
+        True
+    } else if text == "{" {
+        True
+    } else if text == "}" {
+        True
+    } else if text == "(" {
+        True
+    } else if text == "[" {
+        True
+    } else if text == "+" {
+        True
+    } else if text == "-" {
+        True
+    } else if text == "*" {
+        True
+    } else if text == "/" {
+        True
+    } else if text == "%" {
+        True
+    } else if text == "==" {
+        True
+    } else if text == "!=" {
+        True
+    } else if text == "<" {
+        True
+    } else if text == "<=" {
+        True
+    } else if text == ">" {
+        True
+    } else if text == ">=" {
+        True
+    } else if text == "&" {
+        True
+    } else if text == "|" {
+        True
+    } else if text == "^" {
+        True
+    } else if text == "<<" {
+        True
+    } else if text == ">>" {
+        True
+    } else if text == "and" {
+        True
+    } else if text == "or" {
+        True
+    } else if text == "is" {
+        True
+    } else if text == "if" {
+        True
+    } else if text == "else" {
+        True
+    } else if text == "let" {
+        True
+    } else if text == "fn" {
+        True
+    } else if text == "pub" {
+        True
+    } else if text == "mod" {
+        True
+    } else if text == "use" {
+        True
+    } else if text == "enum" {
+        True
+    } else if text == "struct" {
+        True
+    } else if text == "impl" {
+        True
+    } else if text == "type" {
+        True
+    } else if text == "extern" {
+        True
+    } else {
+        False
+    }
+}
+
+fn chain_start_loop(
+    fuel: U32,
+    vec: Vec[scan::Tok],
+    matches: Vec[U32],
+    hard: Vec[Bool],
+    pos: U32,
+    start: U32
+): U32 {
+    if fuel == 0u32 {
+        start
+    } else if scan::is_comment(vec.get(pos)) {
+        if pos == 0u32 {
+            start
+        } else if hard.get(pos) {
+            start
+        } else {
+            chain_start_loop(fuel - 1u32, vec, matches, hard, pos - 1u32, start)
+        }
+    } else {
+        let text = scan::token_text(vec.get(pos))
+        if text == ")" or text == "]" or text == "}" {
+            let open = matches.get(pos)
+            if open < pos {
+                if open == 0u32 {
+                    open
+                } else if hard.get(open) {
+                    open
+                } else {
+                    chain_start_loop(fuel - 1u32, vec, matches, hard, open - 1u32, open)
+                }
+            } else {
+                start
+            }
+        } else if is_chain_stop(text) {
+            start
+        } else if pos == 0u32 {
+            0u32
+        } else if hard.get(pos) {
+            pos
+        } else {
+            chain_start_loop(fuel - 1u32, vec, matches, hard, pos - 1u32, pos)
+        }
+    }
+}
+
+pub fn chain_start(
+    fuel: U32,
+    vec: Vec[scan::Tok],
+    matches: Vec[U32],
+    hard: Vec[Bool],
+    dot: U32
+): U32 {
+    if dot == 0u32 {
+        0u32
+    } else {
+        chain_start_loop(fuel, vec, matches, hard, dot - 1u32, dot - 1u32)
+    }
+}
+
+pub fn normalize_frames(fuel: U32, index: U32, frames: List[Frame]): List[Frame] {
+    if fuel == 0u32 {
+        frames
+    } else if frames is
+        Cons(Frame::FDot(end, _, _), rest) {
+            if index > end { normalize_frames(fuel - 1u32, index, rest) } else { frames }
+        }
+    else {
+        if frames is
+            Cons(Frame::FClose(end, _), rest) {
+                if index > end { normalize_frames(fuel - 1u32, index, rest) } else { frames }
+            }
+        else {
+            frames
+        }
+    }
+}
+
+pub fn skip_postfix_groups(
+    fuel: U32,
+    vec: Vec[scan::Tok],
+    matches: Vec[U32],
+    count: U32,
+    index: U32
+): U32 {
+    if fuel == 0u32 {
+        index
+    } else if index >= count {
+        index
+    } else {
+        let text = scan::token_text(vec.get(index))
+        if text == "(" or text == "[" {
+            let close = matches.get(index)
+            if close > index and close < count {
+                skip_postfix_groups(fuel - 1u32, vec, matches, count, close + 1u32)
+            } else {
+                index
+            }
+        } else {
+            index
+        }
+    }
+}
+
+pub fn dot_end(fuel: U32, vec: Vec[scan::Tok], matches: Vec[U32], count: U32, index: U32): U32 {
+    if fuel == 0u32 {
+        index
+    } else if index >= count {
+        index
+    } else {
+        let text = scan::token_text(vec.get(index))
+        if text != "." {
+            if index == 0u32 { 0u32 } else { index - 1u32 }
+        } else if index + 1u32 >= count {
+            index
+        } else if scan::is_comment(vec.get(index + 1u32)) {
+            index
+        } else {
+            let after = skip_postfix_groups(fuel - 1u32, vec, matches, count, index + 2u32)
+            if after < count {
+                if scan::token_text(vec.get(after)) == "." {
+                    dot_end(fuel - 1u32, vec, matches, count, after)
+                } else if after == 0u32 {
+                    index
+                } else {
+                    after - 1u32
+                }
+            } else if after == 0u32 {
+                index
+            } else {
+                after - 1u32
+            }
+        }
+    }
+}
+
+fn scan_block_open(fuel: U32, vec: Vec[scan::Tok], matches: Vec[U32], count: U32, index: U32): U32 {
+    if fuel == 0u32 {
+        count
+    } else if index >= count {
+        count
+    } else if scan::is_comment(vec.get(index)) {
+        scan_block_open(fuel - 1u32, vec, matches, count, index + 1u32)
+    } else {
+        let text = scan::token_text(vec.get(index))
+        if text == "{" {
+            index
+        } else if text == "(" or text == "[" {
+            let close = matches.get(index)
+            if close > index and close < count {
+                scan_block_open(fuel - 1u32, vec, matches, count, close + 1u32)
+            } else {
+                count
+            }
+        } else {
+            scan_block_open(fuel - 1u32, vec, matches, count, index + 1u32)
+        }
+    }
+}
+
+fn if_chain_end(fuel: U32, vec: Vec[scan::Tok], matches: Vec[U32], count: U32, root: U32): U32 {
+    if fuel == 0u32 {
+        root
+    } else {
+        let open = scan_block_open(fuel - 1u32, vec, matches, count, root + 1u32)
+        if open >= count {
+            root
+        } else {
+            let close = matches.get(open)
+            if close <= open or close >= count {
+                root
+            } else {
+                let after = first_visible(fuel - 1u32, vec, close + 1u32, count)
+                if after >= count {
+                    close
+                } else if scan::token_text(vec.get(after)) != "else" {
+                    close
+                } else {
+                    let q = first_visible(fuel - 1u32, vec, after + 1u32, count)
+                    if q >= count {
+                        close
+                    } else {
+                        let qt = scan::token_text(vec.get(q))
+                        if qt == "if" {
+                            if_chain_end(fuel - 1u32, vec, matches, count, q)
+                        } else if qt == "{" {
+                            let c2 = matches.get(q)
+                            if c2 > q and c2 < count { c2 } else { close }
+                        } else {
+                            close
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn mark_chain_opens(
+    fuel: U32,
+    vec: Vec[scan::Tok],
+    matches: Vec[U32],
+    count: U32,
+    root: U32,
+    flags: Vec[Bool]
+): Vec[Bool] {
+    if fuel == 0u32 {
+        flags
+    } else {
+        let open = scan_block_open(fuel - 1u32, vec, matches, count, root + 1u32)
+        if open >= count {
+            flags
+        } else {
+            let close = matches.get(open)
+            let mut next_flags = flags
+            next_flags.set(open, True)
+            if close <= open or close >= count {
+                next_flags
+            } else {
+                let after = first_visible(fuel - 1u32, vec, close + 1u32, count)
+                if after < count and scan::token_text(vec.get(after)) == "else" {
+                    let q = first_visible(fuel - 1u32, vec, after + 1u32, count)
+                    if q < count and scan::token_text(vec.get(q)) == "if" {
+                        mark_chain_opens(fuel - 1u32, vec, matches, count, q, next_flags)
+                    } else if q < count and scan::token_text(vec.get(q)) == "{" {
+                        next_flags.set(q, True)
+                        next_flags
+                    } else {
+                        next_flags
+                    }
+                } else {
+                    next_flags
+                }
+            }
+        }
+    }
+}
+
+pub fn brace_chain_end(
+    fuel: U32,
+    vec: Vec[scan::Tok],
+    matches: Vec[U32],
+    count: U32,
+    open: U32
+): U32 {
+    if fuel == 0u32 {
+        open
+    } else {
+        let close = matches.get(open)
+        if close <= open or close >= count {
+            open
+        } else {
+            let after = first_visible(fuel - 1u32, vec, close + 1u32, count)
+            if after >= count {
+                close
+            } else if scan::token_text(vec.get(after)) != "else" {
+                close
+            } else {
+                let q = first_visible(fuel - 1u32, vec, after + 1u32, count)
+                if q >= count {
+                    close
+                } else {
+                    let qt = scan::token_text(vec.get(q))
+                    if qt == "if" {
+                        let open2 = scan_block_open(fuel - 1u32, vec, matches, count, q + 1u32)
+                        if open2 >= count {
+                            close
+                        } else {
+                            brace_chain_end(fuel - 1u32, vec, matches, count, open2)
+                        }
+                    } else if qt == "{" {
+                        let c2 = matches.get(q)
+                        if c2 > q and c2 < count { c2 } else { close }
+                    } else {
+                        close
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn mark_opens_from(
+    fuel: U32,
+    vec: Vec[scan::Tok],
+    matches: Vec[U32],
+    count: U32,
+    open: U32,
+    flags: Vec[Bool]
+): Vec[Bool] {
+    if fuel == 0u32 {
+        flags
+    } else {
+        let close = matches.get(open)
+        let mut next_flags = flags
+        next_flags.set(open, True)
+        if close <= open or close >= count {
+            next_flags
+        } else {
+            let after = first_visible(fuel - 1u32, vec, close + 1u32, count)
+            if after < count and scan::token_text(vec.get(after)) == "else" {
+                let q = first_visible(fuel - 1u32, vec, after + 1u32, count)
+                if q < count and scan::token_text(vec.get(q)) == "if" {
+                    let open2 = scan_block_open(fuel - 1u32, vec, matches, count, q + 1u32)
+                    if open2 >= count {
+                        next_flags
+                    } else {
+                        mark_opens_from(fuel - 1u32, vec, matches, count, open2, next_flags)
+                    }
+                } else if q < count and scan::token_text(vec.get(q)) == "{" {
+                    next_flags.set(q, True)
+                    next_flags
+                } else {
+                    next_flags
+                }
+            } else {
+                next_flags
+            }
+        }
+    }
+}
+
+fn depth_after_token(text: String, prev_text: String, is_use: Bool, depth: U32): U32 {
+    if text == "{" {
+        if prev_text == "::" { depth } else { depth + 1u32 }
+    } else if text == "}" {
+        if is_use { depth } else if depth > 0u32 { depth - 1u32 } else { depth }
+    } else {
+        depth
+    }
+}
+
+fn mark_enclosing_braces(fuel: U32, braces: List[U32], flags: Vec[Bool]): Vec[Bool] {
+    if fuel == 0u32 {
+        flags
+    } else if braces is
+        Cons(open, rest) {
+            let mut next = flags
+            next.set(open, True)
+            mark_enclosing_braces(fuel - 1u32, rest, next)
+        }
+    else {
+        flags
+    }
+}
+
+fn scan_if_flags(
+    fuel: U32,
+    vec: Vec[scan::Tok],
+    count: U32,
+    matches: Vec[U32],
+    cum: Vec[U32],
+    index: U32,
+    depth: U32,
+    braces: List[U32],
+    flags: Vec[Bool]
+): Vec[Bool] {
+    if fuel == 0u32 {
+        flags
+    } else if index >= count {
+        flags
+    } else {
+        let tok = vec.get(index)
+        let text = scan::token_text(tok)
+        let next_flags = if scan::is_comment(tok) {
+            flags
+        } else if text == "if" {
+            let end = if_chain_end(fuel - 1u32, vec, matches, count, index)
+            if indent_cols(depth) + flat_width(vec, cum, index, end) > 100u32 {
+                mark_chain_opens(fuel - 1u32, vec, matches, count, index, flags)
+            } else {
+                flags
+            }
+        } else if text == "is" {
+            let end = split_head_end(1000u32, vec, matches, count, index)
+            if end > index { mark_enclosing_braces(1000u32, braces, flags) } else { flags }
+        } else {
+            flags
+        }
+        let prev_text = if index == 0u32 { "" } else { scan::token_text(vec.get(index - 1u32)) }
+        let open = matches.get(index)
+        let is_use: Bool = if open > 0u32 and open < index {
+            scan::token_text(vec.get(open - 1u32)) == "::"
+        } else {
+            False
+        }
+        let next_braces: List[U32] = if text == "{" {
+            if is_use { braces } else { Cons(index, braces) }
+        } else if text == "}" {
+            if is_use { braces } else if braces is
+                Cons(_, rest) { rest }
+            else { braces }
+        } else {
+            braces
+        }
+        let next_depth = depth_after_token(text, prev_text, is_use, depth)
+        scan_if_flags(
+            fuel - 1u32,
+            vec,
+            count,
+            matches,
+            cum,
+            index + 1u32,
+            next_depth,
+            next_braces,
+            next_flags
+        )
+    }
+}
+
+pub fn build_if_expands(
+    count: U32,
+    vec: Vec[scan::Tok],
+    matches: Vec[U32],
+    cum: Vec[U32]
+): Vec[Bool] {
+    let flags = repeat_flags(100000u32, count, False, Nil).to_vec()
+    scan_if_flags(count * 4u32 + 100u32, vec, count, matches, cum, 0u32, 0u32, Nil, flags)
+}

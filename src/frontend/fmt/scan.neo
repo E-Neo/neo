@@ -5,393 +5,444 @@ use list_reverse
 // original file. Literal tokens are copied verbatim.
 
 pub enum Tok {
-  TWord(String, U32, U32)
-  TPunct(String, U32, U32)
-  TComment(String, U32, U32)
+    TWord(String, U32, U32)
+    TPunct(String, U32, U32)
+    TComment(String, U32, U32)
 }
 
 enum ScanStep {
-  SDone(List[Tok])
-  SMore(U32, U32, U32, List[Tok])
+    SDone(List[Tok])
+    SMore(U32, U32, U32, List[Tok])
 }
 
 fn is_space(byte: U32): Bool {
-  if byte == 32u32 { True }
-  else if byte == 9u32 { True }
-  else { byte == 13u32 }
+    if byte == 32u32 { True } else if byte == 9u32 { True } else { byte == 13u32 }
 }
 
-fn is_digit(byte: U32): Bool {
-  if byte >= 48u32 { byte <= 57u32 } else { False }
-}
+fn is_digit(byte: U32): Bool { if byte >= 48u32 { byte <= 57u32 } else { False } }
 
-fn is_upper(byte: U32): Bool {
-  if byte >= 65u32 { byte <= 90u32 } else { False }
-}
+fn is_upper(byte: U32): Bool { if byte >= 65u32 { byte <= 90u32 } else { False } }
 
-fn is_lower(byte: U32): Bool {
-  if byte >= 97u32 { byte <= 122u32 } else { False }
-}
+fn is_lower(byte: U32): Bool { if byte >= 97u32 { byte <= 122u32 } else { False } }
 
 fn is_ident_start(byte: U32): Bool {
-  if is_upper(byte) { True }
-  else if is_lower(byte) { True }
-  else { byte == 95u32 }
+    if is_upper(byte) { True } else if is_lower(byte) { True } else { byte == 95u32 }
 }
 
 fn is_ident_continue(byte: U32): Bool {
-  if is_ident_start(byte) { True }
-  else if is_digit(byte) { True }
-  else { byte == 39u32 }
+    if is_ident_start(byte) { True } else if is_digit(byte) { True } else { byte == 39u32 }
 }
 
 fn is_punct_byte(byte: U32): Bool {
-  if byte == 40u32 { True }
-  else if byte == 41u32 { True }
-  else if byte == 91u32 { True }
-  else if byte == 93u32 { True }
-  else if byte == 123u32 { True }
-  else if byte == 125u32 { True }
-  else if byte == 44u32 { True }
-  else if byte == 46u32 { True }
-  else if byte == 59u32 { True }
-  else if byte == 58u32 { True }
-  else if byte == 61u32 { True }
-  else if byte == 45u32 { True }
-  else if byte == 43u32 { True }
-  else if byte == 42u32 { True }
-  else if byte == 47u32 { True }
-  else if byte == 37u32 { True }
-  else if byte == 38u32 { True }
-  else if byte == 124u32 { True }
-  else if byte == 94u32 { True }
-  else if byte == 60u32 { True }
-  else if byte == 62u32 { True }
-  else if byte == 35u32 { True }
-  else { byte == 33u32 }
+    if byte == 40u32 {
+        True
+    } else if byte == 41u32 {
+        True
+    } else if byte == 91u32 {
+        True
+    } else if byte == 93u32 {
+        True
+    } else if byte == 123u32 {
+        True
+    } else if byte == 125u32 {
+        True
+    } else if byte == 44u32 {
+        True
+    } else if byte == 46u32 {
+        True
+    } else if byte == 59u32 {
+        True
+    } else if byte == 58u32 {
+        True
+    } else if byte == 61u32 {
+        True
+    } else if byte == 45u32 {
+        True
+    } else if byte == 43u32 {
+        True
+    } else if byte == 42u32 {
+        True
+    } else if byte == 47u32 {
+        True
+    } else if byte == 37u32 {
+        True
+    } else if byte == 38u32 {
+        True
+    } else if byte == 124u32 {
+        True
+    } else if byte == 94u32 {
+        True
+    } else if byte == 60u32 {
+        True
+    } else if byte == 62u32 {
+        True
+    } else if byte == 35u32 {
+        True
+    } else {
+        byte == 33u32
+    }
 }
 
 fn slice_text(bytes: Bytes, start: U32, end: U32): Result[String, String] {
-  if bytes.slice(start, end).to_str() is Ok(text) { Ok(text) }
-  Err(_) { Err("source is not valid UTF-8") }
+    if bytes.slice(start, end).to_str() is
+        Ok(text) { Ok(text) }
+        Err(_) { Err("source is not valid UTF-8") }
 }
 
 fn line_end(fuel: U32, bytes: Bytes, index: U32): U32 {
-  if fuel == 0u32 { bytes.length() }
-  else {
-    if index >= bytes.length() { bytes.length() }
-    else {
-      if bytes.get(index) == 10u32 { index }
-      else { line_end(fuel - 1u32, bytes, index + 1u32) }
+    if fuel == 0u32 {
+        bytes.length()
+    } else if index >= bytes.length() {
+        bytes.length()
+    } else if bytes.get(index) == 10u32 {
+        index
+    } else {
+        line_end(fuel - 1u32, bytes, index + 1u32)
     }
-  }
 }
 
 fn trim_comment_end(fuel: U32, bytes: Bytes, start: U32, end: U32): U32 {
-  if fuel == 0u32 { end }
-  else {
-    if end <= start { end }
-    else {
-      let byte = bytes.get(end - 1u32)
-      if byte == 32u32 { trim_comment_end(fuel - 1u32, bytes, start, end - 1u32) }
-      else if byte == 9u32 { trim_comment_end(fuel - 1u32, bytes, start, end - 1u32) }
-      else if byte == 13u32 { trim_comment_end(fuel - 1u32, bytes, start, end - 1u32) }
-      else { end }
+    if fuel == 0u32 {
+        end
+    } else if end <= start {
+        end
+    } else {
+        let byte = bytes.get(end - 1u32)
+        if byte == 32u32 {
+            trim_comment_end(fuel - 1u32, bytes, start, end - 1u32)
+        } else if byte == 9u32 {
+            trim_comment_end(fuel - 1u32, bytes, start, end - 1u32)
+        } else if byte == 13u32 {
+            trim_comment_end(fuel - 1u32, bytes, start, end - 1u32)
+        } else {
+            end
+        }
     }
-  }
 }
 
 fn string_end(fuel: U32, bytes: Bytes, index: U32): Result[U32, String] {
-  if fuel == 0u32 { Err("formatter ran out of fuel in a literal") }
-  else {
-    if index >= bytes.length() { Err("unterminated string literal") }
-    else {
-      let byte = bytes.get(index)
-      if byte == 34u32 { Ok(index + 1u32) }
-      else if byte == 10u32 { Err("unterminated string literal") }
-      else if byte == 92u32 {
-        if index + 1u32 >= bytes.length() { Err("unterminated string literal") }
-        else {
-          if bytes.get(index + 1u32) == 120u32 {
-            if index + 3u32 >= bytes.length() { Err("unterminated string literal") }
-            else { string_end(fuel - 1u32, bytes, index + 4u32) }
-          }
-          else { string_end(fuel - 1u32, bytes, index + 2u32) }
+    if fuel == 0u32 {
+        Err("formatter ran out of fuel in a literal")
+    } else if index >= bytes.length() {
+        Err("unterminated string literal")
+    } else {
+        let byte = bytes.get(index)
+        if byte == 34u32 {
+            Ok(index + 1u32)
+        } else if byte == 10u32 {
+            Err("unterminated string literal")
+        } else if byte == 92u32 {
+            if index + 1u32 >= bytes.length() {
+                Err("unterminated string literal")
+            } else if bytes.get(index + 1u32) == 120u32 {
+                if index + 3u32 >= bytes.length() {
+                    Err("unterminated string literal")
+                } else {
+                    string_end(fuel - 1u32, bytes, index + 4u32)
+                }
+            } else {
+                string_end(fuel - 1u32, bytes, index + 2u32)
+            }
+        } else {
+            string_end(fuel - 1u32, bytes, index + 1u32)
         }
-      }
-      else { string_end(fuel - 1u32, bytes, index + 1u32) }
     }
-  }
 }
 
 fn number_end(fuel: U32, bytes: Bytes, index: U32): U32 {
-  if fuel == 0u32 { index }
-  else {
-    if index >= bytes.length() { index }
-    else {
-      if is_digit(bytes.get(index)) { number_end(fuel - 1u32, bytes, index + 1u32) }
-      else {
-        if index + 3u32 <= bytes.length() {
-          if bytes.slice(index, index + 3u32) == b"u32" {
-            if index + 3u32 == bytes.length() { index + 3u32 }
-            else {
-              if is_ident_continue(bytes.get(index + 3u32)) { index }
-              else { index + 3u32 }
+    if fuel == 0u32 {
+        index
+    } else if index >= bytes.length() {
+        index
+    } else if is_digit(bytes.get(index)) {
+        number_end(fuel - 1u32, bytes, index + 1u32)
+    } else if index + 3u32 <= bytes.length() {
+        if bytes.slice(index, index + 3u32) == b"u32" {
+            if index + 3u32 == bytes.length() {
+                index + 3u32
+            } else if is_ident_continue(bytes.get(index + 3u32)) {
+                index
+            } else {
+                index + 3u32
             }
-          }
-          else { index }
+        } else {
+            index
         }
-        else { index }
-      }
+    } else {
+        index
     }
-  }
 }
 
 fn ident_end(fuel: U32, bytes: Bytes, index: U32): U32 {
-  if fuel == 0u32 { index }
-  else {
-    if index >= bytes.length() { index }
-    else {
-      if is_ident_continue(bytes.get(index)) { ident_end(fuel - 1u32, bytes, index + 1u32) }
-      else { index }
+    if fuel == 0u32 {
+        index
+    } else if index >= bytes.length() {
+        index
+    } else if is_ident_continue(bytes.get(index)) {
+        ident_end(fuel - 1u32, bytes, index + 1u32)
+    } else {
+        index
     }
-  }
 }
 
 fn punct_len(bytes: Bytes, index: U32): U32 {
-  if index + 1u32 >= bytes.length() { 1u32 }
-  else {
-    let a = bytes.get(index)
-    let b = bytes.get(index + 1u32)
-    if a == 58u32 { if b == 58u32 { 2u32 } else { 1u32 } }
-    else if a == 61u32 { if b == 61u32 { 2u32 } else { if b == 62u32 { 2u32 } else { 1u32 } } }
-    else if a == 45u32 { if b == 62u32 { 2u32 } else { 1u32 } }
-    else if a == 33u32 { if b == 61u32 { 2u32 } else { 1u32 } }
-    else if a == 60u32 { if b == 61u32 { 2u32 } else { if b == 60u32 { 2u32 } else { 1u32 } } }
-    else if a == 62u32 { if b == 61u32 { 2u32 } else { if b == 62u32 { 2u32 } else { 1u32 } } }
-    else { 1u32 }
-  }
+    if index + 1u32 >= bytes.length() {
+        1u32
+    } else {
+        let a = bytes.get(index)
+        let b = bytes.get(index + 1u32)
+        if a == 58u32 {
+            if b == 58u32 { 2u32 } else { 1u32 }
+        } else if a == 61u32 {
+            if b == 61u32 { 2u32 } else if b == 62u32 { 2u32 } else { 1u32 }
+        } else if a == 45u32 {
+            if b == 62u32 { 2u32 } else { 1u32 }
+        } else if a == 33u32 {
+            if b == 61u32 { 2u32 } else { 1u32 }
+        } else if a == 60u32 {
+            if b == 61u32 { 2u32 } else if b == 60u32 { 2u32 } else { 1u32 }
+        } else if a == 62u32 {
+            if b == 61u32 { 2u32 } else if b == 62u32 { 2u32 } else { 1u32 }
+        } else {
+            1u32
+        }
+    }
 }
 
 fn scan_punct(
-  fuel: U32,
-  bytes: Bytes,
-  pos: U32,
-  line: U32,
-  col: U32,
-  acc: List[Tok]
+    fuel: U32,
+    bytes: Bytes,
+    pos: U32,
+    line: U32,
+    col: U32,
+    acc: List[Tok]
 ): Result[ScanStep, String] {
-  let byte = bytes.get(pos)
-  if is_punct_byte(byte) {
-    let len = punct_len(bytes, pos)
-    if slice_text(bytes, pos, pos + len) is Err(e) { Err(e) }
-    Ok(text) {
-      scan_chunk(
-        fuel - 1u32,
-        bytes,
-        pos + len,
-        line,
-        col + len,
-        Cons(Tok::TPunct(text, line, col), acc)
-      )
+    let byte = bytes.get(pos)
+    if is_punct_byte(byte) {
+        let len = punct_len(bytes, pos)
+        if slice_text(bytes, pos, pos + len) is
+            Err(e) { Err(e) }
+            Ok(text) {
+                scan_chunk(
+                    fuel - 1u32,
+                    bytes,
+                    pos + len,
+                    line,
+                    col + len,
+                    Cons(Tok::TPunct(text, line, col), acc)
+                )
+            }
+    } else {
+        Err("unexpected character in source")
     }
-  }
-  else { Err("unexpected character in source") }
 }
 
 fn scan_chunk(
-  fuel: U32,
-  bytes: Bytes,
-  pos: U32,
-  line: U32,
-  col: U32,
-  acc: List[Tok]
+    fuel: U32,
+    bytes: Bytes,
+    pos: U32,
+    line: U32,
+    col: U32,
+    acc: List[Tok]
 ): Result[ScanStep, String] {
-  if fuel == 0u32 { Ok(ScanStep::SMore(pos, line, col, acc)) }
-  else {
-    if pos >= bytes.length() { Ok(ScanStep::SDone(list_reverse[Tok](acc, Nil))) }
-    else {
-      let byte = bytes.get(pos)
-      if is_space(byte) { scan_chunk(fuel - 1u32, bytes, pos + 1u32, line, col + 1u32, acc) }
-      else if byte == 10u32 {
-        scan_chunk(fuel - 1u32, bytes, pos + 1u32, line + 1u32, 1u32, acc)
-      }
-      else if byte == 47u32 {
-        if pos + 1u32 < bytes.length() {
-          if bytes.get(pos + 1u32) == 47u32 {
-            let end = line_end(100000u32, bytes, pos + 2u32)
-            let stop = trim_comment_end(100000u32, bytes, pos, end)
-            if slice_text(bytes, pos, stop) is Err(e) { Err(e) }
-            Ok(text) {
-              scan_chunk(
-                fuel - 1u32,
-                bytes,
-                end,
-                line,
-                col + (end - pos),
-                Cons(Tok::TComment(text, line, col), acc)
-              )
+    if fuel == 0u32 {
+        Ok(ScanStep::SMore(pos, line, col, acc))
+    } else if pos >= bytes.length() {
+        Ok(ScanStep::SDone(list_reverse[Tok](acc, Nil)))
+    } else {
+        let byte = bytes.get(pos)
+        if is_space(byte) {
+            scan_chunk(fuel - 1u32, bytes, pos + 1u32, line, col + 1u32, acc)
+        } else if byte == 10u32 {
+            scan_chunk(fuel - 1u32, bytes, pos + 1u32, line + 1u32, 1u32, acc)
+        } else if byte == 47u32 {
+            if pos + 1u32 < bytes.length() {
+                if bytes.get(pos + 1u32) == 47u32 {
+                    let end = line_end(100000u32, bytes, pos + 2u32)
+                    let stop = trim_comment_end(100000u32, bytes, pos, end)
+                    if slice_text(bytes, pos, stop) is
+                        Err(e) { Err(e) }
+                        Ok(text) {
+                            scan_chunk(
+                                fuel - 1u32,
+                                bytes,
+                                end,
+                                line,
+                                col + (end - pos),
+                                Cons(Tok::TComment(text, line, col), acc)
+                            )
+                        }
+                } else {
+                    scan_punct(fuel, bytes, pos, line, col, acc)
+                }
+            } else {
+                scan_punct(fuel, bytes, pos, line, col, acc)
             }
-          }
-          else { scan_punct(fuel, bytes, pos, line, col, acc) }
-        }
-        else { scan_punct(fuel, bytes, pos, line, col, acc) }
-      }
-      else if byte == 34u32 {
-        if string_end(100000u32, bytes, pos + 1u32) is Err(e) { Err(e) }
-        Ok(end) {
-          if slice_text(bytes, pos, end) is Err(e) { Err(e) }
-          Ok(text) {
-            scan_chunk(
-              fuel - 1u32,
-              bytes,
-              end,
-              line,
-              col + (end - pos),
-              Cons(Tok::TWord(text, line, col), acc)
-            )
-          }
-        }
-      }
-      else if byte == 98u32 {
-        if pos + 1u32 < bytes.length() {
-          if bytes.get(pos + 1u32) == 34u32 {
-            if string_end(100000u32, bytes, pos + 2u32) is Err(e) { Err(e) }
-            Ok(end) {
-              if slice_text(bytes, pos, end) is Err(e) { Err(e) }
-              Ok(text) {
-                scan_chunk(
-                  fuel - 1u32,
-                  bytes,
-                  end,
-                  line,
-                  col + (end - pos),
-                  Cons(Tok::TWord(text, line, col), acc)
-                )
-              }
+        } else if byte == 34u32 {
+            if string_end(100000u32, bytes, pos + 1u32) is
+                Err(e) { Err(e) }
+                Ok(end) {
+                    if slice_text(bytes, pos, end) is
+                        Err(e) { Err(e) }
+                        Ok(text) {
+                            scan_chunk(
+                                fuel - 1u32,
+                                bytes,
+                                end,
+                                line,
+                                col + (end - pos),
+                                Cons(Tok::TWord(text, line, col), acc)
+                            )
+                        }
+                }
+        } else if byte == 98u32 {
+            if pos + 1u32 < bytes.length() {
+                if bytes.get(pos + 1u32) == 34u32 {
+                    if string_end(100000u32, bytes, pos + 2u32) is
+                        Err(e) { Err(e) }
+                        Ok(end) {
+                            if slice_text(bytes, pos, end) is
+                                Err(e) { Err(e) }
+                                Ok(text) {
+                                    scan_chunk(
+                                        fuel - 1u32,
+                                        bytes,
+                                        end,
+                                        line,
+                                        col + (end - pos),
+                                        Cons(Tok::TWord(text, line, col), acc)
+                                    )
+                                }
+                        }
+                } else {
+                    let end = ident_end(100000u32, bytes, pos + 1u32)
+                    if slice_text(bytes, pos, end) is
+                        Err(e) { Err(e) }
+                        Ok(text) {
+                            scan_chunk(
+                                fuel - 1u32,
+                                bytes,
+                                end,
+                                line,
+                                col + (end - pos),
+                                Cons(Tok::TWord(text, line, col), acc)
+                            )
+                        }
+                }
+            } else {
+                let end = ident_end(100000u32, bytes, pos + 1u32)
+                if slice_text(bytes, pos, end) is
+                    Err(e) { Err(e) }
+                    Ok(text) {
+                        scan_chunk(
+                            fuel - 1u32,
+                            bytes,
+                            end,
+                            line,
+                            col + (end - pos),
+                            Cons(Tok::TWord(text, line, col), acc)
+                        )
+                    }
             }
-          }
-          else {
+        } else if is_digit(byte) {
+            let end = number_end(100000u32, bytes, pos + 1u32)
+            if slice_text(bytes, pos, end) is
+                Err(e) { Err(e) }
+                Ok(text) {
+                    scan_chunk(
+                        fuel - 1u32,
+                        bytes,
+                        end,
+                        line,
+                        col + (end - pos),
+                        Cons(Tok::TWord(text, line, col), acc)
+                    )
+                }
+        } else if is_ident_start(byte) {
             let end = ident_end(100000u32, bytes, pos + 1u32)
-            if slice_text(bytes, pos, end) is Err(e) { Err(e) }
-            Ok(text) {
-              scan_chunk(
-                fuel - 1u32,
-                bytes,
-                end,
-                line,
-                col + (end - pos),
-                Cons(Tok::TWord(text, line, col), acc)
-              )
-            }
-          }
+            if slice_text(bytes, pos, end) is
+                Err(e) { Err(e) }
+                Ok(text) {
+                    scan_chunk(
+                        fuel - 1u32,
+                        bytes,
+                        end,
+                        line,
+                        col + (end - pos),
+                        Cons(Tok::TWord(text, line, col), acc)
+                    )
+                }
+        } else {
+            scan_punct(fuel, bytes, pos, line, col, acc)
         }
-        else {
-          let end = ident_end(100000u32, bytes, pos + 1u32)
-          if slice_text(bytes, pos, end) is Err(e) { Err(e) }
-          Ok(text) {
-            scan_chunk(
-              fuel - 1u32,
-              bytes,
-              end,
-              line,
-              col + (end - pos),
-              Cons(Tok::TWord(text, line, col), acc)
-            )
-          }
-        }
-      }
-      else if is_digit(byte) {
-        let end = number_end(100000u32, bytes, pos + 1u32)
-        if slice_text(bytes, pos, end) is Err(e) { Err(e) }
-        Ok(text) {
-          scan_chunk(
-            fuel - 1u32,
-            bytes,
-            end,
-            line,
-            col + (end - pos),
-            Cons(Tok::TWord(text, line, col), acc)
-          )
-        }
-      }
-      else if is_ident_start(byte) {
-        let end = ident_end(100000u32, bytes, pos + 1u32)
-        if slice_text(bytes, pos, end) is Err(e) { Err(e) }
-        Ok(text) {
-          scan_chunk(
-            fuel - 1u32,
-            bytes,
-            end,
-            line,
-            col + (end - pos),
-            Cons(Tok::TWord(text, line, col), acc)
-          )
-        }
-      }
-      else { scan_punct(fuel, bytes, pos, line, col, acc) }
     }
-  }
 }
 
 fn scan_all(
-  fuel: U32,
-  bytes: Bytes,
-  pos: U32,
-  line: U32,
-  col: U32,
-  acc: List[Tok]
+    fuel: U32,
+    bytes: Bytes,
+    pos: U32,
+    line: U32,
+    col: U32,
+    acc: List[Tok]
 ): Result[List[Tok], String] {
-  if fuel == 0u32 { Err("formatter ran out of fuel") }
-  else {
-    if scan_chunk(500u32, bytes, pos, line, col, acc) is Err(e) { Err(e) }
-    Ok(ScanStep::SDone(tokens)) { Ok(tokens) }
-    Ok(ScanStep::SMore(next, next_line, next_col, next_acc)) {
-      scan_all(fuel - 1u32, bytes, next, next_line, next_col, next_acc)
+    if fuel == 0u32 {
+        Err("formatter ran out of fuel")
+    } else {
+        if scan_chunk(500u32, bytes, pos, line, col, acc) is
+            Err(e) { Err(e) }
+            Ok(ScanStep::SDone(tokens)) { Ok(tokens) }
+            Ok(ScanStep::SMore(next, next_line, next_col, next_acc)) {
+                scan_all(fuel - 1u32, bytes, next, next_line, next_col, next_acc)
+            }
     }
-  }
 }
 
 pub fn scan_source(bytes: Bytes): Result[List[Tok], String] {
-  scan_all(20000u32, bytes, 0u32, 1u32, 1u32, Nil)
+    scan_all(20000u32, bytes, 0u32, 1u32, 1u32, Nil)
 }
 
 pub fn token_text(tok: Tok): String {
-  if tok is Tok::TWord(text, _, _) { text }
-  Tok::TPunct(text, _, _) { text }
-  Tok::TComment(text, _, _) { text }
+    if tok is
+        Tok::TWord(text, _, _) { text }
+        Tok::TPunct(text, _, _) { text }
+        Tok::TComment(text, _, _) { text }
 }
 
 pub fn token_line(tok: Tok): U32 {
-  if tok is Tok::TWord(_, line, _) { line }
-  Tok::TPunct(_, line, _) { line }
-  Tok::TComment(_, line, _) { line }
+    if tok is
+        Tok::TWord(_, line, _) { line }
+        Tok::TPunct(_, line, _) { line }
+        Tok::TComment(_, line, _) { line }
 }
 
 pub fn token_col(tok: Tok): U32 {
-  if tok is Tok::TWord(_, _, col) { col }
-  Tok::TPunct(_, _, col) { col }
-  Tok::TComment(_, _, col) { col }
+    if tok is
+        Tok::TWord(_, _, col) { col }
+        Tok::TPunct(_, _, col) { col }
+        Tok::TComment(_, _, col) { col }
 }
 
 pub fn is_word(tok: Tok): Bool {
-  if tok is Tok::TWord(_, _, _) { True }
-  else { False }
+    if tok is
+        Tok::TWord(_, _, _) { True }
+    else { False }
 }
 
 pub fn is_comment(tok: Tok): Bool {
-  if tok is Tok::TComment(_, _, _) { True }
-  else { False }
+    if tok is
+        Tok::TComment(_, _, _) { True }
+    else { False }
 }
 
 fn repeat_tok(fuel: U32, count: U32, value: Tok, acc: List[Tok]): List[Tok] {
-  if fuel == 0u32 { acc }
-  else {
-    if count == 0u32 { acc }
-    else { repeat_tok(fuel - 1u32, count - 1u32, value, Cons(value, acc)) }
-  }
+    if fuel == 0u32 {
+        acc
+    } else if count == 0u32 {
+        acc
+    } else {
+        repeat_tok(fuel - 1u32, count - 1u32, value, Cons(value, acc))
+    }
 }
 
-pub fn tokens_vec(tokens: List[Tok]): Vec[Tok] {
-  tokens.to_vec()
-}
+pub fn tokens_vec(tokens: List[Tok]): Vec[Tok] { tokens.to_vec() }

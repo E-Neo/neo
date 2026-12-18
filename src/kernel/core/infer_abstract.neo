@@ -1,0 +1,90 @@
+// Abstraction helpers for kernel unification.
+use super::Tm
+use super::infer::convert::same_tm
+use super::infer::tm_shift
+
+pub fn abstract_at(fuel: U32, target: Tm, replacement: Tm, tm: Tm, depth: U32): Tm {
+    if fuel == 0u32 {
+        tm
+    } else if same_tm(fuel - 1u32, tm, tm_shift(fuel - 1u32, depth, 0u32, target)) {
+        tm_shift(fuel - 1u32, depth, 0u32, replacement)
+    } else {
+        if tm is
+            Tm::TNil { Tm::TNil }
+            Tm::TCons(a0, a1) {
+                Tm::TCons(
+                    abstract_at(fuel - 1u32, target, replacement, a0, depth),
+                    abstract_at(fuel - 1u32, target, replacement, a1, depth)
+                )
+            }
+            Tm::Var(a0) { Tm::Var(a0) }
+            Tm::Const(a0) { Tm::Const(a0) }
+            Tm::Ty(a0) { Tm::Ty(a0) }
+            Tm::PropTy { Tm::PropTy }
+            Tm::Ind(a0, a1) {
+                Tm::Ind(a0, abstract_at(fuel - 1u32, target, replacement, a1, depth))
+            }
+            Tm::Ctor(a0, a1, a2) {
+                Tm::Ctor(a0, a1, abstract_at(fuel - 1u32, target, replacement, a2, depth))
+            }
+            Tm::Pi(a0, a1, a2) {
+                Tm::Pi(
+                    a0,
+                    abstract_at(fuel - 1u32, target, replacement, a1, depth),
+                    abstract_at(fuel - 1u32, target, replacement, a2, depth + 1u32)
+                )
+            }
+            Tm::Lam(a0, a1, a2) {
+                Tm::Lam(
+                    a0,
+                    abstract_at(fuel - 1u32, target, replacement, a1, depth),
+                    abstract_at(fuel - 1u32, target, replacement, a2, depth + 1u32)
+                )
+            }
+            Tm::App(a0, a1) {
+                Tm::App(
+                    abstract_at(fuel - 1u32, target, replacement, a0, depth),
+                    abstract_at(fuel - 1u32, target, replacement, a1, depth)
+                )
+            }
+            Tm::Match(a0, a1) {
+                Tm::Match(
+                    abstract_at(fuel - 1u32, target, replacement, a0, depth),
+                    abstract_at(fuel - 1u32, target, replacement, a1, depth)
+                )
+            }
+            Tm::TBrNil { Tm::TBrNil }
+            Tm::TBrCons(a0, a1, a2, a3) {
+                Tm::TBrCons(
+                    a0,
+                    a1,
+                    abstract_at(fuel - 1u32, target, replacement, a2, depth + a1),
+                    abstract_at(fuel - 1u32, target, replacement, a3, depth)
+                )
+            }
+            Tm::Eq(a0, a1) {
+                Tm::Eq(
+                    abstract_at(fuel - 1u32, target, replacement, a0, depth),
+                    abstract_at(fuel - 1u32, target, replacement, a1, depth)
+                )
+            }
+            Tm::ReflTm(a0) { Tm::ReflTm(abstract_at(fuel - 1u32, target, replacement, a0, depth)) }
+            Tm::J(a0, a1, a2, a3, a4, a5) {
+                Tm::J(
+                    abstract_at(fuel - 1u32, target, replacement, a0, depth),
+                    abstract_at(fuel - 1u32, target, replacement, a1, depth),
+                    abstract_at(fuel - 1u32, target, replacement, a2, depth),
+                    abstract_at(fuel - 1u32, target, replacement, a3, depth),
+                    abstract_at(fuel - 1u32, target, replacement, a4, depth),
+                    abstract_at(fuel - 1u32, target, replacement, a5, depth)
+                )
+            }
+            Tm::NatLit(value) { Tm::NatLit(value) }
+    }
+}
+
+/// Replace every occurrence of `target` in `tm` with `replacement`,
+/// shifting under binders so no free variable is captured.
+pub fn abstract_term(fuel: U32, target: Tm, replacement: Tm, tm: Tm): Tm {
+    abstract_at(fuel, target, replacement, tm, 0u32)
+}

@@ -1,153 +1,205 @@
 // Stage 1 wasm emitter slice: LEB128, sections, and a minimal module.
 
 pub enum Builder {
-  Empty
-  Chunk(Bytes)
-  Node(Builder, Builder)
+    Empty
+    Chunk(Bytes)
+    Node(Builder, Builder)
 }
 
-pub fn append(left: Builder, right: Builder): Builder {
-  Node(left, right)
-}
+pub fn append(left: Builder, right: Builder): Builder { Node(left, right) }
 
 fn builder_chunks(builder: Builder, acc: List[Bytes]): List[Bytes] {
-  if builder is Empty { acc }
-  Chunk(bytes) { Cons(bytes, acc) }
-  Node(left, right) { builder_chunks(left, builder_chunks(right, acc)) }
+    if builder is
+        Empty { acc }
+        Chunk(bytes) { Cons(bytes, acc) }
+        Node(left, right) { builder_chunks(left, builder_chunks(right, acc)) }
 }
 
 fn chunk_count(items: List[Bytes]): U32 {
-  if items is Nil { 0u32 }
-  Cons(_, rest) { 1u32 + chunk_count(rest) }
+    if items is
+        Nil { 0u32 }
+        Cons(_, rest) { 1u32 + chunk_count(rest) }
 }
 
 fn chunk_take(count: U32, items: List[Bytes]): List[Bytes] {
-  if count == 0u32 { Nil }
-  else {
-    if items is Nil { Nil }
-    Cons(item, rest) { Cons(item, chunk_take(count - 1u32, rest)) }
-  }
+    if count == 0u32 {
+        Nil
+    } else {
+        if items is
+            Nil { Nil }
+            Cons(item, rest) { Cons(item, chunk_take(count - 1u32, rest)) }
+    }
 }
 
 fn chunk_drop(count: U32, items: List[Bytes]): List[Bytes] {
-  if count == 0u32 { items }
-  else {
-    if items is Nil { Nil }
-    Cons(_, rest) { chunk_drop(count - 1u32, rest) }
-  }
+    if count == 0u32 {
+        items
+    } else {
+        if items is
+            Nil { Nil }
+            Cons(_, rest) { chunk_drop(count - 1u32, rest) }
+    }
 }
 
 fn chunk_fallback(items: List[Bytes]): Bytes {
-  if items is Nil { b"" }
-  Cons(item, rest) { item.concat(chunk_fallback(rest)) }
+    if items is
+        Nil { b"" }
+        Cons(item, rest) { item.concat(chunk_fallback(rest)) }
 }
 
 fn code_join_chunks(fuel: Nat, items: List[Bytes]): Bytes {
-  if fuel is Zero { chunk_fallback(items) }
-  Succ(k) {
-    if items is Nil { b"" }
-    Cons(item, Nil) { item }
-    Cons(_, _) {
-      {
-              let half = chunk_count(items) / 2u32
-              code_join_chunks(k, chunk_take(half, items)).concat(code_join_chunks(k, chunk_drop(half, items)))
-            }
-    }
-  }
+    if fuel is
+        Zero { chunk_fallback(items) }
+        Succ(k) {
+            if items is
+                Nil { b"" }
+                Cons(item, Nil) { item }
+                Cons(_, _) {
+                    let half = chunk_count(items) / 2u32
+                    (
+                        code_join_chunks(k, chunk_take(half, items))
+                            .concat(code_join_chunks(k, chunk_drop(half, items)))
+                    )
+                }
+        }
 }
 
-pub fn render(builder: Builder): Bytes {
-  code_join_chunks(64, builder_chunks(builder, Nil))
-}
+pub fn render(builder: Builder): Bytes { code_join_chunks(64, builder_chunks(builder, Nil)) }
 
 pub fn uleb(fuel: U32, value: U32): List[U32] {
-  if fuel == 0u32 { Nil } else { if value < 128u32 { Cons(value, Nil) } else { Cons((value % 128u32) + 128u32, uleb(fuel - 1u32, value / 128u32)) } }
+    if fuel == 0u32 {
+        Nil
+    } else if value < 128u32 {
+        Cons(value, Nil)
+    } else {
+        Cons((value % 128u32) + 128u32, uleb(fuel - 1u32, value / 128u32))
+    }
 }
 
 pub fn list_bytes(fuel: U32, values: List[U32]): Bytes {
-  if fuel == 0u32 { b"" }
-  else {
-    if values is Nil { b"" }
-    Cons(value, rest) { value.to_byte().concat(list_bytes(fuel - 1u32, rest)) }
-  }
+    if fuel == 0u32 {
+        b""
+    } else {
+        if values is
+            Nil { b"" }
+            Cons(value, rest) { value.to_byte().concat(list_bytes(fuel - 1u32, rest)) }
+    }
 }
 
 /// LEB128. Small values use one byte; larger values use a fixed five-byte
 /// (non-minimal, but valid) encoding so the emitter has no loops.
 pub fn uleb_bytes(value: U32): Bytes {
-  let g0 = value % 128u32
-  let g1 = (value / 128u32) % 128u32
-  let g2 = (value / 16384u32) % 128u32
-  let g3 = (value / 2097152u32) % 128u32
-  let g4 = (value / 268435456u32) % 16u32
-  if value < 128u32 { g0.to_byte() } else { if value < 16384u32 { (g0 + 128u32).to_byte().concat(g1.to_byte()) } else { if value < 2097152u32 { (g0 + 128u32).to_byte().concat((g1 + 128u32).to_byte()).concat(g2.to_byte()) } else { if value < 268435456u32 { (g0 + 128u32).to_byte().concat((g1 + 128u32).to_byte()).concat((g2 + 128u32).to_byte()).concat(g3.to_byte()) } else { (g0 + 128u32).to_byte().concat((g1 + 128u32).to_byte()).concat((g2 + 128u32).to_byte()).concat((g3 + 128u32).to_byte()).concat(g4.to_byte()) } } } }
+    let g0 = value % 128u32
+    let g1 = (value / 128u32) % 128u32
+    let g2 = (value / 16384u32) % 128u32
+    let g3 = (value / 2097152u32) % 128u32
+    let g4 = (value / 268435456u32) % 16u32
+    if value < 128u32 {
+        g0.to_byte()
+    } else if value < 16384u32 {
+        (g0 + 128u32).to_byte().concat(g1.to_byte())
+    } else if value < 2097152u32 {
+        (g0 + 128u32).to_byte().concat((g1 + 128u32).to_byte()).concat(g2.to_byte())
+    } else if value < 268435456u32 {
+        (
+            (g0 + 128u32)
+                .to_byte()
+                .concat((g1 + 128u32).to_byte())
+                .concat((g2 + 128u32).to_byte())
+                .concat(g3.to_byte())
+        )
+    } else {
+        (
+            (g0 + 128u32)
+                .to_byte()
+                .concat((g1 + 128u32).to_byte())
+                .concat((g2 + 128u32).to_byte())
+                .concat((g3 + 128u32).to_byte())
+                .concat(g4.to_byte())
+        )
+    }
 }
 
 /// Signed LEB128 for `i32.const` immediates. Small values and each fixed
 /// width leave the final group's sign bit clear.
 pub fn sleb_bytes(value: U32): Bytes {
-  let g0 = value % 128u32
-  let g1 = (value / 128u32) % 128u32
-  let g2 = (value / 16384u32) % 128u32
-  let g3 = (value / 2097152u32) % 128u32
-  let top = (value / 268435456u32) % 16u32
-  let g4 = if value >= 2147483648u32 { top + 112u32 } else { top }
-  if value < 64u32 { g0.to_byte() } else { if value < 8192u32 { (g0 + 128u32).to_byte().concat(g1.to_byte()) } else { if value < 1048576u32 { (g0 + 128u32).to_byte().concat((g1 + 128u32).to_byte()).concat(g2.to_byte()) } else { if value < 134217728u32 { (g0 + 128u32).to_byte().concat((g1 + 128u32).to_byte()).concat((g2 + 128u32).to_byte()).concat(g3.to_byte()) } else { (g0 + 128u32).to_byte().concat((g1 + 128u32).to_byte()).concat((g2 + 128u32).to_byte()).concat((g3 + 128u32).to_byte()).concat(g4.to_byte()) } } } }
+    let g0 = value % 128u32
+    let g1 = (value / 128u32) % 128u32
+    let g2 = (value / 16384u32) % 128u32
+    let g3 = (value / 2097152u32) % 128u32
+    let top = (value / 268435456u32) % 16u32
+    let g4 = if value >= 2147483648u32 { top + 112u32 } else { top }
+    if value < 64u32 {
+        g0.to_byte()
+    } else if value < 8192u32 {
+        (g0 + 128u32).to_byte().concat(g1.to_byte())
+    } else if value < 1048576u32 {
+        (g0 + 128u32).to_byte().concat((g1 + 128u32).to_byte()).concat(g2.to_byte())
+    } else if value < 134217728u32 {
+        (
+            (g0 + 128u32)
+                .to_byte()
+                .concat((g1 + 128u32).to_byte())
+                .concat((g2 + 128u32).to_byte())
+                .concat(g3.to_byte())
+        )
+    } else {
+        (
+            (g0 + 128u32)
+                .to_byte()
+                .concat((g1 + 128u32).to_byte())
+                .concat((g2 + 128u32).to_byte())
+                .concat((g3 + 128u32).to_byte())
+                .concat(g4.to_byte())
+        )
+    }
 }
 
 pub fn section(id: U32, payload: Bytes): Bytes {
-  id.to_byte().concat(uleb_bytes(payload.length())).concat(payload)
+    id.to_byte().concat(uleb_bytes(payload.length())).concat(payload)
 }
 
-pub fn header(): Bytes {
-  b"\x00asm\x01\x00\x00\x00"
-}
+pub fn header(): Bytes { b"\x00asm\x01\x00\x00\x00" }
 
-fn type_section(): Bytes {
-  section(1u32, b"\x01\x60\x00\x01\x7f")
-}
+fn type_section(): Bytes { section(1u32, b"\x01\x60\x00\x01\x7f") }
 
-fn function_section(): Bytes {
-  section(3u32, b"\x01\x00")
-}
+fn function_section(): Bytes { section(3u32, b"\x01\x00") }
 
-fn export_section(): Bytes {
-  section(7u32, b"\x01\x04main\x00\x00")
-}
+fn export_section(): Bytes { section(7u32, b"\x01\x04main\x00\x00") }
 
 fn code_section(value: U32): Bytes {
-  let insn = b"\x00\x41".concat(sleb_bytes(value)).concat(b"\x0b")
-  let body = uleb_bytes(insn.length()).concat(insn)
-  section(10u32, b"\x01".concat(body))
+    let insn = b"\x00\x41".concat(sleb_bytes(value)).concat(b"\x0b")
+    let body = uleb_bytes(insn.length()).concat(insn)
+    section(10u32, b"\x01".concat(body))
 }
 
 fn code_section_instructions(insn: Bytes): Bytes {
-  let body = b"\x00".concat(insn).concat(b"\x0b")
-  section(10u32, b"\x01".concat(uleb_bytes(body.length())).concat(body))
+    let body = b"\x00".concat(insn).concat(b"\x0b")
+    section(10u32, b"\x01".concat(uleb_bytes(body.length())).concat(body))
 }
 
 pub fn module_from_instructions(insn: Bytes): Bytes {
-  render(
-    append(
-      append(Chunk(header()), Chunk(type_section())),
-      append(
-        Chunk(function_section()),
-        append(Chunk(export_section()), Chunk(code_section_instructions(insn)))
-      )
+    render(
+        append(
+            append(Chunk(header()), Chunk(type_section())),
+            append(
+                Chunk(function_section()),
+                append(Chunk(export_section()), Chunk(code_section_instructions(insn)))
+            )
+        )
     )
-  )
 }
 
 pub fn module_const(value: U32): Bytes {
-  render(
-    append(
-      append(Chunk(header()), Chunk(type_section())),
-      append(
-        Chunk(function_section()),
-        append(Chunk(export_section()), Chunk(code_section(value)))
-      )
+    render(
+        append(
+            append(Chunk(header()), Chunk(type_section())),
+            append(
+                Chunk(function_section()),
+                append(Chunk(export_section()), Chunk(code_section(value)))
+            )
+        )
     )
-  )
 }
 
 // Multi-function modules.
@@ -157,49 +209,32 @@ pub fn module_const(value: U32): Bytes {
 // memory, export, code, data. Function and type indices are positions in the
 // corresponding lists, so they are stable across encoding.
 
-pub enum FnSig {
-  Sig(List[U32], List[U32])
-}
+pub enum FnSig { Sig(List[U32], List[U32]) }
 
-pub enum FuncDef {
-  Fn(U32, List[U32], Bytes)
-}
+pub enum FuncDef { Fn(U32, List[U32], Bytes) }
 
 pub enum ExportKind {
-  EFunc
-  EMemory
+    EFunc
+    EMemory
 }
 
-pub enum ExportDef {
-  Exp(String, ExportKind, U32)
-}
+pub enum ExportDef { Exp(String, ExportKind, U32) }
 
-pub enum DataDef {
-  Dat(U32, Bytes)
-}
+pub enum DataDef { Dat(U32, Bytes) }
 
-pub enum ImportDef {
-  Imp(String, String, U32)
-}
+pub enum ImportDef { Imp(String, String, U32) }
 
 pub enum ModuleDef {
-  Mod(
-    List[FnSig],
-    List[FuncDef],
-    List[ExportDef],
-    List[DataDef],
-    U32,
-    List[U32]
-  )
-  ModI(
-    List[ImportDef],
-    List[FnSig],
-    List[FuncDef],
-    List[ExportDef],
-    List[DataDef],
-    U32,
-    List[U32]
-  )
+    Mod(List[FnSig], List[FuncDef], List[ExportDef], List[DataDef], U32, List[U32])
+    ModI(
+        List[ImportDef],
+        List[FnSig],
+        List[FuncDef],
+        List[ExportDef],
+        List[DataDef],
+        U32,
+        List[U32]
+    )
 }
 
 pub fn i32_type(): U32 { 127u32 }
@@ -208,224 +243,229 @@ pub fn f32_type(): U32 { 125u32 }
 pub fn f64_type(): U32 { 124u32 }
 
 fn nat_u32(value: Nat): U32 {
-  if value is Zero { 0u32 }
-  Succ(k) { 1u32 + nat_u32(k) }
+    if value is
+        Zero { 0u32 }
+        Succ(k) { 1u32 + nat_u32(k) }
 }
 
-fn concat_items(items: List[Bytes]): Bytes {
-  code_join_chunks(64, items)
-}
+fn concat_items(items: List[Bytes]): Bytes { code_join_chunks(64, items) }
 
 fn bytes_vec(items: List[Bytes]): Bytes {
-  uleb_bytes(nat_u32(items.len())).concat(concat_items(items))
+    uleb_bytes(nat_u32(items.len())).concat(concat_items(items))
 }
 
 fn map_valtypes(types: List[U32]): List[Bytes] {
-  if types is Nil { Nil }
-  Cons(t, rest) { Cons(t.to_byte(), map_valtypes(rest)) }
+    if types is
+        Nil { Nil }
+        Cons(t, rest) { Cons(t.to_byte(), map_valtypes(rest)) }
 }
 
 fn sig_bytes(sig: FnSig): Bytes {
-  if sig is Sig(params, results) {
-    {
-          let head = 96u32.to_byte()
-          let step = head.concat(bytes_vec(map_valtypes(params)))
-          step.concat(bytes_vec(map_valtypes(results)))
+    if sig is
+        Sig(params, results) {
+            let head = 96u32.to_byte()
+            let step = head.concat(bytes_vec(map_valtypes(params)))
+            step.concat(bytes_vec(map_valtypes(results)))
         }
-  }
 }
 
 fn map_sigs(sigs: List[FnSig]): List[Bytes] {
-  if sigs is Nil { Nil }
-  Cons(sig, rest) { Cons(sig_bytes(sig), map_sigs(rest)) }
+    if sigs is
+        Nil { Nil }
+        Cons(sig, rest) { Cons(sig_bytes(sig), map_sigs(rest)) }
 }
 
-fn type_section_list(sigs: List[FnSig]): Bytes {
-  section(1u32, bytes_vec(map_sigs(sigs)))
-}
+fn type_section_list(sigs: List[FnSig]): Bytes { section(1u32, bytes_vec(map_sigs(sigs))) }
 
 fn fn_type_index(func: FuncDef): U32 {
-  if func is Fn(index, _, _) { index }
+    if func is
+        Fn(index, _, _) { index }
 }
 
 fn fn_locals(func: FuncDef): List[U32] {
-  if func is Fn(_, locals, _) { locals }
+    if func is
+        Fn(_, locals, _) { locals }
 }
 
 fn fn_body(func: FuncDef): Bytes {
-  if func is Fn(_, _, body) { body }
+    if func is
+        Fn(_, _, body) { body }
 }
 
 fn map_type_indices(funcs: List[FuncDef]): List[Bytes] {
-  if funcs is Nil { Nil }
-  Cons(func, rest) { Cons(uleb_bytes(fn_type_index(func)), map_type_indices(rest)) }
+    if funcs is
+        Nil { Nil }
+        Cons(func, rest) { Cons(uleb_bytes(fn_type_index(func)), map_type_indices(rest)) }
 }
 
 fn function_section_list(funcs: List[FuncDef]): Bytes {
-  section(3u32, bytes_vec(map_type_indices(funcs)))
+    section(3u32, bytes_vec(map_type_indices(funcs)))
 }
 
 fn count_locals(locals: List[U32]): U32 {
-  if locals is Nil { 0u32 }
-  Cons(_, rest) { 1u32 + count_locals(rest) }
+    if locals is
+        Nil { 0u32 }
+        Cons(_, rest) { 1u32 + count_locals(rest) }
 }
 
-fn local_entry(count: U32, t: U32): Bytes {
-  uleb_bytes(count).concat(t.to_byte())
-}
+fn local_entry(count: U32, t: U32): Bytes { uleb_bytes(count).concat(t.to_byte()) }
 
 fn map_locals(locals: List[U32]): List[Bytes] {
-  if locals is Nil { Nil }
-  Cons(t, _) { Cons(local_entry(count_locals(locals), t), Nil) }
+    if locals is
+        Nil { Nil }
+        Cons(t, _) { Cons(local_entry(count_locals(locals), t), Nil) }
 }
 
 fn body_with_locals(func: FuncDef): Bytes {
-  let locals = bytes_vec(map_locals(fn_locals(func)))
-  let with_body = locals.concat(fn_body(func))
-  with_body.concat(11u32.to_byte())
+    let locals = bytes_vec(map_locals(fn_locals(func)))
+    let with_body = locals.concat(fn_body(func))
+    with_body.concat(11u32.to_byte())
 }
 
 fn map_bodies(funcs: List[FuncDef]): List[Bytes] {
-  if funcs is Nil { Nil }
-  Cons(func, rest) {
-    {
-          let body = body_with_locals(func)
-          Cons(uleb_bytes(body.length()).concat(body), map_bodies(rest))
+    if funcs is
+        Nil { Nil }
+        Cons(func, rest) {
+            let body = body_with_locals(func)
+            Cons(uleb_bytes(body.length()).concat(body), map_bodies(rest))
         }
-  }
 }
 
-fn code_section_list(funcs: List[FuncDef]): Bytes {
-  section(10u32, bytes_vec(map_bodies(funcs)))
-}
+fn code_section_list(funcs: List[FuncDef]): Bytes { section(10u32, bytes_vec(map_bodies(funcs))) }
 
 fn memory_section(pages: U32): Bytes {
-  if pages == 0u32 { b"" } else { section(5u32, b"\x01\x00".concat(uleb_bytes(pages))) }
+    if pages == 0u32 { b"" } else { section(5u32, b"\x01\x00".concat(uleb_bytes(pages))) }
 }
 
 fn import_entry(import: ImportDef): Bytes {
-  if import is Imp(module, field, type_index) {
-    {
-          let module_bytes = module.to_bytes()
-          let field_bytes = field.to_bytes()
-          let head = uleb_bytes(module_bytes.length()).concat(module_bytes)
-          let mid = head.concat(uleb_bytes(field_bytes.length())).concat(field_bytes)
-          mid.concat(0u32.to_byte()).concat(uleb_bytes(type_index))
+    if import is
+        Imp(module, field, type_index) {
+            let module_bytes = module.to_bytes()
+            let field_bytes = field.to_bytes()
+            let head = uleb_bytes(module_bytes.length()).concat(module_bytes)
+            let mid = head.concat(uleb_bytes(field_bytes.length())).concat(field_bytes)
+            mid.concat(0u32.to_byte()).concat(uleb_bytes(type_index))
         }
-  }
 }
 
 fn map_imports(imports: List[ImportDef]): List[Bytes] {
-  if imports is Nil { Nil }
-  Cons(import, rest) { Cons(import_entry(import), map_imports(rest)) }
+    if imports is
+        Nil { Nil }
+        Cons(import, rest) { Cons(import_entry(import), map_imports(rest)) }
 }
 
 fn import_section(imports: List[ImportDef]): Bytes {
-  if imports is Nil { b"" }
-  Cons(_, _) { section(2u32, bytes_vec(map_imports(imports))) }
+    if imports is
+        Nil { b"" }
+        Cons(_, _) { section(2u32, bytes_vec(map_imports(imports))) }
 }
 
 fn export_kind_byte(kind: ExportKind): Bytes {
-  if kind is EFunc { 0u32.to_byte() }
-  EMemory { 2u32.to_byte() }
+    if kind is
+        EFunc { 0u32.to_byte() }
+        EMemory { 2u32.to_byte() }
 }
 
 fn export_entry(export: ExportDef): Bytes {
-  if export is Exp(name, kind, index) {
-    {
-          let name_bytes = name.to_bytes()
-          let head = uleb_bytes(name_bytes.length()).concat(name_bytes)
-          let mid = head.concat(export_kind_byte(kind))
-          mid.concat(uleb_bytes(index))
+    if export is
+        Exp(name, kind, index) {
+            let name_bytes = name.to_bytes()
+            let head = uleb_bytes(name_bytes.length()).concat(name_bytes)
+            let mid = head.concat(export_kind_byte(kind))
+            mid.concat(uleb_bytes(index))
         }
-  }
 }
 
 fn map_exports(exports: List[ExportDef]): List[Bytes] {
-  if exports is Nil { Nil }
-  Cons(export, rest) { Cons(export_entry(export), map_exports(rest)) }
+    if exports is
+        Nil { Nil }
+        Cons(export, rest) { Cons(export_entry(export), map_exports(rest)) }
 }
 
 fn export_section_list(exports: List[ExportDef]): Bytes {
-  if exports is Nil { b"" }
-  Cons(_, _) { section(7u32, bytes_vec(map_exports(exports))) }
+    if exports is
+        Nil { b"" }
+        Cons(_, _) { section(7u32, bytes_vec(map_exports(exports))) }
 }
 
 fn data_entry(data: DataDef): Bytes {
-  if data is Dat(offset, bytes) {
-    {
-          let head = b"\x00\x41".concat(sleb_bytes(offset)).concat(b"\x0b")
-          let size = uleb_bytes(bytes.length())
-          head.concat(size).concat(bytes)
+    if data is
+        Dat(offset, bytes) {
+            let head = b"\x00\x41".concat(sleb_bytes(offset)).concat(b"\x0b")
+            let size = uleb_bytes(bytes.length())
+            head.concat(size).concat(bytes)
         }
-  }
 }
 
 fn map_data(datas: List[DataDef]): List[Bytes] {
-  if datas is Nil { Nil }
-  Cons(data, rest) { Cons(data_entry(data), map_data(rest)) }
+    if datas is
+        Nil { Nil }
+        Cons(data, rest) { Cons(data_entry(data), map_data(rest)) }
 }
 
 fn data_section(datas: List[DataDef]): Bytes {
-  if datas is Nil { b"" }
-  Cons(_, _) { section(11u32, bytes_vec(map_data(datas))) }
+    if datas is
+        Nil { b"" }
+        Cons(_, _) { section(11u32, bytes_vec(map_data(datas))) }
 }
 
 fn table_count(table: List[U32]): U32 {
-  if table is Nil { 0u32 }
-  Cons(_, rest) { 1u32 + table_count(rest) }
+    if table is
+        Nil { 0u32 }
+        Cons(_, rest) { 1u32 + table_count(rest) }
 }
 
 fn table_limits(table: List[U32]): Bytes {
-  let count = table_count(table)
-  let size = if count == 0u32 { 1u32 } else { count }
-  b"\x70\x01".concat(uleb_bytes(size)).concat(uleb_bytes(size))
+    let count = table_count(table)
+    let size = if count == 0u32 { 1u32 } else { count }
+    b"\x70\x01".concat(uleb_bytes(size)).concat(uleb_bytes(size))
 }
 
 fn table_section(table: List[U32]): Bytes {
-  section(4u32, bytes_vec(Cons(table_limits(table), Nil)))
+    section(4u32, bytes_vec(Cons(table_limits(table), Nil)))
 }
 
 fn map_func_indices(table: List[U32]): List[Bytes] {
-  if table is Nil { Nil }
-  Cons(index, rest) { Cons(uleb_bytes(index), map_func_indices(rest)) }
+    if table is
+        Nil { Nil }
+        Cons(index, rest) { Cons(uleb_bytes(index), map_func_indices(rest)) }
 }
 
 fn elem_section(table: List[U32]): Bytes {
-  if table is Nil { section(9u32, 0u32.to_byte()) }
-  Cons(_, _) {
-    section(
-          9u32,
-          1u32.to_byte().concat(b"\x00\x41\x00\x0b").concat(bytes_vec(map_func_indices(table)))
-        )
-  }
+    if table is
+        Nil { section(9u32, 0u32.to_byte()) }
+        Cons(_, _) {
+            section(
+                9u32,
+                1u32
+                    .to_byte()
+                    .concat(b"\x00\x41\x00\x0b")
+                    .concat(bytes_vec(map_func_indices(table)))
+            )
+        }
 }
 
 pub fn encode_module(module: ModuleDef): Bytes {
-  if module is Mod(sigs, funcs, exports, datas, pages, table) {
-    {
-          let types = header().concat(type_section_list(sigs))
-          let fns = types.concat(function_section_list(funcs))
-          let tab = fns.concat(table_section(table))
-          let mem = tab.concat(memory_section(pages))
-          let exps = mem.concat(export_section_list(exports))
-          let elems = exps.concat(elem_section(table))
-          let code = elems.concat(code_section_list(funcs))
-          code.concat(data_section(datas))
+    if module is
+        Mod(sigs, funcs, exports, datas, pages, table) {
+            let types = header().concat(type_section_list(sigs))
+            let fns = types.concat(function_section_list(funcs))
+            let tab = fns.concat(table_section(table))
+            let mem = tab.concat(memory_section(pages))
+            let exps = mem.concat(export_section_list(exports))
+            let elems = exps.concat(elem_section(table))
+            let code = elems.concat(code_section_list(funcs))
+            code.concat(data_section(datas))
         }
-  }
-  ModI(imports, sigs, funcs, exports, datas, pages, table) {
-    {
-          let types = header().concat(type_section_list(sigs))
-          let imps = types.concat(import_section(imports))
-          let fns = imps.concat(function_section_list(funcs))
-          let tab = fns.concat(table_section(table))
-          let mem = tab.concat(memory_section(pages))
-          let exps = mem.concat(export_section_list(exports))
-          let elems = exps.concat(elem_section(table))
-          let code = elems.concat(code_section_list(funcs))
-          code.concat(data_section(datas))
+        ModI(imports, sigs, funcs, exports, datas, pages, table) {
+            let types = header().concat(type_section_list(sigs))
+            let imps = types.concat(import_section(imports))
+            let fns = imps.concat(function_section_list(funcs))
+            let tab = fns.concat(table_section(table))
+            let mem = tab.concat(memory_section(pages))
+            let exps = mem.concat(export_section_list(exports))
+            let elems = exps.concat(elem_section(table))
+            let code = elems.concat(code_section_list(funcs))
+            code.concat(data_section(datas))
         }
-  }
 }
-

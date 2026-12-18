@@ -1,0 +1,181 @@
+// Full Stage 1 lexer: tokens, comments, literals, and newline suppression.
+
+use super::position::Span
+use list_reverse
+use self::annotations::annotate
+use self::annotations::scan_position
+use self::annotations::token_count
+use self::driver::lex_raw
+use self::driver::strip_files
+
+pub mod core;
+pub mod driver;
+pub mod annotations;
+
+pub enum LexError {
+    At(U32, LexError)
+    OutOfFuel
+    Unexpected
+    BadUtf8
+    BadNumber
+    Unterminated
+    BadEscape
+}
+
+fn at(pos: U32, e: LexError): LexError {
+    if e is
+        At(_, _) { e }
+        OutOfFuel { At(pos, e) }
+        Unexpected { At(pos, e) }
+        BadUtf8 { At(pos, e) }
+        BadNumber { At(pos, e) }
+        Unterminated { At(pos, e) }
+        BadEscape { At(pos, e) }
+}
+
+pub enum Token {
+    TkIdent(String)
+    TkNum(U32)
+    TkNumU32(U32)
+    TkStr(Bytes)
+    TkBytes(Bytes)
+    TkAs
+    TkEnum
+    TkExtern
+    TkFn
+    TkImpl
+    TkLet
+    TkIf
+    TkElse
+    TkIs
+    TkAnd
+    TkOr
+    TkBang
+    TkMod
+    TkProp
+    TkPub
+    TkStruct
+    TkType
+    TkTypeAlias
+    TkUse
+    TkEqEq
+    TkArrow
+    TkFatArrow
+    TkEq
+    TkPlus
+    TkMinus
+    TkStar
+    TkSlash
+    TkPercent
+    TkAmp
+    TkPipe
+    TkCaret
+    TkShl
+    TkShr
+    TkLt
+    TkLe
+    TkGt
+    TkGe
+    TkNe
+    TkLParen
+    TkRParen
+    TkLBracket
+    TkRBracket
+    TkLBrace
+    TkRBrace
+    TkComma
+    TkDot
+    TkColon
+    TkColonColon
+    TkSemicolon
+    TkUnderscore
+    TkNewline
+    TkHash
+    TkAssertEq
+    TkFile(String)
+    TkEof
+}
+
+pub enum Lexeme { Lex(Token, Span) }
+
+pub enum PosInfo {
+    PInfo(String, U32, U32)
+    PNone
+}
+
+pub fn lex_error_pos(e: LexError): Option[U32] {
+    if e is
+        At(pos, _) { Some(pos) }
+        OutOfFuel { None }
+        Unexpected { None }
+        BadUtf8 { None }
+        BadNumber { None }
+        Unterminated { None }
+        BadEscape { None }
+}
+
+pub fn lex_error_inner(e: LexError): LexError {
+    if e is
+        At(_, inner) { lex_error_inner(inner) }
+        OutOfFuel { e }
+        Unexpected { e }
+        BadUtf8 { e }
+        BadNumber { e }
+        Unterminated { e }
+        BadEscape { e }
+}
+
+/// Map a byte offset to the file, line, and column of the failing source.
+/// `//@file` markers reset the line and column for the file they introduce.
+pub fn position_at(fuel: U32, bytes: Bytes, limit: U32): PosInfo {
+    scan_position(fuel, bytes, 0u32, limit, "", 1u32, 1u32)
+}
+
+pub fn lex_source(bytes: Bytes): Result[List[Lexeme], LexError] { lex_source_with(1000, bytes) }
+
+pub fn lex_source_with(fuel: Nat, bytes: Bytes): Result[List[Lexeme], LexError] {
+    if lex_raw(fuel, bytes) is
+        Err(e) { Err(e) }
+        Ok(tokens) { Ok(strip_files(tokens, Nil)) }
+}
+
+pub enum Annotated { AAnnotated(List[Lexeme], List[String]) }
+
+pub fn lex_source_at(fuel: Nat, bytes: Bytes): Result[Annotated, LexError] {
+    if lex_raw(fuel, bytes) is
+        Err(e) { Err(e) }
+        Ok(tokens) {
+            Ok(
+                annotate(
+                    token_count(tokens),
+                    bytes,
+                    tokens,
+                    0u32,
+                    1u32,
+                    1u32,
+                    0u32,
+                    0u32,
+                    1u32,
+                    Nil,
+                    Nil
+                )
+            )
+        }
+}
+
+enum State {
+    Normal
+    Number(U32)
+    Ident(U32)
+    Quoted(Bytes, Bool)
+    Escape(Bytes, Bool)
+    Hex(Bytes, Bool, U32, U32)
+    LineComment
+}
+
+enum Step { Go(U32, U32, U32, List[Lexeme], State) }
+
+enum LexOutcome {
+    LDone(List[Lexeme])
+    LMore(U32, U32, U32, List[Lexeme], State)
+}

@@ -1,0 +1,708 @@
+use super::super::super::frontend::entry
+use super::super::super::frontend::position::Span
+use super::super::super::frontend::surface
+use super::super::super::frontend::surface::Surf
+use super::super::super::frontend::resolve
+use super::super::super::kernel::core
+use list_reverse
+use super::super::CtorSig
+use super::super::ElabError
+use super::super::ImplicitApplied
+use super::super::locate
+use super::elab_bind_check
+use super::elab_bindings_check
+use super::elab_check
+use super::elab_check_fallback
+use super::expected_is_nat
+use super::expected_is_u32
+
+pub fn elab_check_inner(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    ctors: List[CtorSig],
+    ctx: List[core::Val],
+    names: List[String],
+    own: Vec[U32],
+    surf: Surf,
+    expected: core::Val
+): Result[core::Tm, ElabError] {
+    if fuel == 0u32 {
+        Err(ElabError::Trace("elab_check"))
+    } else {
+        if surf is
+            Surf::SVar(_, name) {
+                if elab::types::lookup(name, names) is
+                    Some(_) {
+                        if elab::app::elab_expr(
+                            fuel - 1u32,
+                            globals,
+                            ctx,
+                            names,
+                            own,
+                            surf
+                        ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(tm) {
+                                if core::check::check(10000, globals, ctx, tm, expected) is
+                                    Err(e) {
+                                        Err(ElabError::Kernel(e))
+                                    }
+                                    Ok(Unit) { Ok(tm) }
+                            }
+                    }
+                    None {
+                        if elab::enums::find_ctor_sig(name, ctors) is
+                            Some(_) {
+                                elab::cfun::elab_ctor_check(
+                                    fuel - 1u32,
+                                    globals,
+                                    ctors,
+                                    ctx,
+                                    names,
+                                    own,
+                                    name,
+                                    Nil,
+                                    expected
+                                )
+                            }
+                            None {
+                                if elab::app::elab_expr(
+                                    fuel - 1u32,
+                                    globals,
+                                    ctx,
+                                    names,
+                                    own,
+                                    surf
+                                ) is
+                                    Err(e) {
+                                        Err(e)
+                                    }
+                                    Ok(tm) {
+                                        if core::check::check(
+                                            10000,
+                                            globals,
+                                            ctx,
+                                            tm,
+                                            expected
+                                        ) is
+                                            Err(e) {
+                                                Err(ElabError::Kernel(e))
+                                            }
+                                            Ok(Unit) { Ok(tm) }
+                                    }
+                            }
+                    }
+            }
+            Surf::SPath(_, name) {
+                if elab::enums::find_ctor_sig(name, ctors) is
+                    Some(_) {
+                        elab::cfun::elab_ctor_check(
+                            fuel - 1u32,
+                            globals,
+                            ctors,
+                            ctx,
+                            names,
+                            own,
+                            name,
+                            Nil,
+                            expected
+                        )
+                    }
+                    None {
+                        if elab::app::elab_expr(
+                            fuel - 1u32,
+                            globals,
+                            ctx,
+                            names,
+                            own,
+                            surf
+                        ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(tm) {
+                                if core::check::check(10000, globals, ctx, tm, expected) is
+                                    Err(e) {
+                                        Err(ElabError::Kernel(e))
+                                    }
+                                    Ok(Unit) { Ok(tm) }
+                            }
+                    }
+            }
+            Surf::SApp(_, head, implicit, args) {
+                if elab::cfun::direct_head_name(head) is
+                    Some(name) {
+                        if name == "IO::pure" {
+                            if surface::to_list(1000, args) is
+                                Cons(arg, Nil) {
+                                    if elab::method::io_ty_arg(expected) is
+                                        Ok(inner) {
+                                            if core::eval::quote(
+                                                10000,
+                                                core::apply::ctx_len(ctx),
+                                                inner
+                                            ) is
+                                                Err(e) {
+                                                    Err(ElabError::Kernel(e))
+                                                }
+                                                Ok(inner_tm) {
+                                                    if elab_check(
+                                                        fuel - 1u32,
+                                                        globals,
+                                                        ctors,
+                                                        ctx,
+                                                        names,
+                                                        own,
+                                                        arg,
+                                                        inner
+                                                    ) is
+                                                        Err(e) {
+                                                            Err(e)
+                                                        }
+                                                        Ok(arg_tm) {
+                                                            Ok(
+                                                                core::Tm::Ctor(
+                                                                    "IO",
+                                                                    0u32,
+                                                                    core::Tm::TCons(
+                                                                        inner_tm,
+                                                                        core::Tm::TCons(
+                                                                            arg_tm,
+                                                                            core::Tm::TNil
+                                                                        )
+                                                                    )
+                                                                )
+                                                            )
+                                                        }
+                                                }
+                                        }
+                                        Err(_) {
+                                            if elab::method::elab_io_call(
+                                                fuel - 1u32,
+                                                globals,
+                                                ctx,
+                                                names,
+                                                own,
+                                                name,
+                                                surface::to_list(1000, args)
+                                            ) is
+                                                Err(e) {
+                                                    Err(e)
+                                                }
+                                                Ok(io_tm) {
+                                                    if core::check::check(
+                                                        10000,
+                                                        globals,
+                                                        ctx,
+                                                        io_tm,
+                                                        expected
+                                                    ) is
+                                                        Err(e) {
+                                                            Err(ElabError::Kernel(e))
+                                                        }
+                                                        Ok(Unit) { Ok(io_tm) }
+                                                }
+                                        }
+                                }
+                                Nil { Err(ElabError::Unsupported) }
+                                Cons(_, _) { Err(ElabError::Unsupported) }
+                        } else if name == "IO::bind" {
+                            elab_bind_check(
+                                fuel - 1u32,
+                                globals,
+                                ctors,
+                                ctx,
+                                names,
+                                own,
+                                surface::to_list(1000, args),
+                                expected
+                            )
+                        } else {
+                            if elab::enums::find_ctor_sig(name, ctors) is
+                                Some(_) {
+                                    elab::cfun::elab_ctor_check(
+                                        fuel - 1u32,
+                                        globals,
+                                        ctors,
+                                        ctx,
+                                        names,
+                                        own,
+                                        name,
+                                        surface::to_list(1000, args),
+                                        expected
+                                    )
+                                }
+                                None {
+                                    if surface::to_list(1000, implicit) is
+                                        Nil {
+                                            if elab::delta::list_function(name) {
+                                                if elab::delta::elab_list_call(
+                                                    fuel - 1u32,
+                                                    globals,
+                                                    ctors,
+                                                    ctx,
+                                                    names,
+                                                    own,
+                                                    name,
+                                                    surface::to_list(1000, args)
+                                                ) is
+                                                    Err(e) {
+                                                        Err(e)
+                                                    }
+                                                    Ok(app_tm) {
+                                                        if core::check::check(
+                                                            10000,
+                                                            globals,
+                                                            ctx,
+                                                            app_tm,
+                                                            expected
+                                                        ) is
+                                                            Err(e) {
+                                                                Err(ElabError::Kernel(e))
+                                                            }
+                                                            Ok(Unit) { Ok(app_tm) }
+                                                    }
+                                            } else {
+                                                if elab::constr::implicit_head(
+                                                    fuel - 1u32,
+                                                    globals,
+                                                    ctors,
+                                                    ctx,
+                                                    names,
+                                                    own,
+                                                    name,
+                                                    surface::to_list(1000, args)
+                                                ) is
+                                                    Err(e) {
+                                                        Err(e)
+                                                    }
+                                                    Ok(
+                                                        Some(
+                                                            ImplicitApplied::IApplied(
+                                                                fun_tm,
+                                                                fun_ty
+                                                            )
+                                                        )
+                                                    ) {
+                                                        if elab::app::elab_app_check_args(
+                                                            fuel - 1u32,
+                                                            globals,
+                                                            ctx,
+                                                            names,
+                                                            own,
+                                                            elab::ownership::call_modes(
+                                                                globals,
+                                                                fun_tm,
+                                                                surface::to_list(1000, args)
+                                                            ),
+                                                            fun_tm,
+                                                            fun_ty,
+                                                            surface::to_list(1000, args)
+                                                        ) is
+                                                            Err(e) {
+                                                                Err(e)
+                                                            }
+                                                            Ok(app_tm) {
+                                                                if core::check::check(
+                                                                    10000,
+                                                                    globals,
+                                                                    ctx,
+                                                                    app_tm,
+                                                                    expected
+                                                                ) is
+                                                                    Err(e) {
+                                                                        Err(ElabError::Kernel(e))
+                                                                    }
+                                                                    Ok(Unit) { Ok(app_tm) }
+                                                            }
+                                                    }
+                                                    Ok(None) {
+                                                        if elab::app::elab_expr(
+                                                            fuel - 1u32,
+                                                            globals,
+                                                            ctx,
+                                                            names,
+                                                            own,
+                                                            Surf::SVar(Span::SNone, name)
+                                                        ) is
+                                                            Err(e) {
+                                                                Err(e)
+                                                            }
+                                                            Ok(fun_tm) {
+                                                                if core::infer::infer(
+                                                                    10000,
+                                                                    globals,
+                                                                    ctx,
+                                                                    fun_tm
+                                                                ) is
+                                                                    Err(e) {
+                                                                        Err(ElabError::Kernel(e))
+                                                                    }
+                                                                    Ok(fun_ty) {
+                                                                        if elab::app::elab_app_check_args(
+                                                                            fuel - 1u32,
+                                                                            globals,
+                                                                            ctx,
+                                                                            names,
+                                                                            own,
+                                                                            elab::ownership::call_modes(
+                                                                                globals,
+                                                                                fun_tm,
+                                                                                surface::to_list(
+                                                                                    1000,
+                                                                                    args
+                                                                                )
+                                                                            ),
+                                                                            fun_tm,
+                                                                            fun_ty,
+                                                                            surface::to_list(
+                                                                                1000,
+                                                                                args
+                                                                            )
+                                                                        ) is
+                                                                            Err(e) {
+                                                                                Err(e)
+                                                                            }
+                                                                            Ok(app_tm) {
+                                                                                if core::check::check(
+                                                                                    10000,
+                                                                                    globals,
+                                                                                    ctx,
+                                                                                    app_tm,
+                                                                                    expected
+                                                                                ) is
+                                                                                    Err(e) {
+                                                                                        Err(
+                                                                                            ElabError::Kernel(
+                                                                                                e
+                                                                                            )
+                                                                                        )
+                                                                                    }
+                                                                                    Ok(Unit) {
+                                                                                        Ok(app_tm)
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                        Cons(_, _) {
+                                            if elab::app::elab_app_expr(
+                                                fuel - 1u32,
+                                                globals,
+                                                ctx,
+                                                names,
+                                                own,
+                                                head,
+                                                implicit,
+                                                args
+                                            ) is
+                                                Err(e) {
+                                                    Err(e)
+                                                }
+                                                Ok(app_tm) {
+                                                    if core::check::check(
+                                                        10000,
+                                                        globals,
+                                                        ctx,
+                                                        app_tm,
+                                                        expected
+                                                    ) is
+                                                        Err(e) {
+                                                            Err(ElabError::Kernel(e))
+                                                        }
+                                                        Ok(Unit) { Ok(app_tm) }
+                                                }
+                                        }
+                                }
+                        }
+                    }
+                    None {
+                        elab_check_fallback(
+                            fuel - 1u32,
+                            globals,
+                            ctors,
+                            ctx,
+                            names,
+                            own,
+                            surf,
+                            expected
+                        )
+                    }
+            }
+            Surf::SBin(_, op, lhs, rhs) {
+                elab::dump::elab_bin_check(
+                    fuel - 1u32,
+                    globals,
+                    ctors,
+                    ctx,
+                    names,
+                    own,
+                    op,
+                    lhs,
+                    rhs,
+                    expected
+                )
+            }
+            Surf::SParen(_, inner) {
+                elab_check(fuel - 1u32, globals, ctors, ctx, names, own, inner, expected)
+            }
+            Surf::SAssert(span, lhs, rhs) {
+                elab_check(
+                    fuel - 1u32,
+                    globals,
+                    ctors,
+                    ctx,
+                    names,
+                    own,
+                    surface::assert_expr(span, lhs, rhs),
+                    expected
+                )
+            }
+            Surf::SAscribe(_, inner, ty) {
+                if elab::types::elab_type(fuel - 1u32, ctx, names, ty) is
+                    Err(e) { Err(e) }
+                    Ok(ty_tm) {
+                        if elab::types::elab_eval(ctx, ty_tm) is
+                            Err(e) { Err(e) }
+                            Ok(ty_val) {
+                                elab_check(
+                                    fuel - 1u32,
+                                    globals,
+                                    elab::ctors_for_domain(globals, ty_val),
+                                    ctx,
+                                    names,
+                                    own,
+                                    inner,
+                                    ty_val
+                                )
+                            }
+                    }
+            }
+            Surf::SBlock(_, bindings, tail) {
+                elab_bindings_check(
+                    fuel - 1u32,
+                    globals,
+                    ctors,
+                    ctx,
+                    names,
+                    own,
+                    surface::to_list(1000, bindings),
+                    tail,
+                    expected
+                )
+            }
+            Surf::SNil {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SCons(_, _) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::ONone {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::OSome(_) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SProgram(_) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SMod(_, _, _, _) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SUse(_, _, _, _) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SUseName(_, _, _) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SUseGlob(_, _) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SUseGroup(_, _, _) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SEnum(_, _, _, _, _, _) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SCtor(_, _, _, _) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SField(_, _, _) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SFn(_, _, _, _, _, _, _, _) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SImpl(_, _, _, _) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SExtern(_, _, _, _, _, _, _) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SParam(_, _, _, _, _) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SBlock(_, _, _) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SBinding(_, _, _, _, _) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SBinder(_, _, _, _) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SArm(_, _, _) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SPatWild(_) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SPatVar(_, _) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SPatCtor(_, _, _) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SNum(_, n) {
+                if expected_is_u32(expected) {
+                    Ok(core::Tm::Ctor("U32", n, core::Tm::TNil))
+                } else if expected_is_nat(expected) {
+                    if n <= 1000000u32 {
+                        Ok(elab::types::nat_lit(n))
+                    } else {
+                        Err(ElabError::Unsupported)
+                    }
+                } else {
+                    Err(ElabError::Unsupported)
+                }
+            }
+            Surf::SNumU32(_, n) {
+                if expected_is_u32(expected) {
+                    Ok(core::Tm::Ctor("U32", n, core::Tm::TNil))
+                } else {
+                    elab_check_fallback(
+                        fuel - 1u32,
+                        globals,
+                        ctors,
+                        ctx,
+                        names,
+                        own,
+                        surf,
+                        expected
+                    )
+                }
+            }
+            Surf::SStr(_, _) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SBytes(_, _) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SType(_, _) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SProp(_) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SFnType(_, _, _) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SFnLam(_, binders, body) {
+                elab::expr::elab_lam_check(
+                    fuel - 1u32,
+                    globals,
+                    ctors,
+                    ctx,
+                    names,
+                    own,
+                    surface::to_list(1000, binders),
+                    body,
+                    expected
+                )
+            }
+            Surf::SMethod(_, receiver, name, site, implicit, args) {
+                if site == "@index" {
+                    elab_check_fallback(
+                        fuel - 1u32,
+                        globals,
+                        ctors,
+                        ctx,
+                        names,
+                        own,
+                        surf,
+                        expected
+                    )
+                } else if site == "@assign" {
+                    elab_check_fallback(
+                        fuel - 1u32,
+                        globals,
+                        ctors,
+                        ctx,
+                        names,
+                        own,
+                        surf,
+                        expected
+                    )
+                } else if elab::field::is_projection(site) {
+                    if elab::field::elab_projection(
+                        fuel - 1u32,
+                        globals,
+                        ctx,
+                        names,
+                        own,
+                        receiver,
+                        implicit,
+                        site,
+                        name
+                    ) is
+                        Err(e) {
+                            Err(e)
+                        }
+                        Ok(tm) {
+                            if core::check::check(10000, globals, ctx, tm, expected) is
+                                Err(e) {
+                                    Err(ElabError::Kernel(e))
+                                }
+                                Ok(Unit) { Ok(tm) }
+                        }
+                } else {
+                    elab::method::elab_method_check(
+                        fuel - 1u32,
+                        globals,
+                        ctors,
+                        ctx,
+                        names,
+                        own,
+                        receiver,
+                        name,
+                        surface::to_list(1000, args),
+                        expected
+                    )
+                }
+            }
+            Surf::SBin(_, _, _, _) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SMatch(_, scrut, arms) {
+                elab::match_expr::elab_match_check(
+                    fuel - 1u32,
+                    globals,
+                    ctors,
+                    ctx,
+                    names,
+                    own,
+                    scrut,
+                    arms,
+                    expected
+                )
+            }
+            Surf::SEq(_, _, _) {
+                elab_check_fallback(fuel - 1u32, globals, ctors, ctx, names, own, surf, expected)
+            }
+            Surf::SRefl(_) { elab::method::elab_refl_check(globals, ctx, expected) }
+    }
+}

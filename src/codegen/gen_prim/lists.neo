@@ -1,0 +1,768 @@
+use super::super::super::elab
+use super::super::super::kernel::core
+use super::super::BtsTags
+use super::super::CtorEntry
+use super::super::FnEntry
+use super::super::Gen
+use super::super::ListTags
+use super::super::LitEntry
+use super::super::LowerError
+use super::super::RPrim
+use super::super::SynthOp
+use super::super::TmPair
+use super::super::TmTriple
+use super::super::runtime
+use super::ctor_tag
+use super::list_tags
+use super::tm_last_one
+use super::tm_last_two
+
+pub fn gen_list_reverse(
+    fuel: U32,
+    args: List[core::Tm],
+    ctors: List[CtorEntry],
+    entries: List[FnEntry],
+    lits: List[LitEntry],
+    tag_base: U32,
+    env: List[U32],
+    next: U32
+): Result[Gen, LowerError] {
+    if tm_last_two(args) is
+        None { Err(LowerError::LErCallArity) }
+        Some(pair) {
+            if pair is
+                TmPair::TPair(xs_tm, acc_tm) {
+                    if ctor_tag(ctors, "Nil") is
+                        None { Err(LowerError::LErCtorMissing) }
+                        Some(nil_tag) {
+                            if ctor_tag(ctors, "Cons") is
+                                None { Err(LowerError::LErCtorMissing) }
+                                Some(cons_tag) {
+                                    if codegen::gen_app::gen(
+                                        fuel,
+                                        xs_tm,
+                                        ctors,
+                                        entries,
+                                        lits,
+                                        tag_base,
+                                        env,
+                                        next,
+                                        False
+                                    ) is
+                                        Err(e) {
+                                            Err(e)
+                                        }
+                                        Ok(xs_gen) {
+                                            if xs_gen is
+                                                Gen::G(xs_code, n1) {
+                                                    if codegen::gen_app::gen(
+                                                        fuel,
+                                                        acc_tm,
+                                                        ctors,
+                                                        entries,
+                                                        lits,
+                                                        tag_base,
+                                                        env,
+                                                        n1,
+                                                        False
+                                                    ) is
+                                                        Err(e) {
+                                                            Err(e)
+                                                        }
+                                                        Ok(acc_gen) {
+                                                            if acc_gen is
+                                                                Gen::G(acc_code, n2) {
+                                                                    let xs = n2
+                                                                    let acc = n2 + 1u32
+                                                                    let tmp = n2 + 2u32
+                                                                    let init = codegen::emit::code_append(
+                                                                        codegen::emit::code_append(
+                                                                            codegen::emit::code_append(
+                                                                                xs_code,
+                                                                                codegen::literals::code_chunk(
+                                                                                    codegen::ops::local_set(
+                                                                                        xs
+                                                                                    )
+                                                                                )
+                                                                            ),
+                                                                            acc_code
+                                                                        ),
+                                                                        codegen::literals::code_chunk(
+                                                                            codegen::ops::local_set(
+                                                                                acc
+                                                                            )
+                                                                        )
+                                                                    )
+                                                                    let test = (
+                                                                        codegen::ops::local_get(xs)
+                                                                            .concat(
+                                                                            codegen::ops::i32_load(
+                                                                                0u32
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::i32_const(
+                                                                                nil_tag
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::i32_eq()
+                                                                        )
+                                                                            .concat(
+                                                                            runtime::br_if(1u32)
+                                                                        )
+                                                                    )
+                                                                    let alloc = (
+                                                                        codegen::ops::i32_const(
+                                                                            12u32
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::call(
+                                                                                codegen::emit::alloc_index()
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::local_set(
+                                                                                tmp
+                                                                            )
+                                                                        )
+                                                                    )
+                                                                    let tag = (
+                                                                        codegen::ops::local_get(tmp)
+                                                                            .concat(
+                                                                            codegen::ops::i32_const(
+                                                                                cons_tag
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::i32_store(
+                                                                                0u32
+                                                                            )
+                                                                        )
+                                                                    )
+                                                                    let field = (
+                                                                        codegen::ops::local_get(tmp)
+                                                                            .concat(
+                                                                            codegen::ops::local_get(
+                                                                                xs
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::i32_load(
+                                                                                4u32
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::i32_store(
+                                                                                4u32
+                                                                            )
+                                                                        )
+                                                                    )
+                                                                    let tail = (
+                                                                        codegen::ops::local_get(tmp)
+                                                                            .concat(
+                                                                            codegen::ops::local_get(
+                                                                                acc
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::i32_store(
+                                                                                8u32
+                                                                            )
+                                                                        )
+                                                                    )
+                                                                    let step = (
+                                                                        codegen::ops::local_get(tmp)
+                                                                            .concat(
+                                                                            codegen::ops::local_set(
+                                                                                acc
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::local_get(
+                                                                                xs
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::i32_load(
+                                                                                8u32
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::local_set(
+                                                                                xs
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            runtime::br(0u32)
+                                                                        )
+                                                                    )
+                                                                    let loop = (
+                                                                        runtime::block_()
+                                                                            .concat(
+                                                                            runtime::loop_()
+                                                                        )
+                                                                            .concat(test)
+                                                                            .concat(alloc)
+                                                                            .concat(tag)
+                                                                            .concat(field)
+                                                                            .concat(tail)
+                                                                            .concat(step)
+                                                                            .concat(runtime::end_())
+                                                                            .concat(runtime::end_())
+                                                                    )
+                                                                    Ok(
+                                                                        Gen::G(
+                                                                            codegen::emit::code_append(
+                                                                                codegen::emit::code_append(
+                                                                                    init,
+                                                                                    codegen::literals::code_chunk(
+                                                                                        loop
+                                                                                    )
+                                                                                ),
+                                                                                codegen::literals::code_chunk(
+                                                                                    codegen::ops::local_get(
+                                                                                        acc
+                                                                                    )
+                                                                                )
+                                                                            ),
+                                                                            n2 + 3u32
+                                                                        )
+                                                                    )
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+}
+
+pub fn gen_list_reverse_method(
+    fuel: U32,
+    args: List[core::Tm],
+    ctors: List[CtorEntry],
+    entries: List[FnEntry],
+    lits: List[LitEntry],
+    tag_base: U32,
+    env: List[U32],
+    next: U32
+): Result[Gen, LowerError] {
+    if tm_last_one(args) is
+        None { Err(LowerError::LErCallArity) }
+        Some(xs) {
+            gen_list_reverse(
+                fuel,
+                Cons(xs, Cons(core::Tm::Ctor("List", 0u32, core::Tm::TNil), Nil)),
+                ctors,
+                entries,
+                lits,
+                tag_base,
+                env,
+                next
+            )
+        }
+}
+
+pub fn gen_list_append(
+    fuel: U32,
+    args: List[core::Tm],
+    ctors: List[CtorEntry],
+    entries: List[FnEntry],
+    lits: List[LitEntry],
+    tag_base: U32,
+    env: List[U32],
+    next: U32
+): Result[Gen, LowerError] {
+    if tm_last_two(args) is
+        None { Err(LowerError::LErCallArity) }
+        Some(pair) {
+            if pair is
+                TmPair::TPair(xs_tm, ys_tm) {
+                    if ctor_tag(ctors, "Nil") is
+                        None { Err(LowerError::LErCtorMissing) }
+                        Some(nil_tag) {
+                            if ctor_tag(ctors, "Cons") is
+                                None { Err(LowerError::LErCtorMissing) }
+                                Some(cons_tag) {
+                                    if codegen::gen_app::gen(
+                                        fuel,
+                                        xs_tm,
+                                        ctors,
+                                        entries,
+                                        lits,
+                                        tag_base,
+                                        env,
+                                        next,
+                                        False
+                                    ) is
+                                        Err(e) {
+                                            Err(e)
+                                        }
+                                        Ok(xs_gen) {
+                                            if xs_gen is
+                                                Gen::G(xs_code, n1) {
+                                                    if codegen::gen_app::gen(
+                                                        fuel,
+                                                        ys_tm,
+                                                        ctors,
+                                                        entries,
+                                                        lits,
+                                                        tag_base,
+                                                        env,
+                                                        n1,
+                                                        False
+                                                    ) is
+                                                        Err(e) {
+                                                            Err(e)
+                                                        }
+                                                        Ok(ys_gen) {
+                                                            if ys_gen is
+                                                                Gen::G(ys_code, n2) {
+                                                                    let xs = n2
+                                                                    let ys = n2 + 1u32
+                                                                    let head = n2 + 2u32
+                                                                    let last = n2 + 3u32
+                                                                    let tmp = n2 + 4u32
+                                                                    let init = codegen::emit::code_append(
+                                                                        codegen::emit::code_append(
+                                                                            codegen::emit::code_append(
+                                                                                codegen::emit::code_append(
+                                                                                    codegen::emit::code_append(
+                                                                                        codegen::emit::code_append(
+                                                                                            codegen::emit::code_append(
+                                                                                                xs_code,
+                                                                                                codegen::literals::code_chunk(
+                                                                                                    codegen::ops::local_set(
+                                                                                                        xs
+                                                                                                    )
+                                                                                                )
+                                                                                            ),
+                                                                                            ys_code
+                                                                                        ),
+                                                                                        codegen::literals::code_chunk(
+                                                                                            codegen::ops::local_set(
+                                                                                                ys
+                                                                                            )
+                                                                                        )
+                                                                                    ),
+                                                                                    codegen::literals::code_chunk(
+                                                                                        codegen::ops::i32_const(
+                                                                                            0u32
+                                                                                        )
+                                                                                    )
+                                                                                ),
+                                                                                codegen::literals::code_chunk(
+                                                                                    codegen::ops::local_set(
+                                                                                        head
+                                                                                    )
+                                                                                )
+                                                                            ),
+                                                                            codegen::literals::code_chunk(
+                                                                                codegen::ops::i32_const(
+                                                                                    0u32
+                                                                                )
+                                                                            )
+                                                                        ),
+                                                                        codegen::literals::code_chunk(
+                                                                            codegen::ops::local_set(
+                                                                                last
+                                                                            )
+                                                                        )
+                                                                    )
+                                                                    let test = (
+                                                                        codegen::ops::local_get(xs)
+                                                                            .concat(
+                                                                            codegen::ops::i32_load(
+                                                                                0u32
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::i32_const(
+                                                                                nil_tag
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::i32_eq()
+                                                                        )
+                                                                            .concat(
+                                                                            runtime::br_if(1u32)
+                                                                        )
+                                                                    )
+                                                                    let alloc = (
+                                                                        codegen::ops::i32_const(
+                                                                            12u32
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::call(
+                                                                                codegen::emit::alloc_index()
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::local_set(
+                                                                                tmp
+                                                                            )
+                                                                        )
+                                                                    )
+                                                                    let tag = (
+                                                                        codegen::ops::local_get(tmp)
+                                                                            .concat(
+                                                                            codegen::ops::i32_const(
+                                                                                cons_tag
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::i32_store(
+                                                                                0u32
+                                                                            )
+                                                                        )
+                                                                    )
+                                                                    let field = (
+                                                                        codegen::ops::local_get(tmp)
+                                                                            .concat(
+                                                                            codegen::ops::local_get(
+                                                                                xs
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::i32_load(
+                                                                                4u32
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::i32_store(
+                                                                                4u32
+                                                                            )
+                                                                        )
+                                                                    )
+                                                                    let tail = (
+                                                                        codegen::ops::local_get(tmp)
+                                                                            .concat(
+                                                                            codegen::ops::i32_const(
+                                                                                0u32
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::i32_store(
+                                                                                8u32
+                                                                            )
+                                                                        )
+                                                                    )
+                                                                    let link = (
+                                                                        codegen::ops::local_get(
+                                                                            last
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::i32_eqz()
+                                                                        )
+                                                                            .concat(
+                                                                            runtime::if_empty()
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::local_get(
+                                                                                tmp
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::local_set(
+                                                                                head
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            runtime::else_()
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::local_get(
+                                                                                last
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::local_get(
+                                                                                tmp
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::i32_store(
+                                                                                8u32
+                                                                            )
+                                                                        )
+                                                                            .concat(runtime::end_())
+                                                                    )
+                                                                    let advance = (
+                                                                        codegen::ops::local_get(tmp)
+                                                                            .concat(
+                                                                            codegen::ops::local_set(
+                                                                                last
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::local_get(
+                                                                                xs
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::i32_load(
+                                                                                8u32
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::local_set(
+                                                                                xs
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            runtime::br(0u32)
+                                                                        )
+                                                                    )
+                                                                    let loop = (
+                                                                        runtime::block_()
+                                                                            .concat(
+                                                                            runtime::loop_()
+                                                                        )
+                                                                            .concat(test)
+                                                                            .concat(alloc)
+                                                                            .concat(tag)
+                                                                            .concat(field)
+                                                                            .concat(tail)
+                                                                            .concat(link)
+                                                                            .concat(advance)
+                                                                            .concat(runtime::end_())
+                                                                            .concat(runtime::end_())
+                                                                    )
+                                                                    let finish = (
+                                                                        codegen::ops::local_get(
+                                                                            last
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::i32_eqz()
+                                                                        )
+                                                                            .concat(
+                                                                            runtime::if_i32()
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::local_get(
+                                                                                ys
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            runtime::else_()
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::local_get(
+                                                                                last
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::local_get(
+                                                                                ys
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::i32_store(
+                                                                                8u32
+                                                                            )
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::local_get(
+                                                                                head
+                                                                            )
+                                                                        )
+                                                                            .concat(runtime::end_())
+                                                                    )
+                                                                    Ok(
+                                                                        Gen::G(
+                                                                            codegen::emit::code_append(
+                                                                                codegen::emit::code_append(
+                                                                                    init,
+                                                                                    codegen::literals::code_chunk(
+                                                                                        loop
+                                                                                    )
+                                                                                ),
+                                                                                codegen::literals::code_chunk(
+                                                                                    finish
+                                                                                )
+                                                                            ),
+                                                                            n2 + 5u32
+                                                                        )
+                                                                    )
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+}
+
+pub fn gen_list_len(
+    fuel: U32,
+    args: List[core::Tm],
+    ctors: List[CtorEntry],
+    entries: List[FnEntry],
+    lits: List[LitEntry],
+    tag_base: U32,
+    env: List[U32],
+    next: U32
+): Result[Gen, LowerError] {
+    if list_tags(ctors) is
+        None { Err(LowerError::LErCtorMissing) }
+        Some(tags) {
+            if tags is
+                ListTags::LT(nil_tag, succ_tag, zero_tag) {
+                    if tm_last_one(args) is
+                        None { Err(LowerError::LErCallArity) }
+                        Some(arg) {
+                            if codegen::gen_app::gen(
+                                fuel,
+                                arg,
+                                ctors,
+                                entries,
+                                lits,
+                                tag_base,
+                                env,
+                                next,
+                                False
+                            ) is
+                                Err(e) {
+                                    Err(e)
+                                }
+                                Ok(compiled) {
+                                    if compiled is
+                                        Gen::G(code, next_one) {
+                                            let xs = next_one
+                                            let acc = next_one + 1u32
+                                            let tmp = next_one + 2u32
+                                            let init = codegen::emit::code_append(
+                                                codegen::emit::code_append(
+                                                    codegen::emit::code_append(
+                                                        code,
+                                                        codegen::literals::code_chunk(
+                                                            codegen::ops::local_set(xs)
+                                                        )
+                                                    ),
+                                                    codegen::literals::code_chunk(
+                                                        codegen::ops::i32_const(
+                                                            codegen::gen_core::tag_cell(
+                                                                tag_base,
+                                                                zero_tag
+                                                            )
+                                                        )
+                                                    )
+                                                ),
+                                                codegen::literals::code_chunk(
+                                                    codegen::ops::local_set(acc)
+                                                )
+                                            )
+                                            let test = (
+                                                codegen::ops::local_get(xs)
+                                                    .concat(codegen::ops::i32_load(0u32))
+                                                    .concat(codegen::ops::i32_const(nil_tag))
+                                                    .concat(codegen::ops::i32_eq())
+                                                    .concat(runtime::br_if(1u32))
+                                            )
+                                            let build = (
+                                                codegen::ops::i32_const(8u32)
+                                                    .concat(
+                                                    codegen::ops::call(codegen::emit::alloc_index())
+                                                )
+                                                    .concat(codegen::ops::local_set(tmp))
+                                                    .concat(codegen::ops::local_get(tmp))
+                                                    .concat(codegen::ops::i32_const(succ_tag))
+                                                    .concat(codegen::ops::i32_store(0u32))
+                                                    .concat(codegen::ops::local_get(tmp))
+                                                    .concat(codegen::ops::local_get(acc))
+                                                    .concat(codegen::ops::i32_store(4u32))
+                                                    .concat(codegen::ops::local_get(tmp))
+                                                    .concat(codegen::ops::local_set(acc))
+                                            )
+                                            let step = (
+                                                codegen::ops::local_get(xs)
+                                                    .concat(codegen::ops::i32_load(8u32))
+                                                    .concat(codegen::ops::local_set(xs))
+                                                    .concat(runtime::br(0u32))
+                                            )
+                                            let loop = (
+                                                runtime::block_()
+                                                    .concat(runtime::loop_())
+                                                    .concat(test)
+                                                    .concat(build)
+                                                    .concat(step)
+                                                    .concat(runtime::end_())
+                                                    .concat(runtime::end_())
+                                            )
+                                            Ok(
+                                                Gen::G(
+                                                    codegen::emit::code_append(
+                                                        codegen::emit::code_append(
+                                                            init,
+                                                            codegen::literals::code_chunk(loop)
+                                                        ),
+                                                        codegen::literals::code_chunk(
+                                                            codegen::ops::local_get(acc)
+                                                        )
+                                                    ),
+                                                    next_one + 3u32
+                                                )
+                                            )
+                                        }
+                                }
+                        }
+                }
+        }
+}
+
+pub fn gen_str_empty(
+    fuel: U32,
+    args: List[core::Tm],
+    ctors: List[CtorEntry],
+    entries: List[FnEntry],
+    lits: List[LitEntry],
+    tag_base: U32,
+    env: List[U32],
+    next: U32
+): Result[Gen, LowerError] {
+    if tm_last_one(args) is
+        None { Err(LowerError::LErCallArity) }
+        Some(arg) {
+            if codegen::gen_app::gen(
+                fuel,
+                arg,
+                ctors,
+                entries,
+                lits,
+                tag_base,
+                env,
+                next,
+                False
+            ) is
+                Err(e) {
+                    Err(e)
+                }
+                Ok(compiled) {
+                    if compiled is
+                        Gen::G(code, next_one) {
+                            if codegen::gen_core::bool_from_flag(ctors, tag_base) is
+                                None {
+                                    Err(LowerError::LErUnsupported)
+                                }
+                                Some(coerce) {
+                                    Ok(
+                                        Gen::G(
+                                            codegen::emit::code_append(
+                                                code,
+                                                codegen::literals::code_chunk(
+                                                    codegen::ops::i32_load(8u32)
+                                                        .concat(codegen::ops::i32_eqz())
+                                                        .concat(coerce)
+                                                )
+                                            ),
+                                            next_one
+                                        )
+                                    )
+                                }
+                        }
+                }
+        }
+}

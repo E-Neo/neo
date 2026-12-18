@@ -1,0 +1,223 @@
+use super::super::position::Span
+use list_reverse
+use super::Annotated
+use super::Lexeme
+use super::PosInfo
+use super::Token
+use super::core::file_marker
+use super::core::marker_end
+
+pub fn scan_position(
+    fuel: U32,
+    bytes: Bytes,
+    index: U32,
+    limit: U32,
+    file: String,
+    line: U32,
+    col: U32
+): PosInfo {
+    if fuel == 0u32 {
+        PosInfo::PInfo(file, line, col)
+    } else if index >= limit {
+        PosInfo::PInfo(file, line, col)
+    } else {
+        if file_marker(bytes, index) is
+            Some(path) {
+                scan_position(
+                    fuel - 1u32,
+                    bytes,
+                    marker_end(10000, bytes, index + 8u32) + 1u32,
+                    limit,
+                    path,
+                    1u32,
+                    1u32
+                )
+            }
+            None {
+                if bytes.get(index) == 10u32 {
+                    scan_position(fuel - 1u32, bytes, index + 1u32, limit, file, line + 1u32, 1u32)
+                } else {
+                    scan_position(fuel - 1u32, bytes, index + 1u32, limit, file, line, col + 1u32)
+                }
+            }
+    }
+}
+
+enum LineCol { AtLine(U32, U32) }
+
+pub fn scan_to(fuel: U32, bytes: Bytes, from: U32, to: U32, line: U32, col: U32): LineCol {
+    if fuel == 0u32 {
+        LineCol::AtLine(line, col)
+    } else if from >= to {
+        LineCol::AtLine(line, col)
+    } else if bytes.get(from) == 10u32 {
+        scan_to(fuel - 1u32, bytes, from + 1u32, to, line + 1u32, 1u32)
+    } else {
+        scan_to(fuel - 1u32, bytes, from + 1u32, to, line, col + 1u32)
+    }
+}
+
+pub fn token_file(token: Token): Option[String] {
+    if token is
+        Token::TkFile(path) { Some(path) }
+        Token::TkIdent(_) { None }
+        Token::TkNum(_) { None }
+        Token::TkNumU32(_) { None }
+        Token::TkStr(_) { None }
+        Token::TkBytes(_) { None }
+        Token::TkAs { None }
+        Token::TkEnum { None }
+        Token::TkExtern { None }
+        Token::TkFn { None }
+        Token::TkImpl { None }
+        Token::TkLet { None }
+        Token::TkIf { None }
+        Token::TkElse { None }
+        Token::TkIs { None }
+        Token::TkAnd { None }
+        Token::TkOr { None }
+        Token::TkBang { None }
+        Token::TkMod { None }
+        Token::TkProp { None }
+        Token::TkPub { None }
+        Token::TkStruct { None }
+        Token::TkType { None }
+        Token::TkTypeAlias { None }
+        Token::TkUse { None }
+        Token::TkEqEq { None }
+        Token::TkArrow { None }
+        Token::TkFatArrow { None }
+        Token::TkEq { None }
+        Token::TkPlus { None }
+        Token::TkMinus { None }
+        Token::TkStar { None }
+        Token::TkSlash { None }
+        Token::TkPercent { None }
+        Token::TkAmp { None }
+        Token::TkPipe { None }
+        Token::TkCaret { None }
+        Token::TkShl { None }
+        Token::TkShr { None }
+        Token::TkLt { None }
+        Token::TkLe { None }
+        Token::TkGt { None }
+        Token::TkGe { None }
+        Token::TkNe { None }
+        Token::TkLParen { None }
+        Token::TkRParen { None }
+        Token::TkLBracket { None }
+        Token::TkRBracket { None }
+        Token::TkLBrace { None }
+        Token::TkRBrace { None }
+        Token::TkComma { None }
+        Token::TkDot { None }
+        Token::TkColon { None }
+        Token::TkColonColon { None }
+        Token::TkSemicolon { None }
+        Token::TkUnderscore { None }
+        Token::TkNewline { None }
+        Token::TkHash { None }
+        Token::TkAssertEq { None }
+        Token::TkEof { None }
+}
+
+pub fn token_count(tokens: List[Lexeme]): U32 { count_tokens(tokens, 0u32) }
+
+pub fn count_tokens(tokens: List[Lexeme], acc: U32): U32 {
+    if tokens is
+        Nil { acc }
+        Cons(_, rest) { count_tokens(rest, acc + 1u32) }
+}
+
+pub fn annotate(
+    fuel: U32,
+    bytes: Bytes,
+    tokens: List[Lexeme],
+    last: U32,
+    line: U32,
+    col: U32,
+    file: U32,
+    next_file: U32,
+    line0: U32,
+    paths: List[String],
+    acc: List[Lexeme]
+): Annotated {
+    if fuel == 0u32 {
+        Annotated::AAnnotated(list_reverse[Lexeme](acc, Nil), list_reverse[String](paths, Nil))
+    } else {
+        if tokens is
+            Nil {
+                Annotated::AAnnotated(
+                    list_reverse[Lexeme](acc, Nil),
+                    list_reverse[String](paths, Nil)
+                )
+            }
+            Cons(lexeme, rest) {
+                if lexeme is
+                    Lexeme::Lex(token, Span::SByte(pos)) {
+                        if scan_to(
+                            10000u32,
+                            bytes,
+                            last,
+                            pos,
+                            line,
+                            col
+                        ) is
+                            LineCol::AtLine(line2, col2) {
+                                if token_file(token) is
+                                    Some(path) {
+                                        annotate(
+                                            fuel - 1u32,
+                                            bytes,
+                                            rest,
+                                            pos,
+                                            line2,
+                                            col2,
+                                            next_file,
+                                            next_file + 1u32,
+                                            line2 + 1u32,
+                                            Cons(path, paths),
+                                            acc
+                                        )
+                                    }
+                                    None {
+                                        annotate(
+                                            fuel - 1u32,
+                                            bytes,
+                                            rest,
+                                            pos,
+                                            line2,
+                                            col2,
+                                            file,
+                                            next_file,
+                                            line0,
+                                            paths,
+                                            Cons(
+                                                Lexeme::Lex(
+                                                    token,
+                                                    Span::SAt(file, line2 - line0 + 1u32, col2)
+                                                ),
+                                                acc
+                                            )
+                                        )
+                                    }
+                            }
+                    }
+                    Lexeme::Lex(token, other) {
+                        annotate(
+                            fuel - 1u32,
+                            bytes,
+                            rest,
+                            last,
+                            line,
+                            col,
+                            file,
+                            next_file,
+                            line0,
+                            paths,
+                            Cons(Lexeme::Lex(token, other), acc)
+                        )
+                    }
+            }
+    }
+}

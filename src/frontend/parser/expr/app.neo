@@ -1,0 +1,618 @@
+use super::super::super::lexer
+use super::super::super::position::Span
+use super::super::super::surface
+use super::super::super::surface::Surf
+use list_reverse
+use super::super::ParseError
+use super::super::Parsed
+use super::super::PathResult
+use super::super::Payload
+use super::super::Tag
+use super::super::sites
+use super::super::cond
+use super::super::blocks::parse_block
+use super::super::blocks::parse_pattern
+use super::super::paths::parse_path
+use super::super::tokens::advance
+use super::super::tokens::at
+use super::super::tokens::expect
+use super::super::tokens::expect_ident
+use super::super::tokens::named_field
+use super::super::tokens::payload
+use super::super::tokens::peek
+use super::super::tokens::skip_newlines
+use super::super::tokens::surf_of_list
+use super::super::tokens::token_code
+use super::super::tokens::lexeme_span
+use super::super::located
+use super::core::parse_fn_expr
+use super::parse_expr
+use super::parse_type_expr
+
+pub fn parse_app(
+    fuel: Nat,
+    tokens: List[lexer::Lexeme],
+    in_type: Bool
+): Result[Parsed[Surf], ParseError] {
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if parse_atom(k, tokens, in_type) is
+                Err(e) { Err(e) }
+                Ok(Parsed::P(f, rest)) { parse_app_loop(k, rest, f, in_type) }
+        }
+}
+
+pub fn parse_app_loop(
+    fuel: Nat,
+    tokens: List[lexer::Lexeme],
+    f: Surf,
+    in_type: Bool
+): Result[Parsed[Surf], ParseError] {
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if at(tokens, Tag::TLBracket) {
+                if sites::bracket_is_call(in_type, k, tokens) {
+                    if parse_args(k, tokens, Tag::TLBracket, Tag::TRBracket, True, True) is
+                        Err(e) {
+                            Err(e)
+                        }
+                        Ok(Parsed::P(implicit, rest)) {
+                            if at(rest, Tag::TLParen) {
+                                if parse_args(
+                                    k,
+                                    rest,
+                                    Tag::TLParen,
+                                    Tag::TRParen,
+                                    False,
+                                    in_type
+                                ) is
+                                    Err(e) {
+                                        Err(e)
+                                    }
+                                    Ok(Parsed::P(args, after)) {
+                                        parse_app_loop(
+                                            k,
+                                            after,
+                                            Surf::SApp(
+                                                surface::span_of(f),
+                                                f,
+                                                surf_of_list(implicit),
+                                                surf_of_list(args)
+                                            ),
+                                            in_type
+                                        )
+                                    }
+                            } else {
+                                parse_app_loop(
+                                    k,
+                                    rest,
+                                    Surf::SApp(
+                                        surface::span_of(f),
+                                        f,
+                                        surf_of_list(implicit),
+                                        Surf::SNil
+                                    ),
+                                    in_type
+                                )
+                            }
+                        }
+                } else {
+                    if skip_newlines(k, advance(tokens)) is
+                        Err(e) { Err(e) }
+                        Ok(index_tokens) {
+                            if parse_expr(k, index_tokens) is
+                                Err(e) { Err(e) }
+                                Ok(Parsed::P(index, after_index)) {
+                                    if skip_newlines(k, after_index) is
+                                        Err(e) { Err(e) }
+                                        Ok(after_newlines) {
+                                            if expect(after_newlines, Tag::TRBracket) is
+                                                Err(e) { Err(e) }
+                                                Ok(after_bracket) {
+                                                    parse_app_loop(
+                                                        k,
+                                                        after_bracket,
+                                                        Surf::SMethod(
+                                                            lexeme_span(peek(tokens)),
+                                                            f,
+                                                            "",
+                                                            "@index",
+                                                            Surf::SNil,
+                                                            Surf::SCons(index, Surf::SNil)
+                                                        ),
+                                                        in_type
+                                                    )
+                                                }
+                                        }
+                                }
+                        }
+                }
+            } else if at(tokens, Tag::TLParen) {
+                if parse_args(k, tokens, Tag::TLParen, Tag::TRParen, False, in_type) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(Parsed::P(args, after)) {
+                        parse_app_loop(
+                            k,
+                            after,
+                            Surf::SApp(surface::span_of(f), f, Surf::SNil, surf_of_list(args)),
+                            in_type
+                        )
+                    }
+            } else if at(tokens, Tag::TDot) {
+                if payload(peek(advance(tokens))) is
+                    Payload::PNum(n) {
+                        parse_app_loop(
+                            k,
+                            advance(advance(tokens)),
+                            Surf::SMethod(
+                                surface::span_of(f),
+                                f,
+                                "",
+                                "@proj",
+                                surf_of_list(
+                                    Cons(Surf::SNum(lexeme_span(peek(advance(tokens))), n), Nil)
+                                ),
+                                Surf::SNil
+                            ),
+                            in_type
+                        )
+                    }
+                    Payload::PIdent(_) {
+                        if expect_ident(advance(tokens)) is
+                            Err(e) { Err(e) }
+                            Ok(Parsed::P(name, rest)) {
+                                if sites::method_starts_call(k, rest) {
+                                    if at(rest, Tag::TLBracket) {
+                                        if parse_args(
+                                            k,
+                                            rest,
+                                            Tag::TLBracket,
+                                            Tag::TRBracket,
+                                            True,
+                                            True
+                                        ) is
+                                            Err(e) {
+                                                Err(e)
+                                            }
+                                            Ok(Parsed::P(implicit, after_implicit)) {
+                                                parse_method_args(
+                                                    k,
+                                                    after_implicit,
+                                                    f,
+                                                    name,
+                                                    implicit,
+                                                    in_type
+                                                )
+                                            }
+                                    } else {
+                                        parse_method_args(k, rest, f, name, Nil, in_type)
+                                    }
+                                } else {
+                                    parse_app_loop(
+                                        k,
+                                        rest,
+                                        Surf::SMethod(
+                                            surface::span_of(f),
+                                            f,
+                                            name,
+                                            "@field",
+                                            Surf::SNil,
+                                            Surf::SNil
+                                        ),
+                                        in_type
+                                    )
+                                }
+                            }
+                    }
+                    Payload::PNumU32(_) { Err(ParseError::Unexpected) }
+                    Payload::PStr(_) { Err(ParseError::Unexpected) }
+                    Payload::PBytes(_) { Err(ParseError::Unexpected) }
+                    Payload::PNone { Err(ParseError::Unexpected) }
+            } else if at(tokens, Tag::TLBrace) {
+                if sites::brace_starts_record(tokens, in_type) {
+                    if sites::record_head(f) {
+                        if parse_record_args(k, advance(tokens), Nil) is
+                            Err(e) { Err(e) }
+                            Ok(Parsed::P(fields, rest)) {
+                                parse_app_loop(
+                                    k,
+                                    rest,
+                                    Surf::SApp(
+                                        surface::span_of(f),
+                                        f,
+                                        Surf::SNil,
+                                        surf_of_list(fields)
+                                    ),
+                                    in_type
+                                )
+                            }
+                    } else {
+                        Ok(Parsed::P(f, tokens))
+                    }
+                } else {
+                    Ok(Parsed::P(f, tokens))
+                }
+            } else {
+                Ok(Parsed::P(f, tokens))
+            }
+        }
+}
+
+pub fn parse_record_args(
+    fuel: Nat,
+    tokens: List[lexer::Lexeme],
+    acc: List[Surf]
+): Result[Parsed[List[Surf]], ParseError] {
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if skip_newlines(k, tokens) is
+                Err(e) { Err(e) }
+                Ok(after_newlines) {
+                    if at(after_newlines, Tag::TRBrace) {
+                        Ok(Parsed::P(list_reverse[Surf](acc, Nil), advance(after_newlines)))
+                    } else {
+                        let span = lexeme_span(peek(after_newlines))
+                        if expect_ident(after_newlines) is
+                            Err(e) { Err(e) }
+                            Ok(Parsed::P(name, after_name)) {
+                                if expect(after_name, Tag::TColon) is
+                                    Err(e) { Err(e) }
+                                    Ok(after_colon) {
+                                        if skip_newlines(k, after_colon) is
+                                            Err(e) { Err(e) }
+                                            Ok(value_tokens) {
+                                                if parse_expr(k, value_tokens) is
+                                                    Err(e) { Err(e) }
+                                                    Ok(Parsed::P(value, after_value)) {
+                                                        finish_record_arg(
+                                                            k,
+                                                            after_value,
+                                                            acc,
+                                                            Surf::SField(span, name, value)
+                                                        )
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+        }
+}
+
+pub fn finish_record_arg(
+    fuel: Nat,
+    tokens: List[lexer::Lexeme],
+    acc: List[Surf],
+    field: Surf
+): Result[Parsed[List[Surf]], ParseError] {
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if at(tokens, Tag::TComma) {
+                parse_record_args(k, advance(tokens), Cons(field, acc))
+            } else {
+                if skip_newlines(k, tokens) is
+                    Err(e) { Err(e) }
+                    Ok(after_newlines) {
+                        if at(after_newlines, Tag::TRBrace) {
+                            Ok(
+                                Parsed::P(
+                                    list_reverse[Surf](Cons(field, acc), Nil),
+                                    advance(after_newlines)
+                                )
+                            )
+                        } else {
+                            Err(ParseError::Unexpected)
+                        }
+                    }
+            }
+        }
+}
+
+pub fn parse_method_args(
+    fuel: Nat,
+    tokens: List[lexer::Lexeme],
+    receiver: Surf,
+    name: String,
+    implicit: List[Surf],
+    in_type: Bool
+): Result[Parsed[Surf], ParseError] {
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if at(tokens, Tag::TLParen) {
+                if parse_args(k, tokens, Tag::TLParen, Tag::TRParen, False, in_type) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(Parsed::P(args, after)) {
+                        parse_app_loop(
+                            k,
+                            after,
+                            Surf::SMethod(
+                                surface::span_of(receiver),
+                                receiver,
+                                name,
+                                "",
+                                surf_of_list(implicit),
+                                surf_of_list(args)
+                            ),
+                            in_type
+                        )
+                    }
+            } else {
+                Err(ParseError::Unexpected)
+            }
+        }
+}
+
+pub fn parse_args(
+    fuel: Nat,
+    tokens: List[lexer::Lexeme],
+    open: Tag,
+    close: Tag,
+    implicit: Bool,
+    in_type: Bool
+): Result[Parsed[List[Surf]], ParseError] {
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if expect(tokens, open) is
+                Err(e) { Err(e) }
+                Ok(after_open) {
+                    if at(after_open, close) {
+                        if implicit {
+                            Err(ParseError::Unexpected)
+                        } else {
+                            Ok(Parsed::P(Nil, advance(after_open)))
+                        }
+                    } else {
+                        parse_args_loop(k, after_open, close, implicit, in_type, Nil)
+                    }
+                }
+        }
+}
+
+pub fn parse_args_loop(
+    fuel: Nat,
+    tokens: List[lexer::Lexeme],
+    close: Tag,
+    implicit: Bool,
+    in_type: Bool,
+    acc: List[Surf]
+): Result[Parsed[List[Surf]], ParseError] {
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if parse_arg(k, tokens, in_type) is
+                Err(e) { Err(e) }
+                Ok(Parsed::P(arg, rest)) {
+                    if at(rest, Tag::TComma) {
+                        if skip_newlines(k, advance(rest)) is
+                            Err(e) { Err(e) }
+                            Ok(next) {
+                                parse_args_loop(k, next, close, implicit, in_type, Cons(arg, acc))
+                            }
+                    } else {
+                        if expect(rest, close) is
+                            Err(e) { Err(e) }
+                            Ok(after) {
+                                Ok(Parsed::P(list_reverse[Surf](Cons(arg, acc), Nil), after))
+                            }
+                    }
+                }
+        }
+}
+
+pub fn parse_arg(
+    fuel: Nat,
+    tokens: List[lexer::Lexeme],
+    in_type: Bool
+): Result[Parsed[Surf], ParseError] {
+    if in_type { parse_type_expr(fuel, tokens) } else { parse_expr(fuel, tokens) }
+}
+
+pub fn parse_atom(
+    fuel: Nat,
+    tokens: List[lexer::Lexeme],
+    in_type: Bool
+): Result[Parsed[Surf], ParseError] {
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if at(tokens, Tag::TAssertEq) {
+                parse_assert_eq(k, tokens)
+            } else if at(tokens, Tag::TAmp) {
+                Err(
+                    located(
+                        lexeme_span(peek(tokens)),
+                        ParseError::Message(
+                            "`&`/`&mut` are parameter/return modes; call sites borrow automatically"
+                        )
+                    )
+                )
+            } else if token_code(peek(tokens)) == 0u32 {
+                if parse_path(k, tokens) is
+                    Err(e) { Err(e) }
+                    Ok(Parsed::P(PathResult::PathSingle(name), rest)) {
+                        if name == "match" {
+                            Err(
+                                located(
+                                    lexeme_span(peek(tokens)),
+                                    ParseError::Message("`match` was replaced by `if ... is ...`")
+                                )
+                            )
+                        } else if name == "Refl" {
+                            Ok(Parsed::P(Surf::SRefl(lexeme_span(peek(tokens))), rest))
+                        } else {
+                            Ok(Parsed::P(Surf::SVar(lexeme_span(peek(tokens)), name), rest))
+                        }
+                    }
+                    Ok(Parsed::P(PathResult::PathMulti(name), rest)) {
+                        Ok(Parsed::P(Surf::SPath(lexeme_span(peek(tokens)), name), rest))
+                    }
+            } else if token_code(peek(tokens)) == 1u32 {
+                if payload(peek(tokens)) is
+                    Payload::PNum(n) {
+                        Ok(Parsed::P(Surf::SNum(lexeme_span(peek(tokens)), n), advance(tokens)))
+                    }
+                    Payload::PIdent(_) { Err(ParseError::Unexpected) }
+                    Payload::PNumU32(_) { Err(ParseError::Unexpected) }
+                    Payload::PStr(_) { Err(ParseError::Unexpected) }
+                    Payload::PBytes(_) { Err(ParseError::Unexpected) }
+                    Payload::PNone { Err(ParseError::Unexpected) }
+            } else if token_code(peek(tokens)) == 2u32 {
+                if payload(peek(tokens)) is
+                    Payload::PNumU32(n) {
+                        Ok(Parsed::P(Surf::SNumU32(lexeme_span(peek(tokens)), n), advance(tokens)))
+                    }
+                    Payload::PIdent(_) { Err(ParseError::Unexpected) }
+                    Payload::PNum(_) { Err(ParseError::Unexpected) }
+                    Payload::PStr(_) { Err(ParseError::Unexpected) }
+                    Payload::PBytes(_) { Err(ParseError::Unexpected) }
+                    Payload::PNone { Err(ParseError::Unexpected) }
+            } else if token_code(peek(tokens)) == 3u32 {
+                if payload(peek(tokens)) is
+                    Payload::PStr(bytes) {
+                        Ok(Parsed::P(Surf::SStr(lexeme_span(peek(tokens)), bytes), advance(tokens)))
+                    }
+                    Payload::PIdent(_) { Err(ParseError::Unexpected) }
+                    Payload::PNum(_) { Err(ParseError::Unexpected) }
+                    Payload::PNumU32(_) { Err(ParseError::Unexpected) }
+                    Payload::PBytes(_) { Err(ParseError::Unexpected) }
+                    Payload::PNone { Err(ParseError::Unexpected) }
+            } else if token_code(peek(tokens)) == 4u32 {
+                if payload(peek(tokens)) is
+                    Payload::PBytes(bytes) {
+                        Ok(
+                            Parsed::P(
+                                Surf::SBytes(lexeme_span(peek(tokens)), bytes),
+                                advance(tokens)
+                            )
+                        )
+                    }
+                    Payload::PIdent(_) { Err(ParseError::Unexpected) }
+                    Payload::PNum(_) { Err(ParseError::Unexpected) }
+                    Payload::PNumU32(_) { Err(ParseError::Unexpected) }
+                    Payload::PStr(_) { Err(ParseError::Unexpected) }
+                    Payload::PNone { Err(ParseError::Unexpected) }
+            } else if token_code(peek(tokens)) == 15u32 {
+                let after_type = advance(tokens)
+                if payload(peek(after_type)) is
+                    Payload::PNum(n) {
+                        Ok(
+                            Parsed::P(
+                                Surf::SType(lexeme_span(peek(tokens)), n),
+                                advance(after_type)
+                            )
+                        )
+                    }
+                    Payload::PNumU32(_) { Err(ParseError::Unexpected) }
+                    Payload::PIdent(_) {
+                        Ok(Parsed::P(Surf::SType(lexeme_span(peek(tokens)), 0u32), after_type))
+                    }
+                    Payload::PStr(_) {
+                        Ok(Parsed::P(Surf::SType(lexeme_span(peek(tokens)), 0u32), after_type))
+                    }
+                    Payload::PBytes(_) {
+                        Ok(Parsed::P(Surf::SType(lexeme_span(peek(tokens)), 0u32), after_type))
+                    }
+                    Payload::PNone {
+                        Ok(Parsed::P(Surf::SType(lexeme_span(peek(tokens)), 0u32), after_type))
+                    }
+            } else if token_code(peek(tokens)) == 13u32 {
+                Ok(Parsed::P(Surf::SProp(lexeme_span(peek(tokens))), advance(tokens)))
+            } else if token_code(peek(tokens)) == 36u32 {
+                if parse_arg(k, advance(tokens), in_type) is
+                    Err(e) { Err(e) }
+                    Ok(Parsed::P(inner, rest)) {
+                        if at(rest, Tag::TColon) {
+                            if skip_newlines(k, advance(rest)) is
+                                Err(e) { Err(e) }
+                                Ok(ty_tokens) {
+                                    if parse_type_expr(k, ty_tokens) is
+                                        Err(e) { Err(e) }
+                                        Ok(Parsed::P(ty, after_ty)) {
+                                            if expect(after_ty, Tag::TRParen) is
+                                                Err(e) { Err(e) }
+                                                Ok(after) {
+                                                    Ok(
+                                                        Parsed::P(
+                                                            Surf::SAscribe(
+                                                                lexeme_span(peek(tokens)),
+                                                                inner,
+                                                                ty
+                                                            ),
+                                                            after
+                                                        )
+                                                    )
+                                                }
+                                        }
+                                }
+                        } else {
+                            if expect(rest, Tag::TRParen) is
+                                Err(e) { Err(e) }
+                                Ok(after) {
+                                    Ok(
+                                        Parsed::P(
+                                            Surf::SParen(lexeme_span(peek(tokens)), inner),
+                                            after
+                                        )
+                                    )
+                                }
+                        }
+                    }
+            } else if token_code(peek(tokens)) == 40u32 {
+                parse_block(k, tokens)
+            } else if at(tokens, Tag::TIf) {
+                cond::parse_if(k, tokens)
+            } else if token_code(peek(tokens)) == 8u32 {
+                parse_fn_expr(k, tokens, in_type)
+            } else {
+                Err(ParseError::Unexpected)
+            }
+        }
+}
+
+pub fn parse_assert_eq(fuel: Nat, tokens: List[lexer::Lexeme]): Result[Parsed[Surf], ParseError] {
+    let span = lexeme_span(peek(tokens))
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if expect(tokens, Tag::TAssertEq) is
+                Err(e) { Err(e) }
+                Ok(after_head) {
+                    if expect(after_head, Tag::TLParen) is
+                        Err(e) { Err(e) }
+                        Ok(after_open) {
+                            if parse_expr(k, after_open) is
+                                Err(e) { Err(e) }
+                                Ok(Parsed::P(lhs, rest)) {
+                                    if expect(rest, Tag::TComma) is
+                                        Err(e) { Err(e) }
+                                        Ok(after_comma) {
+                                            if parse_expr(k, after_comma) is
+                                                Err(e) { Err(e) }
+                                                Ok(Parsed::P(rhs, rest2)) {
+                                                    if expect(rest2, Tag::TRParen) is
+                                                        Err(e) { Err(e) }
+                                                        Ok(after_close) {
+                                                            Ok(
+                                                                Parsed::P(
+                                                                    Surf::SAssert(span, lhs, rhs),
+                                                                    after_close
+                                                                )
+                                                            )
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+}

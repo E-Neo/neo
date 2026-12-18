@@ -9,295 +9,459 @@ use super::runtime
 use super::wasm
 
 pub fn build_ctors(sigs: List[elab::CtorSig]): List[CtorEntry] {
-  if sigs is Nil { Nil }
-  Cons(sig, rest) {
-    if sig is elab::CtorSig::CSig(name, enum_name, index, num_params, num_fields, _) {
-      Cons(
-              CtorEntry::CEntry(name, enum_name, index, num_params, num_fields),
-              build_ctors(rest)
-            )
-    }
-  }
+    if sigs is
+        Nil { Nil }
+        Cons(sig, rest) {
+            if sig is
+                elab::CtorSig::CSig(name, enum_name, index, num_params, num_fields, _) {
+                    Cons(
+                        CtorEntry::CEntry(name, enum_name, index, num_params, num_fields),
+                        build_ctors(rest)
+                    )
+                }
+        }
 }
 
 pub fn build_entries(
-  defs: List[elab::GlobalDef],
-  index: U32,
-  sigs: List[elab::GlobalSig]
+    defs: List[elab::GlobalDef],
+    index: U32,
+    sigs: List[elab::GlobalSig]
 ): List[FnEntry] {
-  if defs is Nil { Nil }
-  Cons(def, rest) {
-    if def is elab::GlobalDef::GDef(name, ty, _, _) {
-      {
-              let doms = codegen::shapes::def_runtime_doms(sigs, name, ty)
-              let num_types = codegen::shapes::count_type_params(1000u32, ty)
-              Cons(
-                FnEntry::FEntry(name, index, codegen::shapes::count_types(doms), num_types, 0u32, 0u32),
-                build_entries(rest, index + 1u32, sigs)
-              )
-            }
-    }
-  }
+    if defs is
+        Nil { Nil }
+        Cons(def, rest) {
+            if def is
+                elab::GlobalDef::GDef(name, ty, _, _) {
+                    let doms = codegen::shapes::def_runtime_doms(sigs, name, ty)
+                    let num_types = codegen::shapes::count_type_params(1000u32, ty)
+                    Cons(
+                        FnEntry::FEntry(
+                            name,
+                            index,
+                            codegen::shapes::count_types(doms),
+                            num_types,
+                            0u32,
+                            0u32
+                        ),
+                        build_entries(rest, index + 1u32, sigs)
+                    )
+                }
+        }
 }
 
 pub fn def_sig(def: elab::GlobalDef, sigs: List[elab::GlobalSig]): wasm::FnSig {
-  if def is elab::GlobalDef::GDef(name, ty, _, _) {
-    {
-          let doms = codegen::shapes::def_runtime_doms(sigs, name, ty)
-          wasm::FnSig::Sig(
-            codegen::shapes::repeat_i32(1000u32, codegen::shapes::count_types(doms)),
-            Cons(wasm::i32_type(), Nil)
-          )
+    if def is
+        elab::GlobalDef::GDef(name, ty, _, _) {
+            let doms = codegen::shapes::def_runtime_doms(sigs, name, ty)
+            wasm::FnSig::Sig(
+                codegen::shapes::repeat_i32(1000u32, codegen::shapes::count_types(doms)),
+                Cons(wasm::i32_type(), Nil)
+            )
         }
-  }
 }
 
-pub fn build_sigs(
-  defs: List[elab::GlobalDef],
-  sigs: List[elab::GlobalSig]
-): List[wasm::FnSig] {
-  if defs is Nil { Nil }
-  Cons(def, rest) { Cons(def_sig(def, sigs), build_sigs(rest, sigs)) }
+pub fn build_sigs(defs: List[elab::GlobalDef], sigs: List[elab::GlobalSig]): List[wasm::FnSig] {
+    if defs is
+        Nil { Nil }
+        Cons(def, rest) { Cons(def_sig(def, sigs), build_sigs(rest, sigs)) }
 }
 
 pub fn build_exports(defs: List[elab::GlobalDef], index: U32): List[wasm::ExportDef] {
-  if defs is Nil { Nil }
-  Cons(def, rest) {
-    if def is elab::GlobalDef::GDef(name, _, _, _) {
-      Cons(
-              wasm::ExportDef::Exp(name, wasm::ExportKind::EFunc, index),
-              build_exports(rest, index + 1u32)
-            )
-    }
-  }
+    if defs is
+        Nil { Nil }
+        Cons(def, rest) {
+            if def is
+                elab::GlobalDef::GDef(name, _, _, _) {
+                    Cons(
+                        wasm::ExportDef::Exp(name, wasm::ExportKind::EFunc, index),
+                        build_exports(rest, index + 1u32)
+                    )
+                }
+        }
 }
 
 pub fn compile_def(
-  fuel: U32,
-  def: elab::GlobalDef,
-  index: U32,
-  type_index: U32,
-  sigs: List[elab::GlobalSig],
-  ctors: List[CtorEntry],
-  entries: List[FnEntry],
-  lits: List[LitEntry],
-  tag_base: U32
+    fuel: U32,
+    def: elab::GlobalDef,
+    index: U32,
+    type_index: U32,
+    sigs: List[elab::GlobalSig],
+    ctors: List[CtorEntry],
+    entries: List[FnEntry],
+    lits: List[LitEntry],
+    tag_base: U32
 ): Result[wasm::FuncDef, LowerError] {
-  if def is elab::GlobalDef::GDef(name, ty, body, _) {
-    {
-          let doms = codegen::shapes::def_runtime_doms(sigs, name, ty)
-          let arity = codegen::shapes::count_types(doms)
-          let env = codegen::shapes::entry_env(fuel, doms, 0u32, Nil)
-          if codegen::gen_app::gen(fuel, body, ctors, entries, lits, tag_base, env, arity, True) is Err(e) { Err(e) }
-          Ok(compiled) {
-            if compiled is Gen::G(code, next) {
-              {
-                          let extra = if next < arity { 0u32 } else { next - arity }
-                          Ok(wasm::FuncDef::Fn(type_index, codegen::shapes::repeat_i32(fuel, extra), codegen::emit::render_code(code)))
+    if def is
+        elab::GlobalDef::GDef(name, ty, body, _) {
+            let doms = codegen::shapes::def_runtime_doms(sigs, name, ty)
+            let arity = codegen::shapes::count_types(doms)
+            let env = codegen::shapes::entry_env(fuel, doms, 0u32, Nil)
+            if codegen::gen_app::gen(
+                fuel,
+                body,
+                ctors,
+                entries,
+                lits,
+                tag_base,
+                env,
+                arity,
+                True
+            ) is
+                Err(e) {
+                    Err(e)
+                }
+                Ok(compiled) {
+                    if compiled is
+                        Gen::G(code, next) {
+                            let extra = if next < arity { 0u32 } else { next - arity }
+                            Ok(
+                                wasm::FuncDef::Fn(
+                                    type_index,
+                                    codegen::shapes::repeat_i32(fuel, extra),
+                                    codegen::emit::render_code(code)
+                                )
+                            )
                         }
-            }
-          }
+                }
         }
-  }
 }
 
 pub fn compile_funcs(
-  fuel: U32,
-  defs: List[elab::GlobalDef],
-  index: U32,
-  type_index: U32,
-  sigs: List[elab::GlobalSig],
-  ctors: List[CtorEntry],
-  entries: List[FnEntry],
-  lits: List[LitEntry],
-  tag_base: U32
+    fuel: U32,
+    defs: List[elab::GlobalDef],
+    index: U32,
+    type_index: U32,
+    sigs: List[elab::GlobalSig],
+    ctors: List[CtorEntry],
+    entries: List[FnEntry],
+    lits: List[LitEntry],
+    tag_base: U32
 ): Result[List[wasm::FuncDef], LowerError] {
-  if defs is Nil { Ok(Nil) }
-  Cons(def, rest) {
-    if compile_def(
-          fuel,
-          def,
-          index,
-          type_index,
-          sigs,
-          ctors,
-          entries,
-          lits,
-          tag_base
-        ) is Err(e) { Err(e) }
-    Ok(func) {
-      if compile_funcs(
-              fuel - 1u32,
-              rest,
-              index + 1u32,
-              type_index + 1u32,
-              sigs,
-              ctors,
-              entries,
-              lits,
-              tag_base
-            ) is Err(e) { Err(e) }
-      Ok(funcs) { Ok(Cons(func, funcs)) }
-    }
-  }
+    if defs is
+        Nil { Ok(Nil) }
+        Cons(def, rest) {
+            if compile_def(
+                fuel,
+                def,
+                index,
+                type_index,
+                sigs,
+                ctors,
+                entries,
+                lits,
+                tag_base
+            ) is
+                Err(e) {
+                    Err(e)
+                }
+                Ok(func) {
+                    if compile_funcs(
+                        fuel - 1u32,
+                        rest,
+                        index + 1u32,
+                        type_index + 1u32,
+                        sigs,
+                        ctors,
+                        entries,
+                        lits,
+                        tag_base
+                    ) is
+                        Err(e) {
+                            Err(e)
+                        }
+                        Ok(funcs) { Ok(Cons(func, funcs)) }
+                }
+        }
 }
 
 pub fn closure_tag(): U32 { 2147483647u32 }
 
 pub fn count_defs(defs: List[elab::GlobalDef]): U32 {
-  if defs is Nil { 0u32 }
-  Cons(_, rest) { 1u32 + count_defs(rest) }
+    if defs is
+        Nil { 0u32 }
+        Cons(_, rest) { 1u32 + count_defs(rest) }
 }
 
-pub fn assign_closures(
-  entries: List[FnEntry],
-  base: U32,
-  slot: U32
-): List[FnEntry] {
-  if entries is Nil { Nil }
-  Cons(entry, rest) {
-    if entry is FnEntry::FEntry(name, index, arity, num_params, _, _) {
-      if arity == 1u32 {
-        if num_params == 0u32 {
-          Cons(
-                      FnEntry::FEntry(
-                        name,
-                        index,
-                        arity,
-                        num_params,
-                        slot,
-                        base + slot * 8u32
-                      ),
-                      assign_closures(rest, base, slot + 1u32)
-                    )
+pub fn assign_closures(entries: List[FnEntry], base: U32, slot: U32): List[FnEntry] {
+    if entries is
+        Nil { Nil }
+        Cons(entry, rest) {
+            if entry is
+                FnEntry::FEntry(name, index, arity, num_params, _, _) {
+                    if arity == 1u32 and num_params == 0u32 {
+                        Cons(
+                            FnEntry::FEntry(
+                                name,
+                                index,
+                                arity,
+                                num_params,
+                                slot,
+                                base + slot * 8u32
+                            ),
+                            assign_closures(rest, base, slot + 1u32)
+                        )
+                    } else {
+                        Cons(entry, assign_closures(rest, base, slot))
+                    }
+                }
         }
-        else { Cons(entry, assign_closures(rest, base, slot)) }
-      }
-      else { Cons(entry, assign_closures(rest, base, slot)) }
-    }
-  }
 }
 
 pub fn count_static(entries: List[FnEntry]): U32 {
-  if entries is Nil { 0u32 }
-  Cons(entry, rest) { if entry is FnEntry::FEntry(_, _, arity, num_params, _, _) { if arity == 1u32 { if num_params == 0u32 { 1u32 + count_static(rest) } else { count_static(rest) } } else { count_static(rest) } } }
+    if entries is
+        Nil { 0u32 }
+        Cons(entry, rest) {
+            if entry is
+                FnEntry::FEntry(_, _, arity, num_params, _, _) {
+                    if arity == 1u32 and num_params == 0u32 {
+                        1u32 + count_static(rest)
+                    } else {
+                        count_static(rest)
+                    }
+                }
+        }
 }
 
 pub fn closure_count(entries: List[FnEntry]): U32 {
-  if entries is Nil { 0u32 }
-  Cons(entry, rest) { if entry is FnEntry::FEntry(_, _, arity, num_params, _, addr) { if addr == 0u32 { closure_count(rest) } else { if arity == 1u32 { if num_params == 0u32 { 1u32 + closure_count(rest) } else { closure_count(rest) } } else { closure_count(rest) } } } }
+    if entries is
+        Nil { 0u32 }
+        Cons(entry, rest) {
+            if entry is
+                FnEntry::FEntry(_, _, arity, num_params, _, addr) {
+                    if addr == 0u32 {
+                        closure_count(rest)
+                    } else if arity == 1u32 and num_params == 0u32 {
+                        1u32 + closure_count(rest)
+                    } else {
+                        closure_count(rest)
+                    }
+                }
+        }
 }
 
 pub fn closure_blob(entries: List[FnEntry], acc: Bytes): Bytes {
-  if entries is Nil { acc }
-  Cons(entry, rest) {
-    if entry is FnEntry::FEntry(_, _, _, _, slot, addr) {
-      if addr == 0u32 { closure_blob(rest, acc) }
-      else {
-        closure_blob(
-                  rest,
-                  acc.concat(codegen::literals::le32_bytes(closure_tag())).concat(codegen::literals::le32_bytes(slot))
-                )
-      }
-    }
-  }
+    if entries is
+        Nil { acc }
+        Cons(entry, rest) {
+            if entry is
+                FnEntry::FEntry(_, _, _, _, slot, addr) {
+                    if addr == 0u32 {
+                        closure_blob(rest, acc)
+                    } else {
+                        closure_blob(
+                            rest,
+                            acc
+                                .concat(codegen::literals::le32_bytes(closure_tag()))
+                                .concat(codegen::literals::le32_bytes(slot))
+                        )
+                    }
+                }
+        }
 }
 
 pub fn build_wrappers(entries: List[FnEntry]): List[wasm::FuncDef] {
-  if entries is Nil { Nil }
-  Cons(entry, rest) {
-    if entry is FnEntry::FEntry(_, index, _, _, _, addr) {
-      if addr == 0u32 { build_wrappers(rest) }
-      else {
-        Cons(
-                  wasm::FuncDef::Fn(
-                    codegen::emit::sig_binary(),
-                    Nil,
-                    codegen::ops::local_get(1u32).concat(codegen::ops::call(index))
-                  ),
-                  build_wrappers(rest)
-                )
-      }
-    }
-  }
+    if entries is
+        Nil { Nil }
+        Cons(entry, rest) {
+            if entry is
+                FnEntry::FEntry(_, index, _, _, _, addr) {
+                    if addr == 0u32 {
+                        build_wrappers(rest)
+                    } else {
+                        Cons(
+                            wasm::FuncDef::Fn(
+                                codegen::emit::sig_binary(),
+                                Nil,
+                                codegen::ops::local_get(1u32).concat(codegen::ops::call(index))
+                            ),
+                            build_wrappers(rest)
+                        )
+                    }
+                }
+        }
 }
 
-pub fn table_indices(
-  entries: List[FnEntry],
-  wrapper_base: U32
-): List[U32] {
-  if entries is Nil { Nil }
-  Cons(entry, rest) { if entry is FnEntry::FEntry(_, _, _, _, slot, addr) { if addr == 0u32 { table_indices(rest, wrapper_base) } else { Cons(wrapper_base + slot, table_indices(rest, wrapper_base)) } } }
+pub fn table_indices(entries: List[FnEntry], wrapper_base: U32): List[U32] {
+    if entries is
+        Nil { Nil }
+        Cons(entry, rest) {
+            if entry is
+                FnEntry::FEntry(_, _, _, _, slot, addr) {
+                    if addr == 0u32 {
+                        table_indices(rest, wrapper_base)
+                    } else {
+                        Cons(wrapper_base + slot, table_indices(rest, wrapper_base))
+                    }
+                }
+        }
 }
 
 pub fn alloc_sig(): wasm::FnSig {
-  wasm::FnSig::Sig(
-    Cons(wasm::i32_type(), Nil),
-    Cons(wasm::i32_type(), Nil)
-  )
+    wasm::FnSig::Sig(Cons(wasm::i32_type(), Nil), Cons(wasm::i32_type(), Nil))
 }
 
 pub fn binary_sig(): wasm::FnSig {
-  wasm::FnSig::Sig(
-    Cons(wasm::i32_type(), Cons(wasm::i32_type(), Nil)),
-    Cons(wasm::i32_type(), Nil)
-  )
+    wasm::FnSig::Sig(
+        Cons(wasm::i32_type(), Cons(wasm::i32_type(), Nil)),
+        Cons(wasm::i32_type(), Nil)
+    )
 }
 
 pub fn ternary_sig(): wasm::FnSig {
-  wasm::FnSig::Sig(
-    Cons(
-      wasm::i32_type(),
-      Cons(wasm::i32_type(), Cons(wasm::i32_type(), Nil))
-    ),
-    Cons(wasm::i32_type(), Nil)
-  )
+    wasm::FnSig::Sig(
+        Cons(wasm::i32_type(), Cons(wasm::i32_type(), Cons(wasm::i32_type(), Nil))),
+        Cons(wasm::i32_type(), Nil)
+    )
 }
 
 pub fn runtime_sigs(rest: List[wasm::FnSig]): List[wasm::FnSig] {
-  Cons(binary_sig(), Cons(ternary_sig(), rest))
+    Cons(binary_sig(), Cons(ternary_sig(), rest))
 }
 
 pub fn runtime_funcs(rest: List[wasm::FuncDef]): List[wasm::FuncDef] {
-  Cons(
-    runtime::eq_func(codegen::emit::sig_binary()),
     Cons(
-      runtime::concat_func(codegen::emit::sig_binary()),
-      Cons(
-        runtime::slice_func(codegen::emit::sig_ternary()),
+        runtime::eq_func(codegen::emit::sig_binary()),
         Cons(
-          runtime::get_func(codegen::emit::sig_binary()),
-          Cons(
-            runtime::from_u32_func(codegen::emit::sig_unary()),
-            Cons(runtime::utf8_func(codegen::emit::sig_unary()), rest)
-          )
+            runtime::concat_func(codegen::emit::sig_binary()),
+            Cons(
+                runtime::slice_func(codegen::emit::sig_ternary()),
+                Cons(
+                    runtime::get_func(codegen::emit::sig_binary()),
+                    Cons(
+                        runtime::from_u32_func(codegen::emit::sig_unary()),
+                        Cons(runtime::utf8_func(codegen::emit::sig_unary()), rest)
+                    )
+                )
+            )
         )
-      )
     )
-  )
 }
 
 pub fn alloc_func(): wasm::FuncDef {
-  let choose = codegen::ops::i32_const(20u32).concat(codegen::ops::i32_load(0u32)).concat(codegen::ops::i32_eqz()).concat(b"\x04\x40").concat(codegen::ops::i32_const(8u32)).concat(codegen::ops::i32_load(0u32)).concat(codegen::ops::local_set(1u32)).concat(b"\x05").concat(codegen::ops::i32_const(12u32)).concat(codegen::ops::i32_load(0u32)).concat(codegen::ops::local_set(1u32)).concat(b"\x0b")
-  let endp = codegen::ops::local_get(1u32).concat(codegen::ops::local_get(0u32)).concat(b"\x6a").concat(codegen::ops::local_set(2u32))
-  // Trap if `ptr + size` wrapped past the 32-bit address space.
-  let wrap = codegen::ops::local_get(2u32).concat(codegen::ops::local_get(1u32)).concat(b"\x49").concat(b"\x04\x40").concat(b"\x00").concat(b"\x0b")
-  // Trap if a persistent allocation would reach the live scratch region.
-  let guard = codegen::ops::i32_const(20u32).concat(codegen::ops::i32_load(0u32)).concat(codegen::ops::i32_eqz()).concat(b"\x04\x40").concat(codegen::ops::i32_const(16u32)).concat(codegen::ops::i32_load(0u32)).concat(codegen::ops::i32_eqz()).concat(b"\x04\x40").concat(b"\x05").concat(codegen::ops::local_get(2u32)).concat(codegen::ops::i32_const(16u32)).concat(codegen::ops::i32_load(0u32)).concat(b"\x4b").concat(b"\x04\x40").concat(b"\x00").concat(b"\x0b").concat(b"\x0b").concat(b"\x0b")
-  // Grow when `end` is above the current memory. Compute the page count from
-  // the difference so `end + 65535` cannot wrap near the top of memory.
-  let need = codegen::ops::local_get(2u32).concat(b"\x3f\x00").concat(codegen::ops::i32_const(65536u32)).concat(b"\x6c").concat(b"\x4b").concat(b"\x04\x40")
-  let diff = codegen::ops::local_get(2u32).concat(b"\x3f\x00").concat(codegen::ops::i32_const(65536u32)).concat(b"\x6c").concat(b"\x6b").concat(codegen::ops::local_set(3u32))
-  let pages0 = codegen::ops::local_get(3u32).concat(codegen::ops::i32_const(16u32)).concat(b"\x76").concat(codegen::ops::local_set(4u32))
-  let round = codegen::ops::local_get(3u32).concat(codegen::ops::i32_const(65535u32)).concat(b"\x71").concat(b"\x45").concat(b"\x45").concat(codegen::ops::local_get(4u32)).concat(b"\x6a").concat(codegen::ops::local_set(4u32))
-  // Trap if the memory cannot grow by the requested number of pages.
-  let grow = codegen::ops::local_get(4u32).concat(b"\x40\x00").concat(codegen::ops::i32_const(4294967295u32)).concat(b"\x46").concat(b"\x04\x40").concat(b"\x00").concat(b"\x0b")
-  let need_block = need.concat(diff).concat(pages0).concat(round).concat(grow).concat(b"\x0b")
-  let store = codegen::ops::i32_const(20u32).concat(codegen::ops::i32_load(0u32)).concat(codegen::ops::i32_eqz()).concat(b"\x04\x40").concat(codegen::ops::i32_const(8u32)).concat(codegen::ops::local_get(2u32)).concat(codegen::ops::i32_store(0u32)).concat(b"\x05").concat(codegen::ops::i32_const(12u32)).concat(codegen::ops::local_get(2u32)).concat(codegen::ops::i32_store(0u32)).concat(b"\x0b")
-  let body = choose.concat(endp).concat(wrap).concat(guard).concat(need_block).concat(store).concat(codegen::ops::local_get(1u32))
-  wasm::FuncDef::Fn(
-    codegen::emit::sig_unary(),
-    Cons(wasm::i32_type(), Cons(wasm::i32_type(), Cons(wasm::i32_type(), Cons(wasm::i32_type(), Nil)))),
-    body
-  )
+    let choose = (
+        codegen::ops::i32_const(20u32)
+            .concat(codegen::ops::i32_load(0u32))
+            .concat(codegen::ops::i32_eqz())
+            .concat(b"\x04\x40")
+            .concat(codegen::ops::i32_const(8u32))
+            .concat(codegen::ops::i32_load(0u32))
+            .concat(codegen::ops::local_set(1u32))
+            .concat(b"\x05")
+            .concat(codegen::ops::i32_const(12u32))
+            .concat(codegen::ops::i32_load(0u32))
+            .concat(codegen::ops::local_set(1u32))
+            .concat(b"\x0b")
+    )
+    let endp = (
+        codegen::ops::local_get(1u32)
+            .concat(codegen::ops::local_get(0u32))
+            .concat(b"\x6a")
+            .concat(codegen::ops::local_set(2u32))
+    )
+    // Trap if `ptr + size` wrapped past the 32-bit address space.
+    let wrap = (
+        codegen::ops::local_get(2u32)
+            .concat(codegen::ops::local_get(1u32))
+            .concat(b"\x49")
+            .concat(b"\x04\x40")
+            .concat(b"\x00")
+            .concat(b"\x0b")
+    )
+    // Trap if a persistent allocation would reach the live scratch region.
+    let guard = (
+        codegen::ops::i32_const(20u32)
+            .concat(codegen::ops::i32_load(0u32))
+            .concat(codegen::ops::i32_eqz())
+            .concat(b"\x04\x40")
+            .concat(codegen::ops::i32_const(16u32))
+            .concat(codegen::ops::i32_load(0u32))
+            .concat(codegen::ops::i32_eqz())
+            .concat(b"\x04\x40")
+            .concat(b"\x05")
+            .concat(codegen::ops::local_get(2u32))
+            .concat(codegen::ops::i32_const(16u32))
+            .concat(codegen::ops::i32_load(0u32))
+            .concat(b"\x4b")
+            .concat(b"\x04\x40")
+            .concat(b"\x00")
+            .concat(b"\x0b")
+            .concat(b"\x0b")
+            .concat(b"\x0b")
+    )
+    // Grow when `end` is above the current memory. Compute the page count from
+    // the difference so `end + 65535` cannot wrap near the top of memory.
+    let need = (
+        codegen::ops::local_get(2u32)
+            .concat(b"\x3f\x00")
+            .concat(codegen::ops::i32_const(65536u32))
+            .concat(b"\x6c")
+            .concat(b"\x4b")
+            .concat(b"\x04\x40")
+    )
+    let diff = (
+        codegen::ops::local_get(2u32)
+            .concat(b"\x3f\x00")
+            .concat(codegen::ops::i32_const(65536u32))
+            .concat(b"\x6c")
+            .concat(b"\x6b")
+            .concat(codegen::ops::local_set(3u32))
+    )
+    let pages0 = (
+        codegen::ops::local_get(3u32)
+            .concat(codegen::ops::i32_const(16u32))
+            .concat(b"\x76")
+            .concat(codegen::ops::local_set(4u32))
+    )
+    let round = (
+        codegen::ops::local_get(3u32)
+            .concat(codegen::ops::i32_const(65535u32))
+            .concat(b"\x71")
+            .concat(b"\x45")
+            .concat(b"\x45")
+            .concat(codegen::ops::local_get(4u32))
+            .concat(b"\x6a")
+            .concat(codegen::ops::local_set(4u32))
+    )
+    // Trap if the memory cannot grow by the requested number of pages.
+    let grow = (
+        codegen::ops::local_get(4u32)
+            .concat(b"\x40\x00")
+            .concat(codegen::ops::i32_const(4294967295u32))
+            .concat(b"\x46")
+            .concat(b"\x04\x40")
+            .concat(b"\x00")
+            .concat(b"\x0b")
+    )
+    let need_block = need.concat(diff).concat(pages0).concat(round).concat(grow).concat(b"\x0b")
+    let store = (
+        codegen::ops::i32_const(20u32)
+            .concat(codegen::ops::i32_load(0u32))
+            .concat(codegen::ops::i32_eqz())
+            .concat(b"\x04\x40")
+            .concat(codegen::ops::i32_const(8u32))
+            .concat(codegen::ops::local_get(2u32))
+            .concat(codegen::ops::i32_store(0u32))
+            .concat(b"\x05")
+            .concat(codegen::ops::i32_const(12u32))
+            .concat(codegen::ops::local_get(2u32))
+            .concat(codegen::ops::i32_store(0u32))
+            .concat(b"\x0b")
+    )
+    let body = (
+        choose
+            .concat(endp)
+            .concat(wrap)
+            .concat(guard)
+            .concat(need_block)
+            .concat(store)
+            .concat(codegen::ops::local_get(1u32))
+    )
+    wasm::FuncDef::Fn(
+        codegen::emit::sig_unary(),
+        Cons(
+            wasm::i32_type(),
+            Cons(wasm::i32_type(), Cons(wasm::i32_type(), Cons(wasm::i32_type(), Nil)))
+        ),
+        body
+    )
 }

@@ -19,145 +19,218 @@ use super::tokens::lexeme_span
 use super::tokens::peek
 
 pub fn parse_mod(
-  fuel: Nat,
-  tokens: List[lexer::Lexeme],
-  prefix: String,
-  is_pub: Bool,
-  test_mode: Bool
+    fuel: Nat,
+    tokens: List[lexer::Lexeme],
+    prefix: String,
+    is_pub: Bool,
+    test_mode: Bool
 ): Result[Parsed[Surf], ParseError] {
-  let span = lexeme_span(peek(tokens))
-  if fuel is Zero { Err(ParseError::OutOfFuel) }
-  Succ(k) {
-    if expect(tokens, Tag::TMod) is Err(e) { Err(e) }
-    Ok(after_mod) {
-      if expect_ident(after_mod) is Err(e) { Err(e) }
-      Ok(Parsed::P(name, rest)) {
-        if at(rest, Tag::TSemicolon) { Ok(Parsed::P(Surf::SMod(span, name, is_pub, Surf::ONone), advance(rest))) }
-        else {
-          if expect(rest, Tag::TLBrace) is Err(e) { Err(e) }
-          Ok(after_brace) {
-            if parse_items_until_brace(1000000u32, k, test_mode, after_brace, join_module(prefix, name), Nil) is Err(e) { Err(e) }
-            Ok(Parsed::P(items, after)) { Ok(Parsed::P(Surf::SProgram(items), after)) }
-          }
+    let span = lexeme_span(peek(tokens))
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if expect(tokens, Tag::TMod) is
+                Err(e) { Err(e) }
+                Ok(after_mod) {
+                    if expect_ident(after_mod) is
+                        Err(e) { Err(e) }
+                        Ok(Parsed::P(name, rest)) {
+                            if at(rest, Tag::TSemicolon) {
+                                Ok(
+                                    Parsed::P(
+                                        Surf::SMod(span, name, is_pub, Surf::ONone),
+                                        advance(rest)
+                                    )
+                                )
+                            } else {
+                                if expect(rest, Tag::TLBrace) is
+                                    Err(e) { Err(e) }
+                                    Ok(after_brace) {
+                                        if parse_items_until_brace(
+                                            1000000u32,
+                                            k,
+                                            test_mode,
+                                            after_brace,
+                                            join_module(prefix, name),
+                                            Nil
+                                        ) is
+                                            Err(e) {
+                                                Err(e)
+                                            }
+                                            Ok(Parsed::P(items, after)) {
+                                                Ok(Parsed::P(Surf::SProgram(items), after))
+                                            }
+                                    }
+                            }
+                        }
+                }
         }
-      }
-    }
-  }
 }
 
 pub fn parser_starts_with(value: String, prefix: String): Bool {
-  if value.length() >= prefix.length() { value.slice(0u32, prefix.length()) == prefix } else { False }
+    if value.length() >= prefix.length() {
+        value.slice(0u32, prefix.length()) == prefix
+    } else {
+        False
+    }
 }
 
 pub fn parser_drop_prefix(value: String, prefix: String): String {
-  value.slice(prefix.length(), value.length())
+    value.slice(prefix.length(), value.length())
 }
 
 pub fn last_sep_index(fuel: Nat, value: String, index: U32, last: U32): U32 {
-  if fuel is Zero { last }
-  Succ(k) { if index + 1u32 >= value.length() { last } else { if value.slice(index, index + 2u32) == "::" { last_sep_index(k, value, index + 1u32, index) } else { last_sep_index(k, value, index + 1u32, last) } } }
+    if fuel is
+        Zero { last }
+        Succ(k) {
+            if index + 1u32 >= value.length() {
+                last
+            } else if value.slice(index, index + 2u32) == "::" {
+                last_sep_index(k, value, index + 1u32, index)
+            } else {
+                last_sep_index(k, value, index + 1u32, last)
+            }
+        }
 }
 
 pub fn parent_module(value: String): String {
-  if last_sep_index(1000, value, 0u32, 0u32) == 0u32 { "" } else { value.slice(0u32, last_sep_index(1000, value, 0u32, 0u32)) }
+    if last_sep_index(1000, value, 0u32, 0u32) == 0u32 {
+        ""
+    } else {
+        value.slice(0u32, last_sep_index(1000, value, 0u32, 0u32))
+    }
 }
 
 pub fn strip_super(fuel: Nat, prefix: String, path: String): BasePath {
-  if fuel is Zero { BasePath::Base(prefix, path) }
-  Succ(k) { if path == "super" { BasePath::Base(parent_module(prefix), "") } else { if parser_starts_with(path, "super::") { strip_super(k, parent_module(prefix), parser_drop_prefix(path, "super::")) } else { BasePath::Base(prefix, path) } } }
+    if fuel is
+        Zero { BasePath::Base(prefix, path) }
+        Succ(k) {
+            if path == "super" {
+                BasePath::Base(parent_module(prefix), "")
+            } else if parser_starts_with(path, "super::") {
+                strip_super(k, parent_module(prefix), parser_drop_prefix(path, "super::"))
+            } else {
+                BasePath::Base(prefix, path)
+            }
+        }
 }
 
 pub fn abs_use_path(fuel: Nat, prefix: String, path: String): String {
-  if path == "super" { parent_module(prefix) } else { if parser_starts_with(path, "super::") { if strip_super(fuel, prefix, path) is BasePath::Base(base, rest) { if rest == "" { base } else { join_module(base, rest) } } } else { if path == "self" { prefix } else { if parser_starts_with(path, "self::") { join_module(prefix, parser_drop_prefix(path, "self::")) } else { path } } } }
+    if path == "super" {
+        parent_module(prefix)
+    } else if parser_starts_with(path, "super::") {
+        if strip_super(fuel, prefix, path) is
+            BasePath::Base(base, rest) {
+                if rest == "" { base } else { join_module(base, rest) }
+            }
+    } else if path == "self" {
+        prefix
+    } else if parser_starts_with(path, "self::") {
+        join_module(prefix, parser_drop_prefix(path, "self::"))
+    } else {
+        path
+    }
 }
 
 pub fn abs_use_tree(fuel: Nat, prefix: String, tree: Surf): Surf {
-  if tree is Surf::SUseName(span, path, alias) {
-    Surf::SUseName(
-          span,
-          abs_use_path(fuel, prefix, path),
-          alias
-        )
-  }
-  Surf::SUseGlob(span, path) { Surf::SUseGlob(span, abs_use_path(fuel, prefix, path)) }
-  Surf::SUseGroup(span, base, trees) {
-    Surf::SUseGroup(
-          span,
-          abs_use_path(fuel, prefix, base),
-          abs_use_trees(1000, prefix, surface::to_list(1000, trees), Nil)
-        )
-  }
-  Surf::SNil { tree }
-  Surf::SCons(_, _) { tree }
-  Surf::ONone { tree }
-  Surf::OSome(_) { tree }
-  Surf::SProgram(_) { tree }
-  Surf::SMod(_, _, _, _) { tree }
-  Surf::SUse(_, _, _, _) { tree }
-  Surf::SEnum(_, _, _, _, _, _) { tree }
-  Surf::SCtor(_, _, _, _) { tree }
-  Surf::SField(_, _, _) { tree }
-  Surf::SFn(_, _, _, _, _, _, _, _) { tree }
-  Surf::SImpl(_, _, _, _) { tree }
-  Surf::SExtern(_, _, _, _, _, _, _) { tree }
-  Surf::SParam(_, _, _, _, _) { tree }
-  Surf::SBlock(_, _, _) { tree }
-  Surf::SBinding(_, _, _, _, _) { tree }
-  Surf::SBinder(_, _, _, _) { tree }
-  Surf::SArm(_, _, _) { tree }
-  Surf::SPatWild(_) { tree }
-  Surf::SPatVar(_, _) { tree }
-  Surf::SPatCtor(_, _, _) { tree }
-  Surf::SVar(_, _) { tree }
-  Surf::SPath(_, _) { tree }
-  Surf::SNum(_, _) { tree }
-  Surf::SNumU32(_, _) { tree }
-  Surf::SStr(_, _) { tree }
-  Surf::SBytes(_, _) { tree }
-  Surf::SType(_, _) { tree }
-  Surf::SProp(_) { tree }
-  Surf::SFnType(_, _, _) { tree }
-  Surf::SFnLam(_, _, _) { tree }
-  Surf::SApp(_, _, _, _) { tree }
-  Surf::SMethod(_, _, _, _, _, _) { tree }
-  Surf::SBin(_, _, _, _) { tree }
-  Surf::SMatch(_, _, _) { tree }
-  Surf::SEq(_, _, _) { tree }
-  Surf::SRefl(_) { tree }
-  Surf::SAscribe(_, _, _) { tree }
-  Surf::SParen(_, _) { tree }
-  Surf::SAssert(_, _, _) { tree }
+    if tree is
+        Surf::SUseName(span, path, alias) {
+            Surf::SUseName(span, abs_use_path(fuel, prefix, path), alias)
+        }
+        Surf::SUseGlob(span, path) { Surf::SUseGlob(span, abs_use_path(fuel, prefix, path)) }
+        Surf::SUseGroup(span, base, trees) {
+            Surf::SUseGroup(
+                span,
+                abs_use_path(fuel, prefix, base),
+                abs_use_trees(1000, prefix, surface::to_list(1000, trees), Nil)
+            )
+        }
+        Surf::SNil { tree }
+        Surf::SCons(_, _) { tree }
+        Surf::ONone { tree }
+        Surf::OSome(_) { tree }
+        Surf::SProgram(_) { tree }
+        Surf::SMod(_, _, _, _) { tree }
+        Surf::SUse(_, _, _, _) { tree }
+        Surf::SEnum(_, _, _, _, _, _) { tree }
+        Surf::SCtor(_, _, _, _) { tree }
+        Surf::SField(_, _, _) { tree }
+        Surf::SFn(_, _, _, _, _, _, _, _) { tree }
+        Surf::SImpl(_, _, _, _) { tree }
+        Surf::SExtern(_, _, _, _, _, _, _) { tree }
+        Surf::SParam(_, _, _, _, _) { tree }
+        Surf::SBlock(_, _, _) { tree }
+        Surf::SBinding(_, _, _, _, _) { tree }
+        Surf::SBinder(_, _, _, _) { tree }
+        Surf::SArm(_, _, _) { tree }
+        Surf::SPatWild(_) { tree }
+        Surf::SPatVar(_, _) { tree }
+        Surf::SPatCtor(_, _, _) { tree }
+        Surf::SVar(_, _) { tree }
+        Surf::SPath(_, _) { tree }
+        Surf::SNum(_, _) { tree }
+        Surf::SNumU32(_, _) { tree }
+        Surf::SStr(_, _) { tree }
+        Surf::SBytes(_, _) { tree }
+        Surf::SType(_, _) { tree }
+        Surf::SProp(_) { tree }
+        Surf::SFnType(_, _, _) { tree }
+        Surf::SFnLam(_, _, _) { tree }
+        Surf::SApp(_, _, _, _) { tree }
+        Surf::SMethod(_, _, _, _, _, _) { tree }
+        Surf::SBin(_, _, _, _) { tree }
+        Surf::SMatch(_, _, _) { tree }
+        Surf::SEq(_, _, _) { tree }
+        Surf::SRefl(_) { tree }
+        Surf::SAscribe(_, _, _) { tree }
+        Surf::SParen(_, _) { tree }
+        Surf::SAssert(_, _, _) { tree }
 }
 
 pub fn abs_use_trees(fuel: Nat, prefix: String, trees: List[Surf], acc: List[Surf]): Surf {
-  if fuel is Zero { surf_of_list(list_reverse[Surf](acc, Nil)) }
-  Succ(k) {
-    if trees is Nil { surf_of_list(list_reverse[Surf](acc, Nil)) }
-    Cons(tree, rest) { abs_use_trees(k, prefix, rest, Cons(abs_use_tree(k, prefix, tree), acc)) }
-  }
+    if fuel is
+        Zero { surf_of_list(list_reverse[Surf](acc, Nil)) }
+        Succ(k) {
+            if trees is
+                Nil { surf_of_list(list_reverse[Surf](acc, Nil)) }
+                Cons(tree, rest) {
+                    abs_use_trees(k, prefix, rest, Cons(abs_use_tree(k, prefix, tree), acc))
+                }
+        }
 }
 
 pub fn parse_use(
-  fuel: Nat,
-  tokens: List[lexer::Lexeme],
-  prefix: String,
-  is_pub: Bool
+    fuel: Nat,
+    tokens: List[lexer::Lexeme],
+    prefix: String,
+    is_pub: Bool
 ): Result[Parsed[Surf], ParseError] {
-  let span = lexeme_span(peek(tokens))
-  if fuel is Zero { Err(ParseError::OutOfFuel) }
-  Succ(k) {
-    if expect(tokens, Tag::TUse) is Err(e) { Err(e) }
-    Ok(after_use) {
-      if parse_use_tree(k, after_use) is Err(e) { Err(e) }
-      Ok(Parsed::P(tree, rest)) {
-        if at_terminator(rest) {
-          Ok(Parsed::P(
-                      Surf::SUse(span, prefix, is_pub, abs_use_tree(1000, prefix, tree)),
-                      rest
-                    ))
+    let span = lexeme_span(peek(tokens))
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if expect(tokens, Tag::TUse) is
+                Err(e) { Err(e) }
+                Ok(after_use) {
+                    if parse_use_tree(k, after_use) is
+                        Err(e) { Err(e) }
+                        Ok(Parsed::P(tree, rest)) {
+                            if at_terminator(rest) {
+                                Ok(
+                                    Parsed::P(
+                                        Surf::SUse(
+                                            span,
+                                            prefix,
+                                            is_pub,
+                                            abs_use_tree(1000, prefix, tree)
+                                        ),
+                                        rest
+                                    )
+                                )
+                            } else {
+                                Err(ParseError::Unexpected)
+                            }
+                        }
+                }
         }
-        else { Err(ParseError::Unexpected) }
-      }
-    }
-  }
 }

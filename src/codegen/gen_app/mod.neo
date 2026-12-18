@@ -1,0 +1,524 @@
+use super::super::elab
+use super::super::kernel::core
+use super::AppSpine
+use super::Code
+use super::CtorEntry
+use super::FnEntry
+use super::Gen
+use super::LitEntry
+use super::LowerError
+use super::RPrim
+use super::SynthOp
+use self::gen_const::gen_const_app
+
+pub mod gen_const;
+
+pub fn is_do_name(name: String): Bool {
+    if name == "do:file::read" {
+        True
+    } else if name == "do:file::write" {
+        True
+    } else if name == "do:dir::list" {
+        True
+    } else if name == "do:env::args" {
+        True
+    } else if name == "do:stdout::write" {
+        True
+    } else if name == "do:stderr::write" {
+        True
+    } else {
+        name == "do:exit"
+    }
+}
+
+pub fn gen_apply_args(
+    fuel: U32,
+    closure: U32,
+    args: List[core::Tm],
+    ctors: List[CtorEntry],
+    entries: List[FnEntry],
+    lits: List[LitEntry],
+    tag_base: U32,
+    env: List[U32],
+    next: U32,
+    acc: Code
+): Result[Gen, LowerError] {
+    if fuel == 0u32 {
+        Err(LowerError::LErOutOfFuel)
+    } else {
+        if args is
+            Nil {
+                Ok(
+                    Gen::G(
+                        codegen::emit::code_append(
+                            acc,
+                            codegen::literals::code_chunk(codegen::ops::local_get(closure))
+                        ),
+                        next
+                    )
+                )
+            }
+            Cons(arg, rest) {
+                if gen(
+                    fuel - 1u32,
+                    arg,
+                    ctors,
+                    entries,
+                    lits,
+                    tag_base,
+                    env,
+                    next,
+                    False
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(compiled) {
+                        if compiled is
+                            Gen::G(arg_code, next_one) {
+                                let head = codegen::emit::code_append(
+                                    codegen::literals::code_chunk(codegen::ops::local_get(closure)),
+                                    arg_code
+                                )
+                                let tail = (
+                                    codegen::ops::local_get(closure)
+                                        .concat(codegen::ops::i32_load(4u32))
+                                        .concat(
+                                        codegen::ops::call_indirect(codegen::emit::sig_binary())
+                                    )
+                                        .concat(codegen::ops::local_set(closure))
+                                )
+                                let apply = codegen::emit::code_append(
+                                    head,
+                                    codegen::literals::code_chunk(tail)
+                                )
+                                gen_apply_args(
+                                    fuel - 1u32,
+                                    closure,
+                                    rest,
+                                    ctors,
+                                    entries,
+                                    lits,
+                                    tag_base,
+                                    env,
+                                    next_one,
+                                    codegen::emit::code_append(acc, apply)
+                                )
+                            }
+                    }
+            }
+    }
+}
+
+pub fn gen_apply_value(
+    fuel: U32,
+    head: core::Tm,
+    args: List[core::Tm],
+    ctors: List[CtorEntry],
+    entries: List[FnEntry],
+    lits: List[LitEntry],
+    tag_base: U32,
+    env: List[U32],
+    next: U32
+): Result[Gen, LowerError] {
+    if fuel == 0u32 {
+        Err(LowerError::LErOutOfFuel)
+    } else {
+        if gen(fuel - 1u32, head, ctors, entries, lits, tag_base, env, next, False) is
+            Err(e) {
+                Err(e)
+            }
+            Ok(compiled) {
+                if compiled is
+                    Gen::G(code, next_one) {
+                        let closure = next_one
+                        gen_apply_args(
+                            fuel - 1u32,
+                            closure,
+                            args,
+                            ctors,
+                            entries,
+                            lits,
+                            tag_base,
+                            env,
+                            next_one + 1u32,
+                            codegen::emit::code_append(
+                                code,
+                                codegen::literals::code_chunk(codegen::ops::local_set(closure))
+                            )
+                        )
+                    }
+            }
+    }
+}
+
+pub fn gen_spine(
+    fuel: U32,
+    head: core::Tm,
+    args: List[core::Tm],
+    ctors: List[CtorEntry],
+    entries: List[FnEntry],
+    lits: List[LitEntry],
+    tag_base: U32,
+    env: List[U32],
+    next: U32,
+    tail: Bool
+): Result[Gen, LowerError] {
+    if fuel == 0u32 {
+        Err(LowerError::LErOutOfFuel)
+    } else {
+        if head is
+            core::Tm::Const(name) {
+                gen_const_app(
+                    fuel - 1u32,
+                    name,
+                    args,
+                    ctors,
+                    entries,
+                    lits,
+                    tag_base,
+                    env,
+                    next,
+                    tail
+                )
+            }
+            core::Tm::Lam(_, _, body) {
+                if args is
+                    Nil {
+                        gen(fuel - 1u32, body, ctors, entries, lits, tag_base, env, next, tail)
+                    }
+                    Cons(value, rest) {
+                        if gen(
+                            fuel - 1u32,
+                            value,
+                            ctors,
+                            entries,
+                            lits,
+                            tag_base,
+                            env,
+                            next,
+                            False
+                        ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(compiled) {
+                                if compiled is
+                                    Gen::G(value_code, next_one) {
+                                        let slot = next_one
+                                        let bound = codegen::ops::local_set(slot)
+                                        let env_one: List[U32] = Cons(slot, env)
+                                        let inner = if rest is
+                                            Nil {
+                                                gen(
+                                                    fuel - 1u32,
+                                                    body,
+                                                    ctors,
+                                                    entries,
+                                                    lits,
+                                                    tag_base,
+                                                    env_one,
+                                                    next_one + 1u32,
+                                                    tail
+                                                )
+                                            }
+                                            Cons(_, _) {
+                                                gen_spine(
+                                                    fuel - 1u32,
+                                                    body,
+                                                    rest,
+                                                    ctors,
+                                                    entries,
+                                                    lits,
+                                                    tag_base,
+                                                    env_one,
+                                                    next_one + 1u32,
+                                                    tail
+                                                )
+                                            }
+                                        if inner is
+                                            Err(e) { Err(e) }
+                                            Ok(result) {
+                                                if result is
+                                                    Gen::G(body_code, next_two) {
+                                                        Ok(
+                                                            Gen::G(
+                                                                codegen::emit::code_append(
+                                                                    codegen::emit::code_append(
+                                                                        value_code,
+                                                                        codegen::literals::code_chunk(
+                                                                            bound
+                                                                        )
+                                                                    ),
+                                                                    body_code
+                                                                ),
+                                                                next_two
+                                                            )
+                                                        )
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+            core::Tm::TNil { Err(LowerError::LErUnsupported) }
+            core::Tm::TCons(_, _) { Err(LowerError::LErUnsupported) }
+            core::Tm::Var(_) {
+                gen_apply_value(fuel - 1u32, head, args, ctors, entries, lits, tag_base, env, next)
+            }
+            core::Tm::Ty(_) { Err(LowerError::LErUnsupported) }
+            core::Tm::PropTy { Err(LowerError::LErUnsupported) }
+            core::Tm::Ind(_, _) { Err(LowerError::LErUnsupported) }
+            core::Tm::Ctor(_, _, _) { Err(LowerError::LErUnsupported) }
+            core::Tm::Pi(_, _, _) { Err(LowerError::LErUnsupported) }
+            core::Tm::App(_, _) {
+                gen_apply_value(fuel - 1u32, head, args, ctors, entries, lits, tag_base, env, next)
+            }
+            core::Tm::Match(_, _) {
+                gen_apply_value(fuel - 1u32, head, args, ctors, entries, lits, tag_base, env, next)
+            }
+            core::Tm::TBrNil { Err(LowerError::LErUnsupported) }
+            core::Tm::TBrCons(_, _, _, _) { Err(LowerError::LErUnsupported) }
+            core::Tm::Eq(_, _) { Err(LowerError::LErUnsupported) }
+            core::Tm::ReflTm(_) { Err(LowerError::LErUnsupported) }
+            core::Tm::J(_, _, _, _, _, _) { Err(LowerError::LErUnsupported) }
+            core::Tm::NatLit(_) { Err(LowerError::LErUnsupported) }
+    }
+}
+
+pub fn gen(
+    fuel: U32,
+    tm: core::Tm,
+    ctors: List[CtorEntry],
+    entries: List[FnEntry],
+    lits: List[LitEntry],
+    tag_base: U32,
+    env: List[U32],
+    next: U32,
+    tail: Bool
+): Result[Gen, LowerError] {
+    if fuel == 0u32 {
+        Err(LowerError::LErOutOfFuel)
+    } else {
+        if tm is
+            core::Tm::Var(index) {
+                if codegen::shapes::nth(fuel - 1u32, env, index) is
+                    None { Err(LowerError::LErUnbound) }
+                    Some(local) {
+                        Ok(
+                            Gen::G(
+                                codegen::literals::code_chunk(codegen::ops::local_get(local)),
+                                next
+                            )
+                        )
+                    }
+            }
+            core::Tm::App(f, a) {
+                if codegen::shapes::app_spine(
+                    fuel - 1u32,
+                    f,
+                    Cons(a, Nil)
+                ) is
+                    AppSpine::ASp(head, args) {
+                        gen_spine(
+                            fuel - 1u32,
+                            head,
+                            args,
+                            ctors,
+                            entries,
+                            lits,
+                            tag_base,
+                            env,
+                            next,
+                            tail
+                        )
+                    }
+            }
+            core::Tm::Const(name) {
+                if is_do_name(name) {
+                    codegen::gen_list::gen_do(
+                        fuel,
+                        name,
+                        Nil,
+                        ctors,
+                        entries,
+                        lits,
+                        tag_base,
+                        env,
+                        next
+                    )
+                } else if codegen::gen_list::prefix_lambda(name) {
+                    codegen::gen_list::gen_lambda_app(
+                        fuel,
+                        name,
+                        Nil,
+                        ctors,
+                        entries,
+                        lits,
+                        tag_base,
+                        env,
+                        next
+                    )
+                } else if codegen::gen_list::prefix_thunk(name) {
+                    codegen::gen_list::gen_thunk_app(
+                        fuel,
+                        name,
+                        Nil,
+                        ctors,
+                        entries,
+                        lits,
+                        tag_base,
+                        env,
+                        next
+                    )
+                } else if codegen::gen_list::is_region_name(name) {
+                    codegen::gen_list::gen_region(name, ctors, tag_base, next)
+                } else {
+                    if codegen::literals::literal_bytes(name) is
+                        Some(_) {
+                            if codegen::literals::lit_ptr(lits, name) is
+                                Some(ptr) {
+                                    Ok(
+                                        Gen::G(
+                                            codegen::literals::code_chunk(
+                                                codegen::ops::i32_const(ptr)
+                                            ),
+                                            next
+                                        )
+                                    )
+                                }
+                                None { Err(LowerError::LErMissingName(name)) }
+                        }
+                        None {
+                            if codegen::ops::ctor_by_name(ctors, name) is
+                                Some(entry) {
+                                    if entry is
+                                        CtorEntry::CEntry(_, _, index, num_params, _) {
+                                            codegen::gen_core::gen_ctor_app(
+                                                fuel - 1u32,
+                                                index,
+                                                codegen::ops::code_ctor_fields(num_params, Nil),
+                                                ctors,
+                                                entries,
+                                                lits,
+                                                tag_base,
+                                                env,
+                                                next
+                                            )
+                                        }
+                                }
+                                None {
+                                    if codegen::shapes::find_fn(entries, name) is
+                                        None {
+                                            Err(LowerError::LErMissingName(name))
+                                        }
+                                        Some(entry) {
+                                            if entry is
+                                                FnEntry::FEntry(
+                                                    _,
+                                                    index,
+                                                    arity,
+                                                    _,
+                                                    _,
+                                                    closure_addr
+                                                ) {
+                                                    if arity == 0u32 {
+                                                        let transfer = if tail {
+                                                            codegen::ops::return_call(index)
+                                                        } else {
+                                                            codegen::ops::call(index)
+                                                        }
+                                                        Ok(
+                                                            Gen::G(
+                                                                codegen::literals::code_chunk(
+                                                                    transfer
+                                                                ),
+                                                                next
+                                                            )
+                                                        )
+                                                    } else if closure_addr == 0u32 {
+                                                        Err(LowerError::LErUnsupported)
+                                                    } else {
+                                                        Ok(
+                                                            Gen::G(
+                                                                codegen::literals::code_chunk(
+                                                                    codegen::ops::i32_const(
+                                                                        closure_addr
+                                                                    )
+                                                                ),
+                                                                next
+                                                            )
+                                                        )
+                                                    }
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+            core::Tm::NatLit(value) { codegen::gen_nat::gen_nat_lit(value, ctors, tag_base, next) }
+            core::Tm::Ctor(name, index, args) {
+                if name == "U32" {
+                    Ok(Gen::G(codegen::literals::code_chunk(codegen::ops::i32_const(index)), next))
+                } else {
+                    if codegen::ops::ctor_by_index(ctors, name, index) is
+                        Some(entry) {
+                            if entry is
+                                CtorEntry::CEntry(_, _, tag, num_params, _) {
+                                    codegen::gen_core::gen_ctor_app(
+                                        fuel - 1u32,
+                                        tag,
+                                        codegen::ops::code_ctor_fields(
+                                            num_params,
+                                            codegen::ops::tm_list_to_list(fuel - 1u32, args)
+                                        ),
+                                        ctors,
+                                        entries,
+                                        lits,
+                                        tag_base,
+                                        env,
+                                        next
+                                    )
+                                }
+                        }
+                        None { Err(LowerError::LErCtorMissing) }
+                }
+            }
+            core::Tm::Ty(_) {
+                Ok(Gen::G(codegen::literals::code_chunk(codegen::ops::i32_const(0u32)), next))
+            }
+            core::Tm::PropTy {
+                Ok(Gen::G(codegen::literals::code_chunk(codegen::ops::i32_const(0u32)), next))
+            }
+            core::Tm::TNil { Err(LowerError::LErUnsupported) }
+            core::Tm::TCons(_, _) { Err(LowerError::LErUnsupported) }
+            core::Tm::Ind(_, _) { Err(LowerError::LErUnsupported) }
+            core::Tm::Pi(_, _, _) { Err(LowerError::LErUnsupported) }
+            core::Tm::Lam(_, _, _) { Err(LowerError::LErUnsupported) }
+            core::Tm::Match(scrut_tm, branches) {
+                codegen::gen_core::gen_match(
+                    fuel - 1u32,
+                    scrut_tm,
+                    branches,
+                    ctors,
+                    entries,
+                    lits,
+                    tag_base,
+                    env,
+                    next,
+                    tail
+                )
+            }
+            core::Tm::TBrNil { Err(LowerError::LErUnsupported) }
+            core::Tm::TBrCons(_, _, _, _) { Err(LowerError::LErUnsupported) }
+            core::Tm::Eq(_, _) {
+                Ok(Gen::G(codegen::literals::code_chunk(codegen::ops::i32_const(0u32)), next))
+            }
+            core::Tm::ReflTm(_) {
+                Ok(Gen::G(codegen::literals::code_chunk(codegen::ops::i32_const(0u32)), next))
+            }
+            core::Tm::J(_, _, _, _, _, refl_case) {
+                gen(fuel - 1u32, refl_case, ctors, entries, lits, tag_base, env, next, tail)
+            }
+    }
+}

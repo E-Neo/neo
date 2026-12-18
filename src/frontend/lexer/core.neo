@@ -1,0 +1,537 @@
+use super::super::position::Span
+use list_reverse
+use super::LexError
+use super::Lexeme
+use super::State
+use super::Step
+use super::Token
+
+pub fn is_space(byte: U32): Bool {
+    if byte == 32u32 { True } else if byte == 9u32 { True } else { byte == 13u32 }
+}
+
+pub fn is_digit(byte: U32): Bool { if byte >= 48u32 { byte <= 57u32 } else { False } }
+
+pub fn is_upper(byte: U32): Bool { if byte >= 65u32 { byte <= 90u32 } else { False } }
+
+pub fn is_lower(byte: U32): Bool { if byte >= 97u32 { byte <= 122u32 } else { False } }
+
+pub fn is_ident_start(byte: U32): Bool {
+    if is_upper(byte) { True } else if is_lower(byte) { True } else { byte == 95u32 }
+}
+
+pub fn is_ident_continue(byte: U32): Bool {
+    if is_ident_start(byte) { True } else if is_digit(byte) { True } else { byte == 39u32 }
+}
+
+pub fn hex_value(byte: U32): U32 {
+    if is_digit(byte) {
+        byte - 48u32
+    } else if byte >= 97u32 {
+        if byte <= 102u32 { byte - 97u32 + 10u32 } else { 16u32 }
+    } else if byte >= 65u32 {
+        if byte <= 70u32 { byte - 65u32 + 10u32 } else { 16u32 }
+    } else {
+        16u32
+    }
+}
+
+pub fn dec(value: U32): U32 { if value == 0u32 { 0u32 } else { value - 1u32 } }
+
+pub fn number_suffix(bytes: Bytes, pos: U32): Bool {
+    if pos + 3u32 <= bytes.length() {
+        if bytes.slice(pos, pos + 3u32).to_str() is
+            Ok(text) {
+                if text == "u32" {
+                    if pos + 3u32 == bytes.length() {
+                        True
+                    } else if is_ident_continue(bytes.get(pos + 3u32)) {
+                        False
+                    } else {
+                        True
+                    }
+                } else {
+                    False
+                }
+            }
+            Err(_) { False }
+    } else {
+        False
+    }
+}
+
+pub fn keyword(text: String): Token {
+    if text == "_" {
+        Token::TkUnderscore
+    } else if text == "as" {
+        Token::TkAs
+    } else if text == "enum" {
+        Token::TkEnum
+    } else if text == "extern" {
+        Token::TkExtern
+    } else if text == "fn" {
+        Token::TkFn
+    } else if text == "impl" {
+        Token::TkImpl
+    } else if text == "let" {
+        Token::TkLet
+    } else if text == "mod" {
+        Token::TkMod
+    } else if text == "pub" {
+        Token::TkPub
+    } else if text == "use" {
+        Token::TkUse
+    } else if text == "Type" {
+        Token::TkType
+    } else if text == "type" {
+        Token::TkTypeAlias
+    } else if text == "Prop" {
+        Token::TkProp
+    } else if text == "struct" {
+        Token::TkStruct
+    } else if text == "assert_eq" {
+        Token::TkAssertEq
+    } else if text == "if" {
+        Token::TkIf
+    } else if text == "else" {
+        Token::TkElse
+    } else if text == "is" {
+        Token::TkIs
+    } else if text == "and" {
+        Token::TkAnd
+    } else if text == "or" {
+        Token::TkOr
+    } else {
+        Token::TkIdent(text)
+    }
+}
+
+pub fn marker_end(fuel: Nat, bytes: Bytes, index: U32): U32 {
+    if fuel is
+        Zero { bytes.length() }
+        Succ(k) {
+            if index >= bytes.length() {
+                index
+            } else if bytes.get(index) == 10u32 {
+                index
+            } else {
+                marker_end(k, bytes, index + 1u32)
+            }
+        }
+}
+
+pub fn file_marker(bytes: Bytes, pos: U32): Option[String] {
+    if pos + 8u32 <= bytes.length() {
+        if bytes.slice(pos + 2u32, pos + 8u32).to_str() is
+            Err(_) { None }
+            Ok(text) {
+                if text == "@file " {
+                    if bytes.slice(pos + 8u32, marker_end(10000, bytes, pos + 8u32)).to_str() is
+                        Ok(path) {
+                            Some(path)
+                        }
+                        Err(_) { None }
+                } else {
+                    None
+                }
+            }
+    } else {
+        None
+    }
+}
+
+pub fn number_step(value: U32, byte: U32): Result[U32, LexError] {
+    let digit = byte - 48u32
+    if value > 429496729u32 {
+        Err(LexError::BadNumber)
+    } else if value == 429496729u32 {
+        if digit > 5u32 { Err(LexError::BadNumber) } else { Ok(value * 10u32 + digit) }
+    } else {
+        Ok(value * 10u32 + digit)
+    }
+}
+
+pub fn finish_number(
+    bytes: Bytes,
+    pos: U32,
+    paren: U32,
+    bracket: U32,
+    acc: List[Lexeme],
+    value: U32
+): Step {
+    if number_suffix(bytes, pos) {
+        Step::Go(
+            pos + 3u32,
+            paren,
+            bracket,
+            Cons(Lexeme::Lex(Token::TkNumU32(value), Span::SByte(pos)), acc),
+            State::Normal
+        )
+    } else {
+        Step::Go(
+            pos,
+            paren,
+            bracket,
+            Cons(Lexeme::Lex(Token::TkNum(value), Span::SByte(pos)), acc),
+            State::Normal
+        )
+    }
+}
+
+pub fn append_quote(
+    pos: U32,
+    paren: U32,
+    bracket: U32,
+    quote: Bytes,
+    is_bytes: Bool,
+    byte: U32,
+    acc: List[Lexeme]
+): Step {
+    Step::Go(pos + 1u32, paren, bracket, acc, State::Quoted(quote.concat(byte.to_byte()), is_bytes))
+}
+
+pub fn lex_punct(
+    bytes: Bytes,
+    pos: U32,
+    paren: U32,
+    bracket: U32,
+    acc: List[Lexeme]
+): Result[Step, LexError] {
+    let byte = bytes.get(pos)
+    let next = if pos + 1u32 < bytes.length() { bytes.get(pos + 1u32) } else { 256u32 }
+    if byte == 40u32 {
+        Ok(
+            Step::Go(
+                pos + 1u32,
+                paren + 1u32,
+                bracket,
+                Cons(Lexeme::Lex(Token::TkLParen, Span::SByte(pos)), acc),
+                State::Normal
+            )
+        )
+    } else if byte == 41u32 {
+        Ok(
+            Step::Go(
+                pos + 1u32,
+                dec(paren),
+                bracket,
+                Cons(Lexeme::Lex(Token::TkRParen, Span::SByte(pos)), acc),
+                State::Normal
+            )
+        )
+    } else if byte == 91u32 {
+        Ok(
+            Step::Go(
+                pos + 1u32,
+                paren,
+                bracket + 1u32,
+                Cons(Lexeme::Lex(Token::TkLBracket, Span::SByte(pos)), acc),
+                State::Normal
+            )
+        )
+    } else if byte == 93u32 {
+        Ok(
+            Step::Go(
+                pos + 1u32,
+                paren,
+                dec(bracket),
+                Cons(Lexeme::Lex(Token::TkRBracket, Span::SByte(pos)), acc),
+                State::Normal
+            )
+        )
+    } else if byte == 123u32 {
+        Ok(
+            Step::Go(
+                pos + 1u32,
+                paren,
+                bracket,
+                Cons(Lexeme::Lex(Token::TkLBrace, Span::SByte(pos)), acc),
+                State::Normal
+            )
+        )
+    } else if byte == 125u32 {
+        Ok(
+            Step::Go(
+                pos + 1u32,
+                paren,
+                bracket,
+                Cons(Lexeme::Lex(Token::TkRBrace, Span::SByte(pos)), acc),
+                State::Normal
+            )
+        )
+    } else if byte == 44u32 {
+        Ok(
+            Step::Go(
+                pos + 1u32,
+                paren,
+                bracket,
+                Cons(Lexeme::Lex(Token::TkComma, Span::SByte(pos)), acc),
+                State::Normal
+            )
+        )
+    } else if byte == 46u32 {
+        Ok(
+            Step::Go(
+                pos + 1u32,
+                paren,
+                bracket,
+                Cons(Lexeme::Lex(Token::TkDot, Span::SByte(pos)), acc),
+                State::Normal
+            )
+        )
+    } else if byte == 59u32 {
+        Ok(
+            Step::Go(
+                pos + 1u32,
+                paren,
+                bracket,
+                Cons(Lexeme::Lex(Token::TkSemicolon, Span::SByte(pos)), acc),
+                State::Normal
+            )
+        )
+    } else if byte == 58u32 {
+        if next == 58u32 {
+            Ok(
+                Step::Go(
+                    pos + 2u32,
+                    paren,
+                    bracket,
+                    Cons(Lexeme::Lex(Token::TkColonColon, Span::SByte(pos)), acc),
+                    State::Normal
+                )
+            )
+        } else {
+            Ok(
+                Step::Go(
+                    pos + 1u32,
+                    paren,
+                    bracket,
+                    Cons(Lexeme::Lex(Token::TkColon, Span::SByte(pos)), acc),
+                    State::Normal
+                )
+            )
+        }
+    } else if byte == 61u32 {
+        if next == 61u32 {
+            Ok(
+                Step::Go(
+                    pos + 2u32,
+                    paren,
+                    bracket,
+                    Cons(Lexeme::Lex(Token::TkEqEq, Span::SByte(pos)), acc),
+                    State::Normal
+                )
+            )
+        } else if next == 62u32 {
+            Ok(
+                Step::Go(
+                    pos + 2u32,
+                    paren,
+                    bracket,
+                    Cons(Lexeme::Lex(Token::TkFatArrow, Span::SByte(pos)), acc),
+                    State::Normal
+                )
+            )
+        } else {
+            Ok(
+                Step::Go(
+                    pos + 1u32,
+                    paren,
+                    bracket,
+                    Cons(Lexeme::Lex(Token::TkEq, Span::SByte(pos)), acc),
+                    State::Normal
+                )
+            )
+        }
+    } else if byte == 45u32 {
+        if next == 62u32 {
+            Ok(
+                Step::Go(
+                    pos + 2u32,
+                    paren,
+                    bracket,
+                    Cons(Lexeme::Lex(Token::TkArrow, Span::SByte(pos)), acc),
+                    State::Normal
+                )
+            )
+        } else {
+            Ok(
+                Step::Go(
+                    pos + 1u32,
+                    paren,
+                    bracket,
+                    Cons(Lexeme::Lex(Token::TkMinus, Span::SByte(pos)), acc),
+                    State::Normal
+                )
+            )
+        }
+    } else if byte == 43u32 {
+        Ok(
+            Step::Go(
+                pos + 1u32,
+                paren,
+                bracket,
+                Cons(Lexeme::Lex(Token::TkPlus, Span::SByte(pos)), acc),
+                State::Normal
+            )
+        )
+    } else if byte == 42u32 {
+        Ok(
+            Step::Go(
+                pos + 1u32,
+                paren,
+                bracket,
+                Cons(Lexeme::Lex(Token::TkStar, Span::SByte(pos)), acc),
+                State::Normal
+            )
+        )
+    } else if byte == 47u32 {
+        Ok(
+            Step::Go(
+                pos + 1u32,
+                paren,
+                bracket,
+                Cons(Lexeme::Lex(Token::TkSlash, Span::SByte(pos)), acc),
+                State::Normal
+            )
+        )
+    } else if byte == 37u32 {
+        Ok(
+            Step::Go(
+                pos + 1u32,
+                paren,
+                bracket,
+                Cons(Lexeme::Lex(Token::TkPercent, Span::SByte(pos)), acc),
+                State::Normal
+            )
+        )
+    } else if byte == 38u32 {
+        Ok(
+            Step::Go(
+                pos + 1u32,
+                paren,
+                bracket,
+                Cons(Lexeme::Lex(Token::TkAmp, Span::SByte(pos)), acc),
+                State::Normal
+            )
+        )
+    } else if byte == 124u32 {
+        Ok(
+            Step::Go(
+                pos + 1u32,
+                paren,
+                bracket,
+                Cons(Lexeme::Lex(Token::TkPipe, Span::SByte(pos)), acc),
+                State::Normal
+            )
+        )
+    } else if byte == 94u32 {
+        Ok(
+            Step::Go(
+                pos + 1u32,
+                paren,
+                bracket,
+                Cons(Lexeme::Lex(Token::TkCaret, Span::SByte(pos)), acc),
+                State::Normal
+            )
+        )
+    } else if byte == 60u32 {
+        if next == 60u32 {
+            Ok(
+                Step::Go(
+                    pos + 2u32,
+                    paren,
+                    bracket,
+                    Cons(Lexeme::Lex(Token::TkShl, Span::SByte(pos)), acc),
+                    State::Normal
+                )
+            )
+        } else if next == 61u32 {
+            Ok(
+                Step::Go(
+                    pos + 2u32,
+                    paren,
+                    bracket,
+                    Cons(Lexeme::Lex(Token::TkLe, Span::SByte(pos)), acc),
+                    State::Normal
+                )
+            )
+        } else {
+            Ok(
+                Step::Go(
+                    pos + 1u32,
+                    paren,
+                    bracket,
+                    Cons(Lexeme::Lex(Token::TkLt, Span::SByte(pos)), acc),
+                    State::Normal
+                )
+            )
+        }
+    } else if byte == 62u32 {
+        if next == 62u32 {
+            Ok(
+                Step::Go(
+                    pos + 2u32,
+                    paren,
+                    bracket,
+                    Cons(Lexeme::Lex(Token::TkShr, Span::SByte(pos)), acc),
+                    State::Normal
+                )
+            )
+        } else if next == 61u32 {
+            Ok(
+                Step::Go(
+                    pos + 2u32,
+                    paren,
+                    bracket,
+                    Cons(Lexeme::Lex(Token::TkGe, Span::SByte(pos)), acc),
+                    State::Normal
+                )
+            )
+        } else {
+            Ok(
+                Step::Go(
+                    pos + 1u32,
+                    paren,
+                    bracket,
+                    Cons(Lexeme::Lex(Token::TkGt, Span::SByte(pos)), acc),
+                    State::Normal
+                )
+            )
+        }
+    } else if byte == 35u32 {
+        Ok(
+            Step::Go(
+                pos + 1u32,
+                paren,
+                bracket,
+                Cons(Lexeme::Lex(Token::TkHash, Span::SByte(pos)), acc),
+                State::Normal
+            )
+        )
+    } else if byte == 33u32 {
+        if next == 61u32 {
+            Ok(
+                Step::Go(
+                    pos + 2u32,
+                    paren,
+                    bracket,
+                    Cons(Lexeme::Lex(Token::TkNe, Span::SByte(pos)), acc),
+                    State::Normal
+                )
+            )
+        } else {
+            Ok(
+                Step::Go(
+                    pos + 1u32,
+                    paren,
+                    bracket,
+                    Cons(Lexeme::Lex(Token::TkBang, Span::SByte(pos)), acc),
+                    State::Normal
+                )
+            )
+        }
+    } else {
+        Err(LexError::At(pos, LexError::Unexpected))
+    }
+}

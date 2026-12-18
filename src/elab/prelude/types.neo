@@ -1,0 +1,333 @@
+use super::super::super::frontend::entry
+use super::super::super::frontend::surface
+use super::super::super::frontend::surface::Surf
+use super::super::super::frontend::resolve
+use super::super::super::kernel::core
+use list_reverse
+use super::super::CtorSig
+
+pub fn tm_unit(): core::Tm { core::Tm::Ind("Unit", core::Tm::TNil) }
+
+pub fn tm_bytes(): core::Tm { core::Tm::Ind("Bytes", core::Tm::TNil) }
+
+pub fn tm_string(): core::Tm { core::Tm::Ind("String", core::Tm::TNil) }
+
+pub fn tm_u32(): core::Tm { core::Tm::Ind("U32", core::Tm::TNil) }
+
+pub fn tm_io_error(): core::Tm { core::Tm::Ind("IoError", core::Tm::TNil) }
+
+pub fn tm_io(inner: core::Tm): core::Tm {
+    core::Tm::Ind("IO", core::Tm::TCons(inner, core::Tm::TNil))
+}
+
+pub fn tm_result(ok: core::Tm, err: core::Tm): core::Tm {
+    core::Tm::Ind("Result", core::Tm::TCons(ok, core::Tm::TCons(err, core::Tm::TNil)))
+}
+
+pub fn tm_list_type(inner: core::Tm): core::Tm {
+    core::Tm::Ind("List", core::Tm::TCons(inner, core::Tm::TNil))
+}
+
+pub fn ctor_sigs_append(left: List[CtorSig], right: List[CtorSig]): List[CtorSig] {
+    if left is
+        Nil { right }
+        Cons(sig, rest) { Cons(sig, ctor_sigs_append(rest, right)) }
+}
+
+pub fn prelude_array_pair_sigs(): List[CtorSig] {
+    Cons(
+        CtorSig::CSig(
+            "APair",
+            "ArrayPair",
+            0u32,
+            1u32,
+            2u32,
+            core::Tm::Pi(
+                "T",
+                core::Tm::Ty(0u32),
+                core::Tm::Pi(
+                    "n",
+                    core::Tm::Ind("Nat", core::Tm::TNil),
+                    core::Tm::Pi(
+                        "xs",
+                        core::Tm::Ind(
+                            "Array",
+                            core::Tm::TCons(
+                                core::Tm::Var(1u32),
+                                core::Tm::TCons(core::Tm::Var(0u32), core::Tm::TNil)
+                            )
+                        ),
+                        core::Tm::Ind(
+                            "ArrayPair",
+                            core::Tm::TCons(core::Tm::Var(2u32), core::Tm::TNil)
+                        )
+                    )
+                )
+            )
+        ),
+        Nil
+    )
+}
+
+pub fn prelude_ctor_sigs_base(): List[CtorSig] {
+    Cons(
+        CtorSig::CSig("Zero", "Nat", 0u32, 0u32, 0u32, core::Tm::Ind("Nat", core::Tm::TNil)),
+        Cons(
+            CtorSig::CSig(
+                "Succ",
+                "Nat",
+                1u32,
+                0u32,
+                1u32,
+                core::Tm::Pi(
+                    "n",
+                    core::Tm::Ind("Nat", core::Tm::TNil),
+                    core::Tm::Ind("Nat", core::Tm::TNil)
+                )
+            ),
+            Cons(
+                CtorSig::CSig(
+                    "False",
+                    "Bool",
+                    0u32,
+                    0u32,
+                    0u32,
+                    core::Tm::Ind("Bool", core::Tm::TNil)
+                ),
+                Cons(
+                    CtorSig::CSig(
+                        "True",
+                        "Bool",
+                        1u32,
+                        0u32,
+                        0u32,
+                        core::Tm::Ind("Bool", core::Tm::TNil)
+                    ),
+                    Cons(
+                        CtorSig::CSig(
+                            "Unit",
+                            "Unit",
+                            0u32,
+                            0u32,
+                            0u32,
+                            core::Tm::Ind("Unit", core::Tm::TNil)
+                        ),
+                        Cons(
+                            CtorSig::CSig(
+                                "Less",
+                                "Ordering",
+                                0u32,
+                                0u32,
+                                0u32,
+                                core::Tm::Ind("Ordering", core::Tm::TNil)
+                            ),
+                            Cons(
+                                CtorSig::CSig(
+                                    "Equal",
+                                    "Ordering",
+                                    1u32,
+                                    0u32,
+                                    0u32,
+                                    core::Tm::Ind("Ordering", core::Tm::TNil)
+                                ),
+                                Cons(
+                                    CtorSig::CSig(
+                                        "Greater",
+                                        "Ordering",
+                                        2u32,
+                                        0u32,
+                                        0u32,
+                                        core::Tm::Ind("Ordering", core::Tm::TNil)
+                                    ),
+                                    Cons(
+                                        CtorSig::CSig(
+                                            "Invalid",
+                                            "Utf8Error",
+                                            0u32,
+                                            0u32,
+                                            1u32,
+                                            core::Tm::Pi(
+                                                "x",
+                                                core::Tm::Ind("U32", core::Tm::TNil),
+                                                core::Tm::Ind("Utf8Error", core::Tm::TNil)
+                                            )
+                                        ),
+                                        Cons(
+                                            CtorSig::CSig(
+                                                "Nil",
+                                                "List",
+                                                0u32,
+                                                1u32,
+                                                0u32,
+                                                core::Tm::Pi(
+                                                    "A",
+                                                    core::Tm::Ty(0u32),
+                                                    core::Tm::Ind(
+                                                        "List",
+                                                        core::Tm::TCons(
+                                                            core::Tm::Var(0u32),
+                                                            core::Tm::TNil
+                                                        )
+                                                    )
+                                                )
+                                            ),
+                                            Cons(
+                                                CtorSig::CSig(
+                                                    "Cons",
+                                                    "List",
+                                                    1u32,
+                                                    1u32,
+                                                    2u32,
+                                                    core::Tm::Pi(
+                                                        "A",
+                                                        core::Tm::Ty(0u32),
+                                                        core::Tm::Pi(
+                                                            "x",
+                                                            core::Tm::Var(0u32),
+                                                            core::Tm::Pi(
+                                                                "xs",
+                                                                core::Tm::Ind(
+                                                                    "List",
+                                                                    core::Tm::TCons(
+                                                                        core::Tm::Var(1u32),
+                                                                        core::Tm::TNil
+                                                                    )
+                                                                ),
+                                                                core::Tm::Ind(
+                                                                    "List",
+                                                                    core::Tm::TCons(
+                                                                        core::Tm::Var(2u32),
+                                                                        core::Tm::TNil
+                                                                    )
+                                                                )
+                                                            )
+                                                        )
+                                                    )
+                                                ),
+                                                Cons(
+                                                    CtorSig::CSig(
+                                                        "None",
+                                                        "Option",
+                                                        0u32,
+                                                        1u32,
+                                                        0u32,
+                                                        core::Tm::Pi(
+                                                            "A",
+                                                            core::Tm::Ty(0u32),
+                                                            core::Tm::Ind(
+                                                                "Option",
+                                                                core::Tm::TCons(
+                                                                    core::Tm::Var(0u32),
+                                                                    core::Tm::TNil
+                                                                )
+                                                            )
+                                                        )
+                                                    ),
+                                                    Cons(
+                                                        CtorSig::CSig(
+                                                            "Some",
+                                                            "Option",
+                                                            1u32,
+                                                            1u32,
+                                                            1u32,
+                                                            core::Tm::Pi(
+                                                                "A",
+                                                                core::Tm::Ty(0u32),
+                                                                core::Tm::Pi(
+                                                                    "x",
+                                                                    core::Tm::Var(0u32),
+                                                                    core::Tm::Ind(
+                                                                        "Option",
+                                                                        core::Tm::TCons(
+                                                                            core::Tm::Var(1u32),
+                                                                            core::Tm::TNil
+                                                                        )
+                                                                    )
+                                                                )
+                                                            )
+                                                        ),
+                                                        Cons(
+                                                            CtorSig::CSig(
+                                                                "Ok",
+                                                                "Result",
+                                                                0u32,
+                                                                2u32,
+                                                                1u32,
+                                                                core::Tm::Pi(
+                                                                    "T",
+                                                                    core::Tm::Ty(0u32),
+                                                                    core::Tm::Pi(
+                                                                        "E",
+                                                                        core::Tm::Ty(0u32),
+                                                                        core::Tm::Pi(
+                                                                            "x",
+                                                                            core::Tm::Var(1u32),
+                                                                            core::Tm::Ind(
+                                                                                "Result",
+                                                                                core::Tm::TCons(
+                                                                                    core::Tm::Var(
+                                                                                        2u32
+                                                                                    ),
+                                                                                    core::Tm::TCons(
+                                                                                        core::Tm::Var(
+                                                                                            1u32
+                                                                                        ),
+                                                                                        core::Tm::TNil
+                                                                                    )
+                                                                                )
+                                                                            )
+                                                                        )
+                                                                    )
+                                                                )
+                                                            ),
+                                                            Cons(
+                                                                CtorSig::CSig(
+                                                                    "Err",
+                                                                    "Result",
+                                                                    1u32,
+                                                                    2u32,
+                                                                    1u32,
+                                                                    core::Tm::Pi(
+                                                                        "T",
+                                                                        core::Tm::Ty(0u32),
+                                                                        core::Tm::Pi(
+                                                                            "E",
+                                                                            core::Tm::Ty(0u32),
+                                                                            core::Tm::Pi(
+                                                                                "e",
+                                                                                core::Tm::Var(0u32),
+                                                                                core::Tm::Ind(
+                                                                                    "Result",
+                                                                                    core::Tm::TCons(
+                                                                                        core::Tm::Var(
+                                                                                            2u32
+                                                                                        ),
+                                                                                        core::Tm::TCons(
+                                                                                            core::Tm::Var(
+                                                                                                1u32
+                                                                                            ),
+                                                                                            core::Tm::TNil
+                                                                                        )
+                                                                                    )
+                                                                                )
+                                                                            )
+                                                                        )
+                                                                    )
+                                                                ),
+                                                                Nil
+                                                            )
+                                                        )
+                                                    )
+                                                )
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        )
+    )
+}

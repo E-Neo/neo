@@ -12,213 +12,286 @@ use super::ParamCtx
 use super::ParamInfo
 
 pub fn single_info(name: String, ty: core::Tm): core::EnumInfo {
-  core::EnumInfo::EnumData(
-    name,
-    0u32,
-    core::Sort::SType(0u32),
-    False,
-    core::CtorList::CCons(
-      core::CtorInfo::CtorData(name, name, 0u32, 0u32, 0u32, ty),
-      core::CtorList::CNil
+    core::EnumInfo::EnumData(
+        name,
+        0u32,
+        core::Sort::SType(0u32),
+        False,
+        core::CtorList::CCons(
+            core::CtorInfo::CtorData(name, name, 0u32, 0u32, 0u32, ty),
+            core::CtorList::CNil
+        )
     )
-  )
 }
 
 pub fn bucket_list(fuel: U32, count: U32, acc: List[List[GlobalRow]]): List[List[GlobalRow]] {
-  if fuel == 0u32 { acc } else { if count == 0u32 { acc } else { bucket_list(fuel - 1u32, count - 1u32, Cons(Nil, acc)) } }
+    if fuel == 0u32 {
+        acc
+    } else if count == 0u32 {
+        acc
+    } else {
+        bucket_list(fuel - 1u32, count - 1u32, Cons(Nil, acc))
+    }
 }
 
 pub fn bucket_at(table: List[List[GlobalRow]], index: U32): List[GlobalRow] {
-  if table is Nil { Nil }
-  Cons(bucket, rest) { if index == 0u32 { bucket } else { bucket_at(rest, index - 1u32) } }
+    if table is
+        Nil { Nil }
+        Cons(bucket, rest) { if index == 0u32 { bucket } else { bucket_at(rest, index - 1u32) } }
 }
 
 pub fn bucket_update(
-  table: List[List[GlobalRow]],
-  index: U32,
-  row: GlobalRow
+    table: List[List[GlobalRow]],
+    index: U32,
+    row: GlobalRow
 ): List[List[GlobalRow]] {
-  if table is Nil { Nil }
-  Cons(bucket, rest) { if index == 0u32 { Cons(Cons(row, bucket), rest) } else { Cons(bucket, bucket_update(rest, index - 1u32, row)) } }
+    if table is
+        Nil { Nil }
+        Cons(bucket, rest) {
+            if index == 0u32 {
+                Cons(Cons(row, bucket), rest)
+            } else {
+                Cons(bucket, bucket_update(rest, index - 1u32, row))
+            }
+        }
 }
 
 pub fn name_hash_bytes(fuel: U32, bytes: Bytes, index: U32, acc: U32): U32 {
-  if fuel == 0u32 { acc } else { if index >= bytes.length() { acc } else { name_hash_bytes(fuel - 1u32, bytes, index + 1u32, acc * 31u32 + bytes.get(index)) } }
+    if fuel == 0u32 {
+        acc
+    } else if index >= bytes.length() {
+        acc
+    } else {
+        name_hash_bytes(fuel - 1u32, bytes, index + 1u32, acc * 31u32 + bytes.get(index))
+    }
 }
 
 pub fn name_hash(name: String): U32 {
-  name_hash_bytes(1000u32, name.to_bytes(), 0u32, 0u32) % 64u32
+    name_hash_bytes(1000u32, name.to_bytes(), 0u32, 0u32) % 64u32
 }
 
 pub fn table_insert(
-  table: List[List[GlobalRow]],
-  name: String,
-  info: core::EnumInfo
+    table: List[List[GlobalRow]],
+    name: String,
+    info: core::EnumInfo
 ): List[List[GlobalRow]] {
-  bucket_update(table, name_hash(name), GlobalRow::GlobalSlot(name, info))
+    bucket_update(table, name_hash(name), GlobalRow::GlobalSlot(name, info))
 }
 
-pub fn implicit_count_key(name: String): String {
-  "@impl:".concat(name)
-}
+pub fn implicit_count_key(name: String): String { "@impl:".concat(name) }
 
 pub fn implicit_info(count: U32): core::EnumInfo {
-  core::EnumInfo::EnumData(
-    "@impl",
-    count,
-    core::Sort::SType(0u32),
-    False,
-    core::CtorList::CNil
-  )
+    core::EnumInfo::EnumData("@impl", count, core::Sort::SType(0u32), False, core::CtorList::CNil)
 }
 
 pub fn leading_implicit_count(fuel: U32, infos: List[ParamInfo], count: U32): U32 {
-  if fuel == 0u32 { count }
-  else {
-    if infos is Nil { count }
-    Cons(info, rest) { if info is ParamInfo::PInfo(_, _, implicit, _) { if implicit { leading_implicit_count(fuel - 1u32, rest, count + 1u32) } else { count } } }
-  }
-}
-
-pub fn globals_add_sigs(table: List[List[GlobalRow]], sigs: List[GlobalSig]): List[List[GlobalRow]] {
-  if sigs is Nil { table }
-  Cons(sig, rest) {
-    if sig is GlobalSig::GSig(name, ty, params, _, _) {
-      {
-              let count = if params is ParamCtx::PParams(_, _, infos) { leading_implicit_count(1000u32, infos, 0u32) }
-              globals_add_sigs(
-                table_insert(
-                  table_insert(table, name, single_info(name, ty)),
-                  implicit_count_key(name),
-                  implicit_info(count)
-                ),
-                rest
-              )
+    if fuel == 0u32 {
+        count
+    } else {
+        if infos is
+            Nil { count }
+            Cons(info, rest) {
+                if info is
+                    ParamInfo::PInfo(_, _, implicit, _) {
+                        if implicit {
+                            leading_implicit_count(fuel - 1u32, rest, count + 1u32)
+                        } else {
+                            count
+                        }
+                    }
             }
     }
-  }
 }
 
-pub fn globals_add_ctors(table: List[List[GlobalRow]], ctors: List[CtorSig]): List[List[GlobalRow]] {
-  if ctors is Nil { table }
-  Cons(sig, rest) {
-    if sig is CtorSig::CSig(name, _, _, _, _, ty) {
-      globals_add_ctors(
-              table_insert(table, name, single_info(name, ty)),
-              rest
-            )
-    }
-  }
+pub fn globals_add_sigs(
+    table: List[List[GlobalRow]],
+    sigs: List[GlobalSig]
+): List[List[GlobalRow]] {
+    if sigs is
+        Nil { table }
+        Cons(sig, rest) {
+            if sig is
+                GlobalSig::GSig(name, ty, params, _, _) {
+                    let count = if params is
+                        ParamCtx::PParams(_, _, infos) {
+                            leading_implicit_count(1000u32, infos, 0u32)
+                        }
+                    globals_add_sigs(
+                        table_insert(
+                            table_insert(table, name, single_info(name, ty)),
+                            implicit_count_key(name),
+                            implicit_info(count)
+                        ),
+                        rest
+                    )
+                }
+        }
+}
+
+pub fn globals_add_ctors(
+    table: List[List[GlobalRow]],
+    ctors: List[CtorSig]
+): List[List[GlobalRow]] {
+    if ctors is
+        Nil { table }
+        Cons(sig, rest) {
+            if sig is
+                CtorSig::CSig(name, _, _, _, _, ty) {
+                    globals_add_ctors(table_insert(table, name, single_info(name, ty)), rest)
+                }
+        }
 }
 
 pub fn globals_add_suffix_ctors(
-  table: List[List[GlobalRow]],
-  ctors: List[CtorSig]
+    table: List[List[GlobalRow]],
+    ctors: List[CtorSig]
 ): List[List[GlobalRow]] {
-  if ctors is Nil { table }
-  Cons(sig, rest) {
-    if sig is CtorSig::CSig(name, _, _, _, _, ty) {
-      {
-              let short = elab::enums::path_short(name)
-              if table_lookup(table, short) is Some(_) { globals_add_suffix_ctors(table, rest) }
-              None {
-                globals_add_suffix_ctors(
-                            table_insert(table, short, single_info(short, ty)),
-                            rest
-                          )
-              }
-            }
-    }
-  }
+    if ctors is
+        Nil { table }
+        Cons(sig, rest) {
+            if sig is
+                CtorSig::CSig(name, _, _, _, _, ty) {
+                    let short = elab::enums::path_short(name)
+                    if table_lookup(table, short) is
+                        Some(_) { globals_add_suffix_ctors(table, rest) }
+                        None {
+                            globals_add_suffix_ctors(
+                                table_insert(table, short, single_info(short, ty)),
+                                rest
+                            )
+                        }
+                }
+        }
 }
 
 pub fn globals_add_suffix_sigs(
-  table: List[List[GlobalRow]],
-  sigs: List[GlobalSig]
+    table: List[List[GlobalRow]],
+    sigs: List[GlobalSig]
 ): List[List[GlobalRow]] {
-  if sigs is Nil { table }
-  Cons(sig, rest) {
-    if sig is GlobalSig::GSig(name, ty, params, _, _) {
-      {
-              let short = elab::enums::path_short(name)
-              let count = if params is ParamCtx::PParams(_, _, infos) { leading_implicit_count(1000u32, infos, 0u32) }
-              if table_lookup(table, short) is Some(_) { globals_add_suffix_sigs(table, rest) }
-              None {
-                globals_add_suffix_sigs(
-                            table_insert(
-                              table_insert(table, short, single_info(short, ty)),
-                              implicit_count_key(short),
-                              implicit_info(count)
-                            ),
-                            rest
-                          )
-              }
-            }
-    }
-  }
+    if sigs is
+        Nil { table }
+        Cons(sig, rest) {
+            if sig is
+                GlobalSig::GSig(name, ty, params, _, _) {
+                    let short = elab::enums::path_short(name)
+                    let count = if params is
+                        ParamCtx::PParams(_, _, infos) {
+                            leading_implicit_count(1000u32, infos, 0u32)
+                        }
+                    if table_lookup(table, short) is
+                        Some(_) { globals_add_suffix_sigs(table, rest) }
+                        None {
+                            globals_add_suffix_sigs(
+                                table_insert(
+                                    table_insert(table, short, single_info(short, ty)),
+                                    implicit_count_key(short),
+                                    implicit_info(count)
+                                ),
+                                rest
+                            )
+                        }
+                }
+        }
 }
 
-pub fn globals_add_enums(table: List[List[GlobalRow]], enums: List[EnumSig]): List[List[GlobalRow]] {
-  if enums is Nil { table }
-  Cons(sig, rest) { if sig is EnumSig::ESig(name, info) { globals_add_enums(table_insert(table, name, info), rest) } }
+pub fn globals_add_enums(
+    table: List[List[GlobalRow]],
+    enums: List[EnumSig]
+): List[List[GlobalRow]] {
+    if enums is
+        Nil { table }
+        Cons(sig, rest) {
+            if sig is
+                EnumSig::ESig(name, info) {
+                    globals_add_enums(table_insert(table, name, info), rest)
+                }
+        }
 }
 
 pub fn lookup_bucket(bucket: List[GlobalRow], name: String): Option[core::EnumInfo] {
-  if bucket is Nil { None }
-  Cons(row, rest) { if row is GlobalRow::GlobalSlot(other, info) { if other == name { Some(info) } else { lookup_bucket(rest, name) } } }
+    if bucket is
+        Nil { None }
+        Cons(row, rest) {
+            if row is
+                GlobalRow::GlobalSlot(other, info) {
+                    if other == name { Some(info) } else { lookup_bucket(rest, name) }
+                }
+        }
 }
 
 pub fn table_lookup(table: List[List[GlobalRow]], name: String): Option[core::EnumInfo] {
-  lookup_bucket(bucket_at(table, name_hash(name)), name)
+    lookup_bucket(bucket_at(table, name_hash(name)), name)
 }
 
 pub fn globals_suffix(
-  name: String,
-  sigs: List[GlobalSig],
-  ctors: List[CtorSig]
+    name: String,
+    sigs: List[GlobalSig],
+    ctors: List[CtorSig]
 ): Option[core::EnumInfo] {
-  if elab::enums::find_ctor_sig(name, ctors) is Some(CtorSig::CSig(_, _, _, _, _, ty)) { Some(single_info(name, ty)) }
-  None {
-    if elab::lower::find_sig(name, sigs) is Some(GlobalSig::GSig(_, ty, _, _, _)) { Some(single_info(name, ty)) }
-    None { None }
-  }
+    if elab::enums::find_ctor_sig(name, ctors) is
+        Some(CtorSig::CSig(_, _, _, _, _, ty)) {
+            Some(single_info(name, ty))
+        }
+        None {
+            if elab::lower::find_sig(name, sigs) is
+                Some(GlobalSig::GSig(_, ty, _, _, _)) {
+                    Some(single_info(name, ty))
+                }
+                None { None }
+        }
 }
 
 pub fn program_globals2(
-  sigs: List[GlobalSig],
-  enums: List[EnumSig],
-  ctors: List[CtorSig]
+    sigs: List[GlobalSig],
+    enums: List[EnumSig],
+    ctors: List[CtorSig]
 ): fn(String) -> Option[core::EnumInfo] {
-  let empty: List[List[GlobalRow]] = bucket_list(64u32, 64u32, Nil)
-  let table = globals_add_enums(
-    globals_add_ctors(globals_add_sigs(empty, sigs), ctors),
-    enums
-  )
-  let suffix: List[List[GlobalRow]] = globals_add_suffix_sigs(
-    globals_add_suffix_ctors(bucket_list(64u32, 64u32, Nil), ctors),
-    sigs
-  )
-  fn(name: String) => if elab::prelude::prelude_globals(name) is Some(info) { Some(info) }
-  None {
-    if elab::prelude::prelude_ctor_globals(name) is Some(info) { Some(info) }
-    None {
-      if elab::nat_globals::lookup(name) is Some(info) { Some(info) }
-      None {
-        if elab::place::place_globals(name) is Some(info) { Some(info) }
+    let empty: List[List[GlobalRow]] = bucket_list(64u32, 64u32, Nil)
+    let table = globals_add_enums(globals_add_ctors(globals_add_sigs(empty, sigs), ctors), enums)
+    let suffix: List[List[GlobalRow]] = globals_add_suffix_sigs(
+        globals_add_suffix_ctors(bucket_list(64u32, 64u32, Nil), ctors),
+        sigs
+    )
+    fn(name: String) => if elab::prelude::prelude_globals(name) is
+        Some(info) { Some(info) }
         None {
-          if elab::methods::prelude_method_globals(name) is Some(info) { Some(info) }
-          None {
-            if elab::methods::prelude_binop_globals(name) is Some(info) { Some(info) }
-            None {
-              if table_lookup(table, name) is Some(info) { Some(info) }
-              None {
-                if table_lookup(suffix, name) is Some(info) { Some(info) }
-                None { globals_suffix(name, sigs, ctors) }
-              }
-            }
-          }
+            if elab::prelude::prelude_ctor_globals(name) is
+                Some(info) { Some(info) }
+                None {
+                    if elab::nat_globals::lookup(name) is
+                        Some(info) { Some(info) }
+                        None {
+                            if elab::place::place_globals(name) is
+                                Some(info) { Some(info) }
+                                None {
+                                    if elab::methods::prelude_method_globals(name) is
+                                        Some(info) { Some(info) }
+                                        None {
+                                            if elab::methods::prelude_binop_globals(
+                                                name
+                                            ) is
+                                                Some(info) { Some(info) }
+                                                None {
+                                                    if table_lookup(table, name) is
+                                                        Some(info) { Some(info) }
+                                                        None {
+                                                            if table_lookup(
+                                                                suffix,
+                                                                name
+                                                            ) is
+                                                                Some(info) { Some(info) }
+                                                                None {
+                                                                    globals_suffix(
+                                                                        name,
+                                                                        sigs,
+                                                                        ctors
+                                                                    )
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
         }
-      }
-    }
-  }
 }

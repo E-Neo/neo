@@ -1,0 +1,268 @@
+// Split-head pattern layout analysis.
+use super::scan
+use super::layout_support::Frame
+use super::layout_support::is_false
+
+fn skip_comments(fuel: U32, vec: Vec[scan::Tok], count: U32, pos: U32): U32 {
+    if fuel == 0u32 {
+        pos
+    } else if pos >= count {
+        pos
+    } else if scan::is_comment(vec.get(pos)) {
+        skip_comments(fuel - 1u32, vec, count, pos + 1u32)
+    } else {
+        pos
+    }
+}
+
+fn prev_visible(fuel: U32, vec: Vec[scan::Tok], pos: U32): U32 {
+    if fuel == 0u32 {
+        pos
+    } else if scan::is_comment(vec.get(pos)) {
+        if pos == 0u32 { 0u32 } else { prev_visible(fuel - 1u32, vec, pos - 1u32) }
+    } else {
+        pos
+    }
+}
+
+fn starts_upper(text: String): Bool {
+    let bytes = text.to_bytes()
+    if bytes.length() == 0u32 {
+        False
+    } else {
+        let first = bytes.get(0u32)
+        if first >= 65u32 { first <= 90u32 } else { False }
+    }
+}
+
+fn is_reserved(text: String): Bool {
+    if text == "if" {
+        True
+    } else if text == "else" {
+        True
+    } else if text == "let" {
+        True
+    } else if text == "fn" {
+        True
+    } else if text == "pub" {
+        True
+    } else if text == "mod" {
+        True
+    } else if text == "use" {
+        True
+    } else if text == "enum" {
+        True
+    } else if text == "struct" {
+        True
+    } else if text == "impl" {
+        True
+    } else if text == "type" {
+        True
+    } else if text == "extern" {
+        True
+    } else if text == "and" {
+        True
+    } else if text == "or" {
+        True
+    } else {
+        text == "is"
+    }
+}
+
+fn pattern_start(tok: scan::Tok): Bool {
+    if scan::is_word(tok) {
+        if is_reserved(scan::token_text(tok)) { False } else { True }
+    } else {
+        scan::token_text(tok) == "_"
+    }
+}
+
+fn ctor_pattern_start(fuel: U32, vec: Vec[scan::Tok], count: U32, pos: U32): Bool {
+    let tok = vec.get(pos)
+    if scan::is_word(tok) {
+        let text = scan::token_text(tok)
+        if is_reserved(text) {
+            False
+        } else if starts_upper(text) {
+            True
+        } else {
+            let next = skip_comments(fuel - 1u32, vec, count, pos + 1u32)
+            if next >= count {
+                False
+            } else {
+                let after = scan::token_text(vec.get(next))
+                if after == "::" { True } else { after == "(" }
+            }
+        }
+    } else {
+        False
+    }
+}
+
+fn head_if_before(fuel: U32, vec: Vec[scan::Tok], matches: Vec[U32], pos: U32): Option[U32] {
+    if fuel == 0u32 {
+        None
+    } else if scan::is_comment(vec.get(pos)) {
+        if pos == 0u32 { None } else { head_if_before(fuel - 1u32, vec, matches, pos - 1u32) }
+    } else {
+        let text = scan::token_text(vec.get(pos))
+        if text == ")" or text == "]" {
+            let open = matches.get(pos)
+            if open < pos {
+                if open == 0u32 {
+                    None
+                } else {
+                    head_if_before(fuel - 1u32, vec, matches, open - 1u32)
+                }
+            } else {
+                None
+            }
+        } else if text == "}" or text == "{" or text == ";" or text == "," or text == "=>" or
+            text == "->" or text == "is" or text == "and" or text == "or" or text == "let" or
+            text == "fn" or text == "else" {
+            None
+        } else if text == "if" {
+            Some(pos)
+        } else if pos == 0u32 {
+            None
+        } else {
+            head_if_before(fuel - 1u32, vec, matches, pos - 1u32)
+        }
+    }
+}
+
+fn arm_open_from(
+    fuel: U32,
+    vec: Vec[scan::Tok],
+    matches: Vec[U32],
+    count: U32,
+    pos: U32
+): Option[U32] {
+    if fuel == 0u32 {
+        None
+    } else if pos >= count {
+        None
+    } else if scan::is_comment(vec.get(pos)) {
+        arm_open_from(fuel - 1u32, vec, matches, count, pos + 1u32)
+    } else {
+        let text = scan::token_text(vec.get(pos))
+        if text == "(" or text == "[" {
+            let close = matches.get(pos)
+            if close > pos and close < count {
+                arm_open_from(fuel - 1u32, vec, matches, count, close + 1u32)
+            } else {
+                None
+            }
+        } else if text == "{" {
+            let prev = if pos == 0u32 { "" } else { scan::token_text(vec.get(pos - 1u32)) }
+            if prev == "::" {
+                let close = matches.get(pos)
+                if close > pos and close < count {
+                    arm_open_from(fuel - 1u32, vec, matches, count, close + 1u32)
+                } else {
+                    None
+                }
+            } else {
+                Some(pos)
+            }
+        } else if text == "}" or text == ";" or text == "=>" or text == "->" or text == "else" or
+            text == "let" or text == "fn" or text == "pub" or text == "mod" or text == "use" or
+            text == "enum" or text == "struct" or text == "impl" or text == "type" or text ==
+            "extern" or text == "or" {
+            None
+        } else {
+            arm_open_from(fuel - 1u32, vec, matches, count, pos + 1u32)
+        }
+    }
+}
+
+fn split_head_tail(fuel: U32, vec: Vec[scan::Tok], matches: Vec[U32], count: U32, pos: U32): U32 {
+    if fuel == 0u32 {
+        pos
+    } else {
+        let at = skip_comments(fuel - 1u32, vec, count, pos)
+        if at >= count {
+            at
+        } else if scan::token_text(vec.get(at)) == "else" {
+            at
+        } else if ctor_pattern_start(fuel - 1u32, vec, count, at) {
+            if arm_open_from(fuel - 1u32, vec, matches, count, at) is
+                Some(open) {
+                    let close = matches.get(open)
+                    if close > open and close < count {
+                        split_head_tail(fuel - 1u32, vec, matches, count, close + 1u32)
+                    } else {
+                        at
+                    }
+                }
+            else {
+                at
+            }
+        } else {
+            at
+        }
+    }
+}
+
+pub fn split_head_end(
+    fuel: U32,
+    vec: Vec[scan::Tok],
+    matches: Vec[U32],
+    count: U32,
+    is_index: U32
+): U32 {
+    if fuel == 0u32 {
+        0u32
+    } else if is_index == 0u32 {
+        0u32
+    } else if head_if_before(fuel - 1u32, vec, matches, is_index - 1u32) is
+        None {
+            0u32
+        }
+    else {
+        let at = skip_comments(fuel - 1u32, vec, count, is_index + 1u32)
+        if at >= count {
+            0u32
+        } else if is_false(pattern_start(vec.get(at))) {
+            0u32
+        } else {
+            if arm_open_from(fuel - 1u32, vec, matches, count, at) is
+                None { 0u32 }
+                Some(open) {
+                    let close = matches.get(open)
+                    if close > open and close < count {
+                        split_head_tail(fuel - 1u32, vec, matches, count, close + 1u32)
+                    } else {
+                        0u32
+                    }
+                }
+        }
+    }
+}
+
+pub fn pattern_expired(index: U32, frames: List[Frame]): Bool {
+    if frames is
+        Cons(Frame::FPat(end, _), _) { index >= end }
+    else { False }
+}
+
+pub fn pattern_base(frames: List[Frame]): U32 {
+    if frames is
+        Cons(Frame::FPat(_, base), _) { base }
+    else { 0u32 }
+}
+
+pub fn pattern_arm_break(fuel: U32, vec: Vec[scan::Tok], index: U32, frames: List[Frame]): Bool {
+    if frames is
+        Cons(Frame::FPat(end, _), _) {
+            if index == 0u32 or index >= end {
+                False
+            } else {
+                let prev = prev_visible(fuel - 1u32, vec, index - 1u32)
+                scan::token_text(vec.get(prev)) == "}"
+            }
+        }
+    else {
+        False
+    }
+}

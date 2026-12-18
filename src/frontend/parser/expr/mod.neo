@@ -1,0 +1,114 @@
+use super::super::lexer
+use super::super::position::Span
+use super::super::surface
+use super::super::surface::Surf
+use list_reverse
+use super::ParseError
+use super::Parsed
+use super::PathResult
+use super::Payload
+use super::Tag
+use super::sites
+use super::cond
+use super::blocks::parse_block
+use super::blocks::parse_pattern
+use super::paths::parse_path
+use super::tokens::advance
+use super::tokens::at
+use super::tokens::expect
+use super::tokens::expect_ident
+use super::tokens::named_field
+use super::tokens::payload
+use super::tokens::peek
+use super::tokens::skip_newlines
+use super::tokens::surf_of_list
+use super::tokens::token_code
+use super::tokens::lexeme_span
+use super::located
+use self::app::parse_app
+use self::core::cmp_op
+use self::core::parse_expr_mode
+use self::core::parse_level
+
+pub mod core;
+pub mod app;
+
+pub fn parse_expr(fuel: Nat, tokens: List[lexer::Lexeme]): Result[Parsed[Surf], ParseError] {
+    parse_expr_mode(fuel, tokens, False)
+}
+
+/// Parse in type position: `T[...]` is implicit argument application, never a
+/// subscript, and `=` forms an equality type rather than an assignment.
+pub fn parse_type_expr(fuel: Nat, tokens: List[lexer::Lexeme]): Result[Parsed[Surf], ParseError] {
+    parse_expr_mode(fuel, tokens, True)
+}
+
+/// Parse a type with `parse_app`: types in `impl` targets have no infix
+/// operators, and `[...]` is still implicit application.
+pub fn parse_type_app(fuel: Nat, tokens: List[lexer::Lexeme]): Result[Parsed[Surf], ParseError] {
+    parse_app(fuel, tokens, True)
+}
+
+pub fn parse_annotation(fuel: Nat, tokens: List[lexer::Lexeme]): Result[Parsed[Surf], ParseError] {
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if at(tokens, Tag::TFn) {
+                Err(ParseError::Unexpected)
+            } else {
+                parse_cmp(k, tokens, True)
+            }
+        }
+}
+
+pub fn parse_cmp(
+    fuel: Nat,
+    tokens: List[lexer::Lexeme],
+    in_type: Bool
+): Result[Parsed[Surf], ParseError] {
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if parse_level(k, tokens, 0u32, in_type) is
+                Err(e) { Err(e) }
+                Ok(Parsed::P(lhs, rest)) {
+                    if cmp_op(token_code(peek(rest))) == 99u32 {
+                        Ok(Parsed::P(lhs, rest))
+                    } else {
+                        if skip_newlines(k, advance(rest)) is
+                            Err(e) { Err(e) }
+                            Ok(rhs_tokens) {
+                                if parse_level(k, rhs_tokens, 0u32, in_type) is
+                                    Err(e) { Err(e) }
+                                    Ok(Parsed::P(rhs, after_rhs)) {
+                                        if cmp_op(token_code(peek(after_rhs))) == 99u32 {
+                                            Ok(
+                                                Parsed::P(
+                                                    Surf::SBin(
+                                                        surface::span_of(lhs),
+                                                        cmp_op(token_code(peek(rest))),
+                                                        lhs,
+                                                        rhs
+                                                    ),
+                                                    after_rhs
+                                                )
+                                            )
+                                        } else {
+                                            Err(ParseError::Unexpected)
+                                        }
+                                    }
+                            }
+                    }
+                }
+        }
+}
+
+pub fn is_mut_token(tokens: List[lexer::Lexeme]): Bool {
+    if payload(peek(tokens)) is
+        Payload::PIdent(name) { name == "mut" }
+        Payload::PNum(_) { False }
+        Payload::PNumU32(_) { False }
+        Payload::PStr(_) { False }
+        Payload::PBytes(_) { False }
+        Payload::PNone { False }
+}

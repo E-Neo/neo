@@ -1,0 +1,913 @@
+use super::super::kernel::core
+use super::CtorEntry
+use super::FnEntry
+use super::Gen
+use super::LitEntry
+use super::LowerError
+use super::TmPair
+use super::TmTriple
+use super::runtime
+use super::gen_prim::ctor_tag
+use super::gen_prim::gen_bind
+use super::gen_prim::gen_then
+use super::gen_prim::tm_last_one
+use super::gen_prim::tm_last_three
+use super::gen_prim::tm_last_two
+use super::gen_prim::unit_code
+
+pub fn gen_vec(
+    fuel: U32,
+    name: String,
+    args: List[core::Tm],
+    ctors: List[CtorEntry],
+    entries: List[FnEntry],
+    lits: List[LitEntry],
+    tag_base: U32,
+    env: List[U32],
+    next: U32
+): Result[Gen, LowerError] {
+    if name == "vec_from_list" {
+        gen_vec_from_list(fuel, args, ctors, entries, lits, tag_base, env, next)
+    } else if name == "vec_length" {
+        gen_vec_length(fuel, args, ctors, entries, lits, tag_base, env, next)
+    } else if name == "vec_get" {
+        gen_vec_get(fuel, args, ctors, entries, lits, tag_base, env, next)
+    } else if name == "vec_push" {
+        gen_vec_push(fuel, args, ctors, entries, lits, tag_base, env, next)
+    } else if name == "vec_set" {
+        gen_vec_set(fuel, args, ctors, entries, lits, tag_base, env, next)
+    } else if name == "vec_truncate" {
+        gen_vec_truncate(fuel, args, ctors, entries, lits, tag_base, env, next)
+    } else if name == "vec_length_nat" {
+        codegen::gen_array::gen_vec_length_nat(
+            fuel,
+            args,
+            ctors,
+            entries,
+            lits,
+            tag_base,
+            env,
+            next
+        )
+    } else if name == "vec_to_array" {
+        codegen::gen_array::gen_vec_to_array(fuel, args, ctors, entries, lits, tag_base, env, next)
+    } else if name == "array_length" {
+        gen_vec_length(fuel, args, ctors, entries, lits, tag_base, env, next)
+    } else if name == "array_get" {
+        gen_vec_get(fuel, args, ctors, entries, lits, tag_base, env, next)
+    } else if name == "array_set" {
+        codegen::gen_array::gen_array_set(fuel, args, ctors, entries, lits, tag_base, env, next)
+    } else if name == "field_set" {
+        codegen::gen_array::gen_field_set(fuel, args, ctors, entries, lits, tag_base, env, next)
+    } else if name == "array_get_option" {
+        codegen::gen_array::gen_array_get_option(
+            fuel,
+            args,
+            ctors,
+            entries,
+            lits,
+            tag_base,
+            env,
+            next
+        )
+    } else if name == "vec_to_array_pair" {
+        codegen::gen_array::gen_vec_to_array_pair(
+            fuel,
+            args,
+            ctors,
+            entries,
+            lits,
+            tag_base,
+            env,
+            next
+        )
+    } else {
+        Err(LowerError::LErUnsupported)
+    }
+}
+pub fn gen_vec_length(
+    fuel: U32,
+    args: List[core::Tm],
+    ctors: List[CtorEntry],
+    entries: List[FnEntry],
+    lits: List[LitEntry],
+    tag_base: U32,
+    env: List[U32],
+    next: U32
+): Result[Gen, LowerError] {
+    if tm_last_one(args) is
+        None { Err(LowerError::LErCallArity) }
+        Some(vec) {
+            gen_then(
+                fuel,
+                vec,
+                codegen::ops::i32_load(4u32),
+                ctors,
+                entries,
+                lits,
+                tag_base,
+                env,
+                next
+            )
+        }
+}
+
+pub fn gen_vec_get(
+    fuel: U32,
+    args: List[core::Tm],
+    ctors: List[CtorEntry],
+    entries: List[FnEntry],
+    lits: List[LitEntry],
+    tag_base: U32,
+    env: List[U32],
+    next: U32
+): Result[Gen, LowerError] {
+    if tm_last_two(args) is
+        None { Err(LowerError::LErCallArity) }
+        Some(pair) {
+            if pair is
+                TmPair::TPair(vec, index) {
+                    if codegen::gen_app::gen(
+                        fuel,
+                        vec,
+                        ctors,
+                        entries,
+                        lits,
+                        tag_base,
+                        env,
+                        next,
+                        False
+                    ) is
+                        Err(e) {
+                            Err(e)
+                        }
+                        Ok(compiled) {
+                            if compiled is
+                                Gen::G(vec_code, next_one) {
+                                    if codegen::gen_app::gen(
+                                        fuel,
+                                        index,
+                                        ctors,
+                                        entries,
+                                        lits,
+                                        tag_base,
+                                        env,
+                                        next_one,
+                                        False
+                                    ) is
+                                        Err(e) {
+                                            Err(e)
+                                        }
+                                        Ok(index_compiled) {
+                                            if index_compiled is
+                                                Gen::G(index_code, next_two) {
+                                                    let load_data = codegen::ops::i32_load(0u32)
+                                                    let scale = (
+                                                        codegen::ops::i32_const(4u32)
+                                                            .concat(codegen::ops::i32_mul())
+                                                            .concat(codegen::ops::i32_add())
+                                                            .concat(codegen::ops::i32_load(0u32))
+                                                    )
+                                                    let front = codegen::emit::code_append(
+                                                        vec_code,
+                                                        codegen::literals::code_chunk(load_data)
+                                                    )
+                                                    let middle = codegen::emit::code_append(
+                                                        front,
+                                                        index_code
+                                                    )
+                                                    Ok(
+                                                        Gen::G(
+                                                            codegen::emit::code_append(
+                                                                middle,
+                                                                codegen::literals::code_chunk(scale)
+                                                            ),
+                                                            next_two
+                                                        )
+                                                    )
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+}
+
+pub fn gen_vec_truncate(
+    fuel: U32,
+    args: List[core::Tm],
+    ctors: List[CtorEntry],
+    entries: List[FnEntry],
+    lits: List[LitEntry],
+    tag_base: U32,
+    env: List[U32],
+    next: U32
+): Result[Gen, LowerError] {
+    if tm_last_two(args) is
+        None { Err(LowerError::LErCallArity) }
+        Some(pair) {
+            if pair is
+                TmPair::TPair(vec, len) {
+                    if unit_code(ctors, tag_base) is
+                        None { Err(LowerError::LErCtorMissing) }
+                        Some(unit) {
+                            let desc = next
+                            let length = next + 1u32
+                            let start = next + 2u32
+                            if gen_bind(
+                                fuel,
+                                vec,
+                                desc,
+                                ctors,
+                                entries,
+                                lits,
+                                tag_base,
+                                env,
+                                start
+                            ) is
+                                Err(e) {
+                                    Err(e)
+                                }
+                                Ok(first) {
+                                    if first is
+                                        Gen::G(first_code, next_one) {
+                                            if gen_bind(
+                                                fuel,
+                                                len,
+                                                length,
+                                                ctors,
+                                                entries,
+                                                lits,
+                                                tag_base,
+                                                env,
+                                                next_one
+                                            ) is
+                                                Err(e) {
+                                                    Err(e)
+                                                }
+                                                Ok(second) {
+                                                    if second is
+                                                        Gen::G(second_code, next_two) {
+                                                            let condition = (
+                                                                codegen::ops::local_get(length)
+                                                                    .concat(
+                                                                    codegen::ops::local_get(desc)
+                                                                )
+                                                                    .concat(
+                                                                    codegen::ops::i32_load(4u32)
+                                                                )
+                                                                    .concat(
+                                                                    codegen::ops::i32_lt_u()
+                                                                )
+                                                            )
+                                                            let shrink = (
+                                                                codegen::ops::local_get(desc)
+                                                                    .concat(
+                                                                    codegen::ops::local_get(length)
+                                                                )
+                                                                    .concat(
+                                                                    codegen::ops::i32_store(4u32)
+                                                                )
+                                                            )
+                                                            let guarded = (
+                                                                condition
+                                                                    .concat(runtime::if_empty())
+                                                                    .concat(shrink)
+                                                                    .concat(runtime::end_())
+                                                                    .concat(unit)
+                                                            )
+                                                            let both = codegen::emit::code_append(
+                                                                first_code,
+                                                                second_code
+                                                            )
+                                                            Ok(
+                                                                Gen::G(
+                                                                    codegen::emit::code_append(
+                                                                        both,
+                                                                        codegen::literals::code_chunk(
+                                                                            guarded
+                                                                        )
+                                                                    ),
+                                                                    next_two
+                                                                )
+                                                            )
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+}
+
+pub fn gen_vec_set(
+    fuel: U32,
+    args: List[core::Tm],
+    ctors: List[CtorEntry],
+    entries: List[FnEntry],
+    lits: List[LitEntry],
+    tag_base: U32,
+    env: List[U32],
+    next: U32
+): Result[Gen, LowerError] {
+    if tm_last_three(args) is
+        None { Err(LowerError::LErCallArity) }
+        Some(triple) {
+            if triple is
+                TmTriple::T3(vec, index, value) {
+                    if unit_code(ctors, tag_base) is
+                        None { Err(LowerError::LErCtorMissing) }
+                        Some(unit) {
+                            let desc = next
+                            let slot = next + 1u32
+                            let stored = next + 2u32
+                            let start = next + 3u32
+                            if gen_bind(
+                                fuel,
+                                vec,
+                                desc,
+                                ctors,
+                                entries,
+                                lits,
+                                tag_base,
+                                env,
+                                start
+                            ) is
+                                Err(e) {
+                                    Err(e)
+                                }
+                                Ok(first) {
+                                    if first is
+                                        Gen::G(first_code, next_one) {
+                                            if gen_bind(
+                                                fuel,
+                                                index,
+                                                slot,
+                                                ctors,
+                                                entries,
+                                                lits,
+                                                tag_base,
+                                                env,
+                                                next_one
+                                            ) is
+                                                Err(e) {
+                                                    Err(e)
+                                                }
+                                                Ok(second) {
+                                                    if second is
+                                                        Gen::G(second_code, next_two) {
+                                                            if gen_bind(
+                                                                fuel,
+                                                                value,
+                                                                stored,
+                                                                ctors,
+                                                                entries,
+                                                                lits,
+                                                                tag_base,
+                                                                env,
+                                                                next_two
+                                                            ) is
+                                                                Err(e) {
+                                                                    Err(e)
+                                                                }
+                                                                Ok(third) {
+                                                                    if third is
+                                                                        Gen::G(
+                                                                            third_code,
+                                                                            next_three
+                                                                        ) {
+                                                                            let write = (
+                                                                                codegen::ops::local_get(
+                                                                                    desc
+                                                                                )
+                                                                                    .concat(
+                                                                                    codegen::ops::i32_load(
+                                                                                        0u32
+                                                                                    )
+                                                                                )
+                                                                                    .concat(
+                                                                                    codegen::ops::local_get(
+                                                                                        slot
+                                                                                    )
+                                                                                )
+                                                                                    .concat(
+                                                                                    codegen::ops::i32_const(
+                                                                                        4u32
+                                                                                    )
+                                                                                )
+                                                                                    .concat(
+                                                                                    codegen::ops::i32_mul()
+                                                                                )
+                                                                                    .concat(
+                                                                                    codegen::ops::i32_add()
+                                                                                )
+                                                                                    .concat(
+                                                                                    codegen::ops::local_get(
+                                                                                        stored
+                                                                                    )
+                                                                                )
+                                                                                    .concat(
+                                                                                    codegen::ops::i32_store(
+                                                                                        0u32
+                                                                                    )
+                                                                                )
+                                                                                    .concat(unit)
+                                                                            )
+                                                                            let prefix = codegen::emit::code_append(
+                                                                                first_code,
+                                                                                second_code
+                                                                            )
+                                                                            let body = codegen::emit::code_append(
+                                                                                prefix,
+                                                                                third_code
+                                                                            )
+                                                                            Ok(
+                                                                                Gen::G(
+                                                                                    codegen::emit::code_append(
+                                                                                        body,
+                                                                                        codegen::literals::code_chunk(
+                                                                                            write
+                                                                                        )
+                                                                                    ),
+                                                                                    next_three
+                                                                                )
+                                                                            )
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+}
+
+pub fn gen_vec_push(
+    fuel: U32,
+    args: List[core::Tm],
+    ctors: List[CtorEntry],
+    entries: List[FnEntry],
+    lits: List[LitEntry],
+    tag_base: U32,
+    env: List[U32],
+    next: U32
+): Result[Gen, LowerError] {
+    if tm_last_two(args) is
+        None { Err(LowerError::LErCallArity) }
+        Some(pair) {
+            if pair is
+                TmPair::TPair(vec, value) {
+                    if unit_code(ctors, tag_base) is
+                        None { Err(LowerError::LErCtorMissing) }
+                        Some(unit) {
+                            let desc = next
+                            let stored = next + 1u32
+                            let len = next + 2u32
+                            let cap = next + 3u32
+                            let newcap = next + 4u32
+                            let newdata = next + 5u32
+                            let cursor = next + 6u32
+                            let start = next + 7u32
+                            if gen_bind(
+                                fuel,
+                                vec,
+                                desc,
+                                ctors,
+                                entries,
+                                lits,
+                                tag_base,
+                                env,
+                                start
+                            ) is
+                                Err(e) {
+                                    Err(e)
+                                }
+                                Ok(first) {
+                                    if first is
+                                        Gen::G(first_code, next_one) {
+                                            if gen_bind(
+                                                fuel,
+                                                value,
+                                                stored,
+                                                ctors,
+                                                entries,
+                                                lits,
+                                                tag_base,
+                                                env,
+                                                next_one
+                                            ) is
+                                                Err(e) {
+                                                    Err(e)
+                                                }
+                                                Ok(second) {
+                                                    if second is
+                                                        Gen::G(second_code, next_two) {
+                                                            let read_len = (
+                                                                codegen::ops::local_get(desc)
+                                                                    .concat(
+                                                                    codegen::ops::i32_load(4u32)
+                                                                )
+                                                                    .concat(
+                                                                    codegen::ops::local_set(len)
+                                                                )
+                                                            )
+                                                            let read_cap = (
+                                                                codegen::ops::local_get(desc)
+                                                                    .concat(
+                                                                    codegen::ops::i32_load(8u32)
+                                                                )
+                                                                    .concat(
+                                                                    codegen::ops::local_set(cap)
+                                                                )
+                                                            )
+                                                            let copy_test = (
+                                                                codegen::ops::local_get(cursor)
+                                                                    .concat(
+                                                                    codegen::ops::local_get(len)
+                                                                )
+                                                                    .concat(
+                                                                    codegen::ops::i32_lt_u()
+                                                                )
+                                                                    .concat(codegen::ops::i32_eqz())
+                                                                    .concat(runtime::br_if(1u32))
+                                                            )
+                                                            let copy_store = (
+                                                                codegen::ops::local_get(newdata)
+                                                                    .concat(
+                                                                    codegen::ops::local_get(cursor)
+                                                                )
+                                                                    .concat(
+                                                                    codegen::ops::i32_const(4u32)
+                                                                )
+                                                                    .concat(codegen::ops::i32_mul())
+                                                                    .concat(codegen::ops::i32_add())
+                                                                    .concat(
+                                                                    codegen::ops::local_get(desc)
+                                                                )
+                                                                    .concat(
+                                                                    codegen::ops::i32_load(0u32)
+                                                                )
+                                                                    .concat(
+                                                                    codegen::ops::local_get(cursor)
+                                                                )
+                                                                    .concat(
+                                                                    codegen::ops::i32_const(4u32)
+                                                                )
+                                                                    .concat(codegen::ops::i32_mul())
+                                                                    .concat(codegen::ops::i32_add())
+                                                                    .concat(
+                                                                    codegen::ops::i32_load(0u32)
+                                                                )
+                                                                    .concat(
+                                                                    codegen::ops::i32_store(0u32)
+                                                                )
+                                                            )
+                                                            let copy_step = (
+                                                                codegen::ops::local_get(cursor)
+                                                                    .concat(
+                                                                    codegen::ops::i32_const(1u32)
+                                                                )
+                                                                    .concat(codegen::ops::i32_add())
+                                                                    .concat(
+                                                                    codegen::ops::local_set(cursor)
+                                                                )
+                                                                    .concat(runtime::br(0u32))
+                                                            )
+                                                            let copy = (
+                                                                runtime::block_()
+                                                                    .concat(runtime::loop_())
+                                                                    .concat(copy_test)
+                                                                    .concat(copy_store)
+                                                                    .concat(copy_step)
+                                                                    .concat(runtime::end_())
+                                                                    .concat(runtime::end_())
+                                                            )
+                                                            let bump_cap = (
+                                                                codegen::ops::local_get(cap)
+                                                                    .concat(
+                                                                    codegen::ops::i32_const(1u32)
+                                                                )
+                                                                    .concat(codegen::ops::i32_shl())
+                                                                    .concat(
+                                                                    codegen::ops::local_set(newcap)
+                                                                )
+                                                            )
+                                                            let cap_floor = (
+                                                                codegen::ops::local_get(newcap)
+                                                                    .concat(codegen::ops::i32_eqz())
+                                                                    .concat(runtime::if_empty())
+                                                                    .concat(
+                                                                    codegen::ops::i32_const(4u32)
+                                                                )
+                                                                    .concat(
+                                                                    codegen::ops::local_set(newcap)
+                                                                )
+                                                                    .concat(runtime::end_())
+                                                            )
+                                                            let alloc_data = (
+                                                                codegen::ops::local_get(newcap)
+                                                                    .concat(
+                                                                    codegen::ops::i32_const(4u32)
+                                                                )
+                                                                    .concat(codegen::ops::i32_mul())
+                                                                    .concat(
+                                                                    codegen::ops::call(
+                                                                        codegen::emit::alloc_index()
+                                                                    )
+                                                                )
+                                                                    .concat(
+                                                                    codegen::ops::local_set(newdata)
+                                                                )
+                                                            )
+                                                            let reset_cursor = (
+                                                                codegen::ops::i32_const(0u32)
+                                                                    .concat(
+                                                                    codegen::ops::local_set(cursor)
+                                                                )
+                                                            )
+                                                            let write_data = (
+                                                                codegen::ops::local_get(desc)
+                                                                    .concat(
+                                                                    codegen::ops::local_get(newdata)
+                                                                )
+                                                                    .concat(
+                                                                    codegen::ops::i32_store(0u32)
+                                                                )
+                                                            )
+                                                            let write_cap = (
+                                                                codegen::ops::local_get(desc)
+                                                                    .concat(
+                                                                    codegen::ops::local_get(newcap)
+                                                                )
+                                                                    .concat(
+                                                                    codegen::ops::i32_store(8u32)
+                                                                )
+                                                            )
+                                                            let grow_cond = (
+                                                                codegen::ops::local_get(len)
+                                                                    .concat(
+                                                                    codegen::ops::local_get(cap)
+                                                                )
+                                                                    .concat(codegen::ops::i32_eq())
+                                                            )
+                                                            let grow_body = (
+                                                                bump_cap
+                                                                    .concat(cap_floor)
+                                                                    .concat(alloc_data)
+                                                                    .concat(reset_cursor)
+                                                                    .concat(copy)
+                                                                    .concat(write_data)
+                                                                    .concat(write_cap)
+                                                            )
+                                                            let grow = (
+                                                                grow_cond
+                                                                    .concat(runtime::if_empty())
+                                                                    .concat(grow_body)
+                                                                    .concat(runtime::end_())
+                                                            )
+                                                            let append = (
+                                                                codegen::ops::local_get(desc)
+                                                                    .concat(
+                                                                    codegen::ops::i32_load(0u32)
+                                                                )
+                                                                    .concat(
+                                                                    codegen::ops::local_get(len)
+                                                                )
+                                                                    .concat(
+                                                                    codegen::ops::i32_const(4u32)
+                                                                )
+                                                                    .concat(codegen::ops::i32_mul())
+                                                                    .concat(codegen::ops::i32_add())
+                                                                    .concat(
+                                                                    codegen::ops::local_get(stored)
+                                                                )
+                                                                    .concat(
+                                                                    codegen::ops::i32_store(0u32)
+                                                                )
+                                                            )
+                                                            let bump_len = (
+                                                                codegen::ops::local_get(desc)
+                                                                    .concat(
+                                                                    codegen::ops::local_get(len)
+                                                                )
+                                                                    .concat(
+                                                                    codegen::ops::i32_const(1u32)
+                                                                )
+                                                                    .concat(codegen::ops::i32_add())
+                                                                    .concat(
+                                                                    codegen::ops::i32_store(4u32)
+                                                                )
+                                                            )
+                                                            let body = (
+                                                                read_len
+                                                                    .concat(read_cap)
+                                                                    .concat(grow)
+                                                                    .concat(append)
+                                                                    .concat(bump_len)
+                                                                    .concat(unit)
+                                                            )
+                                                            let prefix = codegen::emit::code_append(
+                                                                first_code,
+                                                                second_code
+                                                            )
+                                                            Ok(
+                                                                Gen::G(
+                                                                    codegen::emit::code_append(
+                                                                        prefix,
+                                                                        codegen::literals::code_chunk(
+                                                                            body
+                                                                        )
+                                                                    ),
+                                                                    next_two
+                                                                )
+                                                            )
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+}
+
+pub fn gen_vec_from_list(
+    fuel: U32,
+    args: List[core::Tm],
+    ctors: List[CtorEntry],
+    entries: List[FnEntry],
+    lits: List[LitEntry],
+    tag_base: U32,
+    env: List[U32],
+    next: U32
+): Result[Gen, LowerError] {
+    if tm_last_one(args) is
+        None { Err(LowerError::LErCallArity) }
+        Some(list) {
+            if ctor_tag(ctors, "Cons") is
+                None { Err(LowerError::LErCtorMissing) }
+                Some(cons_tag) {
+                    let list_local = next
+                    let count = next + 1u32
+                    let cursor = next + 2u32
+                    let data = next + 3u32
+                    let desc = next + 4u32
+                    let index = next + 5u32
+                    let start = next + 6u32
+                    if gen_bind(
+                        fuel,
+                        list,
+                        list_local,
+                        ctors,
+                        entries,
+                        lits,
+                        tag_base,
+                        env,
+                        start
+                    ) is
+                        Err(e) {
+                            Err(e)
+                        }
+                        Ok(compiled) {
+                            if compiled is
+                                Gen::G(code, next_one) {
+                                    let count_start = (
+                                        codegen::ops::local_get(list_local)
+                                            .concat(codegen::ops::local_set(cursor))
+                                            .concat(codegen::ops::i32_const(0u32))
+                                            .concat(codegen::ops::local_set(count))
+                                    )
+                                    let count_test = (
+                                        codegen::ops::local_get(cursor)
+                                            .concat(codegen::ops::i32_load(0u32))
+                                            .concat(codegen::ops::i32_const(cons_tag))
+                                            .concat(codegen::ops::i32_ne())
+                                            .concat(runtime::br_if(1u32))
+                                    )
+                                    let count_step = (
+                                        codegen::ops::local_get(count)
+                                            .concat(codegen::ops::i32_const(1u32))
+                                            .concat(codegen::ops::i32_add())
+                                            .concat(codegen::ops::local_set(count))
+                                            .concat(codegen::ops::local_get(cursor))
+                                            .concat(codegen::ops::i32_load(8u32))
+                                            .concat(codegen::ops::local_set(cursor))
+                                            .concat(runtime::br(0u32))
+                                    )
+                                    let count_loop = (
+                                        runtime::block_()
+                                            .concat(runtime::loop_())
+                                            .concat(count_test)
+                                            .concat(count_step)
+                                            .concat(runtime::end_())
+                                            .concat(runtime::end_())
+                                    )
+                                    let capacity = (
+                                        codegen::ops::local_get(count)
+                                            .concat(codegen::ops::i32_const(4u32))
+                                            .concat(codegen::ops::i32_lt_u())
+                                            .concat(runtime::if_i32())
+                                            .concat(codegen::ops::i32_const(4u32))
+                                            .concat(runtime::else_())
+                                            .concat(codegen::ops::local_get(count))
+                                            .concat(runtime::end_())
+                                    )
+                                    let alloc_data = (
+                                        capacity
+                                            .concat(codegen::ops::i32_const(4u32))
+                                            .concat(codegen::ops::i32_mul())
+                                            .concat(
+                                            codegen::ops::call(codegen::emit::alloc_index())
+                                        )
+                                            .concat(codegen::ops::local_set(data))
+                                    )
+                                    let alloc_desc = (
+                                        codegen::ops::i32_const(12u32)
+                                            .concat(
+                                            codegen::ops::call(codegen::emit::alloc_index())
+                                        )
+                                            .concat(codegen::ops::local_set(desc))
+                                    )
+                                    let set_data = (
+                                        codegen::ops::local_get(desc)
+                                            .concat(codegen::ops::local_get(data))
+                                            .concat(codegen::ops::i32_store(0u32))
+                                    )
+                                    let set_len = (
+                                        codegen::ops::local_get(desc)
+                                            .concat(codegen::ops::local_get(count))
+                                            .concat(codegen::ops::i32_store(4u32))
+                                    )
+                                    let set_cap = (
+                                        codegen::ops::local_get(desc)
+                                            .concat(capacity)
+                                            .concat(codegen::ops::i32_store(8u32))
+                                    )
+                                    let copy_start = (
+                                        codegen::ops::local_get(list_local)
+                                            .concat(codegen::ops::local_set(cursor))
+                                            .concat(codegen::ops::i32_const(0u32))
+                                            .concat(codegen::ops::local_set(index))
+                                    )
+                                    let copy_test = (
+                                        codegen::ops::local_get(cursor)
+                                            .concat(codegen::ops::i32_load(0u32))
+                                            .concat(codegen::ops::i32_const(cons_tag))
+                                            .concat(codegen::ops::i32_ne())
+                                            .concat(runtime::br_if(1u32))
+                                    )
+                                    let copy_store = (
+                                        codegen::ops::local_get(data)
+                                            .concat(codegen::ops::local_get(index))
+                                            .concat(codegen::ops::i32_const(4u32))
+                                            .concat(codegen::ops::i32_mul())
+                                            .concat(codegen::ops::i32_add())
+                                            .concat(codegen::ops::local_get(cursor))
+                                            .concat(codegen::ops::i32_load(4u32))
+                                            .concat(codegen::ops::i32_store(0u32))
+                                    )
+                                    let copy_step = (
+                                        codegen::ops::local_get(index)
+                                            .concat(codegen::ops::i32_const(1u32))
+                                            .concat(codegen::ops::i32_add())
+                                            .concat(codegen::ops::local_set(index))
+                                            .concat(codegen::ops::local_get(cursor))
+                                            .concat(codegen::ops::i32_load(8u32))
+                                            .concat(codegen::ops::local_set(cursor))
+                                            .concat(runtime::br(0u32))
+                                    )
+                                    let copy_loop = (
+                                        runtime::block_()
+                                            .concat(runtime::loop_())
+                                            .concat(copy_test)
+                                            .concat(copy_store)
+                                            .concat(copy_step)
+                                            .concat(runtime::end_())
+                                            .concat(runtime::end_())
+                                    )
+                                    let body = (
+                                        count_start
+                                            .concat(count_loop)
+                                            .concat(alloc_data)
+                                            .concat(alloc_desc)
+                                            .concat(set_data)
+                                            .concat(set_len)
+                                            .concat(set_cap)
+                                            .concat(copy_start)
+                                            .concat(copy_loop)
+                                            .concat(codegen::ops::local_get(desc))
+                                    )
+                                    Ok(
+                                        Gen::G(
+                                            codegen::emit::code_append(
+                                                code,
+                                                codegen::literals::code_chunk(body)
+                                            ),
+                                            next_one
+                                        )
+                                    )
+                                }
+                        }
+                }
+        }
+}

@@ -1,0 +1,764 @@
+use super::super::super::frontend::position::Span
+use super::super::super::frontend::surface
+use super::super::super::frontend::surface::Surf
+use super::super::super::kernel::core
+use list_reverse
+use super::super::ElabError
+use super::super::GlobalSig
+use super::super::ParamCtx
+use super::super::locate
+use super::find_alias
+use super::helpers::expand_app
+use super::helpers::expand_ref
+use super::helpers::lookup_bound
+use super::helpers::path_head
+
+/// Expand alias references in a resolved surface term. Only `SPath` heads are
+/// expanded: resolution turns every reference to a declaration into a path and
+/// leaves local binders as `SVar`, so a local name can never shadow an alias.
+pub fn expand_surf(
+    fuel: U32,
+    aliases: List[Surf],
+    stack: List[String],
+    bound_names: List[String],
+    bound_vals: List[Surf],
+    surf: Surf
+): Result[Surf, ElabError] {
+    if fuel == 0u32 {
+        Err(ElabError::Trace("expand_alias"))
+    } else {
+        if surf is
+            Surf::SVar(span, name) {
+                if lookup_bound(name, bound_names, bound_vals) is
+                    Some(value) { Ok(value) }
+                    None { Ok(Surf::SVar(span, name)) }
+            }
+            Surf::SPath(span, name) {
+                if find_alias(name, aliases) is
+                    Some(alias) {
+                        expand_ref(
+                            fuel - 1u32,
+                            aliases,
+                            stack,
+                            bound_names,
+                            bound_vals,
+                            span,
+                            name,
+                            alias,
+                            Nil,
+                            Nil
+                        )
+                    }
+                    None { Ok(Surf::SPath(span, name)) }
+            }
+            Surf::SApp(span, head, implicit, args) {
+                if path_head(head) is
+                    Some(name) {
+                        if find_alias(name, aliases) is
+                            Some(alias) {
+                                expand_ref(
+                                    fuel - 1u32,
+                                    aliases,
+                                    stack,
+                                    bound_names,
+                                    bound_vals,
+                                    span,
+                                    name,
+                                    alias,
+                                    surface::to_list(1000, implicit),
+                                    surface::to_list(1000, args)
+                                )
+                            }
+                            None {
+                                expand_app(
+                                    fuel - 1u32,
+                                    aliases,
+                                    stack,
+                                    bound_names,
+                                    bound_vals,
+                                    span,
+                                    head,
+                                    implicit,
+                                    args
+                                )
+                            }
+                    }
+                    None {
+                        expand_app(
+                            fuel - 1u32,
+                            aliases,
+                            stack,
+                            bound_names,
+                            bound_vals,
+                            span,
+                            head,
+                            implicit,
+                            args
+                        )
+                    }
+            }
+            Surf::SCons(head, tail) {
+                if expand_surf(
+                    fuel - 1u32,
+                    aliases,
+                    stack,
+                    bound_names,
+                    bound_vals,
+                    head
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(head2) {
+                        if expand_surf(
+                            fuel - 1u32,
+                            aliases,
+                            stack,
+                            bound_names,
+                            bound_vals,
+                            tail
+                        ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(tail2) { Ok(Surf::SCons(head2, tail2)) }
+                    }
+            }
+            Surf::OSome(inner) {
+                if expand_surf(
+                    fuel - 1u32,
+                    aliases,
+                    stack,
+                    bound_names,
+                    bound_vals,
+                    inner
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(inner2) { Ok(Surf::OSome(inner2)) }
+            }
+            Surf::SProgram(inner) {
+                if expand_surf(
+                    fuel - 1u32,
+                    aliases,
+                    stack,
+                    bound_names,
+                    bound_vals,
+                    inner
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(inner2) { Ok(Surf::SProgram(inner2)) }
+            }
+            Surf::SMod(span, name, is_pub, body) {
+                if expand_surf(
+                    fuel - 1u32,
+                    aliases,
+                    stack,
+                    bound_names,
+                    bound_vals,
+                    body
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(body2) { Ok(Surf::SMod(span, name, is_pub, body2)) }
+            }
+            Surf::SUse(span, name, is_pub, tree) {
+                if expand_surf(
+                    fuel - 1u32,
+                    aliases,
+                    stack,
+                    bound_names,
+                    bound_vals,
+                    tree
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(tree2) { Ok(Surf::SUse(span, name, is_pub, tree2)) }
+            }
+            Surf::SUseGroup(span, name, tree) {
+                if expand_surf(
+                    fuel - 1u32,
+                    aliases,
+                    stack,
+                    bound_names,
+                    bound_vals,
+                    tree
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(tree2) { Ok(Surf::SUseGroup(span, name, tree2)) }
+            }
+            Surf::SEnum(span, name, is_pub, params, sort, ctors) {
+                if expand_surf(
+                    fuel - 1u32,
+                    aliases,
+                    stack,
+                    bound_names,
+                    bound_vals,
+                    params
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(params2) {
+                        if expand_surf(
+                            fuel - 1u32,
+                            aliases,
+                            stack,
+                            bound_names,
+                            bound_vals,
+                            sort
+                        ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(sort2) {
+                                if expand_surf(
+                                    fuel - 1u32,
+                                    aliases,
+                                    stack,
+                                    bound_names,
+                                    bound_vals,
+                                    ctors
+                                ) is
+                                    Err(e) {
+                                        Err(e)
+                                    }
+                                    Ok(ctors2) {
+                                        Ok(Surf::SEnum(span, name, is_pub, params2, sort2, ctors2))
+                                    }
+                            }
+                    }
+            }
+            Surf::SCtor(span, name, fields, result) {
+                if expand_surf(
+                    fuel - 1u32,
+                    aliases,
+                    stack,
+                    bound_names,
+                    bound_vals,
+                    fields
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(fields2) {
+                        if expand_surf(
+                            fuel - 1u32,
+                            aliases,
+                            stack,
+                            bound_names,
+                            bound_vals,
+                            result
+                        ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(result2) { Ok(Surf::SCtor(span, name, fields2, result2)) }
+                    }
+            }
+            Surf::SField(span, name, ty) {
+                if expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, ty) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(ty2) { Ok(Surf::SField(span, name, ty2)) }
+            }
+            Surf::SFn(span, ns, module, name, is_pub, params, ret, body) {
+                if expand_surf(
+                    fuel - 1u32,
+                    aliases,
+                    stack,
+                    bound_names,
+                    bound_vals,
+                    params
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(params2) {
+                        if expand_surf(
+                            fuel - 1u32,
+                            aliases,
+                            stack,
+                            bound_names,
+                            bound_vals,
+                            ret
+                        ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(ret2) {
+                                if expand_surf(
+                                    fuel - 1u32,
+                                    aliases,
+                                    stack,
+                                    bound_names,
+                                    bound_vals,
+                                    body
+                                ) is
+                                    Err(e) {
+                                        Err(e)
+                                    }
+                                    Ok(body2) {
+                                        Ok(
+                                            Surf::SFn(
+                                                span,
+                                                ns,
+                                                module,
+                                                name,
+                                                is_pub,
+                                                params2,
+                                                ret2,
+                                                body2
+                                            )
+                                        )
+                                    }
+                            }
+                    }
+            }
+            // An impl target must name an enum or a primitive type directly. Leaving
+            // alias references unexpanded keeps that check honest, matching Stage 0,
+            // which rejects `impl Alias` even when the alias denotes an enum.
+            Surf::SImpl(span, params, target, methods) {
+                if expand_surf(
+                    fuel - 1u32,
+                    aliases,
+                    stack,
+                    bound_names,
+                    bound_vals,
+                    params
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(params2) {
+                        if expand_surf(
+                            fuel - 1u32,
+                            aliases,
+                            stack,
+                            bound_names,
+                            bound_vals,
+                            methods
+                        ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(methods2) { Ok(Surf::SImpl(span, params2, target, methods2)) }
+                    }
+            }
+            Surf::SExtern(span, name, link, is_pub, params, ret, import) {
+                if expand_surf(
+                    fuel - 1u32,
+                    aliases,
+                    stack,
+                    bound_names,
+                    bound_vals,
+                    params
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(params2) {
+                        if expand_surf(
+                            fuel - 1u32,
+                            aliases,
+                            stack,
+                            bound_names,
+                            bound_vals,
+                            ret
+                        ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(ret2) {
+                                Ok(Surf::SExtern(span, name, link, is_pub, params2, ret2, import))
+                            }
+                    }
+            }
+            Surf::SParam(span, name, ty, implicit, mode) {
+                if expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, ty) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(ty2) { Ok(Surf::SParam(span, name, ty2, implicit, mode)) }
+            }
+            Surf::SBlock(span, bindings, tail) {
+                if expand_surf(
+                    fuel - 1u32,
+                    aliases,
+                    stack,
+                    bound_names,
+                    bound_vals,
+                    bindings
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(bindings2) {
+                        if expand_surf(
+                            fuel - 1u32,
+                            aliases,
+                            stack,
+                            bound_names,
+                            bound_vals,
+                            tail
+                        ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(tail2) { Ok(Surf::SBlock(span, bindings2, tail2)) }
+                    }
+            }
+            Surf::SBinding(span, name, mutable, annotation, value) {
+                if expand_surf(
+                    fuel - 1u32,
+                    aliases,
+                    stack,
+                    bound_names,
+                    bound_vals,
+                    annotation
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(annotation2) {
+                        if expand_surf(
+                            fuel - 1u32,
+                            aliases,
+                            stack,
+                            bound_names,
+                            bound_vals,
+                            value
+                        ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(value2) {
+                                Ok(Surf::SBinding(span, name, mutable, annotation2, value2))
+                            }
+                    }
+            }
+            Surf::SBinder(span, name, ty, implicit) {
+                if expand_surf(fuel - 1u32, aliases, stack, bound_names, bound_vals, ty) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(ty2) { Ok(Surf::SBinder(span, name, ty2, implicit)) }
+            }
+            Surf::SArm(span, pat, body) {
+                if expand_surf(
+                    fuel - 1u32,
+                    aliases,
+                    stack,
+                    bound_names,
+                    bound_vals,
+                    pat
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(pat2) {
+                        if expand_surf(
+                            fuel - 1u32,
+                            aliases,
+                            stack,
+                            bound_names,
+                            bound_vals,
+                            body
+                        ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(body2) { Ok(Surf::SArm(span, pat2, body2)) }
+                    }
+            }
+            Surf::SPatCtor(span, name, fields) {
+                if expand_surf(
+                    fuel - 1u32,
+                    aliases,
+                    stack,
+                    bound_names,
+                    bound_vals,
+                    fields
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(fields2) { Ok(Surf::SPatCtor(span, name, fields2)) }
+            }
+            Surf::SFnType(span, binders, ret) {
+                if expand_surf(
+                    fuel - 1u32,
+                    aliases,
+                    stack,
+                    bound_names,
+                    bound_vals,
+                    binders
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(binders2) {
+                        if expand_surf(
+                            fuel - 1u32,
+                            aliases,
+                            stack,
+                            bound_names,
+                            bound_vals,
+                            ret
+                        ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(ret2) { Ok(Surf::SFnType(span, binders2, ret2)) }
+                    }
+            }
+            Surf::SFnLam(span, binders, body) {
+                if expand_surf(
+                    fuel - 1u32,
+                    aliases,
+                    stack,
+                    bound_names,
+                    bound_vals,
+                    binders
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(binders2) {
+                        if expand_surf(
+                            fuel - 1u32,
+                            aliases,
+                            stack,
+                            bound_names,
+                            bound_vals,
+                            body
+                        ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(body2) { Ok(Surf::SFnLam(span, binders2, body2)) }
+                    }
+            }
+            Surf::SMethod(span, receiver, name, site, implicit, args) {
+                if expand_surf(
+                    fuel - 1u32,
+                    aliases,
+                    stack,
+                    bound_names,
+                    bound_vals,
+                    receiver
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(receiver2) {
+                        if expand_surf(
+                            fuel - 1u32,
+                            aliases,
+                            stack,
+                            bound_names,
+                            bound_vals,
+                            implicit
+                        ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(implicit2) {
+                                if expand_surf(
+                                    fuel - 1u32,
+                                    aliases,
+                                    stack,
+                                    bound_names,
+                                    bound_vals,
+                                    args
+                                ) is
+                                    Err(e) {
+                                        Err(e)
+                                    }
+                                    Ok(args2) {
+                                        Ok(
+                                            Surf::SMethod(
+                                                span,
+                                                receiver2,
+                                                name,
+                                                site,
+                                                implicit2,
+                                                args2
+                                            )
+                                        )
+                                    }
+                            }
+                    }
+            }
+            Surf::SBin(span, op, lhs, rhs) {
+                if expand_surf(
+                    fuel - 1u32,
+                    aliases,
+                    stack,
+                    bound_names,
+                    bound_vals,
+                    lhs
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(lhs2) {
+                        if expand_surf(
+                            fuel - 1u32,
+                            aliases,
+                            stack,
+                            bound_names,
+                            bound_vals,
+                            rhs
+                        ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(rhs2) { Ok(Surf::SBin(span, op, lhs2, rhs2)) }
+                    }
+            }
+            Surf::SMatch(span, scrut, arms) {
+                if expand_surf(
+                    fuel - 1u32,
+                    aliases,
+                    stack,
+                    bound_names,
+                    bound_vals,
+                    scrut
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(scrut2) {
+                        if expand_surf(
+                            fuel - 1u32,
+                            aliases,
+                            stack,
+                            bound_names,
+                            bound_vals,
+                            arms
+                        ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(arms2) { Ok(Surf::SMatch(span, scrut2, arms2)) }
+                    }
+            }
+            Surf::SEq(span, lhs, rhs) {
+                if expand_surf(
+                    fuel - 1u32,
+                    aliases,
+                    stack,
+                    bound_names,
+                    bound_vals,
+                    lhs
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(lhs2) {
+                        if expand_surf(
+                            fuel - 1u32,
+                            aliases,
+                            stack,
+                            bound_names,
+                            bound_vals,
+                            rhs
+                        ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(rhs2) { Ok(Surf::SEq(span, lhs2, rhs2)) }
+                    }
+            }
+            Surf::SAscribe(span, inner, ty) {
+                if expand_surf(
+                    fuel - 1u32,
+                    aliases,
+                    stack,
+                    bound_names,
+                    bound_vals,
+                    inner
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(inner2) {
+                        if expand_surf(
+                            fuel - 1u32,
+                            aliases,
+                            stack,
+                            bound_names,
+                            bound_vals,
+                            ty
+                        ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(ty2) { Ok(Surf::SAscribe(span, inner2, ty2)) }
+                    }
+            }
+            Surf::SParen(span, inner) {
+                if expand_surf(
+                    fuel - 1u32,
+                    aliases,
+                    stack,
+                    bound_names,
+                    bound_vals,
+                    inner
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(inner2) { Ok(Surf::SParen(span, inner2)) }
+            }
+            Surf::SAssert(span, lhs, rhs) {
+                if expand_surf(
+                    fuel - 1u32,
+                    aliases,
+                    stack,
+                    bound_names,
+                    bound_vals,
+                    lhs
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(lhs2) {
+                        if expand_surf(
+                            fuel - 1u32,
+                            aliases,
+                            stack,
+                            bound_names,
+                            bound_vals,
+                            rhs
+                        ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(rhs2) { Ok(Surf::SAssert(span, lhs2, rhs2)) }
+                    }
+            }
+            Surf::SNil { Ok(surf) }
+            Surf::ONone { Ok(surf) }
+            Surf::SUseName(_, _, _) { Ok(surf) }
+            Surf::SUseGlob(_, _) { Ok(surf) }
+            Surf::SPatWild(_) { Ok(surf) }
+            Surf::SPatVar(_, _) { Ok(surf) }
+            Surf::SNum(_, _) { Ok(surf) }
+            Surf::SNumU32(_, _) { Ok(surf) }
+            Surf::SStr(_, _) { Ok(surf) }
+            Surf::SBytes(_, _) { Ok(surf) }
+            Surf::SType(_, _) { Ok(surf) }
+            Surf::SProp(_) { Ok(surf) }
+            Surf::SRefl(_) { Ok(surf) }
+    }
+}

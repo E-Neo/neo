@@ -8,514 +8,698 @@ use super::RwDefs
 use super::RwList
 
 pub fn digit_value(ch: String): U32 {
-  if ch == "0" { 0u32 } else { if ch == "1" { 1u32 } else { if ch == "2" { 2u32 } else { if ch == "3" { 3u32 } else { if ch == "4" { 4u32 } else { if ch == "5" { 5u32 } else { if ch == "6" { 6u32 } else { if ch == "7" { 7u32 } else { if ch == "8" { 8u32 } else { if ch == "9" { 9u32 } else { 0u32 } } } } } } } } } }
+    if ch == "0" {
+        0u32
+    } else if ch == "1" {
+        1u32
+    } else if ch == "2" {
+        2u32
+    } else if ch == "3" {
+        3u32
+    } else if ch == "4" {
+        4u32
+    } else if ch == "5" {
+        5u32
+    } else if ch == "6" {
+        6u32
+    } else if ch == "7" {
+        7u32
+    } else if ch == "8" {
+        8u32
+    } else if ch == "9" {
+        9u32
+    } else {
+        0u32
+    }
 }
 
 pub fn parse_digits(fuel: U32, text: String, index: U32, acc: U32): U32 {
-  if fuel == 0u32 { acc }
-  else {
-    if index < text.length() {
-      if text.slice(index, index + 1u32) == ":" { acc }
-      else {
-        parse_digits(
-                  fuel - 1u32,
-                  text,
-                  index + 1u32,
-                  acc * 10u32 + digit_value(text.slice(index, index + 1u32))
-                )
-      }
+    if fuel == 0u32 {
+        acc
+    } else if index < text.length() {
+        if text.slice(index, index + 1u32) == ":" {
+            acc
+        } else {
+            parse_digits(
+                fuel - 1u32,
+                text,
+                index + 1u32,
+                acc * 10u32 + digit_value(text.slice(index, index + 1u32))
+            )
+        }
+    } else {
+        acc
     }
-    else { acc }
-  }
 }
 
 pub fn lambda_slot(name: String): U32 {
-  parse_digits(20u32, name.slice(7u32, name.length()), 0u32, 0u32)
+    parse_digits(20u32, name.slice(7u32, name.length()), 0u32, 0u32)
 }
 
 pub fn find_colon(fuel: U32, text: String, index: U32): U32 {
-  if fuel == 0u32 { text.length() } else { if index < text.length() { if text.slice(index, index + 1u32) == ":" { index + 1u32 } else { find_colon(fuel - 1u32, text, index + 1u32) } } else { text.length() } }
+    if fuel == 0u32 {
+        text.length()
+    } else if index < text.length() {
+        if text.slice(index, index + 1u32) == ":" {
+            index + 1u32
+        } else {
+            find_colon(fuel - 1u32, text, index + 1u32)
+        }
+    } else {
+        text.length()
+    }
 }
 
 pub fn lambda_caps(name: String): U32 {
-  let start = find_colon(20u32, name, 7u32)
-  parse_digits(20u32, name.slice(start, name.length()), 0u32, 0u32)
+    let start = find_colon(20u32, name, 7u32)
+    parse_digits(20u32, name.slice(start, name.length()), 0u32, 0u32)
 }
 
-pub fn rewrite_list(
-  fuel: U32,
-  items: List[core::Tm],
-  ctx: U32,
-  slot: U32,
-  fdx: U32
-): RwList {
-  if fuel == 0u32 { RwList::RL(Nil, Nil, slot, fdx) }
-  else {
-    if items is Nil { RwList::RL(Nil, Nil, slot, fdx) }
-    Cons(item, rest) {
-      if rewrite_tm(fuel - 1u32, item, ctx, slot, fdx) is Rw::RwTm(item2, lifts1, s1, f1) {
-        if rewrite_list(fuel - 1u32, rest, ctx, s1, f1) is RwList::RL(rest2, lifts2, s2, f2) {
-          RwList::RL(
-                      Cons(item2, rest2),
-                      codegen::emit::lifts_append(lifts1, lifts2),
-                      s2,
-                      f2
-                    )
-        }
-      }
+pub fn rewrite_list(fuel: U32, items: List[core::Tm], ctx: U32, slot: U32, fdx: U32): RwList {
+    if fuel == 0u32 {
+        RwList::RL(Nil, Nil, slot, fdx)
+    } else {
+        if items is
+            Nil { RwList::RL(Nil, Nil, slot, fdx) }
+            Cons(item, rest) {
+                if rewrite_tm(
+                    fuel - 1u32,
+                    item,
+                    ctx,
+                    slot,
+                    fdx
+                ) is
+                    Rw::RwTm(item2, lifts1, s1, f1) {
+                        if rewrite_list(
+                            fuel - 1u32,
+                            rest,
+                            ctx,
+                            s1,
+                            f1
+                        ) is
+                            RwList::RL(rest2, lifts2, s2, f2) {
+                                RwList::RL(
+                                    Cons(item2, rest2),
+                                    codegen::emit::lifts_append(lifts1, lifts2),
+                                    s2,
+                                    f2
+                                )
+                            }
+                    }
+            }
     }
-  }
 }
 
-pub fn rewrite_branches(
-  fuel: U32,
-  branches: core::Tm,
-  ctx: U32,
-  slot: U32,
-  fdx: U32
-): RwBranches {
-  if fuel == 0u32 { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
-  else {
-    if branches is core::Tm::TBrNil { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
-    core::Tm::TBrCons(index, binders, body, rest) {
-      if rewrite_tm(
-              fuel - 1u32,
-              body,
-              ctx + binders,
-              slot,
-              fdx
-            ) is Rw::RwTm(body2, lifts1, s1, f1) {
-        if rewrite_branches(
-                  fuel - 1u32,
-                  rest,
-                  ctx,
-                  s1,
-                  f1
-                ) is RwBranches::RB(rest2, lifts2, s2, f2) {
-          RwBranches::RB(
-                      core::Tm::TBrCons(index, binders, body2, rest2),
-                      codegen::emit::lifts_append(lifts1, lifts2),
-                      s2,
-                      f2
-                    )
-        }
-      }
+pub fn rewrite_branches(fuel: U32, branches: core::Tm, ctx: U32, slot: U32, fdx: U32): RwBranches {
+    if fuel == 0u32 {
+        RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx)
+    } else {
+        if branches is
+            core::Tm::TBrNil { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
+            core::Tm::TBrCons(index, binders, body, rest) {
+                if rewrite_tm(
+                    fuel - 1u32,
+                    body,
+                    ctx + binders,
+                    slot,
+                    fdx
+                ) is
+                    Rw::RwTm(body2, lifts1, s1, f1) {
+                        if rewrite_branches(
+                            fuel - 1u32,
+                            rest,
+                            ctx,
+                            s1,
+                            f1
+                        ) is
+                            RwBranches::RB(rest2, lifts2, s2, f2) {
+                                RwBranches::RB(
+                                    core::Tm::TBrCons(index, binders, body2, rest2),
+                                    codegen::emit::lifts_append(lifts1, lifts2),
+                                    s2,
+                                    f2
+                                )
+                            }
+                    }
+            }
+            core::Tm::TNil { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
+            core::Tm::TCons(_, _) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
+            core::Tm::Var(_) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
+            core::Tm::Const(_) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
+            core::Tm::Ty(_) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
+            core::Tm::PropTy { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
+            core::Tm::Ind(_, _) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
+            core::Tm::Ctor(_, _, _) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
+            core::Tm::Pi(_, _, _) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
+            core::Tm::Lam(_, _, _) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
+            core::Tm::App(_, _) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
+            core::Tm::Match(_, _) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
+            core::Tm::Eq(_, _) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
+            core::Tm::ReflTm(_) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
+            core::Tm::J(_, _, _, _, _, _) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
+            core::Tm::NatLit(_) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
     }
-    core::Tm::TNil { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
-    core::Tm::TCons(_, _) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
-    core::Tm::Var(_) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
-    core::Tm::Const(_) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
-    core::Tm::Ty(_) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
-    core::Tm::PropTy { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
-    core::Tm::Ind(_, _) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
-    core::Tm::Ctor(_, _, _) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
-    core::Tm::Pi(_, _, _) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
-    core::Tm::Lam(_, _, _) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
-    core::Tm::App(_, _) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
-    core::Tm::Match(_, _) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
-    core::Tm::Eq(_, _) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
-    core::Tm::ReflTm(_) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
-    core::Tm::J(_, _, _, _, _, _) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
-    core::Tm::NatLit(_) { RwBranches::RB(core::Tm::TBrNil, Nil, slot, fdx) }
-  }
 }
 
-pub fn rewrite_head(
-  fuel: U32,
-  tm: core::Tm,
-  ctx: U32,
-  slot: U32,
-  fdx: U32
-): Rw {
-  if tm is core::Tm::Lam(name, dom, body) {
+pub fn rewrite_head(fuel: U32, tm: core::Tm, ctx: U32, slot: U32, fdx: U32): Rw {
+    if tm is
+        core::Tm::Lam(name, dom, body) {
+            if rewrite_tm(
+                fuel - 1u32,
+                body,
+                ctx + 1u32,
+                slot,
+                fdx
+            ) is
+                Rw::RwTm(body2, lifts, s2, f2) {
+                    Rw::RwTm(core::Tm::Lam(name, dom, body2), lifts, s2, f2)
+                }
+        }
+        core::Tm::Var(_) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
+        core::Tm::Const(_) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
+        core::Tm::Ty(_) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
+        core::Tm::PropTy { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
+        core::Tm::TNil { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
+        core::Tm::TCons(_, _) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
+        core::Tm::Ind(_, _) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
+        core::Tm::Ctor(_, _, _) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
+        core::Tm::Pi(_, _, _) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
+        core::Tm::App(_, _) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
+        core::Tm::Match(_, _) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
+        core::Tm::TBrNil { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
+        core::Tm::TBrCons(_, _, _, _) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
+        core::Tm::Eq(_, _) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
+        core::Tm::ReflTm(_) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
+        core::Tm::J(_, _, _, _, _, _) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
+        core::Tm::NatLit(_) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
+}
+
+pub fn lift_thunk(fuel: U32, body: core::Tm, ctx: U32, slot: U32, fdx: U32): Rw {
+    let my_slot = slot
+    let my_fdx = fdx
     if rewrite_tm(
-          fuel - 1u32,
-          body,
-          ctx + 1u32,
-          slot,
-          fdx
-        ) is Rw::RwTm(body2, lifts, s2, f2) {
-      Rw::RwTm(
-              core::Tm::Lam(name, dom, body2),
-              lifts,
-              s2,
-              f2
+        fuel - 1u32,
+        body,
+        ctx,
+        slot + 1u32,
+        fdx + 1u32
+    ) is
+        Rw::RwTm(body2, lifts, s2, f2) {
+            let name = (
+                "thunk:"
+                    .concat(core::show::show_u32(20u32, my_slot))
+                    .concat(":")
+                    .concat(core::show::show_u32(20u32, ctx))
             )
-    }
-  }
-  core::Tm::Var(_) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
-  core::Tm::Const(_) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
-  core::Tm::Ty(_) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
-  core::Tm::PropTy { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
-  core::Tm::TNil { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
-  core::Tm::TCons(_, _) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
-  core::Tm::Ind(_, _) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
-  core::Tm::Ctor(_, _, _) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
-  core::Tm::Pi(_, _, _) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
-  core::Tm::App(_, _) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
-  core::Tm::Match(_, _) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
-  core::Tm::TBrNil { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
-  core::Tm::TBrCons(_, _, _, _) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
-  core::Tm::Eq(_, _) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
-  core::Tm::ReflTm(_) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
-  core::Tm::J(_, _, _, _, _, _) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
-  core::Tm::NatLit(_) { rewrite_tm(fuel - 1u32, tm, ctx, slot, fdx) }
-}
-
-pub fn lift_thunk(
-  fuel: U32,
-  body: core::Tm,
-  ctx: U32,
-  slot: U32,
-  fdx: U32
-): Rw {
-  let my_slot = slot
-  let my_fdx = fdx
-  if rewrite_tm(fuel - 1u32, body, ctx, slot + 1u32, fdx + 1u32) is Rw::RwTm(body2, lifts, s2, f2) {
-    {
-          let name = "thunk:".concat(core::show::show_u32(20u32, my_slot)).concat(":").concat(
-            core::show::show_u32(20u32, ctx)
-          )
-          Rw::RwTm(
-            codegen::emit::mk_app(core::Tm::Const(name), codegen::emit::cap_args(1000u32, ctx, Nil)),
-            Cons(Lift::LSlot(my_slot, my_fdx, ctx, body2, True), lifts),
-            s2,
-            f2
-          )
+            Rw::RwTm(
+                codegen::emit::mk_app(
+                    core::Tm::Const(name),
+                    codegen::emit::cap_args(1000u32, ctx, Nil)
+                ),
+                Cons(Lift::LSlot(my_slot, my_fdx, ctx, body2, True), lifts),
+                s2,
+                f2
+            )
         }
-  }
 }
 
 pub fn bind_body(m: core::Tm, k: core::Tm): core::Tm {
-  let unit = core::Tm::Ctor("Unit", 0u32, core::Tm::TNil)
-  core::Tm::App(core::Tm::App(k, core::Tm::App(m, unit)), unit)
+    let unit = core::Tm::Ctor("Unit", 0u32, core::Tm::TNil)
+    core::Tm::App(core::Tm::App(k, core::Tm::App(m, unit)), unit)
 }
 
 pub fn is_io_extern(name: String): Bool {
-  if name == "file::read" { True } else { if name == "file::write" { True } else { if name == "dir::list" { True } else { if name == "env::args" { True } else { if name == "stdout::write" { True } else { if name == "stderr::write" { True } else { name == "exit" } } } } } } 
+    if name == "file::read" {
+        True
+    } else if name == "file::write" {
+        True
+    } else if name == "dir::list" {
+        True
+    } else if name == "env::args" {
+        True
+    } else if name == "stdout::write" {
+        True
+    } else if name == "stderr::write" {
+        True
+    } else {
+        name == "exit"
+    }
 }
 
-pub fn io_do_name(name: String): String {
-  "do:".concat(name)
-}
+pub fn io_do_name(name: String): String { "do:".concat(name) }
 
 pub fn io_extern_arity(name: String): U32 {
-  if name == "file::read" { 1u32 } else { if name == "file::write" { 2u32 } else { if name == "env::args" { 0u32 } else { if name == "stdout::write" { 1u32 } else { if name == "stderr::write" { 1u32 } else { 1u32 } } } } }
+    if name == "file::read" {
+        1u32
+    } else if name == "file::write" {
+        2u32
+    } else if name == "env::args" {
+        0u32
+    } else if name == "stdout::write" {
+        1u32
+    } else if name == "stderr::write" {
+        1u32
+    } else {
+        1u32
+    }
 }
 
 pub fn rewrite_ctor_args(
-  fuel: U32,
-  name: String,
-  index: U32,
-  args: core::Tm,
-  ctx: U32,
-  slot: U32,
-  fdx: U32
+    fuel: U32,
+    name: String,
+    index: U32,
+    args: core::Tm,
+    ctx: U32,
+    slot: U32,
+    fdx: U32
 ): Rw {
-  if rewrite_tm(fuel - 1u32, args, ctx, slot, fdx) is Rw::RwTm(args2, lifts, s2, f2) { Rw::RwTm(core::Tm::Ctor(name, index, args2), lifts, s2, f2) }
+    if rewrite_tm(fuel - 1u32, args, ctx, slot, fdx) is
+        Rw::RwTm(args2, lifts, s2, f2) {
+            Rw::RwTm(core::Tm::Ctor(name, index, args2), lifts, s2, f2)
+        }
 }
 
 pub fn io_extern_head(head: core::Tm): Option[String] {
-  if head is core::Tm::Const(name) { if is_io_extern(name) { Some(name) } else { None } }
-  core::Tm::Var(_) { None }
-  core::Tm::Ty(_) { None }
-  core::Tm::PropTy { None }
-  core::Tm::TNil { None }
-  core::Tm::TCons(_, _) { None }
-  core::Tm::Ind(_, _) { None }
-  core::Tm::Ctor(_, _, _) { None }
-  core::Tm::Pi(_, _, _) { None }
-  core::Tm::Lam(_, _, _) { None }
-  core::Tm::App(_, _) { None }
-  core::Tm::Match(_, _) { None }
-  core::Tm::TBrNil { None }
-  core::Tm::TBrCons(_, _, _, _) { None }
-  core::Tm::Eq(_, _) { None }
-  core::Tm::ReflTm(_) { None }
-  core::Tm::J(_, _, _, _, _, _) { None }
-  core::Tm::NatLit(_) { None }
+    if head is
+        core::Tm::Const(name) { if is_io_extern(name) { Some(name) } else { None } }
+        core::Tm::Var(_) { None }
+        core::Tm::Ty(_) { None }
+        core::Tm::PropTy { None }
+        core::Tm::TNil { None }
+        core::Tm::TCons(_, _) { None }
+        core::Tm::Ind(_, _) { None }
+        core::Tm::Ctor(_, _, _) { None }
+        core::Tm::Pi(_, _, _) { None }
+        core::Tm::Lam(_, _, _) { None }
+        core::Tm::App(_, _) { None }
+        core::Tm::Match(_, _) { None }
+        core::Tm::TBrNil { None }
+        core::Tm::TBrCons(_, _, _, _) { None }
+        core::Tm::Eq(_, _) { None }
+        core::Tm::ReflTm(_) { None }
+        core::Tm::J(_, _, _, _, _, _) { None }
+        core::Tm::NatLit(_) { None }
 }
 
-pub fn rewrite_tm(
-  fuel: U32,
-  tm: core::Tm,
-  ctx: U32,
-  slot: U32,
-  fdx: U32
-): Rw {
-  if fuel == 0u32 { Rw::RwTm(tm, Nil, slot, fdx) }
-  else {
-    if tm is core::Tm::Lam(_, dom, body) {
-      {
-              let my_slot = slot
-              let my_fdx = fdx
-              if rewrite_tm(fuel - 1u32, body, ctx + 1u32, slot + 1u32, fdx + 1u32) is Rw::RwTm(body2, lifts, s2, f2) {
-                {
-                            let name = "lambda:".concat(core::show::show_u32(20u32, my_slot)).concat(":").concat(
-                              core::show::show_u32(20u32, ctx)
-                            )
-                            Rw::RwTm(
-                              codegen::emit::mk_app(core::Tm::Const(name), codegen::emit::cap_args(1000u32, ctx, Nil)),
-                              Cons(Lift::LSlot(my_slot, my_fdx, ctx, body2, False), lifts),
-                              s2,
-                              f2
-                            )
-                          }
-              }
-            }
-    }
-    core::Tm::App(_, _) {
-      if codegen::shapes::app_spine(1000u32, tm, Nil) is AppSpine::ASp(head, args) {
-        if io_extern_head(head) is Some(name) {
-          {
-                      let arity = io_extern_arity(name)
-                      let first = codegen::gen_list::take_args(1000u32, arity, args)
-                      let rest = codegen::gen_list::drop_args(1000u32, arity, args)
-                      if rewrite_list(fuel - 1u32, first, ctx, slot, fdx) is RwList::RL(first2, lifts1, s1, f1) {
-                        if lift_thunk(
-                                        fuel - 1u32,
-                                        codegen::emit::mk_app(core::Tm::Const(io_do_name(name)), first2),
-                                        ctx,
-                                        s1,
-                                        f1
-                                      ) is Rw::RwTm(action, lifts2, s2, f2) {
-                          if rest is Nil { Rw::RwTm(action, lifts2, s2, f2) }
-                          Cons(_, _) {
-                            if rewrite_list(fuel - 1u32, rest, ctx, s2, f2) is RwList::RL(rest2, lifts3, s3, f3) {
-                              Rw::RwTm(
-                                                    codegen::emit::mk_app(action, rest2),
-                                                    codegen::emit::lifts_append(lifts2, lifts3),
-                                                    s3,
-                                                    f3
-                                                  )
-                            }
-                          }
-                        }
-                      }
-                    }
-        }
-        None {
-          if rewrite_head(
-                      fuel - 1u32,
-                      head,
-                      ctx,
-                      slot,
-                      fdx
-                    ) is Rw::RwTm(head2, lifts1, s1, f1) {
-            if rewrite_list(
-                          fuel - 1u32,
-                          args,
-                          ctx,
-                          s1,
-                          f1
-                        ) is RwList::RL(args2, lifts2, s2, f2) {
-              Rw::RwTm(
-                              codegen::emit::mk_app(head2, args2),
-                              codegen::emit::lifts_append(lifts1, lifts2),
-                              s2,
-                              f2
-                            )
-            }
-          }
-        }
-      }
-    }
-    core::Tm::Match(scrut, branches) {
-      if rewrite_tm(
-              fuel - 1u32,
-              scrut,
-              ctx,
-              slot,
-              fdx
-            ) is Rw::RwTm(scrut2, lifts1, s1, f1) {
-        if rewrite_branches(
-                  fuel - 1u32,
-                  branches,
-                  ctx,
-                  s1,
-                  f1
-                ) is RwBranches::RB(branches2, lifts2, s2, f2) {
-          Rw::RwTm(
-                      core::Tm::Match(scrut2, branches2),
-                      codegen::emit::lifts_append(lifts1, lifts2),
-                      s2,
-                      f2
-                    )
-        }
-      }
-    }
-    core::Tm::Pi(name, dom, cod) {
-      if rewrite_tm(
-              fuel - 1u32,
-              dom,
-              ctx,
-              slot,
-              fdx
-            ) is Rw::RwTm(dom2, lifts1, s1, f1) {
-        if rewrite_tm(
-                  fuel - 1u32,
-                  cod,
-                  ctx + 1u32,
-                  s1,
-                  f1
-                ) is Rw::RwTm(cod2, lifts2, s2, f2) {
-          Rw::RwTm(
-                      core::Tm::Pi(name, dom2, cod2),
-                      codegen::emit::lifts_append(lifts1, lifts2),
-                      s2,
-                      f2
-                    )
-        }
-      }
-    }
-    core::Tm::Ind(name, args) { if rewrite_tm(fuel - 1u32, args, ctx, slot, fdx) is Rw::RwTm(args2, lifts, s2, f2) { Rw::RwTm(core::Tm::Ind(name, args2), lifts, s2, f2) } }
-    core::Tm::Ctor(name, index, args) {
-      if name == "IO" {
-        if index == 0u32 {
-          if args is core::Tm::TCons(_, core::Tm::TCons(value, core::Tm::TNil)) {
-            lift_thunk(
-                          fuel - 1u32,
-                          value,
-                          ctx,
-                          slot,
-                          fdx
+pub fn rewrite_tm(fuel: U32, tm: core::Tm, ctx: U32, slot: U32, fdx: U32): Rw {
+    if fuel == 0u32 {
+        Rw::RwTm(tm, Nil, slot, fdx)
+    } else {
+        if tm is
+            core::Tm::Lam(_, dom, body) {
+                let my_slot = slot
+                let my_fdx = fdx
+                if rewrite_tm(
+                    fuel - 1u32,
+                    body,
+                    ctx + 1u32,
+                    slot + 1u32,
+                    fdx + 1u32
+                ) is
+                    Rw::RwTm(body2, lifts, s2, f2) {
+                        let name = (
+                            "lambda:"
+                                .concat(core::show::show_u32(20u32, my_slot))
+                                .concat(":")
+                                .concat(core::show::show_u32(20u32, ctx))
                         )
-          }
-          core::Tm::TNil { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-          core::Tm::TCons(_, _) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-          core::Tm::Var(_) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-          core::Tm::Const(_) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-          core::Tm::Ty(_) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-          core::Tm::PropTy { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-          core::Tm::Ind(_, _) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-          core::Tm::Ctor(_, _, _) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-          core::Tm::Pi(_, _, _) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-          core::Tm::Lam(_, _, _) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-          core::Tm::App(_, _) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-          core::Tm::Match(_, _) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-          core::Tm::TBrNil { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-          core::Tm::TBrCons(_, _, _, _) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-          core::Tm::Eq(_, _) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-          core::Tm::ReflTm(_) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-          core::Tm::J(_, _, _, _, _, _) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-          core::Tm::NatLit(_) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-        }
-        else {
-          if index == 1u32 {
-            if args is core::Tm::TCons(_, core::Tm::TCons(_, core::Tm::TCons(m, core::Tm::TCons(k, core::Tm::TNil)))) {
-              lift_thunk(
-                              fuel - 1u32,
-                              bind_body(m, k),
-                              ctx,
-                              slot,
-                              fdx
-                            )
+                        Rw::RwTm(
+                            codegen::emit::mk_app(
+                                core::Tm::Const(name),
+                                codegen::emit::cap_args(1000u32, ctx, Nil)
+                            ),
+                            Cons(Lift::LSlot(my_slot, my_fdx, ctx, body2, False), lifts),
+                            s2,
+                            f2
+                        )
+                    }
             }
-            core::Tm::TNil { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-            core::Tm::TCons(_, _) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-            core::Tm::Var(_) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-            core::Tm::Const(_) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-            core::Tm::Ty(_) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-            core::Tm::PropTy { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-            core::Tm::Ind(_, _) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-            core::Tm::Ctor(_, _, _) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-            core::Tm::Pi(_, _, _) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-            core::Tm::Lam(_, _, _) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-            core::Tm::App(_, _) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-            core::Tm::Match(_, _) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-            core::Tm::TBrNil { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-            core::Tm::TBrCons(_, _, _, _) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-            core::Tm::Eq(_, _) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-            core::Tm::ReflTm(_) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-            core::Tm::J(_, _, _, _, _, _) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-            core::Tm::NatLit(_) { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-          }
-          else { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
-        }
-      }
-      else { rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx) }
+            core::Tm::App(_, _) {
+                if codegen::shapes::app_spine(1000u32, tm, Nil) is
+                    AppSpine::ASp(head, args) {
+                        if io_extern_head(head) is
+                            Some(name) {
+                                let arity = io_extern_arity(name)
+                                let first = codegen::gen_list::take_args(1000u32, arity, args)
+                                let rest = codegen::gen_list::drop_args(1000u32, arity, args)
+                                if rewrite_list(
+                                    fuel - 1u32,
+                                    first,
+                                    ctx,
+                                    slot,
+                                    fdx
+                                ) is
+                                    RwList::RL(first2, lifts1, s1, f1) {
+                                        if lift_thunk(
+                                            fuel - 1u32,
+                                            codegen::emit::mk_app(
+                                                core::Tm::Const(io_do_name(name)),
+                                                first2
+                                            ),
+                                            ctx,
+                                            s1,
+                                            f1
+                                        ) is
+                                            Rw::RwTm(action, lifts2, s2, f2) {
+                                                if rest is
+                                                    Nil { Rw::RwTm(action, lifts2, s2, f2) }
+                                                    Cons(_, _) {
+                                                        if rewrite_list(
+                                                            fuel - 1u32,
+                                                            rest,
+                                                            ctx,
+                                                            s2,
+                                                            f2
+                                                        ) is
+                                                            RwList::RL(rest2, lifts3, s3, f3) {
+                                                                Rw::RwTm(
+                                                                    codegen::emit::mk_app(
+                                                                        action,
+                                                                        rest2
+                                                                    ),
+                                                                    codegen::emit::lifts_append(
+                                                                        lifts2,
+                                                                        lifts3
+                                                                    ),
+                                                                    s3,
+                                                                    f3
+                                                                )
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                            None {
+                                if rewrite_head(
+                                    fuel - 1u32,
+                                    head,
+                                    ctx,
+                                    slot,
+                                    fdx
+                                ) is
+                                    Rw::RwTm(head2, lifts1, s1, f1) {
+                                        if rewrite_list(
+                                            fuel - 1u32,
+                                            args,
+                                            ctx,
+                                            s1,
+                                            f1
+                                        ) is
+                                            RwList::RL(args2, lifts2, s2, f2) {
+                                                Rw::RwTm(
+                                                    codegen::emit::mk_app(head2, args2),
+                                                    codegen::emit::lifts_append(lifts1, lifts2),
+                                                    s2,
+                                                    f2
+                                                )
+                                            }
+                                    }
+                            }
+                    }
+            }
+            core::Tm::Match(scrut, branches) {
+                if rewrite_tm(
+                    fuel - 1u32,
+                    scrut,
+                    ctx,
+                    slot,
+                    fdx
+                ) is
+                    Rw::RwTm(scrut2, lifts1, s1, f1) {
+                        if rewrite_branches(
+                            fuel - 1u32,
+                            branches,
+                            ctx,
+                            s1,
+                            f1
+                        ) is
+                            RwBranches::RB(branches2, lifts2, s2, f2) {
+                                Rw::RwTm(
+                                    core::Tm::Match(scrut2, branches2),
+                                    codegen::emit::lifts_append(lifts1, lifts2),
+                                    s2,
+                                    f2
+                                )
+                            }
+                    }
+            }
+            core::Tm::Pi(name, dom, cod) {
+                if rewrite_tm(fuel - 1u32, dom, ctx, slot, fdx) is
+                    Rw::RwTm(dom2, lifts1, s1, f1) {
+                        if rewrite_tm(
+                            fuel - 1u32,
+                            cod,
+                            ctx + 1u32,
+                            s1,
+                            f1
+                        ) is
+                            Rw::RwTm(cod2, lifts2, s2, f2) {
+                                Rw::RwTm(
+                                    core::Tm::Pi(name, dom2, cod2),
+                                    codegen::emit::lifts_append(lifts1, lifts2),
+                                    s2,
+                                    f2
+                                )
+                            }
+                    }
+            }
+            core::Tm::Ind(name, args) {
+                if rewrite_tm(fuel - 1u32, args, ctx, slot, fdx) is
+                    Rw::RwTm(args2, lifts, s2, f2) {
+                        Rw::RwTm(core::Tm::Ind(name, args2), lifts, s2, f2)
+                    }
+            }
+            core::Tm::Ctor(name, index, args) {
+                if name == "IO" {
+                    if index == 0u32 {
+                        if args is
+                            core::Tm::TCons(_, core::Tm::TCons(value, core::Tm::TNil)) {
+                                lift_thunk(fuel - 1u32, value, ctx, slot, fdx)
+                            }
+                            core::Tm::TNil {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::TCons(_, _) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::Var(_) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::Const(_) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::Ty(_) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::PropTy {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::Ind(_, _) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::Ctor(_, _, _) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::Pi(_, _, _) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::Lam(_, _, _) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::App(_, _) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::Match(_, _) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::TBrNil {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::TBrCons(_, _, _, _) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::Eq(_, _) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::ReflTm(_) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::J(_, _, _, _, _, _) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::NatLit(_) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                    } else if index == 1u32 {
+                        if args is
+                            core::Tm::TCons(
+                                _,
+                                core::Tm::TCons(
+                                    _,
+                                    core::Tm::TCons(m, core::Tm::TCons(k, core::Tm::TNil))
+                                )
+                            ) {
+                                lift_thunk(fuel - 1u32, bind_body(m, k), ctx, slot, fdx)
+                            }
+                            core::Tm::TNil {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::TCons(_, _) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::Var(_) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::Const(_) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::Ty(_) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::PropTy {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::Ind(_, _) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::Ctor(_, _, _) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::Pi(_, _, _) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::Lam(_, _, _) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::App(_, _) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::Match(_, _) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::TBrNil {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::TBrCons(_, _, _, _) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::Eq(_, _) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::ReflTm(_) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::J(_, _, _, _, _, _) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                            core::Tm::NatLit(_) {
+                                rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                            }
+                    } else {
+                        rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                    }
+                } else {
+                    rewrite_ctor_args(fuel, name, index, args, ctx, slot, fdx)
+                }
+            }
+            core::Tm::TCons(head, tail) {
+                if rewrite_tm(
+                    fuel - 1u32,
+                    head,
+                    ctx,
+                    slot,
+                    fdx
+                ) is
+                    Rw::RwTm(head2, lifts1, s1, f1) {
+                        if rewrite_tm(
+                            fuel - 1u32,
+                            tail,
+                            ctx,
+                            s1,
+                            f1
+                        ) is
+                            Rw::RwTm(tail2, lifts2, s2, f2) {
+                                Rw::RwTm(
+                                    core::Tm::TCons(head2, tail2),
+                                    codegen::emit::lifts_append(lifts1, lifts2),
+                                    s2,
+                                    f2
+                                )
+                            }
+                    }
+            }
+            // Equality is erased: its type, endpoints, proof and motive never reach
+            // the runtime, so only the refl case (the J computation) is rewritten.
+            core::Tm::Eq(_, _) { Rw::RwTm(tm, Nil, slot, fdx) }
+            core::Tm::ReflTm(_) { Rw::RwTm(tm, Nil, slot, fdx) }
+            core::Tm::J(a, b, c, d, e, f) {
+                if rewrite_tm(fuel - 1u32, f, ctx, slot, fdx) is
+                    Rw::RwTm(f2, lifts, s2, fnext) {
+                        Rw::RwTm(core::Tm::J(a, b, c, d, e, f2), lifts, s2, fnext)
+                    }
+            }
+            core::Tm::NatLit(_) { Rw::RwTm(tm, Nil, slot, fdx) }
+            core::Tm::Var(_) { Rw::RwTm(tm, Nil, slot, fdx) }
+            core::Tm::Const(name) {
+                if is_io_extern(name) {
+                    lift_thunk(fuel - 1u32, core::Tm::Const(io_do_name(name)), ctx, slot, fdx)
+                } else {
+                    Rw::RwTm(tm, Nil, slot, fdx)
+                }
+            }
+            core::Tm::Ty(_) { Rw::RwTm(tm, Nil, slot, fdx) }
+            core::Tm::PropTy { Rw::RwTm(tm, Nil, slot, fdx) }
+            core::Tm::TNil { Rw::RwTm(tm, Nil, slot, fdx) }
+            core::Tm::TBrNil { Rw::RwTm(tm, Nil, slot, fdx) }
+            core::Tm::TBrCons(_, _, _, _) { Rw::RwTm(tm, Nil, slot, fdx) }
     }
-    core::Tm::TCons(head, tail) {
-      if rewrite_tm(fuel - 1u32, head, ctx, slot, fdx) is Rw::RwTm(head2, lifts1, s1, f1) {
-        if rewrite_tm(fuel - 1u32, tail, ctx, s1, f1) is Rw::RwTm(tail2, lifts2, s2, f2) {
-          Rw::RwTm(
-                      core::Tm::TCons(head2, tail2),
-                      codegen::emit::lifts_append(lifts1, lifts2),
-                      s2,
-                      f2
-                    )
-        }
-      }
-    }
-    // Equality is erased: its type, endpoints, proof and motive never reach
-    // the runtime, so only the refl case (the J computation) is rewritten.
-    core::Tm::Eq(_, _) { Rw::RwTm(tm, Nil, slot, fdx) }
-    core::Tm::ReflTm(_) { Rw::RwTm(tm, Nil, slot, fdx) }
-    core::Tm::J(a, b, c, d, e, f) {
-      if rewrite_tm(
-              fuel - 1u32,
-              f,
-              ctx,
-              slot,
-              fdx
-            ) is Rw::RwTm(f2, lifts, s2, fnext) {
-        Rw::RwTm(
-                  core::Tm::J(a, b, c, d, e, f2),
-                  lifts,
-                  s2,
-                  fnext
-                )
-      }
-    }
-    core::Tm::NatLit(_) { Rw::RwTm(tm, Nil, slot, fdx) }
-    core::Tm::Var(_) { Rw::RwTm(tm, Nil, slot, fdx) }
-    core::Tm::Const(name) {
-      if is_io_extern(name) {
-        lift_thunk(
-                  fuel - 1u32,
-                  core::Tm::Const(io_do_name(name)),
-                  ctx,
-                  slot,
-                  fdx
-                )
-      }
-      else { Rw::RwTm(tm, Nil, slot, fdx) }
-    }
-    core::Tm::Ty(_) { Rw::RwTm(tm, Nil, slot, fdx) }
-    core::Tm::PropTy { Rw::RwTm(tm, Nil, slot, fdx) }
-    core::Tm::TNil { Rw::RwTm(tm, Nil, slot, fdx) }
-    core::Tm::TBrNil { Rw::RwTm(tm, Nil, slot, fdx) }
-    core::Tm::TBrCons(_, _, _, _) { Rw::RwTm(tm, Nil, slot, fdx) }
-  }
 }
 
 pub fn rewrite_defs(
-  fuel: U32,
-  defs: List[elab::GlobalDef],
-  sigs: List[elab::GlobalSig],
-  slot: U32,
-  fdx: U32
+    fuel: U32,
+    defs: List[elab::GlobalDef],
+    sigs: List[elab::GlobalSig],
+    slot: U32,
+    fdx: U32
 ): RwDefs {
-  if fuel == 0u32 { RwDefs::RD(Nil, Nil, slot, fdx) }
-  else {
-    if defs is Nil { RwDefs::RD(Nil, Nil, slot, fdx) }
-    Cons(def, rest) {
-      if def is elab::GlobalDef::GDef(name, ty, body, modes) {
-        {
-                  let doms = codegen::shapes::def_runtime_doms(sigs, name, ty)
-                  let arity = codegen::shapes::count_types(doms)
-                  if rewrite_tm(fuel - 1u32, body, arity, slot, fdx) is Rw::RwTm(body2, lifts1, s1, f1) {
-                    if rewrite_defs(fuel - 1u32, rest, sigs, s1, f1) is RwDefs::RD(rest2, lifts2, s2, f2) {
-                      RwDefs::RD(
-                                      Cons(elab::GlobalDef::GDef(name, ty, body2, modes), rest2),
-                                      codegen::emit::lifts_append(lifts1, lifts2),
-                                      s2,
-                                      f2
-                                    )
+    if fuel == 0u32 {
+        RwDefs::RD(Nil, Nil, slot, fdx)
+    } else {
+        if defs is
+            Nil { RwDefs::RD(Nil, Nil, slot, fdx) }
+            Cons(def, rest) {
+                if def is
+                    elab::GlobalDef::GDef(name, ty, body, modes) {
+                        let doms = codegen::shapes::def_runtime_doms(sigs, name, ty)
+                        let arity = codegen::shapes::count_types(doms)
+                        if rewrite_tm(
+                            fuel - 1u32,
+                            body,
+                            arity,
+                            slot,
+                            fdx
+                        ) is
+                            Rw::RwTm(body2, lifts1, s1, f1) {
+                                if rewrite_defs(
+                                    fuel - 1u32,
+                                    rest,
+                                    sigs,
+                                    s1,
+                                    f1
+                                ) is
+                                    RwDefs::RD(rest2, lifts2, s2, f2) {
+                                        RwDefs::RD(
+                                            Cons(
+                                                elab::GlobalDef::GDef(name, ty, body2, modes),
+                                                rest2
+                                            ),
+                                            codegen::emit::lifts_append(lifts1, lifts2),
+                                            s2,
+                                            f2
+                                        )
+                                    }
+                            }
                     }
-                  }
-                }
-      }
+            }
     }
-  }
 }

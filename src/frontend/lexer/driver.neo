@@ -1,0 +1,529 @@
+use super::super::position::Span
+use list_reverse
+use super::LexError
+use super::LexOutcome
+use super::Lexeme
+use super::State
+use super::Step
+use super::Token
+use super::at
+use super::core::append_quote
+use super::core::file_marker
+use super::core::finish_number
+use super::core::hex_value
+use super::core::is_digit
+use super::core::is_ident_continue
+use super::core::is_ident_start
+use super::core::is_space
+use super::core::keyword
+use super::core::lex_punct
+use super::core::marker_end
+use super::core::number_step
+
+pub fn lex_full(
+    fuel: Nat,
+    bytes: Bytes,
+    pos: U32,
+    paren: U32,
+    bracket: U32,
+    acc: List[Lexeme],
+    state: State
+): Result[LexOutcome, LexError] {
+    if fuel is
+        Zero { Ok(LexOutcome::LMore(pos, paren, bracket, acc, state)) }
+        Succ(k) {
+            if state is
+                State::Normal {
+                    if pos >= bytes.length() {
+                        Ok(
+                            LexOutcome::LDone(
+                                list_reverse[Lexeme](
+                                    Cons(Lexeme::Lex(Token::TkEof, Span::SByte(pos)), acc),
+                                    Nil
+                                )
+                            )
+                        )
+                    } else {
+                        let byte = bytes.get(pos)
+                        if is_space(byte) {
+                            lex_full(k, bytes, pos + 1u32, paren, bracket, acc, State::Normal)
+                        } else if byte == 10u32 {
+                            if paren == 0u32 {
+                                if bracket == 0u32 {
+                                    lex_full(
+                                        k,
+                                        bytes,
+                                        pos + 1u32,
+                                        paren,
+                                        bracket,
+                                        Cons(Lexeme::Lex(Token::TkNewline, Span::SByte(pos)), acc),
+                                        State::Normal
+                                    )
+                                } else {
+                                    lex_full(
+                                        k,
+                                        bytes,
+                                        pos + 1u32,
+                                        paren,
+                                        bracket,
+                                        acc,
+                                        State::Normal
+                                    )
+                                }
+                            } else {
+                                lex_full(k, bytes, pos + 1u32, paren, bracket, acc, State::Normal)
+                            }
+                        } else if byte == 47u32 {
+                            if pos + 1u32 < bytes.length() {
+                                if bytes.get(pos + 1u32) == 47u32 {
+                                    if file_marker(bytes, pos) is
+                                        Some(path) {
+                                            lex_full(
+                                                k,
+                                                bytes,
+                                                marker_end(10000, bytes, pos + 8u32),
+                                                paren,
+                                                bracket,
+                                                Cons(
+                                                    Lexeme::Lex(
+                                                        Token::TkFile(path),
+                                                        Span::SByte(pos)
+                                                    ),
+                                                    acc
+                                                ),
+                                                State::Normal
+                                            )
+                                        }
+                                        None {
+                                            lex_full(
+                                                k,
+                                                bytes,
+                                                pos + 2u32,
+                                                paren,
+                                                bracket,
+                                                acc,
+                                                State::LineComment
+                                            )
+                                        }
+                                } else {
+                                    if lex_punct(
+                                        bytes,
+                                        pos,
+                                        paren,
+                                        bracket,
+                                        acc
+                                    ) is
+                                        Ok(Step::Go(p, pa, br, a, s)) {
+                                            lex_full(k, bytes, p, pa, br, a, s)
+                                        }
+                                        Err(e) { Err(at(pos, e)) }
+                                }
+                            } else {
+                                if lex_punct(
+                                    bytes,
+                                    pos,
+                                    paren,
+                                    bracket,
+                                    acc
+                                ) is
+                                    Ok(Step::Go(p, pa, br, a, s)) {
+                                        lex_full(k, bytes, p, pa, br, a, s)
+                                    }
+                                    Err(e) { Err(at(pos, e)) }
+                            }
+                        } else if byte == 34u32 {
+                            lex_full(
+                                k,
+                                bytes,
+                                pos + 1u32,
+                                paren,
+                                bracket,
+                                acc,
+                                State::Quoted(b"", False)
+                            )
+                        } else if byte == 98u32 {
+                            if pos + 1u32 < bytes.length() {
+                                if bytes.get(pos + 1u32) == 34u32 {
+                                    lex_full(
+                                        k,
+                                        bytes,
+                                        pos + 2u32,
+                                        paren,
+                                        bracket,
+                                        acc,
+                                        State::Quoted(b"", True)
+                                    )
+                                } else {
+                                    lex_full(k, bytes, pos, paren, bracket, acc, State::Ident(pos))
+                                }
+                            } else {
+                                lex_full(k, bytes, pos, paren, bracket, acc, State::Ident(pos))
+                            }
+                        } else if is_ident_start(byte) {
+                            lex_full(k, bytes, pos, paren, bracket, acc, State::Ident(pos))
+                        } else if is_digit(byte) {
+                            lex_full(
+                                k,
+                                bytes,
+                                pos + 1u32,
+                                paren,
+                                bracket,
+                                acc,
+                                State::Number(byte - 48u32)
+                            )
+                        } else {
+                            if lex_punct(
+                                bytes,
+                                pos,
+                                paren,
+                                bracket,
+                                acc
+                            ) is
+                                Ok(Step::Go(p, pa, br, a, s)) {
+                                    lex_full(k, bytes, p, pa, br, a, s)
+                                }
+                                Err(e) { Err(at(pos, e)) }
+                        }
+                    }
+                }
+                State::Number(value) {
+                    if pos >= bytes.length() {
+                        if finish_number(
+                            bytes,
+                            pos,
+                            paren,
+                            bracket,
+                            acc,
+                            value
+                        ) is
+                            Step::Go(p, pa, br, a, s) {
+                                lex_full(k, bytes, p, pa, br, a, s)
+                            }
+                    } else if is_digit(bytes.get(pos)) {
+                        if number_step(value, bytes.get(pos)) is
+                            Err(e) { Err(at(pos, e)) }
+                            Ok(next) {
+                                lex_full(
+                                    k,
+                                    bytes,
+                                    pos + 1u32,
+                                    paren,
+                                    bracket,
+                                    acc,
+                                    State::Number(next)
+                                )
+                            }
+                    } else if finish_number(
+                        bytes,
+                        pos,
+                        paren,
+                        bracket,
+                        acc,
+                        value
+                    ) is
+                        Step::Go(p, pa, br, a, s) {
+                            lex_full(k, bytes, p, pa, br, a, s)
+                        }
+                }
+                State::Ident(start) {
+                    if pos >= bytes.length() {
+                        if bytes.slice(start, pos).to_str() is
+                            Ok(text) {
+                                lex_full(
+                                    k,
+                                    bytes,
+                                    pos,
+                                    paren,
+                                    bracket,
+                                    Cons(Lexeme::Lex(keyword(text), Span::SByte(start)), acc),
+                                    State::Normal
+                                )
+                            }
+                            Err(_) { Err(at(pos, LexError::BadUtf8)) }
+                    } else if is_ident_continue(bytes.get(pos)) {
+                        lex_full(k, bytes, pos + 1u32, paren, bracket, acc, State::Ident(start))
+                    } else {
+                        if bytes.slice(start, pos).to_str() is
+                            Ok(text) {
+                                lex_full(
+                                    k,
+                                    bytes,
+                                    pos,
+                                    paren,
+                                    bracket,
+                                    Cons(Lexeme::Lex(keyword(text), Span::SByte(start)), acc),
+                                    State::Normal
+                                )
+                            }
+                            Err(_) { Err(at(pos, LexError::BadUtf8)) }
+                    }
+                }
+                State::Quoted(quote, is_bytes) {
+                    if pos >= bytes.length() {
+                        Err(at(pos, LexError::Unterminated))
+                    } else {
+                        let byte = bytes.get(pos)
+                        if byte == 34u32 {
+                            if is_bytes {
+                                lex_full(
+                                    k,
+                                    bytes,
+                                    pos + 1u32,
+                                    paren,
+                                    bracket,
+                                    Cons(Lexeme::Lex(Token::TkBytes(quote), Span::SByte(pos)), acc),
+                                    State::Normal
+                                )
+                            } else {
+                                lex_full(
+                                    k,
+                                    bytes,
+                                    pos + 1u32,
+                                    paren,
+                                    bracket,
+                                    Cons(Lexeme::Lex(Token::TkStr(quote), Span::SByte(pos)), acc),
+                                    State::Normal
+                                )
+                            }
+                        } else if byte == 10u32 {
+                            Err(at(pos, LexError::Unterminated))
+                        } else if byte == 92u32 {
+                            lex_full(
+                                k,
+                                bytes,
+                                pos + 1u32,
+                                paren,
+                                bracket,
+                                acc,
+                                State::Escape(quote, is_bytes)
+                            )
+                        } else if is_bytes {
+                            if byte > 127u32 {
+                                Err(at(pos, LexError::BadEscape))
+                            } else if append_quote(
+                                pos,
+                                paren,
+                                bracket,
+                                quote,
+                                is_bytes,
+                                byte,
+                                acc
+                            ) is
+                                Step::Go(p, pa, br, a, s) {
+                                    lex_full(k, bytes, p, pa, br, a, s)
+                                }
+                        } else if append_quote(
+                            pos,
+                            paren,
+                            bracket,
+                            quote,
+                            is_bytes,
+                            byte,
+                            acc
+                        ) is
+                            Step::Go(p, pa, br, a, s) {
+                                lex_full(k, bytes, p, pa, br, a, s)
+                            }
+                    }
+                }
+                State::Escape(quote, is_bytes) {
+                    if pos >= bytes.length() {
+                        Err(at(pos, LexError::Unterminated))
+                    } else {
+                        let byte = bytes.get(pos)
+                        if byte == 110u32 {
+                            if append_quote(
+                                pos,
+                                paren,
+                                bracket,
+                                quote,
+                                is_bytes,
+                                10u32,
+                                acc
+                            ) is
+                                Step::Go(p, pa, br, a, s) {
+                                    lex_full(k, bytes, p, pa, br, a, s)
+                                }
+                        } else if byte == 116u32 {
+                            if append_quote(
+                                pos,
+                                paren,
+                                bracket,
+                                quote,
+                                is_bytes,
+                                9u32,
+                                acc
+                            ) is
+                                Step::Go(p, pa, br, a, s) {
+                                    lex_full(k, bytes, p, pa, br, a, s)
+                                }
+                        } else if byte == 114u32 {
+                            if append_quote(
+                                pos,
+                                paren,
+                                bracket,
+                                quote,
+                                is_bytes,
+                                13u32,
+                                acc
+                            ) is
+                                Step::Go(p, pa, br, a, s) {
+                                    lex_full(k, bytes, p, pa, br, a, s)
+                                }
+                        } else if byte == 92u32 {
+                            if append_quote(
+                                pos,
+                                paren,
+                                bracket,
+                                quote,
+                                is_bytes,
+                                92u32,
+                                acc
+                            ) is
+                                Step::Go(p, pa, br, a, s) {
+                                    lex_full(k, bytes, p, pa, br, a, s)
+                                }
+                        } else if byte == 34u32 {
+                            if append_quote(
+                                pos,
+                                paren,
+                                bracket,
+                                quote,
+                                is_bytes,
+                                34u32,
+                                acc
+                            ) is
+                                Step::Go(p, pa, br, a, s) {
+                                    lex_full(k, bytes, p, pa, br, a, s)
+                                }
+                        } else if byte == 120u32 {
+                            lex_full(
+                                k,
+                                bytes,
+                                pos + 1u32,
+                                paren,
+                                bracket,
+                                acc,
+                                State::Hex(quote, is_bytes, 0u32, 0u32)
+                            )
+                        } else {
+                            Err(at(pos, LexError::BadEscape))
+                        }
+                    }
+                }
+                State::Hex(quote, is_bytes, value, count) {
+                    if pos >= bytes.length() {
+                        Err(at(pos, LexError::Unterminated))
+                    } else {
+                        let digit = hex_value(bytes.get(pos))
+                        if digit == 16u32 {
+                            Err(at(pos, LexError::BadEscape))
+                        } else if count == 0u32 {
+                            lex_full(
+                                k,
+                                bytes,
+                                pos + 1u32,
+                                paren,
+                                bracket,
+                                acc,
+                                State::Hex(quote, is_bytes, digit, 1u32)
+                            )
+                        } else {
+                            let combined = value * 16u32 + digit
+                            if is_bytes {
+                                if append_quote(
+                                    pos,
+                                    paren,
+                                    bracket,
+                                    quote,
+                                    is_bytes,
+                                    combined,
+                                    acc
+                                ) is
+                                    Step::Go(p, pa, br, a, s) {
+                                        lex_full(k, bytes, p, pa, br, a, s)
+                                    }
+                            } else if combined > 127u32 {
+                                Err(at(pos, LexError::BadEscape))
+                            } else if append_quote(
+                                pos,
+                                paren,
+                                bracket,
+                                quote,
+                                is_bytes,
+                                combined,
+                                acc
+                            ) is
+                                Step::Go(p, pa, br, a, s) {
+                                    lex_full(k, bytes, p, pa, br, a, s)
+                                }
+                        }
+                    }
+                }
+                State::LineComment {
+                    if pos >= bytes.length() {
+                        Ok(
+                            LexOutcome::LDone(
+                                list_reverse[Lexeme](
+                                    Cons(Lexeme::Lex(Token::TkEof, Span::SByte(pos)), acc),
+                                    Nil
+                                )
+                            )
+                        )
+                    } else if bytes.get(pos) == 10u32 {
+                        lex_full(k, bytes, pos, paren, bracket, acc, State::Normal)
+                    } else {
+                        lex_full(k, bytes, pos + 1u32, paren, bracket, acc, State::LineComment)
+                    }
+                }
+        }
+}
+
+pub fn nat_to_u32(n: Nat): U32 {
+    if n is
+        Zero { 0u32 }
+        Succ(rest) { 1u32 + nat_to_u32(rest) }
+}
+
+pub fn flatten_chunks(chunks: List[List[Lexeme]]): List[Lexeme] {
+    if chunks is
+        Nil { Nil }
+        Cons(chunk, rest) { chunk.append(flatten_chunks(rest)) }
+}
+
+pub fn lex_all(
+    fuel: Nat,
+    bytes: Bytes,
+    pos: U32,
+    paren: U32,
+    bracket: U32,
+    acc: List[Lexeme],
+    state: State,
+    chunks: List[List[Lexeme]]
+): Result[List[Lexeme], LexError] {
+    if fuel is
+        Zero { Err(LexError::OutOfFuel) }
+        Succ(k) {
+            if lex_full(1000, bytes, pos, paren, bracket, acc, state) is
+                Err(e) { Err(e) }
+                Ok(LexOutcome::LDone(tokens)) {
+                    Ok(flatten_chunks(list_reverse[List[Lexeme]](Cons(tokens, chunks), Nil)))
+                }
+                Ok(LexOutcome::LMore(p, pa, br, a, s)) {
+                    lex_all(k, bytes, p, pa, br, Nil, s, Cons(list_reverse[Lexeme](a, Nil), chunks))
+                }
+        }
+}
+
+pub fn strip_files(tokens: List[Lexeme], acc: List[Lexeme]): List[Lexeme] {
+    if tokens is
+        Nil { list_reverse[Lexeme](acc, Nil) }
+        Cons(Lexeme::Lex(Token::TkFile(_), _), rest) { strip_files(rest, acc) }
+        Cons(Lexeme::Lex(token, span), rest) {
+            strip_files(rest, Cons(Lexeme::Lex(token, span), acc))
+        }
+}
+
+pub fn lex_raw(fuel: Nat, bytes: Bytes): Result[List[Lexeme], LexError] {
+    lex_all(fuel, bytes, 0u32, 0u32, 0u32, Nil, State::Normal, Nil)
+}
