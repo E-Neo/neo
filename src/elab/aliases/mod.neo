@@ -208,20 +208,37 @@ fn expand_item_list(
 /// parameter against the aliases defined at that point, so an alias-typed
 /// parameter is normally rejected rather than silently rewritten.
 fn expand_alias(fuel: U32, aliases: List[Surf], item: Surf): Result[Surf, ElabError] {
-    if item is
-        Surf::SFn(span, ns, module, name, is_pub, params, ret, body) {
-            if module == "" {
-                if prelude_collision(elab::enums::path_short(name)) {
-                    Err(
-                        locate(
-                            span,
-                            ElabError::Message(
-                                "`"
-                                    .concat(elab::enums::path_short(name))
-                                    .concat("` is already defined")
+    if fuel == 0u32 {
+        Err(ElabError::Trace("expand_alias"))
+    } else {
+        if item is
+            Surf::SFn(span, ns, module, name, is_pub, params, ret, body) {
+                if module == "" {
+                    if prelude_collision(elab::enums::path_short(name)) {
+                        Err(
+                            locate(
+                                span,
+                                ElabError::Message(
+                                    "`"
+                                        .concat(elab::enums::path_short(name))
+                                        .concat("` is already defined")
+                                )
                             )
                         )
-                    )
+                    } else {
+                        expand_alias_body(
+                            fuel - 1u32,
+                            aliases,
+                            span,
+                            ns,
+                            module,
+                            name,
+                            is_pub,
+                            params,
+                            ret,
+                            body
+                        )
+                    }
                 } else {
                     expand_alias_body(
                         fuel - 1u32,
@@ -236,63 +253,50 @@ fn expand_alias(fuel: U32, aliases: List[Surf], item: Surf): Result[Surf, ElabEr
                         body
                     )
                 }
-            } else {
-                expand_alias_body(
-                    fuel - 1u32,
-                    aliases,
-                    span,
-                    ns,
-                    module,
-                    name,
-                    is_pub,
-                    params,
-                    ret,
-                    body
-                )
             }
-        }
-        Surf::SNil { Err(ElabError::Unsupported) }
-        Surf::SCons(_, _) { Err(ElabError::Unsupported) }
-        Surf::ONone { Err(ElabError::Unsupported) }
-        Surf::OSome(_) { Err(ElabError::Unsupported) }
-        Surf::SProgram(_) { Err(ElabError::Unsupported) }
-        Surf::SMod(_, _, _, _) { Err(ElabError::Unsupported) }
-        Surf::SUse(_, _, _, _) { Err(ElabError::Unsupported) }
-        Surf::SUseName(_, _, _) { Err(ElabError::Unsupported) }
-        Surf::SUseGlob(_, _) { Err(ElabError::Unsupported) }
-        Surf::SUseGroup(_, _, _) { Err(ElabError::Unsupported) }
-        Surf::SEnum(_, _, _, _, _, _) { Err(ElabError::Unsupported) }
-        Surf::SCtor(_, _, _, _) { Err(ElabError::Unsupported) }
-        Surf::SField(_, _, _) { Err(ElabError::Unsupported) }
-        Surf::SImpl(_, _, _, _) { Err(ElabError::Unsupported) }
-        Surf::SExtern(_, _, _, _, _, _, _) { Err(ElabError::Unsupported) }
-        Surf::SParam(_, _, _, _, _) { Err(ElabError::Unsupported) }
-        Surf::SBlock(_, _, _) { Err(ElabError::Unsupported) }
-        Surf::SBinding(_, _, _, _, _) { Err(ElabError::Unsupported) }
-        Surf::SBinder(_, _, _, _) { Err(ElabError::Unsupported) }
-        Surf::SArm(_, _, _) { Err(ElabError::Unsupported) }
-        Surf::SPatWild(_) { Err(ElabError::Unsupported) }
-        Surf::SPatVar(_, _) { Err(ElabError::Unsupported) }
-        Surf::SPatCtor(_, _, _) { Err(ElabError::Unsupported) }
-        Surf::SVar(_, _) { Err(ElabError::Unsupported) }
-        Surf::SPath(_, _) { Err(ElabError::Unsupported) }
-        Surf::SNum(_, _) { Err(ElabError::Unsupported) }
-        Surf::SNumU32(_, _) { Err(ElabError::Unsupported) }
-        Surf::SStr(_, _) { Err(ElabError::Unsupported) }
-        Surf::SBytes(_, _) { Err(ElabError::Unsupported) }
-        Surf::SType(_, _) { Err(ElabError::Unsupported) }
-        Surf::SProp(_) { Err(ElabError::Unsupported) }
-        Surf::SFnType(_, _, _) { Err(ElabError::Unsupported) }
-        Surf::SFnLam(_, _, _) { Err(ElabError::Unsupported) }
-        Surf::SApp(_, _, _, _) { Err(ElabError::Unsupported) }
-        Surf::SMethod(_, _, _, _, _, _) { Err(ElabError::Unsupported) }
-        Surf::SBin(_, _, _, _) { Err(ElabError::Unsupported) }
-        Surf::SMatch(_, _, _) { Err(ElabError::Unsupported) }
-        Surf::SEq(_, _, _) { Err(ElabError::Unsupported) }
-        Surf::SRefl(_) { Err(ElabError::Unsupported) }
-        Surf::SAscribe(_, _, _) { Err(ElabError::Unsupported) }
-        Surf::SParen(_, _) { Err(ElabError::Unsupported) }
-        Surf::SAssert(_, _, _) { Err(ElabError::Unsupported) }
+            Surf::SNil { Err(ElabError::Unsupported) }
+            Surf::SCons(_, _) { Err(ElabError::Unsupported) }
+            Surf::ONone { Err(ElabError::Unsupported) }
+            Surf::OSome(_) { Err(ElabError::Unsupported) }
+            Surf::SProgram(_) { Err(ElabError::Unsupported) }
+            Surf::SMod(_, _, _, _) { Err(ElabError::Unsupported) }
+            Surf::SUse(_, _, _, _) { Err(ElabError::Unsupported) }
+            Surf::SUseName(_, _, _) { Err(ElabError::Unsupported) }
+            Surf::SUseGlob(_, _) { Err(ElabError::Unsupported) }
+            Surf::SUseGroup(_, _, _) { Err(ElabError::Unsupported) }
+            Surf::SEnum(_, _, _, _, _, _) { Err(ElabError::Unsupported) }
+            Surf::SCtor(_, _, _, _) { Err(ElabError::Unsupported) }
+            Surf::SField(_, _, _) { Err(ElabError::Unsupported) }
+            Surf::SImpl(_, _, _, _) { Err(ElabError::Unsupported) }
+            Surf::SExtern(_, _, _, _, _, _, _) { Err(ElabError::Unsupported) }
+            Surf::SParam(_, _, _, _, _) { Err(ElabError::Unsupported) }
+            Surf::SBlock(_, _, _) { Err(ElabError::Unsupported) }
+            Surf::SBinding(_, _, _, _, _) { Err(ElabError::Unsupported) }
+            Surf::SBinder(_, _, _, _) { Err(ElabError::Unsupported) }
+            Surf::SArm(_, _, _) { Err(ElabError::Unsupported) }
+            Surf::SPatWild(_) { Err(ElabError::Unsupported) }
+            Surf::SPatVar(_, _) { Err(ElabError::Unsupported) }
+            Surf::SPatCtor(_, _, _) { Err(ElabError::Unsupported) }
+            Surf::SVar(_, _) { Err(ElabError::Unsupported) }
+            Surf::SPath(_, _) { Err(ElabError::Unsupported) }
+            Surf::SNum(_, _) { Err(ElabError::Unsupported) }
+            Surf::SNumU32(_, _) { Err(ElabError::Unsupported) }
+            Surf::SStr(_, _) { Err(ElabError::Unsupported) }
+            Surf::SBytes(_, _) { Err(ElabError::Unsupported) }
+            Surf::SType(_, _) { Err(ElabError::Unsupported) }
+            Surf::SProp(_) { Err(ElabError::Unsupported) }
+            Surf::SFnType(_, _, _) { Err(ElabError::Unsupported) }
+            Surf::SFnLam(_, _, _) { Err(ElabError::Unsupported) }
+            Surf::SApp(_, _, _, _) { Err(ElabError::Unsupported) }
+            Surf::SMethod(_, _, _, _, _, _) { Err(ElabError::Unsupported) }
+            Surf::SBin(_, _, _, _) { Err(ElabError::Unsupported) }
+            Surf::SMatch(_, _, _) { Err(ElabError::Unsupported) }
+            Surf::SEq(_, _, _) { Err(ElabError::Unsupported) }
+            Surf::SRefl(_) { Err(ElabError::Unsupported) }
+            Surf::SAscribe(_, _, _) { Err(ElabError::Unsupported) }
+            Surf::SParen(_, _) { Err(ElabError::Unsupported) }
+            Surf::SAssert(_, _, _) { Err(ElabError::Unsupported) }
+    }
 }
 
 fn expand_alias_body(

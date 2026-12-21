@@ -314,57 +314,52 @@ pub fn parse_items_until_end(
 }
 
 pub fn parse_items_until_brace(
-    fuel: U32,
-    item_fuel: Nat,
+    fuel: Nat,
     test_mode: Bool,
     tokens: List[lexer::Lexeme],
     prefix: String,
     acc: List[Surf]
 ): Result[Parsed[Surf], ParseError] {
-    if fuel == 0u32 {
-        Err(ParseError::OutOfFuel)
-    } else {
-        if skip_newlines(item_fuel, tokens) is
-            Err(e) { Err(e) }
-            Ok(after_newlines) {
-                if at(after_newlines, Tag::TRBrace) {
-                    Ok(
-                        Parsed::P(
-                            surf_of_list(list_reverse[Surf](acc, Nil)),
-                            advance(after_newlines)
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if skip_newlines(k, tokens) is
+                Err(e) { Err(e) }
+                Ok(after_newlines) {
+                    if at(after_newlines, Tag::TRBrace) {
+                        Ok(
+                            Parsed::P(
+                                surf_of_list(list_reverse[Surf](acc, Nil)),
+                                advance(after_newlines)
+                            )
                         )
-                    )
-                } else if at(after_newlines, Tag::TEof) {
-                    Err(ParseError::Unexpected)
-                } else {
-                    if parse_item(item_fuel, test_mode, False, after_newlines, prefix) is
-                        Err(e) {
-                            Err(e)
-                        }
-                        Ok(Parsed::P(item, rest)) {
-                            if program_contents(item) is
-                                None {
-                                    parse_items_until_brace(
-                                        fuel - 1u32,
-                                        item_fuel,
-                                        test_mode,
-                                        rest,
-                                        prefix,
-                                        Cons(item, acc)
-                                    )
-                                }
-                                Some(inner) {
-                                    parse_items_until_brace(
-                                        fuel - 1u32,
-                                        item_fuel,
-                                        test_mode,
-                                        rest,
-                                        prefix,
-                                        surface::to_list(4000, inner).reverse().append(acc)
-                                    )
-                                }
-                        }
+                    } else if at(after_newlines, Tag::TEof) {
+                        Err(ParseError::Unexpected)
+                    } else {
+                        if parse_item(k, test_mode, False, after_newlines, prefix) is
+                            Err(e) { Err(e) }
+                            Ok(Parsed::P(item, rest)) {
+                                if program_contents(item) is
+                                    None {
+                                        parse_items_until_brace(
+                                            k,
+                                            test_mode,
+                                            rest,
+                                            prefix,
+                                            Cons(item, acc)
+                                        )
+                                    }
+                                    Some(inner) {
+                                        parse_items_until_brace(
+                                            k,
+                                            test_mode,
+                                            rest,
+                                            prefix,
+                                            surface::to_list(4000, inner).reverse().append(acc)
+                                        )
+                                    }
+                            }
+                    }
                 }
-            }
-    }
+        }
 }

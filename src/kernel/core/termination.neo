@@ -2,525 +2,693 @@ use super::FnInfo
 use super::FnList
 use super::TerminationError
 use super::Tm
+use super::termination_graph::sccs
+use super::termination_rels::EnvEntry
+use super::termination_rels::Rel
+use super::termination_rels::ZeroGuard
+use super::termination_rels::env_at
+use super::termination_rels::env_is_nonzero
+use super::termination_rels::env_mark_nonzero
+use super::termination_rels::env_push
+use super::termination_rels::field_rels
+use super::termination_rels::fresh
+use super::termination_rels::init_env
+use super::termination_rels::rel_at
+use super::termination_rels::size_of
+use super::termination_rels::unknown_rels
+use super::termination_rels::zero_guard
 
-pub fn shift_decreasing(xs: List[U32], by: U32): List[U32] {
-    if xs is
-        Nil { Nil }
-        Cons(x, rest) { Cons(x + by, shift_decreasing(rest, by)) }
+enum GroupMember { MData(String, U32, Tm) }
+
+pub enum TermEdge { TEdge(String, String, List[Rel]) }
+
+enum CallHead {
+    CHead(String, Tm)
+    COther
 }
 
-pub fn add_fields(fuel: U32, n: U32, acc: List[U32]): List[U32] {
+fn name_in(name: String, names: List[String]): Bool {
+    if names is
+        Nil { False }
+        Cons(other, rest) { if name == other { True } else { name_in(name, rest) } }
+}
+
+fn find_member(fuel: U32, name: String, fns: FnList): Option[GroupMember] {
+    if fuel == 0u32 { None } else if fns is
+        FnList::FnNil { None }
+        FnList::FnCons(FnInfo::FnData(other, arity, body), rest) {
+            if other == name {
+                Some(GroupMember::MData(other, arity, body))
+            } else {
+                find_member(fuel - 1u32, name, rest)
+            }
+        }
+}
+
+fn find_arity(fuel: U32, name: String, fns: FnList): U32 {
+    if fuel == 0u32 { 0u32 } else if fns is
+        FnList::FnNil { 0u32 }
+        FnList::FnCons(FnInfo::FnData(other, arity, _), rest) {
+            if other == name { arity } else { find_arity(fuel - 1u32, name, rest) }
+        }
+}
+
+fn split_call(fuel: U32, tm: Tm, names: List[String], acc: Tm): CallHead {
     if fuel == 0u32 {
-        acc
-    } else if n == 0u32 {
-        acc
+        CallHead::COther
+    } else if tm is
+        Tm::App(f, a) {
+            split_call(fuel - 1u32, f, names, Tm::TCons(a, acc))
+        }
+        Tm::Const(name) {
+            if name_in(name, names) { CallHead::CHead(name, acc) } else { CallHead::COther }
+        }
+        Tm::Var(_) { CallHead::COther }
+        Tm::Ty(_) { CallHead::COther }
+        Tm::PropTy { CallHead::COther }
+        Tm::TNil { CallHead::COther }
+        Tm::TCons(_, _) { CallHead::COther }
+        Tm::Ind(_, _) { CallHead::COther }
+        Tm::Ctor(_, _, _) { CallHead::COther }
+        Tm::Pi(_, _, _) { CallHead::COther }
+        Tm::Lam(_, _, _) { CallHead::COther }
+        Tm::Match(_, _) { CallHead::COther }
+        Tm::TBrNil { CallHead::COther }
+        Tm::TBrCons(_, _, _, _) { CallHead::COther }
+        Tm::Eq(_, _) { CallHead::COther }
+        Tm::ReflTm(_) { CallHead::COther }
+        Tm::J(_, _, _, _, _, _) { CallHead::COther }
+        Tm::NatLit(_) { CallHead::COther }
+}
+
+fn arg_count(fuel: U32, args: Tm): U32 {
+    if fuel == 0u32 { 0u32 } else if args is
+        Tm::TNil { 0u32 }
+        Tm::TCons(_, tail) { 1u32 + arg_count(fuel - 1u32, tail) }
+        Tm::Var(_) { 0u32 }
+        Tm::Const(_) { 0u32 }
+        Tm::Ty(_) { 0u32 }
+        Tm::PropTy { 0u32 }
+        Tm::Ind(_, _) { 0u32 }
+        Tm::Ctor(_, _, _) { 0u32 }
+        Tm::Pi(_, _, _) { 0u32 }
+        Tm::Lam(_, _, _) { 0u32 }
+        Tm::App(_, _) { 0u32 }
+        Tm::Match(_, _) { 0u32 }
+        Tm::TBrNil { 0u32 }
+        Tm::TBrCons(_, _, _, _) { 0u32 }
+        Tm::Eq(_, _) { 0u32 }
+        Tm::ReflTm(_) { 0u32 }
+        Tm::J(_, _, _, _, _, _) { 0u32 }
+        Tm::NatLit(_) { 0u32 }
+}
+
+fn arg_rels(fuel: U32, arity: U32, env: List[EnvEntry], index: U32, args: Tm): List[Rel] {
+    if fuel == 0u32 { Nil } else if args is
+        Tm::TNil { Nil }
+        Tm::TCons(head, tail) {
+            let rels = size_of(fuel - 1u32, arity, head, env)
+            Cons(
+                rel_at(1000000u32, rels, index),
+                arg_rels(fuel - 1u32, arity, env, index + 1u32, tail)
+            )
+        }
+        Tm::Var(_) { Nil }
+        Tm::Const(_) { Nil }
+        Tm::Ty(_) { Nil }
+        Tm::PropTy { Nil }
+        Tm::Ind(_, _) { Nil }
+        Tm::Ctor(_, _, _) { Nil }
+        Tm::Pi(_, _, _) { Nil }
+        Tm::Lam(_, _, _) { Nil }
+        Tm::App(_, _) { Nil }
+        Tm::Match(_, _) { Nil }
+        Tm::TBrNil { Nil }
+        Tm::TBrCons(_, _, _, _) { Nil }
+        Tm::Eq(_, _) { Nil }
+        Tm::ReflTm(_) { Nil }
+        Tm::J(_, _, _, _, _, _) { Nil }
+        Tm::NatLit(_) { Nil }
+}
+
+fn push_fields(fuel: U32, count: U32, fields: List[Rel], env: List[EnvEntry]): List[EnvEntry] {
+    if fuel == 0u32 {
+        env
+    } else if count == 0u32 {
+        env
     } else {
-        add_fields(fuel - 1u32, n - 1u32, Cons(n - 1u32, acc))
+        push_fields(fuel - 1u32, count - 1u32, fields, Cons(EnvEntry::Env(fields, False), env))
     }
 }
 
-pub fn member(xs: List[U32], value: U32): Bool {
-    if xs is
-        Nil { False }
-        Cons(x, rest) { if x == value { True } else { member(rest, value) } }
+fn check_list(
+    fuel: U32,
+    arity: U32,
+    env: List[EnvEntry],
+    names: List[String],
+    fns: FnList,
+    caller: String,
+    args: Tm,
+    edges: List[TermEdge]
+): Result[List[TermEdge], TerminationError] {
+    if fuel == 0u32 { Err(TerminationError::TooDeep) } else if args is
+        Tm::TNil { Ok(edges) }
+        Tm::TCons(head, tail) {
+            if check_calls(fuel - 1u32, arity, env, names, fns, caller, head, edges) is
+                Err(e) {
+                    Err(e)
+                }
+                Ok(edges1) { check_list(fuel - 1u32, arity, env, names, fns, caller, tail, edges1) }
+        }
+        Tm::Var(_) { Ok(edges) }
+        Tm::Const(_) { Ok(edges) }
+        Tm::Ty(_) { Ok(edges) }
+        Tm::PropTy { Ok(edges) }
+        Tm::Ind(_, _) { Ok(edges) }
+        Tm::Ctor(_, _, _) { Ok(edges) }
+        Tm::Pi(_, _, _) { Ok(edges) }
+        Tm::Lam(_, _, _) { Ok(edges) }
+        Tm::App(_, _) { Ok(edges) }
+        Tm::Match(_, _) { Ok(edges) }
+        Tm::TBrNil { Ok(edges) }
+        Tm::TBrCons(_, _, _, _) { Ok(edges) }
+        Tm::Eq(_, _) { Ok(edges) }
+        Tm::ReflTm(_) { Ok(edges) }
+        Tm::J(_, _, _, _, _, _) { Ok(edges) }
+        Tm::NatLit(_) { Ok(edges) }
 }
 
-pub fn is_u32_one(tm: Tm): Bool {
-    if tm is
-        Tm::Ctor(name, index, args) {
-            if name == "U32" {
-                if index == 1u32 {
-                    if args is
-                        Tm::TNil { True }
-                        Tm::TCons(_, _) { False }
-                        Tm::Var(_) { False }
-                        Tm::Const(_) { False }
-                        Tm::Ty(_) { False }
-                        Tm::PropTy { False }
-                        Tm::Ind(_, _) { False }
-                        Tm::Ctor(_, _, _) { False }
-                        Tm::Pi(_, _, _) { False }
-                        Tm::Lam(_, _, _) { False }
-                        Tm::App(_, _) { False }
-                        Tm::Match(_, _) { False }
-                        Tm::TBrNil { False }
-                        Tm::TBrCons(_, _, _, _) { False }
-                        Tm::Eq(_, _) { False }
-                        Tm::ReflTm(_) { False }
-                        Tm::J(_, _, _, _, _, _) { False }
-                        Tm::NatLit(_) { False }
+fn check_branches(
+    fuel: U32,
+    arity: U32,
+    env: List[EnvEntry],
+    fields: List[Rel],
+    guard: ZeroGuard,
+    names: List[String],
+    fns: FnList,
+    caller: String,
+    branches: Tm,
+    edges: List[TermEdge]
+): Result[List[TermEdge], TerminationError] {
+    if fuel == 0u32 { Err(TerminationError::TooDeep) } else if branches is
+        Tm::TBrNil { Ok(edges) }
+        Tm::TBrCons(tag, binders, body, rest) {
+            let inner1 = push_fields(fuel - 1u32, binders, fields, env)
+            let inner = if guard is
+                ZeroGuard::ZSome(v, nonzero_tag) {
+                    if tag == nonzero_tag {
+                        env_mark_nonzero(1000000u32, inner1, v + binders)
+                    } else {
+                        inner1
+                    }
+                }
+                ZeroGuard::ZNone { inner1 }
+            if check_calls(fuel - 1u32, arity, inner, names, fns, caller, body, edges) is
+                Err(e) {
+                    Err(e)
+                }
+                Ok(edges1) {
+                    check_branches(
+                        fuel - 1u32,
+                        arity,
+                        env,
+                        fields,
+                        guard,
+                        names,
+                        fns,
+                        caller,
+                        rest,
+                        edges1
+                    )
+                }
+        }
+        Tm::TNil { Ok(edges) }
+        Tm::TCons(_, _) { Ok(edges) }
+        Tm::Var(_) { Ok(edges) }
+        Tm::Const(_) { Ok(edges) }
+        Tm::Ty(_) { Ok(edges) }
+        Tm::PropTy { Ok(edges) }
+        Tm::Ind(_, _) { Ok(edges) }
+        Tm::Ctor(_, _, _) { Ok(edges) }
+        Tm::Pi(_, _, _) { Ok(edges) }
+        Tm::Lam(_, _, _) { Ok(edges) }
+        Tm::App(_, _) { Ok(edges) }
+        Tm::Match(_, _) { Ok(edges) }
+        Tm::Eq(_, _) { Ok(edges) }
+        Tm::ReflTm(_) { Ok(edges) }
+        Tm::J(_, _, _, _, _, _) { Ok(edges) }
+        Tm::NatLit(_) { Ok(edges) }
+}
+
+fn check_calls(
+    fuel: U32,
+    arity: U32,
+    env: List[EnvEntry],
+    names: List[String],
+    fns: FnList,
+    caller: String,
+    tm: Tm,
+    edges: List[TermEdge]
+): Result[List[TermEdge], TerminationError] {
+    if fuel == 0u32 {
+        Err(TerminationError::TooDeep)
+    } else if tm is
+        Tm::App(_, _) {
+            if split_call(fuel - 1u32, tm, names, Tm::TNil) is
+                CallHead::CHead(callee, args) {
+                    let callee_arity = find_arity(fuel - 1u32, callee, fns)
+                    if arg_count(fuel - 1u32, args) == callee_arity {
+                        let rels = arg_rels(fuel - 1u32, arity, env, 0u32, args)
+                        check_list(
+                            fuel - 1u32,
+                            arity,
+                            env,
+                            names,
+                            fns,
+                            caller,
+                            args,
+                            Cons(TermEdge::TEdge(caller, callee, rels), edges)
+                        )
+                    } else {
+                        Err(TerminationError::NotDecreasing)
+                    }
+                }
+                CallHead::COther {
+                    if tm is
+                        Tm::App(f, a) {
+                            if check_calls(
+                                fuel - 1u32,
+                                arity,
+                                env,
+                                names,
+                                fns,
+                                caller,
+                                f,
+                                edges
+                            ) is
+                                Err(e) {
+                                    Err(e)
+                                }
+                                Ok(edges1) {
+                                    check_calls(
+                                        fuel - 1u32,
+                                        arity,
+                                        env,
+                                        names,
+                                        fns,
+                                        caller,
+                                        a,
+                                        edges1
+                                    )
+                                }
+                        }
+                        Tm::Var(_) { Ok(edges) }
+                        Tm::Const(_) { Ok(edges) }
+                        Tm::Ty(_) { Ok(edges) }
+                        Tm::PropTy { Ok(edges) }
+                        Tm::TNil { Ok(edges) }
+                        Tm::TCons(_, _) { Ok(edges) }
+                        Tm::Ind(_, _) { Ok(edges) }
+                        Tm::Ctor(_, _, _) { Ok(edges) }
+                        Tm::Pi(_, _, _) { Ok(edges) }
+                        Tm::Lam(_, _, _) { Ok(edges) }
+                        Tm::Match(_, _) { Ok(edges) }
+                        Tm::TBrNil { Ok(edges) }
+                        Tm::TBrCons(_, _, _, _) { Ok(edges) }
+                        Tm::Eq(_, _) { Ok(edges) }
+                        Tm::ReflTm(_) { Ok(edges) }
+                        Tm::J(_, _, _, _, _, _) { Ok(edges) }
+                        Tm::NatLit(_) { Ok(edges) }
+                }
+        }
+        Tm::Const(name) {
+            if name_in(name, names) {
+                if find_arity(fuel - 1u32, name, fns) == 0u32 {
+                    Ok(Cons(TermEdge::TEdge(caller, name, Nil), edges))
                 } else {
-                    False
+                    Err(TerminationError::NotDecreasing)
                 }
             } else {
-                False
+                Ok(edges)
             }
         }
-        Tm::TNil { False }
-        Tm::TCons(_, _) { False }
-        Tm::Var(_) { False }
-        Tm::Const(_) { False }
-        Tm::Ty(_) { False }
-        Tm::PropTy { False }
-        Tm::Ind(_, _) { False }
-        Tm::Ctor(_, _, _) { False }
-        Tm::Pi(_, _, _) { False }
-        Tm::Lam(_, _, _) { False }
-        Tm::App(_, _) { False }
-        Tm::Match(_, _) { False }
-        Tm::TBrNil { False }
-        Tm::TBrCons(_, _, _, _) { False }
-        Tm::Eq(_, _) { False }
-        Tm::ReflTm(_) { False }
-        Tm::J(_, _, _, _, _, _) { False }
-        Tm::NatLit(_) { False }
+        Tm::TCons(_, _) { check_list(fuel - 1u32, arity, env, names, fns, caller, tm, edges) }
+        Tm::Ind(_, args) { check_list(fuel - 1u32, arity, env, names, fns, caller, args, edges) }
+        Tm::Ctor(_, _, args) {
+            check_list(fuel - 1u32, arity, env, names, fns, caller, args, edges)
+        }
+        Tm::Pi(_, dom, cod) {
+            if check_calls(fuel - 1u32, arity, env, names, fns, caller, dom, edges) is
+                Err(e) { Err(e) }
+                Ok(edges1) {
+                    check_calls(
+                        fuel - 1u32,
+                        arity,
+                        Cons(fresh(arity), env),
+                        names,
+                        fns,
+                        caller,
+                        cod,
+                        edges1
+                    )
+                }
+        }
+        Tm::Lam(_, dom, body) {
+            if check_calls(fuel - 1u32, arity, env, names, fns, caller, dom, edges) is
+                Err(e) { Err(e) }
+                Ok(edges1) {
+                    check_calls(
+                        fuel - 1u32,
+                        arity,
+                        Cons(fresh(arity), env),
+                        names,
+                        fns,
+                        caller,
+                        body,
+                        edges1
+                    )
+                }
+        }
+        Tm::Match(scrut, branches) {
+            if check_calls(fuel - 1u32, arity, env, names, fns, caller, scrut, edges) is
+                Err(e) {
+                    Err(e)
+                }
+                Ok(edges1) {
+                    let scrut_rels = size_of(fuel - 1u32, arity, scrut, env)
+                    let fields = field_rels(scrut_rels)
+                    let guard = zero_guard(scrut)
+                    check_branches(
+                        fuel - 1u32,
+                        arity,
+                        env,
+                        fields,
+                        guard,
+                        names,
+                        fns,
+                        caller,
+                        branches,
+                        edges1
+                    )
+                }
+        }
+        Tm::TBrCons(_, binders, body, rest) {
+            let inner = push_fields(fuel - 1u32, binders, unknown_rels(arity), env)
+            if check_calls(fuel - 1u32, arity, inner, names, fns, caller, body, edges) is
+                Err(e) {
+                    Err(e)
+                }
+                Ok(edges1) {
+                    check_calls(fuel - 1u32, arity, env, names, fns, caller, rest, edges1)
+                }
+        }
+        Tm::Eq(lhs, rhs) {
+            if check_calls(fuel - 1u32, arity, env, names, fns, caller, lhs, edges) is
+                Err(e) { Err(e) }
+                Ok(edges1) { check_calls(fuel - 1u32, arity, env, names, fns, caller, rhs, edges1) }
+        }
+        Tm::ReflTm(value) { check_calls(fuel - 1u32, arity, env, names, fns, caller, value, edges) }
+        Tm::J(a, b, c, d, e, f) {
+            if check_calls(fuel - 1u32, arity, env, names, fns, caller, a, edges) is
+                Err(err) {
+                    Err(err)
+                }
+                Ok(edges1) {
+                    if check_calls(
+                        fuel - 1u32,
+                        arity,
+                        env,
+                        names,
+                        fns,
+                        caller,
+                        b,
+                        edges1
+                    ) is
+                        Err(err) {
+                            Err(err)
+                        }
+                        Ok(edges2) {
+                            if check_calls(
+                                fuel - 1u32,
+                                arity,
+                                env,
+                                names,
+                                fns,
+                                caller,
+                                c,
+                                edges2
+                            ) is
+                                Err(err) {
+                                    Err(err)
+                                }
+                                Ok(edges3) {
+                                    if check_calls(
+                                        fuel - 1u32,
+                                        arity,
+                                        env,
+                                        names,
+                                        fns,
+                                        caller,
+                                        d,
+                                        edges3
+                                    ) is
+                                        Err(err) {
+                                            Err(err)
+                                        }
+                                        Ok(edges4) {
+                                            if check_calls(
+                                                fuel - 1u32,
+                                                arity,
+                                                env,
+                                                names,
+                                                fns,
+                                                caller,
+                                                e,
+                                                edges4
+                                            ) is
+                                                Err(err) {
+                                                    Err(err)
+                                                }
+                                                Ok(edges5) {
+                                                    check_calls(
+                                                        fuel - 1u32,
+                                                        arity,
+                                                        env,
+                                                        names,
+                                                        fns,
+                                                        caller,
+                                                        f,
+                                                        edges5
+                                                    )
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+        Tm::Var(_) { Ok(edges) }
+        Tm::Ty(_) { Ok(edges) }
+        Tm::PropTy { Ok(edges) }
+        Tm::TNil { Ok(edges) }
+        Tm::TBrNil { Ok(edges) }
+        Tm::NatLit(_) { Ok(edges) }
 }
 
-pub fn is_budget_step(tm: Tm): Bool {
-    if tm is
-        Tm::App(f, arg) {
-            if is_u32_one(arg) {
-                if f is
-                    Tm::App(g, x) {
-                        if g is
-                            Tm::Const(op) {
-                                if op == "u32_sub" {
-                                    if x is
-                                        Tm::Var(_) { True }
-                                        Tm::NatLit(_) { False }
-                                        Tm::TNil { False }
-                                        Tm::TCons(_, _) { False }
-                                        Tm::Const(_) { False }
-                                        Tm::Ty(_) { False }
-                                        Tm::PropTy { False }
-                                        Tm::Ind(_, _) { False }
-                                        Tm::Ctor(_, _, _) { False }
-                                        Tm::Pi(_, _, _) { False }
-                                        Tm::Lam(_, _, _) { False }
-                                        Tm::App(_, _) { False }
-                                        Tm::Match(_, _) { False }
-                                        Tm::TBrNil { False }
-                                        Tm::TBrCons(_, _, _, _) { False }
-                                        Tm::Eq(_, _) { False }
-                                        Tm::ReflTm(_) { False }
-                                        Tm::J(_, _, _, _, _, _) { False }
+fn collect_edges(
+    fuel: U32,
+    group: List[String],
+    todo: List[String],
+    fns: FnList,
+    edges: List[TermEdge]
+): Result[List[TermEdge], TerminationError] {
+    if fuel == 0u32 { Err(TerminationError::TooDeep) } else if todo is
+        Nil { Ok(edges) }
+        Cons(name, rest) {
+            if find_member(fuel - 1u32, name, fns) is
+                None { Err(TerminationError::NotDecreasing) }
+                Some(GroupMember::MData(_, arity, body)) {
+                    let env = init_env(1000000u32, arity, 0u32)
+                    if check_calls(
+                        fuel - 1u32,
+                        arity,
+                        env,
+                        group,
+                        fns,
+                        name,
+                        body,
+                        edges
+                    ) is
+                        Err(e) {
+                            Err(e)
+                        }
+                        Ok(edges1) { collect_edges(fuel - 1u32, group, rest, fns, edges1) }
+                }
+        }
+}
+
+fn min_arity(fuel: U32, names: List[String], fns: FnList): U32 {
+    if fuel == 0u32 { 1000000u32 } else if names is
+        Nil { 1000000u32 }
+        Cons(name, rest) {
+            let arity = find_arity(fuel - 1u32, name, fns)
+            let other = min_arity(fuel - 1u32, rest, fns)
+            if arity < other { arity } else { other }
+        }
+}
+
+fn all_known(fuel: U32, edges: List[TermEdge], k: U32): Bool {
+    if fuel == 0u32 { False } else if edges is
+        Nil { True }
+        Cons(edge, rest) {
+            if edge is
+                TermEdge::TEdge(_, _, rels) {
+                    if rel_at(1000000u32, rels, k) is
+                        Rel::RUnknown { False }
+                        Rel::REqual { all_known(fuel - 1u32, rest, k) }
+                        Rel::RLess { all_known(fuel - 1u32, rest, k) }
+                }
+        }
+}
+
+fn equal_reaches_edges(
+    fuel: U32,
+    current: String,
+    target: String,
+    edges: List[TermEdge],
+    k: U32,
+    visited: List[String]
+): Bool {
+    if fuel == 0u32 { False } else if edges is
+        Nil { False }
+        Cons(edge, rest) {
+            if edge is
+                TermEdge::TEdge(caller, callee, rels) {
+                    if caller == current {
+                        if rel_at(1000000u32, rels, k) is
+                            Rel::REqual {
+                                if equal_reaches(fuel - 1u32, callee, target, edges, k, visited) {
+                                    True
                                 } else {
-                                    False
+                                    equal_reaches_edges(
+                                        fuel - 1u32,
+                                        current,
+                                        target,
+                                        rest,
+                                        k,
+                                        visited
+                                    )
                                 }
                             }
-                            Tm::TNil { False }
-                            Tm::TCons(_, _) { False }
-                            Tm::Var(_) { False }
-                            Tm::Ty(_) { False }
-                            Tm::PropTy { False }
-                            Tm::Ind(_, _) { False }
-                            Tm::Ctor(_, _, _) { False }
-                            Tm::Pi(_, _, _) { False }
-                            Tm::Lam(_, _, _) { False }
-                            Tm::App(_, _) { False }
-                            Tm::Match(_, _) { False }
-                            Tm::TBrNil { False }
-                            Tm::TBrCons(_, _, _, _) { False }
-                            Tm::Eq(_, _) { False }
-                            Tm::ReflTm(_) { False }
-                            Tm::J(_, _, _, _, _, _) { False }
-                            Tm::NatLit(_) { False }
-                    }
-                    Tm::TNil { False }
-                    Tm::TCons(_, _) { False }
-                    Tm::Var(_) { False }
-                    Tm::Const(_) { False }
-                    Tm::Ty(_) { False }
-                    Tm::PropTy { False }
-                    Tm::Ind(_, _) { False }
-                    Tm::Ctor(_, _, _) { False }
-                    Tm::Pi(_, _, _) { False }
-                    Tm::Lam(_, _, _) { False }
-                    Tm::Match(_, _) { False }
-                    Tm::TBrNil { False }
-                    Tm::TBrCons(_, _, _, _) { False }
-                    Tm::Eq(_, _) { False }
-                    Tm::ReflTm(_) { False }
-                    Tm::J(_, _, _, _, _, _) { False }
-                    Tm::NatLit(_) { False }
-            } else {
-                False
-            }
-        }
-        Tm::TNil { False }
-        Tm::TCons(_, _) { False }
-        Tm::Var(_) { False }
-        Tm::Const(_) { False }
-        Tm::Ty(_) { False }
-        Tm::PropTy { False }
-        Tm::Ind(_, _) { False }
-        Tm::Ctor(_, _, _) { False }
-        Tm::Pi(_, _, _) { False }
-        Tm::Lam(_, _, _) { False }
-        Tm::App(_, _) { False }
-        Tm::Match(_, _) { False }
-        Tm::TBrNil { False }
-        Tm::TBrCons(_, _, _, _) { False }
-        Tm::Eq(_, _) { False }
-        Tm::ReflTm(_) { False }
-        Tm::J(_, _, _, _, _, _) { False }
-        Tm::NatLit(_) { False }
-}
-
-pub fn contains_decreasing(tm: Tm, decreasing: List[U32]): Bool {
-    if tm is
-        Tm::Var(index) { member(decreasing, index) }
-        Tm::TCons(head, tail) {
-            if contains_decreasing(head, decreasing) {
-                True
-            } else {
-                contains_decreasing(tail, decreasing)
-            }
-        }
-        Tm::Ind(_, args) { contains_decreasing(args, decreasing) }
-        Tm::Ctor(_, _, args) { contains_decreasing(args, decreasing) }
-        Tm::Const(_) { False }
-        Tm::Ty(_) { False }
-        Tm::PropTy { False }
-        Tm::TNil { False }
-        Tm::Pi(_, _, _) { False }
-        Tm::Lam(_, _, _) { False }
-        Tm::App(_, _) { is_budget_step(tm) }
-        Tm::Match(_, _) { False }
-        Tm::TBrNil { False }
-        Tm::TBrCons(_, _, _, _) { False }
-        Tm::Eq(_, _) { False }
-        Tm::ReflTm(_) { False }
-        Tm::J(_, _, _, _, _, _) { False }
-        Tm::NatLit(_) { False }
-}
-
-pub fn has_decreasing_arg(args: Tm, decreasing: List[U32]): Bool {
-    if args is
-        Tm::TNil { False }
-        Tm::TCons(head, tail) {
-            if contains_decreasing(head, decreasing) {
-                True
-            } else {
-                has_decreasing_arg(tail, decreasing)
-            }
-        }
-        Tm::Var(_) { False }
-        Tm::Const(_) { False }
-        Tm::Ty(_) { False }
-        Tm::PropTy { False }
-        Tm::Ind(_, _) { False }
-        Tm::Ctor(_, _, _) { False }
-        Tm::Pi(_, _, _) { False }
-        Tm::Lam(_, _, _) { False }
-        Tm::App(_, _) { False }
-        Tm::Match(_, _) { False }
-        Tm::TBrNil { False }
-        Tm::TBrCons(_, _, _, _) { False }
-        Tm::Eq(_, _) { False }
-        Tm::ReflTm(_) { False }
-        Tm::J(_, _, _, _, _, _) { False }
-        Tm::NatLit(_) { False }
-}
-
-pub fn call_spine(name: String, tm: Tm, acc: Tm): Option[Tm] {
-    if tm is
-        Tm::App(f, a) { call_spine(name, f, Tm::TCons(a, acc)) }
-        Tm::Const(fname) { if fname == name { Some(acc) } else { None } }
-        Tm::Var(_) { None }
-        Tm::Ty(_) { None }
-        Tm::PropTy { None }
-        Tm::TNil { None }
-        Tm::TCons(_, _) { None }
-        Tm::Ind(_, _) { None }
-        Tm::Ctor(_, _, _) { None }
-        Tm::Pi(_, _, _) { None }
-        Tm::Lam(_, _, _) { None }
-        Tm::Match(_, _) { None }
-        Tm::TBrNil { None }
-        Tm::TBrCons(_, _, _, _) { None }
-        Tm::Eq(_, _) { None }
-        Tm::ReflTm(_) { None }
-        Tm::J(_, _, _, _, _, _) { None }
-        Tm::NatLit(_) { None }
-}
-
-pub fn check_args(
-    fuel: U32,
-    name: String,
-    depth: U32,
-    decreasing: List[U32],
-    args: Tm
-): Result[Unit, TerminationError] {
-    if fuel == 0u32 {
-        Err(TerminationError::TooDeep)
-    } else {
-        if args is
-            Tm::TNil { Ok(Unit) }
-            Tm::TCons(head, tail) {
-                if check_tm(fuel - 1u32, name, depth, decreasing, head) is
-                    Ok(Unit) {
-                        check_args(fuel - 1u32, name, depth, decreasing, tail)
-                    }
-                    Err(e) { Err(e) }
-            }
-            Tm::Var(_) { Ok(Unit) }
-            Tm::Const(_) { Ok(Unit) }
-            Tm::Ty(_) { Ok(Unit) }
-            Tm::PropTy { Ok(Unit) }
-            Tm::Ind(_, _) { Ok(Unit) }
-            Tm::Ctor(_, _, _) { Ok(Unit) }
-            Tm::Pi(_, _, _) { Ok(Unit) }
-            Tm::Lam(_, _, _) { Ok(Unit) }
-            Tm::App(_, _) { Ok(Unit) }
-            Tm::Match(_, _) { Ok(Unit) }
-            Tm::TBrNil { Ok(Unit) }
-            Tm::TBrCons(_, _, _, _) { Ok(Unit) }
-            Tm::Eq(_, _) { Ok(Unit) }
-            Tm::ReflTm(_) { Ok(Unit) }
-            Tm::J(_, _, _, _, _, _) { Ok(Unit) }
-            Tm::NatLit(_) { Ok(Unit) }
-    }
-}
-
-pub fn check_branches(
-    fuel: U32,
-    name: String,
-    depth: U32,
-    decreasing: List[U32],
-    branches: Tm
-): Result[Unit, TerminationError] {
-    if fuel == 0u32 {
-        Err(TerminationError::TooDeep)
-    } else {
-        if branches is
-            Tm::TBrNil { Ok(Unit) }
-            Tm::TBrCons(_, binders, body, rest) {
-                let shifted = shift_decreasing(decreasing, binders)
-                let inner = add_fields(16, binders, shifted)
-                if check_tm(fuel - 1u32, name, depth + binders, inner, body) is
-                    Ok(Unit) {
-                        check_branches(fuel - 1u32, name, depth, decreasing, rest)
-                    }
-                    Err(e) { Err(e) }
-            }
-            Tm::TNil { Ok(Unit) }
-            Tm::TCons(_, _) { Ok(Unit) }
-            Tm::Var(_) { Ok(Unit) }
-            Tm::Const(_) { Ok(Unit) }
-            Tm::Ty(_) { Ok(Unit) }
-            Tm::PropTy { Ok(Unit) }
-            Tm::Ind(_, _) { Ok(Unit) }
-            Tm::Ctor(_, _, _) { Ok(Unit) }
-            Tm::Pi(_, _, _) { Ok(Unit) }
-            Tm::Lam(_, _, _) { Ok(Unit) }
-            Tm::App(_, _) { Ok(Unit) }
-            Tm::Match(_, _) { Ok(Unit) }
-            Tm::Eq(_, _) { Ok(Unit) }
-            Tm::ReflTm(_) { Ok(Unit) }
-            Tm::J(_, _, _, _, _, _) { Ok(Unit) }
-            Tm::NatLit(_) { Ok(Unit) }
-    }
-}
-
-pub fn check_tm(
-    fuel: U32,
-    name: String,
-    depth: U32,
-    decreasing: List[U32],
-    tm: Tm
-): Result[Unit, TerminationError] {
-    if fuel == 0u32 {
-        Err(TerminationError::TooDeep)
-    } else {
-        if tm is
-            Tm::App(_, _) {
-                if call_spine(name, tm, Tm::TNil) is
-                    Some(args) {
-                        if has_decreasing_arg(args, decreasing) {
-                            check_args(fuel - 1u32, name, depth, decreasing, args)
-                        } else {
-                            Err(TerminationError::NotDecreasing)
-                        }
-                    }
-                    None {
-                        if tm is
-                            Tm::App(f, a) {
-                                if check_tm(fuel - 1u32, name, depth, decreasing, f) is
-                                    Ok(Unit) {
-                                        check_tm(fuel - 1u32, name, depth, decreasing, a)
-                                    }
-                                    Err(e) { Err(e) }
+                            Rel::RLess {
+                                equal_reaches_edges(fuel - 1u32, current, target, rest, k, visited)
                             }
-                            Tm::Const(_) { Ok(Unit) }
-                            Tm::Var(_) { Ok(Unit) }
-                            Tm::Ty(_) { Ok(Unit) }
-                            Tm::PropTy { Ok(Unit) }
-                            Tm::TNil { Ok(Unit) }
-                            Tm::TCons(_, _) { Ok(Unit) }
-                            Tm::Ind(_, _) { Ok(Unit) }
-                            Tm::Ctor(_, _, _) { Ok(Unit) }
-                            Tm::Pi(_, _, _) { Ok(Unit) }
-                            Tm::Lam(_, _, _) { Ok(Unit) }
-                            Tm::Match(_, _) { Ok(Unit) }
-                            Tm::TBrNil { Ok(Unit) }
-                            Tm::TBrCons(_, _, _, _) { Ok(Unit) }
-                            Tm::Eq(_, _) { Ok(Unit) }
-                            Tm::ReflTm(_) { Ok(Unit) }
-                            Tm::J(_, _, _, _, _, _) { Ok(Unit) }
-                            Tm::NatLit(_) { Ok(Unit) }
-                    }
-            }
-            Tm::Const(name2) {
-                if call_spine(name, Tm::Const(name2), Tm::TNil) is
-                    Some(args) {
-                        if has_decreasing_arg(args, decreasing) {
-                            Ok(Unit)
-                        } else {
-                            Err(TerminationError::NotDecreasing)
-                        }
-                    }
-                    None { Ok(Unit) }
-            }
-            Tm::Var(_) { Ok(Unit) }
-            Tm::Ty(_) { Ok(Unit) }
-            Tm::PropTy { Ok(Unit) }
-            Tm::TNil { Ok(Unit) }
-            Tm::TCons(head, tail) {
-                if check_tm(fuel - 1u32, name, depth, decreasing, head) is
-                    Ok(Unit) {
-                        check_tm(fuel - 1u32, name, depth, decreasing, tail)
-                    }
-                    Err(e) { Err(e) }
-            }
-            Tm::Ind(_, args) { check_args(fuel - 1u32, name, depth, decreasing, args) }
-            Tm::Ctor(_, _, args) { check_args(fuel - 1u32, name, depth, decreasing, args) }
-            Tm::Pi(_, dom, cod) {
-                if check_tm(fuel - 1u32, name, depth, decreasing, dom) is
-                    Ok(Unit) {
-                        check_tm(
-                            fuel - 1u32,
-                            name,
-                            depth + 1u32,
-                            shift_decreasing(decreasing, 1u32),
-                            cod
-                        )
-                    }
-                    Err(e) { Err(e) }
-            }
-            Tm::Lam(_, dom, body) {
-                if check_tm(fuel - 1u32, name, depth, decreasing, dom) is
-                    Ok(Unit) {
-                        check_tm(
-                            fuel - 1u32,
-                            name,
-                            depth + 1u32,
-                            shift_decreasing(decreasing, 1u32),
-                            body
-                        )
-                    }
-                    Err(e) { Err(e) }
-            }
-            Tm::Match(scrut, branches) {
-                if check_tm(fuel - 1u32, name, depth, decreasing, scrut) is
-                    Ok(Unit) {
-                        check_branches(fuel - 1u32, name, depth, decreasing, branches)
-                    }
-                    Err(e) { Err(e) }
-            }
-            Tm::TBrNil { Ok(Unit) }
-            Tm::TBrCons(_, binders, body, rest) {
-                let shifted = shift_decreasing(decreasing, binders)
-                let inner = add_fields(16, binders, shifted)
-                if check_tm(fuel - 1u32, name, depth + binders, inner, body) is
-                    Ok(Unit) {
-                        check_tm(fuel - 1u32, name, depth, decreasing, rest)
-                    }
-                    Err(e) { Err(e) }
-            }
-            Tm::Eq(lhs, rhs) {
-                if check_tm(fuel - 1u32, name, depth, decreasing, lhs) is
-                    Ok(Unit) {
-                        check_tm(fuel - 1u32, name, depth, decreasing, rhs)
-                    }
-                    Err(e) { Err(e) }
-            }
-            Tm::ReflTm(value) { check_tm(fuel - 1u32, name, depth, decreasing, value) }
-            Tm::J(a, b, c, d, e, f) {
-                if check_tm(fuel - 1u32, name, depth, decreasing, a) is
-                    Ok(Unit) {
-                        if check_tm(fuel - 1u32, name, depth, decreasing, b) is
-                            Ok(Unit) {
-                                if check_tm(fuel - 1u32, name, depth, decreasing, c) is
-                                    Ok(Unit) {
-                                        if check_tm(
-                                            fuel - 1u32,
-                                            name,
-                                            depth,
-                                            decreasing,
-                                            d
-                                        ) is
-                                            Ok(Unit) {
-                                                if check_tm(
-                                                    fuel - 1u32,
-                                                    name,
-                                                    depth,
-                                                    decreasing,
-                                                    e
-                                                ) is
-                                                    Ok(Unit) {
-                                                        check_tm(
-                                                            fuel - 1u32,
-                                                            name,
-                                                            depth,
-                                                            decreasing,
-                                                            f
-                                                        )
-                                                    }
-                                                    Err(err) { Err(err) }
-                                            }
-                                            Err(err) { Err(err) }
-                                    }
-                                    Err(err) { Err(err) }
+                            Rel::RUnknown {
+                                equal_reaches_edges(fuel - 1u32, current, target, rest, k, visited)
                             }
-                            Err(err) { Err(err) }
+                    } else {
+                        equal_reaches_edges(fuel - 1u32, current, target, rest, k, visited)
                     }
-                    Err(err) { Err(err) }
-            }
-            Tm::NatLit(_) { Ok(Unit) }
+                }
+        }
+}
+
+fn equal_reaches(
+    fuel: U32,
+    current: String,
+    target: String,
+    edges: List[TermEdge],
+    k: U32,
+    visited: List[String]
+): Bool {
+    if fuel == 0u32 {
+        False
+    } else if current == target {
+        True
+    } else if name_in(current, visited) {
+        False
+    } else {
+        equal_reaches_edges(fuel - 1u32, current, target, edges, k, Cons(current, visited))
     }
 }
 
-pub fn check_fn(info: FnInfo): Result[Unit, TerminationError] {
-    if info is
-        FnInfo::FnData(name, num_params, body) {
-            check_tm(1000000u32, name, num_params, Nil, body)
+fn has_equal_cycle(fuel: U32, edges: List[TermEdge], k: U32): Bool {
+    if fuel == 0u32 { False } else if edges is
+        Nil { False }
+        Cons(edge, rest) {
+            if edge is
+                TermEdge::TEdge(caller, callee, rels) {
+                    if rel_at(1000000u32, rels, k) is
+                        Rel::REqual {
+                            if equal_reaches(1000000u32, callee, caller, edges, k, Nil) {
+                                True
+                            } else {
+                                has_equal_cycle(fuel - 1u32, rest, k)
+                            }
+                        }
+                        Rel::RLess { has_equal_cycle(fuel - 1u32, rest, k) }
+                        Rel::RUnknown { has_equal_cycle(fuel - 1u32, rest, k) }
+                }
+        }
+}
+
+fn verify_positions(
+    fuel: U32,
+    k: U32,
+    limit: U32,
+    edges: List[TermEdge]
+): Result[Unit, TerminationError] {
+    if fuel == 0u32 {
+        Err(TerminationError::NotDecreasing)
+    } else if k >= limit {
+        Err(TerminationError::NotDecreasing)
+    } else if all_known(1000000u32, edges, k) {
+        if has_equal_cycle(1000000u32, edges, k) {
+            verify_positions(fuel - 1u32, k + 1u32, limit, edges)
+        } else {
+            Ok(Unit)
+        }
+    } else {
+        verify_positions(fuel - 1u32, k + 1u32, limit, edges)
+    }
+}
+
+fn check_group(fuel: U32, names: List[String], fns: FnList): Result[Unit, TerminationError] {
+    if fuel == 0u32 {
+        Err(TerminationError::TooDeep)
+    } else if collect_edges(fuel - 1u32, names, names, fns, Nil) is
+        Err(e) {
+            Err(e)
+        }
+        Ok(edges) {
+            if edges is
+                Nil { Ok(Unit) }
+                Cons(_, _) {
+                    let limit = min_arity(fuel - 1u32, names, fns)
+                    verify_positions(fuel - 1u32, 0u32, limit, edges)
+                }
+        }
+}
+
+fn check_groups(
+    fuel: U32,
+    groups: List[List[String]],
+    fns: FnList
+): Result[Unit, TerminationError] {
+    if fuel == 0u32 { Err(TerminationError::TooDeep) } else if groups is
+        Nil { Ok(Unit) }
+        Cons(group, rest) {
+            if check_group(fuel - 1u32, group, fns) is
+                Err(e) { Err(e) }
+                Ok(Unit) { check_groups(fuel - 1u32, rest, fns) }
         }
 }
 
 pub fn check_termination(fns: FnList): Result[Unit, TerminationError] {
-    if fns is
-        FnList::FnNil { Ok(Unit) }
-        FnList::FnCons(info, rest) {
-            if check_fn(info) is
-                Ok(Unit) { check_termination(rest) }
-                Err(e) { Err(e) }
-        }
+    if sccs(fns) is
+        Err(e) { Err(e) }
+        Ok(groups) { check_groups(1000000u32, groups, fns) }
 }
 
-pub fn budget_fns(): FnList {
-    FnList::FnCons(
-        FnInfo::FnData(
-            "f",
-            1u32,
-            Tm::App(
-                Tm::Const("f"),
-                Tm::App(
-                    Tm::App(Tm::Const("u32_sub"), Tm::Var(0u32)),
-                    Tm::Ctor("U32", 1u32, Tm::TNil)
-                )
-            )
-        ),
-        FnList::FnNil
-    )
+pub fn check_fn(info: FnInfo): Result[Unit, TerminationError] {
+    check_termination(FnList::FnCons(info, FnList::FnNil))
 }

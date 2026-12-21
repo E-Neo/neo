@@ -32,150 +32,65 @@ pub fn render_plain(
     line_len: U32,
     out: List[String]
 ): List[String] {
-    let text = scan::token_text(vec.get(index))
-    let prev_text = if index == 0u32 { "" } else { scan::token_text(vec.get(index - 1u32)) }
-    let use_ctx = other_use(frames)
-    let gap = if line == "" {
-        0u32
-    } else if use_ctx and prev_text == "{" {
-        0u32
+    if fuel == 0u32 {
+        if line == "" { out } else { Cons(line, out) }
     } else {
-        spacing::gap_space(vec, index)
-    }
+        let text = scan::token_text(vec.get(index))
+        let prev_text = if index == 0u32 { "" } else { scan::token_text(vec.get(index - 1u32)) }
+        let use_ctx = other_use(frames)
+        let gap = if line == "" {
+            0u32
+        } else if use_ctx and prev_text == "{" {
+            0u32
+        } else {
+            spacing::gap_space(vec, index)
+        }
 
-    let len_before = if line == "" { indent_cols(indent) } else { line_len }
-    let overflow: Bool = if line == "" {
-        False
-    } else if use_ctx {
-        False
-    } else {
-        len_before + gap + text.length() > 100u32
-    }
-    let chain_end: U32 = if text == "." {
-        dot_end(1000u32, vec, matches, count, index)
-    } else {
-        0u32
-    }
-    let dot_active: Bool = if frames is
-        Cons(Frame::FDot(_, _, _), _) { True }
-    else { False }
-    let projected: Bool = if line == "" {
-        False
-    } else if use_ctx {
-        False
-    } else if breaks_before_op(text) {
-        False
-    } else if index == 0u32 {
-        False
-    } else if breaks_before_op(prev_text) {
-        let stop = chunk_stop(1000u32, vec, matches, hard, count, index)
-        if stop > index {
-            len_before + gap + flat_width(vec, cum, index, stop - 1u32) > 100u32
+        let len_before = if line == "" { indent_cols(indent) } else { line_len }
+        let overflow: Bool = if line == "" {
+            False
+        } else if use_ctx {
+            False
+        } else {
+            len_before + gap + text.length() > 100u32
+        }
+        let chain_end: U32 = if text == "." {
+            dot_end(1000u32, vec, matches, count, index)
+        } else {
+            0u32
+        }
+        let dot_active: Bool = if frames is
+            Cons(Frame::FDot(_, _, _), _) { True }
+        else { False }
+        let projected: Bool = if line == "" {
+            False
+        } else if use_ctx {
+            False
+        } else if breaks_before_op(text) {
+            False
+        } else if index == 0u32 {
+            False
+        } else if breaks_before_op(prev_text) {
+            let stop = chunk_stop(1000u32, vec, matches, hard, count, index)
+            if stop > index {
+                len_before + gap + flat_width(vec, cum, index, stop - 1u32) > 100u32
+            } else {
+                False
+            }
         } else {
             False
         }
-    } else {
-        False
-    }
-    let dot_break: Bool = if text != "." {
-        False
-    } else if line == "" {
-        False
-    } else if dot_active {
-        True
-    } else {
-        line_len + flat_width(vec, cum, index, chain_end) > 100u32
-    }
-    if dot_break {
-        if dot_active {
-            let out1: List[String] = Cons(line, out)
-            let cont = cont_cols(indent)
-            let next = spaces(1000u32, cont, "").concat(".")
-            render(
-                fuel - 1u32,
-                vec,
-                count,
-                matches,
-                expands,
-                hard_pref,
-                comm_pref,
-                cum,
-                hard,
-                index + 1u32,
-                indent,
-                frames,
-                next,
-                cont + 1u32,
-                out1
-            )
+        let dot_break: Bool = if text != "." {
+            False
+        } else if line == "" {
+            False
+        } else if dot_active {
+            True
         } else {
-            let need_paren: Bool = if inside_paren_bracket(frames) { False } else { True }
-            if need_paren {
-                let start = chain_start(1000u32, vec, matches, hard, index)
-                let recv_width = flat_width(vec, cum, start, index - 1u32)
-                let prefix_len = if line.length() >= recv_width {
-                    line.length() - recv_width
-                } else {
-                    0u32
-                }
-                let prefix = line.slice(0u32, prefix_len).concat("(")
-                let recv_text = line.slice(prefix_len, line.length())
-                let out1: List[String] = Cons(prefix, out)
-                let recv_line = spaces(1000u32, indent_cols(indent + 1u32), "").concat(recv_text)
-                let recv_len = indent_cols(indent + 1u32) + recv_text.length()
-                let chain_full = flat_width(vec, cum, start, chain_end)
-                let fits_new: Bool = if indent_cols(indent + 1u32) + chain_full <= 100u32 {
-                    True
-                } else {
-                    False
-                }
-                if fits_new {
-                    let frames2: List[Frame] = Cons(Frame::FClose(chain_end, indent), frames)
-                    render(
-                        fuel - 1u32,
-                        vec,
-                        count,
-                        matches,
-                        expands,
-                        hard_pref,
-                        comm_pref,
-                        cum,
-                        hard,
-                        index,
-                        indent + 1u32,
-                        frames2,
-                        recv_line,
-                        recv_len,
-                        out1
-                    )
-                } else {
-                    let frames2: List[Frame] = Cons(
-                        Frame::FDot(chain_end, False, indent + 1u32),
-                        Cons(Frame::FClose(chain_end, indent), frames)
-                    )
-                    let out2: List[String] = Cons(recv_line, out1)
-                    let cont = cont_cols(indent + 1u32)
-                    let next = spaces(1000u32, cont, "").concat(".")
-                    render(
-                        fuel - 1u32,
-                        vec,
-                        count,
-                        matches,
-                        expands,
-                        hard_pref,
-                        comm_pref,
-                        cum,
-                        hard,
-                        index + 1u32,
-                        indent + 1u32,
-                        frames2,
-                        next,
-                        cont + 1u32,
-                        out2
-                    )
-                }
-            } else {
-                let frames2: List[Frame] = Cons(Frame::FDot(chain_end, False, indent), frames)
+            line_len + flat_width(vec, cum, index, chain_end) > 100u32
+        }
+        if dot_break {
+            if dot_active {
                 let out1: List[String] = Cons(line, out)
                 let cont = cont_cols(indent)
                 let next = spaces(1000u32, cont, "").concat(".")
@@ -191,71 +106,162 @@ pub fn render_plain(
                     hard,
                     index + 1u32,
                     indent,
-                    frames2,
+                    frames,
                     next,
                     cont + 1u32,
                     out1
                 )
+            } else {
+                let need_paren: Bool = if inside_paren_bracket(frames) { False } else { True }
+                if need_paren {
+                    let start = chain_start(1000u32, vec, matches, hard, index)
+                    let recv_width = flat_width(vec, cum, start, index - 1u32)
+                    let prefix_len = if line.length() >= recv_width {
+                        line.length() - recv_width
+                    } else {
+                        0u32
+                    }
+                    let prefix = line.slice(0u32, prefix_len).concat("(")
+                    let recv_text = line.slice(prefix_len, line.length())
+                    let out1: List[String] = Cons(prefix, out)
+                    let recv_line = (
+                        spaces(1000u32, indent_cols(indent + 1u32), "").concat(recv_text)
+                    )
+                    let recv_len = indent_cols(indent + 1u32) + recv_text.length()
+                    let chain_full = flat_width(vec, cum, start, chain_end)
+                    let fits_new: Bool = if indent_cols(indent + 1u32) + chain_full <= 100u32 {
+                        True
+                    } else {
+                        False
+                    }
+                    if fits_new {
+                        let frames2: List[Frame] = Cons(Frame::FClose(chain_end, indent), frames)
+                        render(
+                            fuel - 1u32,
+                            vec,
+                            count,
+                            matches,
+                            expands,
+                            hard_pref,
+                            comm_pref,
+                            cum,
+                            hard,
+                            index,
+                            indent + 1u32,
+                            frames2,
+                            recv_line,
+                            recv_len,
+                            out1
+                        )
+                    } else {
+                        let frames2: List[Frame] = Cons(
+                            Frame::FDot(chain_end, False, indent + 1u32),
+                            Cons(Frame::FClose(chain_end, indent), frames)
+                        )
+                        let out2: List[String] = Cons(recv_line, out1)
+                        let cont = cont_cols(indent + 1u32)
+                        let next = spaces(1000u32, cont, "").concat(".")
+                        render(
+                            fuel - 1u32,
+                            vec,
+                            count,
+                            matches,
+                            expands,
+                            hard_pref,
+                            comm_pref,
+                            cum,
+                            hard,
+                            index + 1u32,
+                            indent + 1u32,
+                            frames2,
+                            next,
+                            cont + 1u32,
+                            out2
+                        )
+                    }
+                } else {
+                    let frames2: List[Frame] = Cons(Frame::FDot(chain_end, False, indent), frames)
+                    let out1: List[String] = Cons(line, out)
+                    let cont = cont_cols(indent)
+                    let next = spaces(1000u32, cont, "").concat(".")
+                    render(
+                        fuel - 1u32,
+                        vec,
+                        count,
+                        matches,
+                        expands,
+                        hard_pref,
+                        comm_pref,
+                        cum,
+                        hard,
+                        index + 1u32,
+                        indent,
+                        frames2,
+                        next,
+                        cont + 1u32,
+                        out1
+                    )
+                }
             }
+        } else if (overflow or projected) and can_wrap(vec, frames, index) {
+            let out1: List[String] = Cons(line, out)
+            let cont = cont_cols(indent)
+            let next = spaces(1000u32, cont, "").concat(text)
+            render(
+                fuel - 1u32,
+                vec,
+                count,
+                matches,
+                expands,
+                hard_pref,
+                comm_pref,
+                cum,
+                hard,
+                index + 1u32,
+                indent,
+                frames,
+                next,
+                cont + text.length(),
+                out1
+            )
+        } else if line == "" {
+            let next = spaces(1000u32, indent_cols(indent), "").concat(text)
+            render(
+                fuel - 1u32,
+                vec,
+                count,
+                matches,
+                expands,
+                hard_pref,
+                comm_pref,
+                cum,
+                hard,
+                index + 1u32,
+                indent,
+                frames,
+                next,
+                indent_cols(indent) + text.length(),
+                out
+            )
+        } else {
+            let next = if gap == 1u32 { line.concat(" ").concat(text) } else { line.concat(text) }
+            render(
+                fuel - 1u32,
+                vec,
+                count,
+                matches,
+                expands,
+                hard_pref,
+                comm_pref,
+                cum,
+                hard,
+                index + 1u32,
+                indent,
+                frames,
+                next,
+                line_len + gap + text.length(),
+                out
+            )
         }
-    } else if (overflow or projected) and can_wrap(vec, frames, index) {
-        let out1: List[String] = Cons(line, out)
-        let cont = cont_cols(indent)
-        let next = spaces(1000u32, cont, "").concat(text)
-        render(
-            fuel - 1u32,
-            vec,
-            count,
-            matches,
-            expands,
-            hard_pref,
-            comm_pref,
-            cum,
-            hard,
-            index + 1u32,
-            indent,
-            frames,
-            next,
-            cont + text.length(),
-            out1
-        )
-    } else if line == "" {
-        let next = spaces(1000u32, indent_cols(indent), "").concat(text)
-        render(
-            fuel - 1u32,
-            vec,
-            count,
-            matches,
-            expands,
-            hard_pref,
-            comm_pref,
-            cum,
-            hard,
-            index + 1u32,
-            indent,
-            frames,
-            next,
-            indent_cols(indent) + text.length(),
-            out
-        )
-    } else {
-        let next = if gap == 1u32 { line.concat(" ").concat(text) } else { line.concat(text) }
-        render(
-            fuel - 1u32,
-            vec,
-            count,
-            matches,
-            expands,
-            hard_pref,
-            comm_pref,
-            cum,
-            hard,
-            index + 1u32,
-            indent,
-            frames,
-            next,
-            line_len + gap + text.length(),
-            out
-        )
     }
 }

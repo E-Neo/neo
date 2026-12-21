@@ -118,7 +118,7 @@ pub fn global_globals(name: String): Option[EnumInfo] {
                         "IO",
                         0u32,
                         1u32,
-                        2u32,
+                        1u32,
                         core::Tm::Pi(
                             "A",
                             core::Tm::Ty(0u32),
@@ -138,7 +138,7 @@ pub fn global_globals(name: String): Option[EnumInfo] {
                             "IO",
                             1u32,
                             2u32,
-                            4u32,
+                            2u32,
                             core::Tm::Pi(
                                 "A",
                                 core::Tm::Ty(0u32),
@@ -184,13 +184,13 @@ pub fn global_globals(name: String): Option[EnumInfo] {
 }
 
 pub fn good_add_fns(): FnList {
-    let zero_branch = core::Tm::TBrCons(0u32, 0u32, core::Tm::Var(1u32), core::Tm::TBrNil)
+    let zero_branch = core::Tm::TBrCons(0u32, 0u32, core::Tm::Var(0u32), core::Tm::TBrNil)
     let call = core::Tm::App(
         core::Tm::App(core::Tm::Const("add"), core::Tm::Var(0u32)),
-        core::Tm::Var(1u32)
+        core::Tm::Var(2u32)
     )
     let succ_branch = core::Tm::TBrCons(1u32, 1u32, call, zero_branch)
-    let body = core::Tm::Match(core::Tm::Var(0u32), succ_branch)
+    let body = core::Tm::Match(core::Tm::Var(1u32), succ_branch)
     core::FnList::FnCons(core::FnInfo::FnData("add", 2u32, body), core::FnList::FnNil)
 }
 
@@ -551,3 +551,160 @@ pub fn vsucc(inner: Val): Val {
 }
 
 pub fn vzero(): Val { core::Val::VCtor("Zero", 0u32, core::Val::VNil) }
+
+fn u32_zero_tm(): Tm { core::Tm::Ctor("U32", 0u32, core::Tm::TNil) }
+
+fn u32_one_tm(): Tm { core::Tm::Ctor("U32", 1u32, core::Tm::TNil) }
+
+fn decrement_tm(): Tm {
+    core::Tm::App(core::Tm::App(core::Tm::Const("u32_sub"), core::Tm::Var(0u32)), u32_one_tm())
+}
+
+fn guarded_branch_body(callee: String): Tm {
+    let eq = core::Tm::App(
+        core::Tm::App(core::Tm::Const("u32_eq"), core::Tm::Var(0u32)),
+        u32_zero_tm()
+    )
+    let call = core::Tm::App(core::Tm::Const(callee), decrement_tm())
+    let branches = core::Tm::TBrCons(
+        0u32,
+        0u32,
+        call,
+        core::Tm::TBrCons(1u32, 0u32, u32_zero_tm(), core::Tm::TBrNil)
+    )
+    core::Tm::Match(eq, branches)
+}
+
+pub fn guarded_loop_fns(): FnList {
+    core::FnList::FnCons(
+        core::FnInfo::FnData("loop", 1u32, guarded_branch_body("loop")),
+        core::FnList::FnNil
+    )
+}
+
+pub fn unguarded_decrement_fns(): FnList {
+    core::FnList::FnCons(
+        core::FnInfo::FnData("loop", 1u32, core::Tm::App(core::Tm::Const("loop"), decrement_tm())),
+        core::FnList::FnNil
+    )
+}
+
+pub fn bad_mutual_fns(): FnList {
+    let f_body = core::Tm::App(
+        core::Tm::App(core::Tm::Const("f"), core::Tm::Var(0u32)),
+        core::Tm::Var(0u32)
+    )
+    let g_body = core::Tm::App(
+        core::Tm::App(core::Tm::Const("g"), core::Tm::Var(0u32)),
+        core::Tm::Var(0u32)
+    )
+    core::FnList::FnCons(
+        core::FnInfo::FnData("f", 1u32, g_body),
+        core::FnList::FnCons(core::FnInfo::FnData("g", 1u32, f_body), core::FnList::FnNil)
+    )
+}
+
+pub fn good_mutual_fns(): FnList {
+    core::FnList::FnCons(
+        core::FnInfo::FnData("f", 1u32, guarded_branch_body("g")),
+        core::FnList::FnCons(
+            core::FnInfo::FnData("g", 1u32, guarded_branch_body("f")),
+            core::FnList::FnNil
+        )
+    )
+}
+
+pub fn bad_universe_globals(name: String): Option[EnumInfo] {
+    if name == "U" {
+        Some(
+            core::EnumInfo::EnumData(
+                "U",
+                0u32,
+                core::Sort::SType(0u32),
+                False,
+                core::CtorList::CCons(
+                    core::CtorInfo::CtorData(
+                        "Mk",
+                        "U",
+                        0u32,
+                        0u32,
+                        1u32,
+                        core::Tm::Pi(
+                            "f",
+                            core::Tm::Pi("x", core::Tm::Ty(0u32), core::Tm::Ty(0u32)),
+                            core::Tm::Ind("U", core::Tm::TNil)
+                        )
+                    ),
+                    core::CtorList::CNil
+                )
+            )
+        )
+    } else {
+        None
+    }
+}
+
+pub fn dep_globals(name: String): Option[EnumInfo] {
+    if name == "Dep" {
+        Some(
+            core::EnumInfo::EnumData(
+                "Dep",
+                0u32,
+                core::Sort::SType(0u32),
+                False,
+                core::CtorList::CCons(
+                    core::CtorInfo::CtorData(
+                        "Mk",
+                        "Dep",
+                        0u32,
+                        0u32,
+                        2u32,
+                        core::Tm::Pi(
+                            "A",
+                            core::Tm::Ty(0u32),
+                            core::Tm::Pi(
+                                "x",
+                                core::Tm::Var(0u32),
+                                core::Tm::Ind("Dep", core::Tm::TNil)
+                            )
+                        )
+                    ),
+                    core::CtorList::CNil
+                )
+            )
+        )
+    } else if name == "U32" {
+        Some(
+            core::EnumInfo::EnumData(
+                "U32",
+                0u32,
+                core::Sort::SType(0u32),
+                False,
+                core::CtorList::CCons(
+                    core::CtorInfo::CtorData(
+                        "U32",
+                        "U32",
+                        0u32,
+                        0u32,
+                        0u32,
+                        core::Tm::Ind("U32", core::Tm::TNil)
+                    ),
+                    core::CtorList::CNil
+                )
+            )
+        )
+    } else {
+        None
+    }
+}
+
+pub fn pi_level_pi(): Tm { core::Tm::Pi("x", core::Tm::Ty(0u32), core::Tm::Ty(0u32)) }
+
+pub fn closure_hides_var(): Val {
+    core::Val::VPi(
+        "x",
+        core::Val::VInd("U32", core::Val::VNil),
+        core::Tm::Var(1u32),
+        core::Val::VCons(core::Val::VVar(0u32), core::Val::VNil)
+    )
+}

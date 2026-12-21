@@ -4,6 +4,7 @@ use super::KernelError
 use super::Refinement
 use super::Solution
 use super::Telescope
+use super::Tm
 use super::UnifyOutcome
 use super::Val
 
@@ -15,22 +16,208 @@ pub fn solution_lookup(solutions: List[Solution], level: U32): Option[Val] {
         }
 }
 
-pub fn occurs_var(level: U32, value: Val): Bool {
-    if value is
-        Val::VVar(other) { other == level }
+enum VarTest {
+    VExact(U32)
+    VAbove(U32)
+}
+
+fn level_matches(test: VarTest, level: U32): Bool {
+    if test is
+        VarTest::VExact(target) { level == target }
+        VarTest::VAbove(base) { level >= base }
+}
+
+fn occurs_val(fuel: U32, test: VarTest, value: Val): Bool {
+    if fuel == 0u32 { True } else if value is
+        Val::VVar(other) { level_matches(test, other) }
         Val::VNil { False }
         Val::VCons(head, tail) {
-            if occurs_var(level, head) { True } else { occurs_var(level, tail) }
+            if occurs_val(fuel - 1u32, test, head) {
+                True
+            } else {
+                occurs_val(fuel - 1u32, test, tail)
+            }
         }
         Val::VConst(_) { False }
         Val::VType(_) { False }
         Val::VProp { False }
-        Val::VInd(_, args) { occurs_var(level, args) }
-        Val::VCtor(_, _, args) { occurs_var(level, args) }
-        Val::VPi(_, _, _, _) { False }
-        Val::VLam(_, _, _, _) { False }
-        Val::VApp(f, a) { if occurs_var(level, f) { True } else { occurs_var(level, a) } }
+        Val::VInd(_, args) { occurs_val(fuel - 1u32, test, args) }
+        Val::VCtor(_, _, args) { occurs_val(fuel - 1u32, test, args) }
+        Val::VPi(_, dom, cod, env) {
+            if occurs_val(fuel - 1u32, test, dom) {
+                True
+            } else {
+                occurs_tm(fuel - 1u32, test, cod, env, 1u32)
+            }
+        }
+        Val::VLam(_, dom, body, env) {
+            if occurs_val(fuel - 1u32, test, dom) {
+                True
+            } else {
+                occurs_tm(fuel - 1u32, test, body, env, 1u32)
+            }
+        }
+        Val::VApp(f, a) {
+            if occurs_val(fuel - 1u32, test, f) { True } else { occurs_val(fuel - 1u32, test, a) }
+        }
         Val::VError(_) { False }
+}
+
+fn occurs_tm(fuel: U32, test: VarTest, tm: Tm, env: Val, depth: U32): Bool {
+    if fuel == 0u32 {
+        True
+    } else if tm is
+        Tm::Var(index) {
+            if index < depth {
+                False
+            } else {
+                occurs_val(
+                    fuel - 1u32,
+                    test,
+                    kernel::core::env::env_lookup(10000u32, env, index - depth)
+                )
+            }
+        }
+        Tm::TCons(head, tail) {
+            if occurs_tm(fuel - 1u32, test, head, env, depth) {
+                True
+            } else {
+                occurs_tm(fuel - 1u32, test, tail, env, depth)
+            }
+        }
+        Tm::Const(_) { False }
+        Tm::Ty(_) { False }
+        Tm::PropTy { False }
+        Tm::TNil { False }
+        Tm::Ind(_, args) { occurs_tm(fuel - 1u32, test, args, env, depth) }
+        Tm::Ctor(_, _, args) { occurs_tm(fuel - 1u32, test, args, env, depth) }
+        Tm::Pi(_, dom, cod) {
+            if occurs_tm(fuel - 1u32, test, dom, env, depth) {
+                True
+            } else {
+                occurs_tm(fuel - 1u32, test, cod, env, depth + 1u32)
+            }
+        }
+        Tm::Lam(_, dom, body) {
+            if occurs_tm(fuel - 1u32, test, dom, env, depth) {
+                True
+            } else {
+                occurs_tm(fuel - 1u32, test, body, env, depth + 1u32)
+            }
+        }
+        Tm::App(f, a) {
+            if occurs_tm(fuel - 1u32, test, f, env, depth) {
+                True
+            } else {
+                occurs_tm(fuel - 1u32, test, a, env, depth)
+            }
+        }
+        Tm::Match(scrut, branches) {
+            if occurs_tm(fuel - 1u32, test, scrut, env, depth) {
+                True
+            } else {
+                occurs_tm(fuel - 1u32, test, branches, env, depth)
+            }
+        }
+        Tm::TBrNil { False }
+        Tm::TBrCons(_, binders, body, rest) {
+            if occurs_tm(fuel - 1u32, test, body, env, depth + binders) {
+                True
+            } else {
+                occurs_tm(fuel - 1u32, test, rest, env, depth)
+            }
+        }
+        Tm::Eq(lhs, rhs) {
+            if occurs_tm(fuel - 1u32, test, lhs, env, depth) {
+                True
+            } else {
+                occurs_tm(fuel - 1u32, test, rhs, env, depth)
+            }
+        }
+        Tm::ReflTm(value) { occurs_tm(fuel - 1u32, test, value, env, depth) }
+        Tm::J(a, b, c, d, e, f) {
+            if occurs_tm(fuel - 1u32, test, a, env, depth) {
+                True
+            } else if occurs_tm(fuel - 1u32, test, b, env, depth) {
+                True
+            } else if occurs_tm(fuel - 1u32, test, c, env, depth) {
+                True
+            } else if occurs_tm(fuel - 1u32, test, d, env, depth) {
+                True
+            } else if occurs_tm(fuel - 1u32, test, e, env, depth) {
+                True
+            } else {
+                occurs_tm(fuel - 1u32, test, f, env, depth)
+            }
+        }
+        Tm::NatLit(_) { False }
+}
+
+pub fn occurs_var(level: U32, value: Val): Bool {
+    occurs_val(10000u32, VarTest::VExact(level), value)
+}
+
+pub fn occurs_var_fuel(fuel: U32, level: U32, value: Val): Bool {
+    occurs_val(fuel, VarTest::VExact(level), value)
+}
+
+pub fn has_level_at_or_above(fuel: U32, base: U32, value: Val): Bool {
+    occurs_val(fuel, VarTest::VAbove(base), value)
+}
+
+fn expand_solution_env(fuel: U32, solutions: List[Solution], level: U32): Val {
+    if level == 0u32 {
+        Val::VNil
+    } else if fuel == 0u32 {
+        Val::VVar(level)
+    } else {
+        Val::VCons(
+            apply_solution(fuel - 1u32, solutions, Val::VVar(level - 1u32)),
+            expand_solution_env(fuel - 1u32, solutions, level - 1u32)
+        )
+    }
+}
+
+fn apply_solution_env(fuel: U32, solutions: List[Solution], env: Val): Val {
+    if fuel == 0u32 { env } else if env is
+        Val::VNil { Val::VNil }
+        Val::VCons(head, tail) {
+            Val::VCons(
+                apply_solution(fuel - 1u32, solutions, head),
+                apply_solution_env(fuel - 1u32, solutions, tail)
+            )
+        }
+        Val::VVar(level) { expand_solution_env(fuel - 1u32, solutions, level) }
+        Val::VConst(name) { Val::VConst(name) }
+        Val::VType(level) { Val::VType(level) }
+        Val::VProp { Val::VProp }
+        Val::VInd(name, args) { Val::VInd(name, apply_solution(fuel - 1u32, solutions, args)) }
+        Val::VCtor(name, index, args) {
+            Val::VCtor(name, index, apply_solution(fuel - 1u32, solutions, args))
+        }
+        Val::VPi(name, dom, cod, inner) {
+            Val::VPi(
+                name,
+                apply_solution(fuel - 1u32, solutions, dom),
+                cod,
+                apply_solution_env(fuel - 1u32, solutions, inner)
+            )
+        }
+        Val::VLam(name, dom, body, inner) {
+            Val::VLam(
+                name,
+                apply_solution(fuel - 1u32, solutions, dom),
+                body,
+                apply_solution_env(fuel - 1u32, solutions, inner)
+            )
+        }
+        Val::VApp(f, a) {
+            Val::VApp(
+                apply_solution(fuel - 1u32, solutions, f),
+                apply_solution(fuel - 1u32, solutions, a)
+            )
+        }
+        Val::VError(e) { Val::VError(e) }
 }
 
 pub fn apply_solution(fuel: U32, solutions: List[Solution], value: Val): Val {
@@ -60,10 +247,20 @@ pub fn apply_solution(fuel: U32, solutions: List[Solution], value: Val): Val {
                 Val::VCtor(name, index, apply_solution(fuel - 1u32, solutions, args))
             }
             Val::VPi(name, dom, cod, env) {
-                Val::VPi(name, apply_solution(fuel - 1u32, solutions, dom), cod, env)
+                Val::VPi(
+                    name,
+                    apply_solution(fuel - 1u32, solutions, dom),
+                    cod,
+                    apply_solution_env(fuel - 1u32, solutions, env)
+                )
             }
             Val::VLam(name, dom, body, env) {
-                Val::VLam(name, apply_solution(fuel - 1u32, solutions, dom), body, env)
+                Val::VLam(
+                    name,
+                    apply_solution(fuel - 1u32, solutions, dom),
+                    body,
+                    apply_solution_env(fuel - 1u32, solutions, env)
+                )
             }
             Val::VApp(f, a) {
                 Val::VApp(
@@ -115,7 +312,7 @@ pub fn substitute_solutions(
 
 pub fn solve_var(fuel: U32, solutions: List[Solution], level: U32, value: Val): UnifyOutcome {
     let normalized = apply_solution(fuel, solutions, value)
-    if occurs_var(level, normalized) {
+    if occurs_var_fuel(fuel, level, normalized) {
         UnifyOutcome::UStuck
     } else {
         UnifyOutcome::UOk(
@@ -429,6 +626,7 @@ pub fn solution_expected(ctx: List[Val], fields: List[Val], level: U32): Result[
 }
 
 pub fn check_one_solution(
+    fuel: U32,
     globals: fn(String) -> Option[EnumInfo],
     ctx: List[Val],
     fields: List[Val],
@@ -442,7 +640,7 @@ pub fn check_one_solution(
         Ok(ty) {
             if kernel::core::eval::quote(100, temp_level, value) is
                 Ok(tm) {
-                    if kernel::core::infer::infer(100, globals, full_ctx, tm) is
+                    if kernel::core::infer::infer(fuel, globals, full_ctx, tm) is
                         Ok(inferred) {
                             if kernel::core::eval::conv(
                                 100,
@@ -477,7 +675,15 @@ pub fn check_solutions(
         if solutions is
             Nil { Ok(Unit) }
             Cons(Solution::Sol(level, value), rest) {
-                if check_one_solution(globals, ctx, fields, solutions, level, value) is
+                if check_one_solution(
+                    fuel,
+                    globals,
+                    ctx,
+                    fields,
+                    solutions,
+                    level,
+                    value
+                ) is
                     Ok(Unit) {
                         check_solutions(fuel - 1u32, globals, ctx, fields, rest)
                     }

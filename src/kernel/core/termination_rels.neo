@@ -1,0 +1,552 @@
+use super::Tm
+
+/// The relation of a variable in scope to one function parameter.
+pub enum Rel {
+    REqual
+    RLess
+    RUnknown
+}
+
+/// A binder in scope: its relation to each parameter, and whether control flow
+/// has proved this machine word non-zero.
+pub enum EnvEntry { Env(List[Rel], Bool) }
+
+/// A zero comparison that proves a variable non-zero on one branch.
+pub enum ZeroGuard {
+    ZNone
+    ZSome(U32, U32)
+}
+
+pub fn rel_at(fuel: U32, rels: List[Rel], index: U32): Rel {
+    if fuel == 0u32 { Rel::RUnknown } else if rels is
+        Nil { Rel::RUnknown }
+        Cons(rel, rest) {
+            if index == 0u32 { rel } else { rel_at(fuel - 1u32, rest, index - 1u32) }
+        }
+}
+
+pub fn unknown(fuel: U32, count: U32, acc: List[Rel]): List[Rel] {
+    if fuel == 0u32 {
+        acc
+    } else if count == 0u32 {
+        acc
+    } else {
+        unknown(fuel - 1u32, count - 1u32, Cons(Rel::RUnknown, acc))
+    }
+}
+
+pub fn unknown_rels(arity: U32): List[Rel] { unknown(arity, arity, Nil) }
+
+pub fn fresh(arity: U32): EnvEntry { EnvEntry::Env(unknown_rels(arity), False) }
+
+pub fn rels_set(fuel: U32, rels: List[Rel], index: U32, rel: Rel): List[Rel] {
+    if fuel == 0u32 { rels } else if rels is
+        Nil { Nil }
+        Cons(head, rest) {
+            if index == 0u32 {
+                Cons(rel, rest)
+            } else {
+                Cons(head, rels_set(fuel - 1u32, rest, index - 1u32, rel))
+            }
+        }
+}
+
+/// Build the `arity` initial environment entries in de Bruijn order: `Var(0)`
+/// is the last parameter, and each parameter is equal to itself.
+pub fn init_env(fuel: U32, arity: U32, index: U32): List[EnvEntry] {
+    if fuel == 0u32 {
+        Nil
+    } else if index >= arity {
+        Nil
+    } else {
+        let k = arity - 1u32 - index
+        let rels = rels_set(fuel - 1u32, unknown_rels(arity), k, Rel::REqual)
+        Cons(EnvEntry::Env(rels, False), init_env(fuel - 1u32, arity, index + 1u32))
+    }
+}
+
+pub fn env_at(fuel: U32, env: List[EnvEntry], index: U32): Option[EnvEntry] {
+    if fuel == 0u32 { None } else if env is
+        Nil { None }
+        Cons(head, rest) {
+            if index == 0u32 { Some(head) } else { env_at(fuel - 1u32, rest, index - 1u32) }
+        }
+}
+
+pub fn env_push(env: List[EnvEntry], entry: EnvEntry): List[EnvEntry] { Cons(entry, env) }
+
+pub fn env_mark_nonzero(fuel: U32, env: List[EnvEntry], index: U32): List[EnvEntry] {
+    if fuel == 0u32 { env } else if env is
+        Nil { Nil }
+        Cons(EnvEntry::Env(rels, flag), rest) {
+            if index == 0u32 {
+                Cons(EnvEntry::Env(rels, True), rest)
+            } else {
+                Cons(EnvEntry::Env(rels, flag), env_mark_nonzero(fuel - 1u32, rest, index - 1u32))
+            }
+        }
+}
+
+pub fn env_is_nonzero(fuel: U32, env: List[EnvEntry], index: U32): Bool {
+    if fuel == 0u32 {
+        False
+    } else {
+        if env_at(fuel - 1u32, env, index) is
+            Some(EnvEntry::Env(_, flag)) { flag }
+            None { False }
+    }
+}
+
+pub fn strict_rel(rel: Rel): Rel {
+    if rel is
+        Rel::REqual { Rel::RLess }
+        Rel::RLess { Rel::RLess }
+        Rel::RUnknown { Rel::RUnknown }
+}
+
+pub fn strict_rels(fuel: U32, rels: List[Rel]): List[Rel] {
+    if fuel == 0u32 { rels } else if rels is
+        Nil { Nil }
+        Cons(rel, rest) { Cons(strict_rel(rel), strict_rels(fuel - 1u32, rest)) }
+}
+
+/// Constructor fields are strict subterms only when the scrutinee itself is
+/// equal to or below a parameter.
+pub fn field_rels(scrut: List[Rel]): List[Rel] { strict_rels(1000000u32, scrut) }
+
+pub fn is_tnil_tm(tm: Tm): Bool {
+    if tm is
+        Tm::TNil { True }
+        Tm::TCons(_, _) { False }
+        Tm::Var(_) { False }
+        Tm::Const(_) { False }
+        Tm::Ty(_) { False }
+        Tm::PropTy { False }
+        Tm::Ind(_, _) { False }
+        Tm::Ctor(_, _, _) { False }
+        Tm::Pi(_, _, _) { False }
+        Tm::Lam(_, _, _) { False }
+        Tm::App(_, _) { False }
+        Tm::Match(_, _) { False }
+        Tm::TBrNil { False }
+        Tm::TBrCons(_, _, _, _) { False }
+        Tm::Eq(_, _) { False }
+        Tm::ReflTm(_) { False }
+        Tm::J(_, _, _, _, _, _) { False }
+        Tm::NatLit(_) { False }
+}
+
+pub fn is_u32_zero_tm(tm: Tm): Bool {
+    if tm is
+        Tm::Ctor(name, index, args) {
+            if name == "U32" { if index == 0u32 { is_tnil_tm(args) } else { False } } else { False }
+        }
+        Tm::TNil { False }
+        Tm::TCons(_, _) { False }
+        Tm::Var(_) { False }
+        Tm::Const(_) { False }
+        Tm::Ty(_) { False }
+        Tm::PropTy { False }
+        Tm::Ind(_, _) { False }
+        Tm::Pi(_, _, _) { False }
+        Tm::Lam(_, _, _) { False }
+        Tm::App(_, _) { False }
+        Tm::Match(_, _) { False }
+        Tm::TBrNil { False }
+        Tm::TBrCons(_, _, _, _) { False }
+        Tm::Eq(_, _) { False }
+        Tm::ReflTm(_) { False }
+        Tm::J(_, _, _, _, _, _) { False }
+        Tm::NatLit(_) { False }
+}
+
+pub fn is_u32_one_tm(tm: Tm): Bool {
+    if tm is
+        Tm::Ctor(name, index, args) {
+            if name == "U32" { if index == 1u32 { is_tnil_tm(args) } else { False } } else { False }
+        }
+        Tm::TNil { False }
+        Tm::TCons(_, _) { False }
+        Tm::Var(_) { False }
+        Tm::Const(_) { False }
+        Tm::Ty(_) { False }
+        Tm::PropTy { False }
+        Tm::Ind(_, _) { False }
+        Tm::Pi(_, _, _) { False }
+        Tm::Lam(_, _, _) { False }
+        Tm::App(_, _) { False }
+        Tm::Match(_, _) { False }
+        Tm::TBrNil { False }
+        Tm::TBrCons(_, _, _, _) { False }
+        Tm::Eq(_, _) { False }
+        Tm::ReflTm(_) { False }
+        Tm::J(_, _, _, _, _, _) { False }
+        Tm::NatLit(_) { False }
+}
+
+/// If `tm` is `x - 1u32`, return the de Bruijn index of `x`.
+pub fn guarded_decrement_var(tm: Tm): Option[U32] {
+    if tm is
+        Tm::App(f, arg) {
+            if is_u32_one_tm(arg) {
+                if f is
+                    Tm::App(g, x) {
+                        if g is
+                            Tm::Const(op) {
+                                if op == "u32_sub" {
+                                    if x is
+                                        Tm::Var(index) { Some(index) }
+                                    else { None }
+                                } else {
+                                    None
+                                }
+                            }
+                            Tm::TNil { None }
+                            Tm::TCons(_, _) { None }
+                            Tm::Var(_) { None }
+                            Tm::Ty(_) { None }
+                            Tm::PropTy { None }
+                            Tm::Ind(_, _) { None }
+                            Tm::Ctor(_, _, _) { None }
+                            Tm::Pi(_, _, _) { None }
+                            Tm::Lam(_, _, _) { None }
+                            Tm::App(_, _) { None }
+                            Tm::Match(_, _) { None }
+                            Tm::TBrNil { None }
+                            Tm::TBrCons(_, _, _, _) { None }
+                            Tm::Eq(_, _) { None }
+                            Tm::ReflTm(_) { None }
+                            Tm::J(_, _, _, _, _, _) { None }
+                            Tm::NatLit(_) { None }
+                    }
+                    Tm::TNil { None }
+                    Tm::TCons(_, _) { None }
+                    Tm::Var(_) { None }
+                    Tm::Const(_) { None }
+                    Tm::Ty(_) { None }
+                    Tm::PropTy { None }
+                    Tm::Ind(_, _) { None }
+                    Tm::Ctor(_, _, _) { None }
+                    Tm::Pi(_, _, _) { None }
+                    Tm::Lam(_, _, _) { None }
+                    Tm::Match(_, _) { None }
+                    Tm::TBrNil { None }
+                    Tm::TBrCons(_, _, _, _) { None }
+                    Tm::Eq(_, _) { None }
+                    Tm::ReflTm(_) { None }
+                    Tm::J(_, _, _, _, _, _) { None }
+                    Tm::NatLit(_) { None }
+            } else {
+                None
+            }
+        }
+        Tm::TNil { None }
+        Tm::TCons(_, _) { None }
+        Tm::Var(_) { None }
+        Tm::Const(_) { None }
+        Tm::Ty(_) { None }
+        Tm::PropTy { None }
+        Tm::Ind(_, _) { None }
+        Tm::Ctor(_, _, _) { None }
+        Tm::Pi(_, _, _) { None }
+        Tm::Lam(_, _, _) { None }
+        Tm::App(_, _) { None }
+        Tm::Match(_, _) { None }
+        Tm::TBrNil { None }
+        Tm::TBrCons(_, _, _, _) { None }
+        Tm::Eq(_, _) { None }
+        Tm::ReflTm(_) { None }
+        Tm::J(_, _, _, _, _, _) { None }
+        Tm::NatLit(_) { None }
+}
+
+fn compare_op(op: String, nonzero_tag: U32, tm: Tm): ZeroGuard {
+    if tm is
+        Tm::App(f, zero) {
+            if is_u32_zero_tm(zero) {
+                if f is
+                    Tm::App(g, x) {
+                        if g is
+                            Tm::Const(name) {
+                                if name == op {
+                                    if x is
+                                        Tm::Var(index) {
+                                            ZeroGuard::ZSome(index, nonzero_tag)
+                                        }
+                                    else {
+                                        ZeroGuard::ZNone
+                                    }
+                                } else {
+                                    ZeroGuard::ZNone
+                                }
+                            }
+                            Tm::TNil { ZeroGuard::ZNone }
+                            Tm::TCons(_, _) { ZeroGuard::ZNone }
+                            Tm::Var(_) { ZeroGuard::ZNone }
+                            Tm::Const(_) { ZeroGuard::ZNone }
+                            Tm::Ty(_) { ZeroGuard::ZNone }
+                            Tm::PropTy { ZeroGuard::ZNone }
+                            Tm::Ind(_, _) { ZeroGuard::ZNone }
+                            Tm::Ctor(_, _, _) { ZeroGuard::ZNone }
+                            Tm::Pi(_, _, _) { ZeroGuard::ZNone }
+                            Tm::Lam(_, _, _) { ZeroGuard::ZNone }
+                            Tm::App(_, _) { ZeroGuard::ZNone }
+                            Tm::Match(_, _) { ZeroGuard::ZNone }
+                            Tm::TBrNil { ZeroGuard::ZNone }
+                            Tm::TBrCons(_, _, _, _) { ZeroGuard::ZNone }
+                            Tm::Eq(_, _) { ZeroGuard::ZNone }
+                            Tm::ReflTm(_) { ZeroGuard::ZNone }
+                            Tm::J(_, _, _, _, _, _) { ZeroGuard::ZNone }
+                            Tm::NatLit(_) { ZeroGuard::ZNone }
+                    }
+                    Tm::TNil { ZeroGuard::ZNone }
+                    Tm::TCons(_, _) { ZeroGuard::ZNone }
+                    Tm::Var(_) { ZeroGuard::ZNone }
+                    Tm::Const(_) { ZeroGuard::ZNone }
+                    Tm::Ty(_) { ZeroGuard::ZNone }
+                    Tm::PropTy { ZeroGuard::ZNone }
+                    Tm::Ind(_, _) { ZeroGuard::ZNone }
+                    Tm::Ctor(_, _, _) { ZeroGuard::ZNone }
+                    Tm::Pi(_, _, _) { ZeroGuard::ZNone }
+                    Tm::Lam(_, _, _) { ZeroGuard::ZNone }
+                    Tm::App(_, _) { ZeroGuard::ZNone }
+                    Tm::Match(_, _) { ZeroGuard::ZNone }
+                    Tm::TBrNil { ZeroGuard::ZNone }
+                    Tm::TBrCons(_, _, _, _) { ZeroGuard::ZNone }
+                    Tm::Eq(_, _) { ZeroGuard::ZNone }
+                    Tm::ReflTm(_) { ZeroGuard::ZNone }
+                    Tm::J(_, _, _, _, _, _) { ZeroGuard::ZNone }
+                    Tm::NatLit(_) { ZeroGuard::ZNone }
+            } else {
+                ZeroGuard::ZNone
+            }
+        }
+        Tm::TNil { ZeroGuard::ZNone }
+        Tm::TCons(_, _) { ZeroGuard::ZNone }
+        Tm::Var(_) { ZeroGuard::ZNone }
+        Tm::Const(_) { ZeroGuard::ZNone }
+        Tm::Ty(_) { ZeroGuard::ZNone }
+        Tm::PropTy { ZeroGuard::ZNone }
+        Tm::Ind(_, _) { ZeroGuard::ZNone }
+        Tm::Ctor(_, _, _) { ZeroGuard::ZNone }
+        Tm::Pi(_, _, _) { ZeroGuard::ZNone }
+        Tm::Lam(_, _, _) { ZeroGuard::ZNone }
+        Tm::App(_, _) { ZeroGuard::ZNone }
+        Tm::Match(_, _) { ZeroGuard::ZNone }
+        Tm::TBrNil { ZeroGuard::ZNone }
+        Tm::TBrCons(_, _, _, _) { ZeroGuard::ZNone }
+        Tm::Eq(_, _) { ZeroGuard::ZNone }
+        Tm::ReflTm(_) { ZeroGuard::ZNone }
+        Tm::J(_, _, _, _, _, _) { ZeroGuard::ZNone }
+        Tm::NatLit(_) { ZeroGuard::ZNone }
+}
+
+fn compare_op_left(op: String, nonzero_tag: U32, tm: Tm): ZeroGuard {
+    if tm is
+        Tm::App(f, x) {
+            if x is
+                Tm::Var(index) {
+                    if f is
+                        Tm::App(g, zero) {
+                            if is_u32_zero_tm(zero) {
+                                if g is
+                                    Tm::Const(name) {
+                                        if name == op {
+                                            ZeroGuard::ZSome(index, nonzero_tag)
+                                        } else {
+                                            ZeroGuard::ZNone
+                                        }
+                                    }
+                                    Tm::TNil { ZeroGuard::ZNone }
+                                    Tm::TCons(_, _) { ZeroGuard::ZNone }
+                                    Tm::Var(_) { ZeroGuard::ZNone }
+                                    Tm::Ty(_) { ZeroGuard::ZNone }
+                                    Tm::PropTy { ZeroGuard::ZNone }
+                                    Tm::Ind(_, _) { ZeroGuard::ZNone }
+                                    Tm::Ctor(_, _, _) { ZeroGuard::ZNone }
+                                    Tm::Pi(_, _, _) { ZeroGuard::ZNone }
+                                    Tm::Lam(_, _, _) { ZeroGuard::ZNone }
+                                    Tm::App(_, _) { ZeroGuard::ZNone }
+                                    Tm::Match(_, _) { ZeroGuard::ZNone }
+                                    Tm::TBrNil { ZeroGuard::ZNone }
+                                    Tm::TBrCons(_, _, _, _) { ZeroGuard::ZNone }
+                                    Tm::Eq(_, _) { ZeroGuard::ZNone }
+                                    Tm::ReflTm(_) { ZeroGuard::ZNone }
+                                    Tm::J(_, _, _, _, _, _) { ZeroGuard::ZNone }
+                                    Tm::NatLit(_) { ZeroGuard::ZNone }
+                            } else {
+                                ZeroGuard::ZNone
+                            }
+                        }
+                        Tm::TNil { ZeroGuard::ZNone }
+                        Tm::TCons(_, _) { ZeroGuard::ZNone }
+                        Tm::Var(_) { ZeroGuard::ZNone }
+                        Tm::Const(_) { ZeroGuard::ZNone }
+                        Tm::Ty(_) { ZeroGuard::ZNone }
+                        Tm::PropTy { ZeroGuard::ZNone }
+                        Tm::Ind(_, _) { ZeroGuard::ZNone }
+                        Tm::Ctor(_, _, _) { ZeroGuard::ZNone }
+                        Tm::Pi(_, _, _) { ZeroGuard::ZNone }
+                        Tm::Lam(_, _, _) { ZeroGuard::ZNone }
+                        Tm::Match(_, _) { ZeroGuard::ZNone }
+                        Tm::TBrNil { ZeroGuard::ZNone }
+                        Tm::TBrCons(_, _, _, _) { ZeroGuard::ZNone }
+                        Tm::Eq(_, _) { ZeroGuard::ZNone }
+                        Tm::ReflTm(_) { ZeroGuard::ZNone }
+                        Tm::J(_, _, _, _, _, _) { ZeroGuard::ZNone }
+                        Tm::NatLit(_) { ZeroGuard::ZNone }
+                }
+            else {
+                ZeroGuard::ZNone
+            }
+        }
+        Tm::TNil { ZeroGuard::ZNone }
+        Tm::TCons(_, _) { ZeroGuard::ZNone }
+        Tm::Var(_) { ZeroGuard::ZNone }
+        Tm::Const(_) { ZeroGuard::ZNone }
+        Tm::Ty(_) { ZeroGuard::ZNone }
+        Tm::PropTy { ZeroGuard::ZNone }
+        Tm::Ind(_, _) { ZeroGuard::ZNone }
+        Tm::Ctor(_, _, _) { ZeroGuard::ZNone }
+        Tm::Pi(_, _, _) { ZeroGuard::ZNone }
+        Tm::Lam(_, _, _) { ZeroGuard::ZNone }
+        Tm::App(_, _) { ZeroGuard::ZNone }
+        Tm::Match(_, _) { ZeroGuard::ZNone }
+        Tm::TBrNil { ZeroGuard::ZNone }
+        Tm::TBrCons(_, _, _, _) { ZeroGuard::ZNone }
+        Tm::Eq(_, _) { ZeroGuard::ZNone }
+        Tm::ReflTm(_) { ZeroGuard::ZNone }
+        Tm::J(_, _, _, _, _, _) { ZeroGuard::ZNone }
+        Tm::NatLit(_) { ZeroGuard::ZNone }
+}
+
+fn zero_guard_right(tm: Tm): ZeroGuard {
+    if compare_op("u32_eq", 0u32, tm) is
+        ZeroGuard::ZSome(v, tag) { ZeroGuard::ZSome(v, tag) }
+        ZeroGuard::ZNone {
+            if compare_op("u32_ne", 1u32, tm) is
+                ZeroGuard::ZSome(v, tag) { ZeroGuard::ZSome(v, tag) }
+                ZeroGuard::ZNone { compare_op("u32_gt", 1u32, tm) }
+        }
+}
+
+fn zero_guard_left(tm: Tm): ZeroGuard {
+    if compare_op_left("u32_eq", 0u32, tm) is
+        ZeroGuard::ZSome(v, tag) { ZeroGuard::ZSome(v, tag) }
+        ZeroGuard::ZNone {
+            if compare_op_left("u32_ne", 1u32, tm) is
+                ZeroGuard::ZSome(v, tag) {
+                    ZeroGuard::ZSome(v, tag)
+                }
+                ZeroGuard::ZNone { compare_op_left("u32_lt", 1u32, tm) }
+        }
+}
+
+/// Return the variable and the constructor tag of the branch that proves it
+/// non-zero for recognised zero comparisons.
+pub fn zero_guard(scrut: Tm): ZeroGuard {
+    if zero_guard_right(scrut) is
+        ZeroGuard::ZSome(v, tag) { ZeroGuard::ZSome(v, tag) }
+        ZeroGuard::ZNone { zero_guard_left(scrut) }
+}
+
+pub fn size_of(fuel: U32, arity: U32, tm: Tm, env: List[EnvEntry]): List[Rel] {
+    if fuel == 0u32 {
+        unknown_rels(arity)
+    } else if tm is
+        Tm::Var(index) {
+            if env_at(1000000u32, env, index) is
+                Some(EnvEntry::Env(rels, _)) { rels }
+                None { unknown_rels(arity) }
+        }
+        Tm::App(_, _) {
+            if guarded_decrement_var(tm) is
+                Some(index) {
+                    if env_at(1000000u32, env, index) is
+                        Some(EnvEntry::Env(rels, flag)) {
+                            if flag { strict_rels(arity + 1u32, rels) } else { unknown_rels(arity) }
+                        }
+                        None { unknown_rels(arity) }
+                }
+                None {
+                    if tm is
+                        Tm::App(f, a) {
+                            if f is
+                                Tm::Lam(_, _, body) {
+                                    let arg_rels = size_of(fuel - 1u32, arity, a, env)
+                                    let arg_nonzero: Bool = if a is
+                                        Tm::Var(index) { env_is_nonzero(1000000u32, env, index) }
+                                        Tm::TNil { False }
+                                        Tm::TCons(_, _) { False }
+                                        Tm::Const(_) { False }
+                                        Tm::Ty(_) { False }
+                                        Tm::PropTy { False }
+                                        Tm::Ind(_, _) { False }
+                                        Tm::Ctor(_, _, _) { False }
+                                        Tm::Pi(_, _, _) { False }
+                                        Tm::Lam(_, _, _) { False }
+                                        Tm::App(_, _) { False }
+                                        Tm::Match(_, _) { False }
+                                        Tm::TBrNil { False }
+                                        Tm::TBrCons(_, _, _, _) { False }
+                                        Tm::Eq(_, _) { False }
+                                        Tm::ReflTm(_) { False }
+                                        Tm::J(_, _, _, _, _, _) { False }
+                                        Tm::NatLit(_) { False }
+                                    let inner = env_push(env, EnvEntry::Env(arg_rels, arg_nonzero))
+                                    size_of(fuel - 1u32, arity, body, inner)
+                                }
+                                Tm::TNil { unknown_rels(arity) }
+                                Tm::TCons(_, _) { unknown_rels(arity) }
+                                Tm::Var(_) { unknown_rels(arity) }
+                                Tm::Const(_) { unknown_rels(arity) }
+                                Tm::Ty(_) { unknown_rels(arity) }
+                                Tm::PropTy { unknown_rels(arity) }
+                                Tm::Ind(_, _) { unknown_rels(arity) }
+                                Tm::Ctor(_, _, _) { unknown_rels(arity) }
+                                Tm::Pi(_, _, _) { unknown_rels(arity) }
+                                Tm::App(_, _) { unknown_rels(arity) }
+                                Tm::Match(_, _) { unknown_rels(arity) }
+                                Tm::TBrNil { unknown_rels(arity) }
+                                Tm::TBrCons(_, _, _, _) { unknown_rels(arity) }
+                                Tm::Eq(_, _) { unknown_rels(arity) }
+                                Tm::ReflTm(_) { unknown_rels(arity) }
+                                Tm::J(_, _, _, _, _, _) { unknown_rels(arity) }
+                                Tm::NatLit(_) { unknown_rels(arity) }
+                        }
+                        Tm::TNil { unknown_rels(arity) }
+                        Tm::TCons(_, _) { unknown_rels(arity) }
+                        Tm::Var(_) { unknown_rels(arity) }
+                        Tm::Const(_) { unknown_rels(arity) }
+                        Tm::Ty(_) { unknown_rels(arity) }
+                        Tm::PropTy { unknown_rels(arity) }
+                        Tm::Ind(_, _) { unknown_rels(arity) }
+                        Tm::Ctor(_, _, _) { unknown_rels(arity) }
+                        Tm::Pi(_, _, _) { unknown_rels(arity) }
+                        Tm::Lam(_, _, _) { unknown_rels(arity) }
+                        Tm::Match(_, _) { unknown_rels(arity) }
+                        Tm::TBrNil { unknown_rels(arity) }
+                        Tm::TBrCons(_, _, _, _) { unknown_rels(arity) }
+                        Tm::Eq(_, _) { unknown_rels(arity) }
+                        Tm::ReflTm(_) { unknown_rels(arity) }
+                        Tm::J(_, _, _, _, _, _) { unknown_rels(arity) }
+                        Tm::NatLit(_) { unknown_rels(arity) }
+                }
+        }
+        Tm::TNil { unknown_rels(arity) }
+        Tm::TCons(_, _) { unknown_rels(arity) }
+        Tm::Const(_) { unknown_rels(arity) }
+        Tm::Ty(_) { unknown_rels(arity) }
+        Tm::PropTy { unknown_rels(arity) }
+        Tm::Ind(_, _) { unknown_rels(arity) }
+        Tm::Ctor(_, _, _) { unknown_rels(arity) }
+        Tm::Pi(_, _, _) { unknown_rels(arity) }
+        Tm::Lam(_, _, _) { unknown_rels(arity) }
+        Tm::Match(_, _) { unknown_rels(arity) }
+        Tm::TBrNil { unknown_rels(arity) }
+        Tm::TBrCons(_, _, _, _) { unknown_rels(arity) }
+        Tm::Eq(_, _) { unknown_rels(arity) }
+        Tm::ReflTm(_) { unknown_rels(arity) }
+        Tm::J(_, _, _, _, _, _) { unknown_rels(arity) }
+        Tm::NatLit(_) { unknown_rels(arity) }
+}

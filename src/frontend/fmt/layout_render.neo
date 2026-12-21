@@ -381,31 +381,35 @@ fn render_pattern_head(
     line: String,
     out: List[String]
 ): List[String] {
-    let gap = if line == "" { 0u32 } else { spacing::gap_space(vec, index) }
-    let head = if line == "" {
-        spaces(1000u32, indent_cols(indent), "").concat("is")
-    } else if gap == 1u32 {
-        line.concat(" ").concat("is")
+    if fuel == 0u32 {
+        if line == "" { out } else { Cons(line, out) }
     } else {
-        line.concat("is")
+        let gap = if line == "" { 0u32 } else { spacing::gap_space(vec, index) }
+        let head = if line == "" {
+            spaces(1000u32, indent_cols(indent), "").concat("is")
+        } else if gap == 1u32 {
+            line.concat(" ").concat("is")
+        } else {
+            line.concat("is")
+        }
+        render(
+            fuel - 1u32,
+            vec,
+            count,
+            matches,
+            expands,
+            hard_pref,
+            comm_pref,
+            cum,
+            hard,
+            index + 1u32,
+            indent + 1u32,
+            Cons(Frame::FPat(end, indent), frames),
+            "",
+            0u32,
+            Cons(head, out)
+        )
     }
-    render(
-        fuel - 1u32,
-        vec,
-        count,
-        matches,
-        expands,
-        hard_pref,
-        comm_pref,
-        cum,
-        hard,
-        index + 1u32,
-        indent + 1u32,
-        Cons(Frame::FPat(end, indent), frames),
-        "",
-        0u32,
-        Cons(head, out)
-    )
 }
 
 fn render_open_delim(
@@ -425,74 +429,78 @@ fn render_open_delim(
     line_len: U32,
     out: List[String]
 ): List[String] {
-    let text = scan::token_text(vec.get(index))
-    let gap = if line == "" { 0u32 } else { spacing::gap_space(vec, index) }
-    let line2 = if line == "" {
-        spaces(1000u32, indent_cols(indent), "").concat(text)
-    } else if gap == 1u32 {
-        line.concat(" ").concat(text)
+    if fuel == 0u32 {
+        if line == "" { out } else { Cons(line, out) }
     } else {
-        line.concat(text)
-    }
+        let text = scan::token_text(vec.get(index))
+        let gap = if line == "" { 0u32 } else { spacing::gap_space(vec, index) }
+        let line2 = if line == "" {
+            spaces(1000u32, indent_cols(indent), "").concat(text)
+        } else if gap == 1u32 {
+            line.concat(" ").concat(text)
+        } else {
+            line.concat(text)
+        }
 
-    let len2 = if line == "" {
-        indent_cols(indent) + text.length()
-    } else {
-        line_len + gap + text.length()
-    }
-    let close = matches.get(index)
-    let outer = pop_frame(frames)
-    let comm = comments_inside(comm_pref, index, close)
-    let base_len = if line == "" { indent_cols(indent) } else { line_len }
-    let fits = delim_fits(100000u32, vec, matches, cum, count, index, close, base_len, gap)
-    let expand: Bool = if other_use(frames) {
-        False
-    } else if close <= index + 1u32 {
-        False
-    } else if comm > 0u32 {
-        True
-    } else if fits {
-        False
-    } else {
-        True
-    }
-    if expand {
-        let out1: List[String] = Cons(line2, out)
-        render(
-            fuel - 1u32,
-            vec,
-            count,
-            matches,
-            expands,
-            hard_pref,
-            comm_pref,
-            cum,
-            hard,
-            index + 1u32,
-            indent + 1u32,
-            Cons(Frame::FArgs, outer),
-            "",
-            0u32,
-            out1
-        )
-    } else {
-        render(
-            fuel - 1u32,
-            vec,
-            count,
-            matches,
-            expands,
-            hard_pref,
-            comm_pref,
-            cum,
-            hard,
-            index + 1u32,
-            indent,
-            frames,
-            line2,
-            len2,
-            out
-        )
+        let len2 = if line == "" {
+            indent_cols(indent) + text.length()
+        } else {
+            line_len + gap + text.length()
+        }
+        let close = matches.get(index)
+        let outer = pop_frame(frames)
+        let comm = comments_inside(comm_pref, index, close)
+        let base_len = if line == "" { indent_cols(indent) } else { line_len }
+        let fits = delim_fits(100000u32, vec, matches, cum, count, index, close, base_len, gap)
+        let expand: Bool = if other_use(frames) {
+            False
+        } else if close <= index + 1u32 {
+            False
+        } else if comm > 0u32 {
+            True
+        } else if fits {
+            False
+        } else {
+            True
+        }
+        if expand {
+            let out1: List[String] = Cons(line2, out)
+            render(
+                fuel - 1u32,
+                vec,
+                count,
+                matches,
+                expands,
+                hard_pref,
+                comm_pref,
+                cum,
+                hard,
+                index + 1u32,
+                indent + 1u32,
+                Cons(Frame::FArgs, outer),
+                "",
+                0u32,
+                out1
+            )
+        } else {
+            render(
+                fuel - 1u32,
+                vec,
+                count,
+                matches,
+                expands,
+                hard_pref,
+                comm_pref,
+                cum,
+                hard,
+                index + 1u32,
+                indent,
+                frames,
+                line2,
+                len2,
+                out
+            )
+        }
     }
 }
 
@@ -513,13 +521,49 @@ fn render_close_delim(
     line_len: U32,
     out: List[String]
 ): List[String] {
-    let text = scan::token_text(vec.get(index))
-    if frames is
-        Cons(Frame::FArgs, rest) {
-            let out1: List[String] = if line == "" { out } else { Cons(line, out) }
-            let ind2 = if indent == 0u32 { 0u32 } else { indent - 1u32 }
-            let close_len = indent_cols(ind2) + 1u32
-            let next = spaces(1000u32, indent_cols(ind2), "").concat(text)
+    if fuel == 0u32 {
+        if line == "" { out } else { Cons(line, out) }
+    } else {
+        let text = scan::token_text(vec.get(index))
+        if frames is
+            Cons(Frame::FArgs, rest) {
+                let out1: List[String] = if line == "" { out } else { Cons(line, out) }
+                let ind2 = if indent == 0u32 { 0u32 } else { indent - 1u32 }
+                let close_len = indent_cols(ind2) + 1u32
+                let next = spaces(1000u32, indent_cols(ind2), "").concat(text)
+                render(
+                    fuel - 1u32,
+                    vec,
+                    count,
+                    matches,
+                    expands,
+                    hard_pref,
+                    comm_pref,
+                    cum,
+                    hard,
+                    index + 1u32,
+                    ind2,
+                    rest,
+                    next,
+                    close_len,
+                    out1
+                )
+            }
+        else {
+            let gap = if line == "" { 0u32 } else { spacing::gap_space(vec, index) }
+            let line2 = if line == "" {
+                spaces(1000u32, indent_cols(indent), "").concat(text)
+            } else if gap == 1u32 {
+                line.concat(" ").concat(text)
+            } else {
+                line.concat(text)
+            }
+            let len2 = if line == "" {
+                indent_cols(indent) + text.length()
+            } else {
+                line_len + gap + text.length()
+            }
+            let rest = pop_frame(frames)
             render(
                 fuel - 1u32,
                 vec,
@@ -531,45 +575,13 @@ fn render_close_delim(
                 cum,
                 hard,
                 index + 1u32,
-                ind2,
+                indent,
                 rest,
-                next,
-                close_len,
-                out1
+                line2,
+                len2,
+                out
             )
         }
-    else {
-        let gap = if line == "" { 0u32 } else { spacing::gap_space(vec, index) }
-        let line2 = if line == "" {
-            spaces(1000u32, indent_cols(indent), "").concat(text)
-        } else if gap == 1u32 {
-            line.concat(" ").concat(text)
-        } else {
-            line.concat(text)
-        }
-        let len2 = if line == "" {
-            indent_cols(indent) + text.length()
-        } else {
-            line_len + gap + text.length()
-        }
-        let rest = pop_frame(frames)
-        render(
-            fuel - 1u32,
-            vec,
-            count,
-            matches,
-            expands,
-            hard_pref,
-            comm_pref,
-            cum,
-            hard,
-            index + 1u32,
-            indent,
-            rest,
-            line2,
-            len2,
-            out
-        )
     }
 }
 
@@ -590,117 +602,125 @@ fn render_brace_open(
     line_len: U32,
     out: List[String]
 ): List[String] {
-    let close = matches.get(index)
-    let prev_text = if index == 0u32 { "" } else { scan::token_text(vec.get(index - 1u32)) }
-    let use_group = prev_text == "::"
-    let gap = if line == "" {
-        0u32
-    } else if use_group {
-        0u32
-    } else if other_use(frames) {
-        0u32
+    if fuel == 0u32 {
+        if line == "" { out } else { Cons(line, out) }
     } else {
-        spacing::gap_space(vec, index)
-    }
-
-    let base_len = if line == "" { indent_cols(indent) } else { line_len }
-    let line_open = if line == "" {
-        spaces(1000u32, indent_cols(indent), "").concat("{")
-    } else if gap == 1u32 {
-        line.concat(" {")
-    } else {
-        line.concat("{")
-    }
-
-    let len_open = base_len + gap + 1u32
-    if close <= index {
-        render(
-            fuel - 1u32,
-            vec,
-            count,
-            matches,
-            expands,
-            hard_pref,
-            comm_pref,
-            cum,
-            hard,
-            index + 1u32,
-            indent,
-            frames,
-            line_open,
-            len_open,
-            out
-        )
-    } else {
-        let empty = close == index + 1u32
-        let inside_hard = hard_inside(hard_pref, index, close)
-        let inside_comm = comments_inside(comm_pref, index, close)
-        let flat = flat_width(vec, cum, index, close)
-        let fits = base_len + gap + flat <= 100u32
-        let chain_end = brace_chain_end(100000u32, vec, matches, count, index)
-        let chain_flat = flat_width(vec, cum, index, chain_end)
-        let marked: Vec[Bool] = if use_group {
-            expands
-        } else if base_len + gap + chain_flat > 100u32 {
-            mark_opens_from(100000u32, vec, matches, count, index, expands)
+        let close = matches.get(index)
+        let prev_text = if index == 0u32 { "" } else { scan::token_text(vec.get(index - 1u32)) }
+        let use_group = prev_text == "::"
+        let gap = if line == "" {
+            0u32
+        } else if use_group {
+            0u32
+        } else if other_use(frames) {
+            0u32
         } else {
-            expands
-        }
-        let expand: Bool = if use_group {
-            False
-        } else if empty {
-            False
-        } else if inside_hard > 0u32 {
-            True
-        } else if inside_comm > 0u32 {
-            True
-        } else if marked.get(index) {
-            True
-        } else if fits {
-            False
-        } else {
-            True
+            spacing::gap_space(vec, index)
         }
 
-        if expand {
-            let out1: List[String] = Cons(line_open, out)
-            let frame = if record_like(vec, index, close) { Frame::FRecord } else { Frame::FMulti }
+        let base_len = if line == "" { indent_cols(indent) } else { line_len }
+        let line_open = if line == "" {
+            spaces(1000u32, indent_cols(indent), "").concat("{")
+        } else if gap == 1u32 {
+            line.concat(" {")
+        } else {
+            line.concat("{")
+        }
+
+        let len_open = base_len + gap + 1u32
+        if close <= index {
             render(
                 fuel - 1u32,
                 vec,
                 count,
                 matches,
-                marked,
-                hard_pref,
-                comm_pref,
-                cum,
-                hard,
-                index + 1u32,
-                indent + 1u32,
-                Cons(frame, frames),
-                "",
-                0u32,
-                out1
-            )
-        } else {
-            let frame = if use_group { Frame::FUse } else { Frame::FCompact }
-            render(
-                fuel - 1u32,
-                vec,
-                count,
-                matches,
-                marked,
+                expands,
                 hard_pref,
                 comm_pref,
                 cum,
                 hard,
                 index + 1u32,
                 indent,
-                Cons(frame, frames),
+                frames,
                 line_open,
                 len_open,
                 out
             )
+        } else {
+            let empty = close == index + 1u32
+            let inside_hard = hard_inside(hard_pref, index, close)
+            let inside_comm = comments_inside(comm_pref, index, close)
+            let flat = flat_width(vec, cum, index, close)
+            let fits = base_len + gap + flat <= 100u32
+            let chain_end = brace_chain_end(100000u32, vec, matches, count, index)
+            let chain_flat = flat_width(vec, cum, index, chain_end)
+            let marked: Vec[Bool] = if use_group {
+                expands
+            } else if base_len + gap + chain_flat > 100u32 {
+                mark_opens_from(100000u32, vec, matches, count, index, expands)
+            } else {
+                expands
+            }
+            let expand: Bool = if use_group {
+                False
+            } else if empty {
+                False
+            } else if inside_hard > 0u32 {
+                True
+            } else if inside_comm > 0u32 {
+                True
+            } else if marked.get(index) {
+                True
+            } else if fits {
+                False
+            } else {
+                True
+            }
+
+            if expand {
+                let out1: List[String] = Cons(line_open, out)
+                let frame = if record_like(vec, index, close) {
+                    Frame::FRecord
+                } else {
+                    Frame::FMulti
+                }
+                render(
+                    fuel - 1u32,
+                    vec,
+                    count,
+                    matches,
+                    marked,
+                    hard_pref,
+                    comm_pref,
+                    cum,
+                    hard,
+                    index + 1u32,
+                    indent + 1u32,
+                    Cons(frame, frames),
+                    "",
+                    0u32,
+                    out1
+                )
+            } else {
+                let frame = if use_group { Frame::FUse } else { Frame::FCompact }
+                render(
+                    fuel - 1u32,
+                    vec,
+                    count,
+                    matches,
+                    marked,
+                    hard_pref,
+                    comm_pref,
+                    cum,
+                    hard,
+                    index + 1u32,
+                    indent,
+                    Cons(frame, frames),
+                    line_open,
+                    len_open,
+                    out
+                )
+            }
         }
     }
 }
@@ -722,12 +742,78 @@ fn render_brace_close(
     line_len: U32,
     out: List[String]
 ): List[String] {
-    if frames is
-        Cons(Frame::FMulti, rest) {
-            let out1: List[String] = if line == "" { out } else { Cons(line, out) }
-            let ind2 = if indent == 0u32 { 0u32 } else { indent - 1u32 }
-            let close_len = indent_cols(ind2) + 1u32
-            let next = spaces(1000u32, indent_cols(ind2), "").concat("}")
+    if fuel == 0u32 {
+        if line == "" { out } else { Cons(line, out) }
+    } else {
+        if frames is
+            Cons(Frame::FMulti, rest) {
+                let out1: List[String] = if line == "" { out } else { Cons(line, out) }
+                let ind2 = if indent == 0u32 { 0u32 } else { indent - 1u32 }
+                let close_len = indent_cols(ind2) + 1u32
+                let next = spaces(1000u32, indent_cols(ind2), "").concat("}")
+                render(
+                    fuel - 1u32,
+                    vec,
+                    count,
+                    matches,
+                    expands,
+                    hard_pref,
+                    comm_pref,
+                    cum,
+                    hard,
+                    index + 1u32,
+                    ind2,
+                    rest,
+                    next,
+                    close_len,
+                    out1
+                )
+            }
+            Cons(Frame::FRecord, rest) {
+                let out1: List[String] = if line == "" { out } else { Cons(line, out) }
+                let ind2 = if indent == 0u32 { 0u32 } else { indent - 1u32 }
+                let close_len = indent_cols(ind2) + 1u32
+                let next = spaces(1000u32, indent_cols(ind2), "").concat("}")
+                render(
+                    fuel - 1u32,
+                    vec,
+                    count,
+                    matches,
+                    expands,
+                    hard_pref,
+                    comm_pref,
+                    cum,
+                    hard,
+                    index + 1u32,
+                    ind2,
+                    rest,
+                    next,
+                    close_len,
+                    out1
+                )
+            }
+        else {
+            let use_ctx = other_use(frames)
+            let gap = if line == "" {
+                0u32
+            } else if use_ctx {
+                if frames is
+                    Cons(Frame::FUse, _) { 0u32 }
+                else { spacing::gap_space(vec, index) }
+            } else {
+                spacing::gap_space(vec, index)
+            }
+
+            let line2 = if line == "" {
+                spaces(1000u32, indent_cols(indent), "").concat("}")
+            } else if gap == 1u32 {
+                line.concat(" }")
+            } else {
+                line.concat("}")
+            }
+
+            let len2 = if line == "" { indent_cols(indent) + 1u32 } else { line_len + gap + 1u32 }
+            let rest = pop_frame(frames)
             render(
                 fuel - 1u32,
                 vec,
@@ -739,75 +825,13 @@ fn render_brace_close(
                 cum,
                 hard,
                 index + 1u32,
-                ind2,
+                indent,
                 rest,
-                next,
-                close_len,
-                out1
+                line2,
+                len2,
+                out
             )
         }
-        Cons(Frame::FRecord, rest) {
-            let out1: List[String] = if line == "" { out } else { Cons(line, out) }
-            let ind2 = if indent == 0u32 { 0u32 } else { indent - 1u32 }
-            let close_len = indent_cols(ind2) + 1u32
-            let next = spaces(1000u32, indent_cols(ind2), "").concat("}")
-            render(
-                fuel - 1u32,
-                vec,
-                count,
-                matches,
-                expands,
-                hard_pref,
-                comm_pref,
-                cum,
-                hard,
-                index + 1u32,
-                ind2,
-                rest,
-                next,
-                close_len,
-                out1
-            )
-        }
-    else {
-        let use_ctx = other_use(frames)
-        let gap = if line == "" {
-            0u32
-        } else if use_ctx {
-            if frames is
-                Cons(Frame::FUse, _) { 0u32 }
-            else { spacing::gap_space(vec, index) }
-        } else {
-            spacing::gap_space(vec, index)
-        }
-
-        let line2 = if line == "" {
-            spaces(1000u32, indent_cols(indent), "").concat("}")
-        } else if gap == 1u32 {
-            line.concat(" }")
-        } else {
-            line.concat("}")
-        }
-
-        let len2 = if line == "" { indent_cols(indent) + 1u32 } else { line_len + gap + 1u32 }
-        let rest = pop_frame(frames)
-        render(
-            fuel - 1u32,
-            vec,
-            count,
-            matches,
-            expands,
-            hard_pref,
-            comm_pref,
-            cum,
-            hard,
-            index + 1u32,
-            indent,
-            rest,
-            line2,
-            len2,
-            out
-        )
     }
 }
 
@@ -827,29 +851,33 @@ fn render_item_comma(
     line: String,
     out: List[String]
 ): List[String] {
-    let line2 = if line == "" {
-        spaces(1000u32, indent_cols(indent), "").concat(",")
+    if fuel == 0u32 {
+        if line == "" { out } else { Cons(line, out) }
     } else {
-        line.concat(",")
+        let line2 = if line == "" {
+            spaces(1000u32, indent_cols(indent), "").concat(",")
+        } else {
+            line.concat(",")
+        }
+        let out1: List[String] = Cons(line2, out)
+        render(
+            fuel - 1u32,
+            vec,
+            count,
+            matches,
+            expands,
+            hard_pref,
+            comm_pref,
+            cum,
+            hard,
+            index + 1u32,
+            indent,
+            frames,
+            "",
+            0u32,
+            out1
+        )
     }
-    let out1: List[String] = Cons(line2, out)
-    render(
-        fuel - 1u32,
-        vec,
-        count,
-        matches,
-        expands,
-        hard_pref,
-        comm_pref,
-        cum,
-        hard,
-        index + 1u32,
-        indent,
-        frames,
-        "",
-        0u32,
-        out1
-    )
 }
 
 fn render_comment(
@@ -868,56 +896,60 @@ fn render_comment(
     line: String,
     out: List[String]
 ): List[String] {
-    let text = scan::token_text(vec.get(index))
-    let starts_line: Bool = if index == 0u32 {
-        True
+    if fuel == 0u32 {
+        if line == "" { out } else { Cons(line, out) }
     } else {
-        scan::token_line(vec.get(index)) > scan::token_line(vec.get(index - 1u32))
+        let text = scan::token_text(vec.get(index))
+        let starts_line: Bool = if index == 0u32 {
+            True
+        } else {
+            scan::token_line(vec.get(index)) > scan::token_line(vec.get(index - 1u32))
+        }
+        let out0: List[String] = if line == "" {
+            out
+        } else if starts_line {
+            Cons(line, out)
+        } else {
+            out
+        }
+        let line0 = if line == "" { line } else if starts_line { "" } else { line }
+        let use_ctx = other_use(frames)
+        let combined = if line0 == "" {
+            indent_cols(indent) + text.length()
+        } else {
+            line0.length() + 1u32 + text.length()
+        }
+        let comment_wrap: Bool = if line0 == "" {
+            False
+        } else if use_ctx {
+            False
+        } else {
+            combined > 100u32
+        }
+        let next_line = if comment_wrap {
+            spaces(1000u32, indent_cols(indent), "").concat(text)
+        } else if line0 != "" {
+            line0.concat(" ").concat(text)
+        } else {
+            spaces(1000u32, indent_cols(indent), "").concat(text)
+        }
+        let out1: List[String] = if comment_wrap { Cons(line0, out0) } else { out0 }
+        render(
+            fuel - 1u32,
+            vec,
+            count,
+            matches,
+            expands,
+            hard_pref,
+            comm_pref,
+            cum,
+            hard,
+            index + 1u32,
+            indent,
+            frames,
+            "",
+            0u32,
+            Cons(next_line, out1)
+        )
     }
-    let out0: List[String] = if line == "" {
-        out
-    } else if starts_line {
-        Cons(line, out)
-    } else {
-        out
-    }
-    let line0 = if line == "" { line } else if starts_line { "" } else { line }
-    let use_ctx = other_use(frames)
-    let combined = if line0 == "" {
-        indent_cols(indent) + text.length()
-    } else {
-        line0.length() + 1u32 + text.length()
-    }
-    let comment_wrap: Bool = if line0 == "" {
-        False
-    } else if use_ctx {
-        False
-    } else {
-        combined > 100u32
-    }
-    let next_line = if comment_wrap {
-        spaces(1000u32, indent_cols(indent), "").concat(text)
-    } else if line0 != "" {
-        line0.concat(" ").concat(text)
-    } else {
-        spaces(1000u32, indent_cols(indent), "").concat(text)
-    }
-    let out1: List[String] = if comment_wrap { Cons(line0, out0) } else { out0 }
-    render(
-        fuel - 1u32,
-        vec,
-        count,
-        matches,
-        expands,
-        hard_pref,
-        comm_pref,
-        cum,
-        hard,
-        index + 1u32,
-        indent,
-        frames,
-        "",
-        0u32,
-        Cons(next_line, out1)
-    )
 }

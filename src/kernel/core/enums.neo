@@ -33,7 +33,21 @@ fn sort_of_tm(
 ): Result[Sort, KernelError] {
     if kernel::core::infer::infer(fuel, globals, ctx, tm) is
         Err(e) { Err(e) }
-        Ok(ty) { kernel::core::infer::infer_sort(fuel, globals, ctx, ty) }
+        Ok(ty) {
+            if ty is
+                Val::VType(level) { Ok(Sort::SType(level)) }
+                Val::VNil { kernel::core::infer::infer_sort(fuel, globals, ctx, ty) }
+                Val::VCons(_, _) { kernel::core::infer::infer_sort(fuel, globals, ctx, ty) }
+                Val::VVar(_) { kernel::core::infer::infer_sort(fuel, globals, ctx, ty) }
+                Val::VConst(_) { kernel::core::infer::infer_sort(fuel, globals, ctx, ty) }
+                Val::VProp { kernel::core::infer::infer_sort(fuel, globals, ctx, ty) }
+                Val::VInd(_, _) { kernel::core::infer::infer_sort(fuel, globals, ctx, ty) }
+                Val::VCtor(_, _, _) { kernel::core::infer::infer_sort(fuel, globals, ctx, ty) }
+                Val::VPi(_, _, _, _) { kernel::core::infer::infer_sort(fuel, globals, ctx, ty) }
+                Val::VLam(_, _, _, _) { kernel::core::infer::infer_sort(fuel, globals, ctx, ty) }
+                Val::VApp(_, _) { kernel::core::infer::infer_sort(fuel, globals, ctx, ty) }
+                Val::VError(e) { Err(e) }
+        }
 }
 
 fn eval_in_ctx(fuel: U32, ctx: List[Val], tm: Tm): Result[Val, KernelError] {
@@ -119,6 +133,7 @@ fn walk_params(
 fn walk_fields(
     fuel: U32,
     globals: fn(String) -> Option[EnumInfo],
+    enum_name: String,
     enum_sort: Sort,
     remaining: U32,
     ctx: List[Val],
@@ -132,34 +147,41 @@ fn walk_fields(
     } else {
         if ty is
             Tm::Pi(_, dom, cod) {
-                if sort_of_tm(fuel - 1u32, globals, ctx, dom) is
-                    Err(e) { Err(e) }
-                    Ok(field_sort) {
-                        if fits_universe(enum_sort, field_sort) {
-                            if eval_in_ctx(fuel - 1u32, ctx, dom) is
-                                Err(e) { Err(e) }
-                                Ok(value) {
-                                    let field_prop: Bool = if field_sort is
-                                        Sort::SProp { True }
-                                        Sort::SType(_) { False }
-                                    let next_props: Bool = if all_props {
-                                        field_prop
-                                    } else {
-                                        False
-                                    }
-                                    walk_fields(
-                                        fuel - 1u32,
-                                        globals,
-                                        enum_sort,
-                                        remaining - 1u32,
-                                        Cons(value, ctx),
-                                        cod,
-                                        next_props
-                                    )
+                if kernel::core::positivity::check_field_domain(enum_name, dom) is
+                    Err(_) {
+                        Err(KernelError::BadEnum)
+                    }
+                    Ok(Unit) {
+                        if sort_of_tm(fuel - 1u32, globals, ctx, dom) is
+                            Err(e) { Err(e) }
+                            Ok(field_sort) {
+                                if fits_universe(enum_sort, field_sort) {
+                                    if eval_in_ctx(fuel - 1u32, ctx, dom) is
+                                        Err(e) { Err(e) }
+                                        Ok(value) {
+                                            let field_prop: Bool = if field_sort is
+                                                Sort::SProp { True }
+                                                Sort::SType(_) { False }
+                                            let next_props: Bool = if all_props {
+                                                field_prop
+                                            } else {
+                                                False
+                                            }
+                                            walk_fields(
+                                                fuel - 1u32,
+                                                globals,
+                                                enum_name,
+                                                enum_sort,
+                                                remaining - 1u32,
+                                                Cons(value, ctx),
+                                                cod,
+                                                next_props
+                                            )
+                                        }
+                                } else {
+                                    Err(KernelError::BadEnum)
                                 }
-                        } else {
-                            Err(KernelError::BadEnum)
-                        }
+                            }
                     }
             }
             Tm::TNil { Err(KernelError::BadEnum) }
@@ -185,6 +207,7 @@ fn walk_fields(
 fn check_indices(
     fuel: U32,
     globals: fn(String) -> Option[EnumInfo],
+    enum_name: String,
     enum_sort: Sort,
     ctx: List[Val],
     indices: Tm
@@ -195,14 +218,27 @@ fn check_indices(
         if indices is
             Tm::TNil { Ok(Unit) }
             Tm::TCons(index, rest) {
-                if sort_of_tm(fuel - 1u32, globals, ctx, index) is
-                    Err(e) { Err(e) }
-                    Ok(index_sort) {
-                        if fits_universe(enum_sort, index_sort) {
-                            check_indices(fuel - 1u32, globals, enum_sort, ctx, rest)
-                        } else {
-                            Err(KernelError::BadEnum)
-                        }
+                if kernel::core::positivity::check_index(enum_name, index) is
+                    Err(_) {
+                        Err(KernelError::BadEnum)
+                    }
+                    Ok(Unit) {
+                        if sort_of_tm(fuel - 1u32, globals, ctx, index) is
+                            Err(e) { Err(e) }
+                            Ok(index_sort) {
+                                if fits_universe(enum_sort, index_sort) {
+                                    check_indices(
+                                        fuel - 1u32,
+                                        globals,
+                                        enum_name,
+                                        enum_sort,
+                                        ctx,
+                                        rest
+                                    )
+                                } else {
+                                    Err(KernelError::BadEnum)
+                                }
+                            }
                     }
             }
             Tm::Var(_) { Err(KernelError::BadEnum) }
@@ -236,8 +272,19 @@ fn check_ctor(
     if walk_params(fuel, globals, num_params, Nil, ty) is
         Err(e) { Err(e) }
         Ok(EnumWalk::EParams(ctx, rest)) {
-            if walk_fields(fuel, globals, enum_sort, num_fields, ctx, rest, True) is
-                Err(e) { Err(e) }
+            if walk_fields(
+                fuel,
+                globals,
+                enum_name,
+                enum_sort,
+                num_fields,
+                ctx,
+                rest,
+                True
+            ) is
+                Err(e) {
+                    Err(e)
+                }
                 Ok(EnumWalk::EParams(_, _)) { Err(KernelError::BadEnum) }
                 Ok(EnumWalk::EFields(field_ctx, result, all_props)) {
                     if result is
@@ -247,6 +294,7 @@ fn check_ctor(
                                     if check_indices(
                                         fuel,
                                         globals,
+                                        enum_name,
                                         enum_sort,
                                         field_ctx,
                                         args

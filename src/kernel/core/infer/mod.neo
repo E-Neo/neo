@@ -1,4 +1,5 @@
 use super::CtorInfo
+use super::CtorList
 use super::EnumInfo
 use super::KernelError
 use super::Sort
@@ -18,14 +19,28 @@ pub fn infer_sort(
     } else {
         if value is
             Val::VProp { Ok(Sort::SProp) }
-            Val::VType(level) { Ok(Sort::SType(level)) }
+            Val::VType(level) { Ok(Sort::SType(level + 1u32)) }
             Val::VError(e) { Err(e) }
             Val::VNil { Err(KernelError::NotType) }
             Val::VCons(_, _) { Err(KernelError::NotType) }
             Val::VVar(level) {
                 if kernel::core::apply::ctx_type_of(fuel - 1u32, ctx, level) is
                     Err(e) { Err(e) }
-                    Ok(ty) { infer_sort(fuel - 1u32, globals, ctx, ty) }
+                    Ok(ty) {
+                        if ty is
+                            Val::VType(universe) { Ok(Sort::SType(universe)) }
+                            Val::VNil { infer_sort(fuel - 1u32, globals, ctx, ty) }
+                            Val::VCons(_, _) { infer_sort(fuel - 1u32, globals, ctx, ty) }
+                            Val::VVar(_) { infer_sort(fuel - 1u32, globals, ctx, ty) }
+                            Val::VConst(_) { infer_sort(fuel - 1u32, globals, ctx, ty) }
+                            Val::VProp { infer_sort(fuel - 1u32, globals, ctx, ty) }
+                            Val::VInd(_, _) { infer_sort(fuel - 1u32, globals, ctx, ty) }
+                            Val::VCtor(_, _, _) { infer_sort(fuel - 1u32, globals, ctx, ty) }
+                            Val::VPi(_, _, _, _) { infer_sort(fuel - 1u32, globals, ctx, ty) }
+                            Val::VLam(_, _, _, _) { infer_sort(fuel - 1u32, globals, ctx, ty) }
+                            Val::VApp(_, _) { infer_sort(fuel - 1u32, globals, ctx, ty) }
+                            Val::VError(e) { Err(e) }
+                    }
             }
             Val::VConst(_) { Err(KernelError::NotType) }
             Val::VInd(name, _) {
@@ -81,6 +96,132 @@ pub fn infer_sort(
     }
 }
 
+pub fn tm_arg_count(fuel: U32, tm: Tm): U32 {
+    if fuel == 0u32 { 0u32 } else if tm is
+        Tm::TNil { 0u32 }
+        Tm::TCons(_, rest) { 1u32 + tm_arg_count(fuel - 1u32, rest) }
+        Tm::Var(_) { 0u32 }
+        Tm::Const(_) { 0u32 }
+        Tm::Ty(_) { 0u32 }
+        Tm::PropTy { 0u32 }
+        Tm::Ind(_, _) { 0u32 }
+        Tm::Ctor(_, _, _) { 0u32 }
+        Tm::Pi(_, _, _) { 0u32 }
+        Tm::Lam(_, _, _) { 0u32 }
+        Tm::App(_, _) { 0u32 }
+        Tm::Match(_, _) { 0u32 }
+        Tm::TBrNil { 0u32 }
+        Tm::TBrCons(_, _, _, _) { 0u32 }
+        Tm::Eq(_, _) { 0u32 }
+        Tm::ReflTm(_) { 0u32 }
+        Tm::J(_, _, _, _, _, _) { 0u32 }
+        Tm::NatLit(_) { 0u32 }
+}
+
+/// Check the parameter arguments of an enum type against the leading Pi
+/// binders of the enum's first constructor.
+fn check_ind_args(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    ctx: List[Val],
+    ty: Val,
+    args: Tm
+): Result[Unit, KernelError] {
+    if fuel == 0u32 { Err(KernelError::OutOfFuel) } else if args is
+        Tm::TNil { Ok(Unit) }
+        Tm::TCons(arg, rest) {
+            if ty is
+                Val::VPi(_, dom, cod, env) {
+                    if kernel::core::check::check(fuel - 1u32, globals, ctx, arg, dom) is
+                        Err(e) { Err(e) }
+                        Ok(Unit) {
+                            if kernel::core::eval::eval(
+                                fuel - 1u32,
+                                kernel::core::apply::ctx_env(ctx),
+                                arg
+                            ) is
+                                Err(e) {
+                                    Err(e)
+                                }
+                                Ok(arg_val) {
+                                    if kernel::core::eval::eval(
+                                        fuel - 1u32,
+                                        kernel::core::env::env_ext(env, arg_val),
+                                        cod
+                                    ) is
+                                        Err(e) {
+                                            Err(e)
+                                        }
+                                        Ok(next) {
+                                            check_ind_args(fuel - 1u32, globals, ctx, next, rest)
+                                        }
+                                }
+                        }
+                }
+                Val::VNil { Err(KernelError::BadEnum) }
+                Val::VCons(_, _) { Err(KernelError::BadEnum) }
+                Val::VVar(_) { Err(KernelError::BadEnum) }
+                Val::VConst(_) { Err(KernelError::BadEnum) }
+                Val::VType(_) { Err(KernelError::BadEnum) }
+                Val::VProp { Err(KernelError::BadEnum) }
+                Val::VInd(_, _) { Err(KernelError::BadEnum) }
+                Val::VCtor(_, _, _) { Err(KernelError::BadEnum) }
+                Val::VLam(_, _, _, _) { Err(KernelError::BadEnum) }
+                Val::VApp(_, _) { Err(KernelError::BadEnum) }
+                Val::VError(e) { Err(e) }
+        }
+        Tm::Var(_) { Err(KernelError::BadEnum) }
+        Tm::Const(_) { Err(KernelError::BadEnum) }
+        Tm::Ty(_) { Err(KernelError::BadEnum) }
+        Tm::PropTy { Err(KernelError::BadEnum) }
+        Tm::Ind(_, _) { Err(KernelError::BadEnum) }
+        Tm::Ctor(_, _, _) { Err(KernelError::BadEnum) }
+        Tm::Pi(_, _, _) { Err(KernelError::BadEnum) }
+        Tm::Lam(_, _, _) { Err(KernelError::BadEnum) }
+        Tm::App(_, _) { Err(KernelError::BadEnum) }
+        Tm::Match(_, _) { Err(KernelError::BadEnum) }
+        Tm::TBrNil { Err(KernelError::BadEnum) }
+        Tm::TBrCons(_, _, _, _) { Err(KernelError::BadEnum) }
+        Tm::Eq(_, _) { Err(KernelError::BadEnum) }
+        Tm::ReflTm(_) { Err(KernelError::BadEnum) }
+        Tm::J(_, _, _, _, _, _) { Err(KernelError::BadEnum) }
+        Tm::NatLit(_) { Err(KernelError::BadEnum) }
+}
+
+fn infer_ind_apply(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    ctx: List[Val],
+    name: String,
+    num_params: U32,
+    sort: Sort,
+    ctors: CtorList,
+    args: Tm
+): Result[Val, KernelError] {
+    if fuel == 0u32 {
+        Err(KernelError::OutOfFuel)
+    } else if tm_arg_count(fuel - 1u32, args) != num_params {
+        Err(KernelError::TypeMismatch)
+    } else if num_params == 0u32 {
+        Ok(kernel::core::apply::sort_value(sort))
+    } else {
+        if kernel::core::apply::ctor_at(
+            ctors,
+            0u32
+        ) is
+            Some(CtorInfo::CtorData(_, _, _, _, _, ty)) {
+                if kernel::core::eval::eval(fuel - 1u32, Val::VNil, ty) is
+                    Err(e) { Err(e) }
+                    Ok(vty) {
+                        if check_ind_args(fuel - 1u32, globals, ctx, vty, args) is
+                            Err(e) { Err(e) }
+                            Ok(Unit) { Ok(kernel::core::apply::sort_value(sort)) }
+                    }
+            }
+            None { Err(KernelError::BadEnum) }
+    }
+}
+
 pub fn infer_ctor_apply(
     fuel: U32,
     globals: fn(String) -> Option[EnumInfo],
@@ -92,7 +233,21 @@ pub fn infer_ctor_apply(
         Err(KernelError::OutOfFuel)
     } else {
         if args is
-            Tm::TNil { Ok(ty) }
+            Tm::TNil {
+                if ty is
+                    Val::VPi(_, _, _, _) { Err(KernelError::TypeMismatch) }
+                    Val::VNil { Ok(ty) }
+                    Val::VCons(_, _) { Ok(ty) }
+                    Val::VVar(_) { Ok(ty) }
+                    Val::VConst(_) { Ok(ty) }
+                    Val::VType(_) { Ok(ty) }
+                    Val::VProp { Ok(ty) }
+                    Val::VInd(_, _) { Ok(ty) }
+                    Val::VCtor(_, _, _) { Ok(ty) }
+                    Val::VLam(_, _, _, _) { Ok(ty) }
+                    Val::VApp(_, _) { Ok(ty) }
+                    Val::VError(e) { Err(e) }
+            }
             Tm::TCons(arg, rest) {
                 if ty is
                     Val::VPi(_, dom, cod, env) {
@@ -609,41 +764,17 @@ pub fn infer(
                     Ok(Val::VType(0u32))
                 } else {
                     if globals(name) is
-                        Some(EnumInfo::EnumData(_, _, sort, _, ctors)) {
-                            if kernel::core::apply::ctor_at(
+                        Some(EnumInfo::EnumData(_, num_params, sort, _, ctors)) {
+                            infer_ind_apply(
+                                fuel - 1u32,
+                                globals,
+                                ctx,
+                                name,
+                                num_params,
+                                sort,
                                 ctors,
-                                0u32
-                            ) is
-                                Some(CtorInfo::CtorData(ctor_name, _, _, _, _, ty)) {
-                                    if ctor_name == name {
-                                        if kernel::core::eval::eval(
-                                            fuel - 1u32,
-                                            Val::VNil,
-                                            ty
-                                        ) is
-                                            Ok(vty) {
-                                                infer_ctor_apply(
-                                                    fuel - 1u32,
-                                                    globals,
-                                                    ctx,
-                                                    vty,
-                                                    args
-                                                )
-                                            }
-                                            Err(e) { Err(e) }
-                                    } else {
-                                        if kernel::core::eval::eval(
-                                            fuel - 1u32,
-                                            kernel::core::apply::ctx_env(ctx),
-                                            args
-                                        ) is
-                                            Ok(_) {
-                                                Ok(kernel::core::apply::sort_value(sort))
-                                            }
-                                            Err(e) { Err(e) }
-                                    }
-                                }
-                                None { Err(KernelError::UnknownCtor) }
+                                args
+                            )
                         }
                         Some(EnumInfo::FnData(_, _, _)) { Err(KernelError::UnknownEnum) }
                         None { Err(KernelError::UnknownEnum) }
@@ -664,16 +795,28 @@ pub fn infer(
                                 ctors,
                                 index
                             ) is
-                                Some(CtorInfo::CtorData(_, _, _, _, _, ty)) {
-                                    if kernel::core::eval::eval(
-                                        fuel - 1u32,
-                                        Val::VNil,
-                                        ty
-                                    ) is
-                                        Ok(vty) {
-                                            infer_ctor_apply(fuel - 1u32, globals, ctx, vty, args)
-                                        }
-                                        Err(e) { Err(e) }
+                                Some(CtorInfo::CtorData(_, _, _, num_params, num_fields, ty)) {
+                                    if tm_arg_count(fuel - 1u32, args) == num_params + num_fields {
+                                        if kernel::core::eval::eval(
+                                            fuel - 1u32,
+                                            Val::VNil,
+                                            ty
+                                        ) is
+                                            Err(e) {
+                                                Err(e)
+                                            }
+                                            Ok(vty) {
+                                                infer_ctor_apply(
+                                                    fuel - 1u32,
+                                                    globals,
+                                                    ctx,
+                                                    vty,
+                                                    args
+                                                )
+                                            }
+                                    } else {
+                                        Err(KernelError::TypeMismatch)
+                                    }
                                 }
                                 None { Err(KernelError::UnknownCtor) }
                         }

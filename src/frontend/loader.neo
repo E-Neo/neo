@@ -230,6 +230,7 @@ fn read_module(dir: String, name: String): IO[Result[ModuleSource, LoadError]] {
 }
 
 fn after_module_text(
+    fuel: U32,
     dir: String,
     bytes: Bytes,
     next: U32,
@@ -249,11 +250,12 @@ fn after_module_text(
                     .concat(child)
                     .concat(b"\n}\n")
             )
-            expand_lines(100000u32, dir, bytes, next, Cons(wrapped, acc))
+            expand_lines(fuel, dir, bytes, next, Cons(wrapped, acc))
         }
 }
 
 fn after_module_read(
+    fuel: U32,
     dir: String,
     bytes: Bytes,
     next: U32,
@@ -265,8 +267,9 @@ fn after_module_read(
         Err(e) { IO::pure(Err(e)) }
         Ok(ModuleSource::MSrc(path, child_dir, child_bytes)) {
             IO::bind(
-                expand_text(100000u32, child_dir, child_bytes),
+                expand_text(fuel, child_dir, child_bytes),
                 fn(child: Result[Bytes, LoadError]) => after_module_text(
+                    fuel,
                     dir,
                     bytes,
                     next,
@@ -302,6 +305,7 @@ fn expand_lines(
                 IO::bind(
                     read_module(dir, name),
                     fn(r: Result[ModuleSource, LoadError]) => after_module_read(
+                        fuel - 1u32,
                         dir,
                         bytes,
                         next,

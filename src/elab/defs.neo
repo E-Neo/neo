@@ -130,128 +130,157 @@ pub fn elab_body_checked(
     body: Surf,
     keep_reduced: Bool
 ): Result[DefPair, ElabError] {
-    let body_span = surface::span_of(body)
-    if elab::types::elab_eval(ctx, ret_tm) is
-        Err(e) { Err(e) }
-        Ok(ret_val) {
-            if elab::bindings::elab_check(
-                fuel - 1u32,
-                globals,
-                ctors,
-                ctx,
-                names,
-                own,
-                body,
-                ret_val
-            ) is
-                Err(e) {
-                    Err(e)
-                }
-                Ok(body_tm) {
-                    if elab::ownership::check_return_projection(
-                        globals,
-                        ctx,
-                        names,
-                        own,
-                        body,
-                        body_tm
-                    ) is
-                        Err(e) {
-                            Err(e)
-                        }
-                        Ok(Unit) {
-                            if elab::ownership::check_return(
-                                globals,
-                                ctx,
-                                names,
-                                own,
-                                body
-                            ) is
-                                Err(e) {
-                                    Err(e)
-                                }
-                                Ok(Unit) {
-                                    let lowered = elab::lower::lower_ctors(1000, ctors, body_tm)
-                                    if keep_reduced {
-                                        let reduced = elab::delta::delta_reduce(
-                                            1000,
-                                            defs_table,
-                                            lowered
-                                        )
-                                        if core::check::check(
-                                            10000,
-                                            globals,
-                                            ctx,
-                                            reduced,
-                                            ret_val
-                                        ) is
-                                            Ok(Unit) {
-                                                Ok(
-                                                    DefPair::DPair(
-                                                        GlobalDef::GDef(name, ty, reduced, modes),
-                                                        GlobalDef::GDef(name, ty, lowered, modes)
+    if fuel == 0u32 {
+        Err(ElabError::Trace("elab_body_checked"))
+    } else {
+        let body_span = surface::span_of(body)
+        if elab::types::elab_eval(ctx, ret_tm) is
+            Err(e) { Err(e) }
+            Ok(ret_val) {
+                if elab::bindings::elab_check(
+                    fuel - 1u32,
+                    globals,
+                    ctors,
+                    ctx,
+                    names,
+                    own,
+                    body,
+                    ret_val
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(body_tm) {
+                        if elab::ownership::check_return_projection(
+                            globals,
+                            ctx,
+                            names,
+                            own,
+                            body,
+                            body_tm
+                        ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(Unit) {
+                                if elab::ownership::check_return(
+                                    globals,
+                                    ctx,
+                                    names,
+                                    own,
+                                    body
+                                ) is
+                                    Err(e) {
+                                        Err(e)
+                                    }
+                                    Ok(Unit) {
+                                        let lowered = elab::lower::lower_ctors(1000, ctors, body_tm)
+                                        if keep_reduced {
+                                            let reduced = elab::delta::delta_reduce(
+                                                1000,
+                                                defs_table,
+                                                lowered
+                                            )
+                                            if core::check::check(
+                                                10000,
+                                                globals,
+                                                ctx,
+                                                reduced,
+                                                ret_val
+                                            ) is
+                                                Ok(Unit) {
+                                                    Ok(
+                                                        DefPair::DPair(
+                                                            GlobalDef::GDef(
+                                                                name,
+                                                                ty,
+                                                                reduced,
+                                                                modes
+                                                            ),
+                                                            GlobalDef::GDef(
+                                                                name,
+                                                                ty,
+                                                                lowered,
+                                                                modes
+                                                            )
+                                                        )
                                                     )
-                                                )
-                                            }
-                                            Err(_) {
-                                                if core::check::check(
-                                                    10000,
-                                                    globals,
-                                                    ctx,
-                                                    lowered,
-                                                    ret_val
-                                                ) is
-                                                    Ok(Unit) {
-                                                        Ok(
-                                                            DefPair::DPair(
-                                                                GlobalDef::GDef(
-                                                                    name,
-                                                                    ty,
-                                                                    lowered,
-                                                                    modes
-                                                                ),
-                                                                GlobalDef::GDef(
-                                                                    name,
-                                                                    ty,
-                                                                    lowered,
-                                                                    modes
+                                                }
+                                                Err(_) {
+                                                    if core::check::check(
+                                                        10000,
+                                                        globals,
+                                                        ctx,
+                                                        lowered,
+                                                        ret_val
+                                                    ) is
+                                                        Ok(Unit) {
+                                                            Ok(
+                                                                DefPair::DPair(
+                                                                    GlobalDef::GDef(
+                                                                        name,
+                                                                        ty,
+                                                                        lowered,
+                                                                        modes
+                                                                    ),
+                                                                    GlobalDef::GDef(
+                                                                        name,
+                                                                        ty,
+                                                                        lowered,
+                                                                        modes
+                                                                    )
                                                                 )
                                                             )
-                                                        )
-                                                    }
-                                                    Err(e) {
-                                                        Err(
-                                                            elab::locate(
-                                                                body_span,
-                                                                ElabError::Kernel(e)
+                                                        }
+                                                        Err(e) {
+                                                            Err(
+                                                                elab::locate(
+                                                                    body_span,
+                                                                    ElabError::Kernel(e)
+                                                                )
+                                                            )
+                                                        }
+                                                }
+                                        } else {
+                                            if core::check::check(
+                                                10000,
+                                                globals,
+                                                ctx,
+                                                lowered,
+                                                ret_val
+                                            ) is
+                                                Ok(Unit) {
+                                                    Ok(
+                                                        DefPair::DPair(
+                                                            GlobalDef::GDef(
+                                                                name,
+                                                                ty,
+                                                                lowered,
+                                                                modes
+                                                            ),
+                                                            GlobalDef::GDef(
+                                                                name,
+                                                                ty,
+                                                                lowered,
+                                                                modes
                                                             )
                                                         )
-                                                    }
-                                            }
-                                    } else {
-                                        if core::check::check(
-                                            10000,
-                                            globals,
-                                            ctx,
-                                            lowered,
-                                            ret_val
-                                        ) is
-                                            Ok(Unit) {
-                                                Ok(
-                                                    DefPair::DPair(
-                                                        GlobalDef::GDef(name, ty, lowered, modes),
-                                                        GlobalDef::GDef(name, ty, lowered, modes)
                                                     )
-                                                )
-                                            }
-                                            Err(e) {
-                                                Err(elab::locate(body_span, ElabError::Kernel(e)))
-                                            }
+                                                }
+                                                Err(e) {
+                                                    Err(
+                                                        elab::locate(
+                                                            body_span,
+                                                            ElabError::Kernel(e)
+                                                        )
+                                                    )
+                                                }
+                                        }
                                     }
-                                }
-                        }
-                }
-        }
+                            }
+                    }
+            }
+    }
 }
 
 pub fn check_body_termination(def: GlobalDef): Result[Unit, ElabError] {
@@ -290,52 +319,44 @@ pub fn collect_defs(
                 Ok(pair) {
                     if pair is
                         DefPair::DPair(def, lowered_def) {
-                            if check_body_termination(lowered_def) is
-                                Err(e) { Err(e) }
-                                Ok(Unit) {
-                                    let kept = region_persist()
-                                    let stored_low = copy_def(lowered_def)
-                                    // Compilation only needs the lowered body. Keeping the
-                                    // delta-reduced copy as well doubles persistent body memory and
-                                    // is the main self-compile peak; the demos still ask for it.
-                                    let table_def = if keep_reduced {
-                                        copy_def(def)
-                                    } else {
-                                        stored_low
-                                    }
-                                    let table = if keep_reduced {
-                                        elab::delta::def_table_insert(defs_table, table_def)
-                                    } else {
-                                        elab::delta::def_table_insert(defs_table, stored_low)
-                                    }
-                                    if collect_defs(
-                                        globals,
-                                        ctors,
-                                        defs,
-                                        table,
-                                        rest,
-                                        keep_reduced,
-                                        rctx
-                                    ) is
-                                        Err(e) {
-                                            Err(e)
-                                        }
-                                        Ok(more) {
-                                            if more is
-                                                DefLists::DLists(more_reduced, more_lowered) {
-                                                    let kept2 = region_persist()
-                                                    let out_reduced: List[GlobalDef] = if keep_reduced {
-                                                        Cons(table_def, more_reduced)
-                                                    } else {
-                                                        more_reduced
-                                                    }
-                                                    let out_lowered: List[GlobalDef] = Cons(
-                                                        stored_low,
-                                                        more_lowered
-                                                    )
-                                                    let dropped2 = region_scratch()
-                                                    Ok(DefLists::DLists(out_reduced, out_lowered))
-                                                }
+                            let kept = region_persist()
+                            let stored_low = copy_def(lowered_def)
+                            // Compilation only needs the lowered body. Keeping the
+                            // delta-reduced copy as well doubles persistent body memory and
+                            // is the main self-compile peak; the demos still ask for it.
+                            let table_def = if keep_reduced { copy_def(def) } else { stored_low }
+                            let table = if keep_reduced {
+                                elab::delta::def_table_insert(defs_table, table_def)
+                            } else {
+                                elab::delta::def_table_insert(defs_table, stored_low)
+                            }
+                            if collect_defs(
+                                globals,
+                                ctors,
+                                defs,
+                                table,
+                                rest,
+                                keep_reduced,
+                                rctx
+                            ) is
+                                Err(e) {
+                                    Err(e)
+                                }
+                                Ok(more) {
+                                    if more is
+                                        DefLists::DLists(more_reduced, more_lowered) {
+                                            let kept2 = region_persist()
+                                            let out_reduced: List[GlobalDef] = if keep_reduced {
+                                                Cons(table_def, more_reduced)
+                                            } else {
+                                                more_reduced
+                                            }
+                                            let out_lowered: List[GlobalDef] = Cons(
+                                                stored_low,
+                                                more_lowered
+                                            )
+                                            let dropped2 = region_scratch()
+                                            Ok(DefLists::DLists(out_reduced, out_lowered))
                                         }
                                 }
                         }

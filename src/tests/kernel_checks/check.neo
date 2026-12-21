@@ -4,6 +4,8 @@ use kernel::core
 use kernel::core::apply::bool_globals
 use kernel::core::check::check
 use kernel::core::positivity::check_positivity
+use kernel::core::enums::check_enum
+use kernel::core::refine::occurs_var
 use kernel::core::termination::check_termination
 use kernel::core::apply::empty_globals
 use kernel::core::infer::infer
@@ -14,6 +16,14 @@ use super::support::bad_succ_fns
 use super::support::bool_branches
 use super::support::global_globals
 use super::support::good_add_fns
+use super::support::good_mutual_fns
+use super::support::guarded_loop_fns
+use super::support::unguarded_decrement_fns
+use super::support::bad_mutual_fns
+use super::support::bad_universe_globals
+use super::support::dep_globals
+use super::support::pi_level_pi
+use super::support::closure_hides_var
 use super::support::identity_pi
 use super::support::idx_globals
 use super::support::maybe_globals
@@ -797,4 +807,111 @@ pub fn demo_check_maybe_match(): U32 {
             1u32
         }
         Err(_) { 0u32 }
+}
+
+pub fn demo_infer_pi_level(): U32 {
+    if infer(100, empty_globals, Nil, pi_level_pi()) is
+        Ok(core::Val::VType(level)) {
+            if level == 1u32 { 1u32 } else { 0u32 }
+        }
+        Ok(_) { 0u32 }
+        Err(_) { 0u32 }
+}
+
+pub fn demo_termination_guarded(): U32 {
+    if check_termination(guarded_loop_fns()) is
+        Ok(Unit) { 1u32 }
+        Err(_) { 0u32 }
+}
+
+pub fn demo_termination_unguarded(): U32 {
+    if check_termination(unguarded_decrement_fns()) is
+        Err(core::TerminationError::NotDecreasing) {
+            1u32
+        }
+        Err(_) { 0u32 }
+        Ok(Unit) { 0u32 }
+}
+
+pub fn demo_termination_mutual_bad(): U32 {
+    if check_termination(bad_mutual_fns()) is
+        Err(core::TerminationError::NotDecreasing) { 1u32 }
+        Err(_) { 0u32 }
+        Ok(Unit) { 0u32 }
+}
+
+pub fn demo_termination_mutual_good(): U32 {
+    if check_termination(good_mutual_fns()) is
+        Ok(Unit) { 1u32 }
+        Err(_) { 0u32 }
+}
+
+pub fn demo_enum_universe_reject(): U32 {
+    if check_enum(100, bad_universe_globals, "U") is
+        Err(core::KernelError::BadEnum) { 1u32 }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_enum_positivity_reject(): U32 {
+    if check_enum(100, negative_globals, "Bad") is
+        Err(core::KernelError::BadEnum) { 1u32 }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_ind_arity_reject(): U32 {
+    if infer(
+        100,
+        global_globals,
+        Nil,
+        core::Tm::Ind("IO", core::Tm::TNil)
+    ) is
+        Err(core::KernelError::TypeMismatch) {
+            1u32
+        }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_ctor_partial_reject(): U32 {
+    let ty = core::Tm::Ind("U32", core::Tm::TNil)
+    if infer(
+        100,
+        global_globals,
+        Nil,
+        core::Tm::Ctor("IO", 0u32, core::Tm::TCons(ty, core::Tm::TNil))
+    ) is
+        Err(core::KernelError::TypeMismatch) {
+            1u32
+        }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_occurs_under_binder(): U32 {
+    if occurs_var(0u32, closure_hides_var()) { 1u32 } else { 0u32 }
+}
+
+pub fn demo_infer_match_branch_escape(): U32 {
+    let scrut = core::Tm::Ctor(
+        "Dep",
+        0u32,
+        core::Tm::TCons(
+            core::Tm::Ind("U32", core::Tm::TNil),
+            core::Tm::TCons(core::Tm::Ctor("U32", 0u32, core::Tm::TNil), core::Tm::TNil)
+        )
+    )
+    let branches = core::Tm::TBrCons(0u32, 2u32, core::Tm::Var(0u32), core::Tm::TBrNil)
+    if infer(
+        100,
+        dep_globals,
+        Nil,
+        core::Tm::Match(scrut, branches)
+    ) is
+        Err(core::KernelError::Unsupported) {
+            1u32
+        }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
 }

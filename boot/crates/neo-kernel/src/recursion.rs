@@ -1,7 +1,9 @@
+use std::collections::{HashMap, HashSet};
+
 use crate::check::{self, Ctx};
 use crate::core::{
-    Branch, RcTm, Tm, app, ctor, eq, extern_call, ind, io, io_bind, io_pure, lam, pi_with, prim_op,
-    proj, rc, tup, tup_ty,
+    Branch, PrimLit, PrimOp, RcTm, Tm, app, ctor, eq, extern_call, ind, io, io_bind, io_pure, lam,
+    pi_with, prim_op, proj, rc, tup, tup_ty,
 };
 use crate::env::Globals;
 use crate::eval::eval;
@@ -20,67 +22,404 @@ enum Rel {
 
 type Rels = Vec<Rel>;
 
+#[derive(Clone)]
+struct Entry {
+    rels: Rels,
+    /// True when control flow has proved this machine word is non-zero.
+    nonzero: bool,
+}
+
+type Env = Vec<Entry>;
+
 fn unknown(arity: usize) -> Rels {
     vec![Rel::Unknown; arity]
 }
 
+fn fresh(arity: usize) -> Entry {
+    Entry {
+        rels: unknown(arity),
+        nonzero: false,
+    }
+}
+
+struct Member {
+    name: String,
+    arity: usize,
+    body: RcTm,
+}
+
 /// Check that a definition is structurally recursive and that its recursive
 /// name never escapes as a value.
-///
-/// The rule is deliberately small:
-///
-/// 1. every occurrence of the recursive name is the head of an application
-///    spine of exactly `arity` arguments;
-/// 2. every such call has a strictly structurally smaller argument in one
-///    fixed parameter position (the same position for all calls).
-///
-/// Both parts are necessary. The first stops indirect recursion through an
-/// escaped function value; the second stops direct non-decreasing recursion.
 pub fn check_def(globals: &Globals, name: &str, body: &RcTm) -> Result<()> {
     let arity = globals
         .get_fn_num_params(name)
         .ok_or_else(|| Error::new(format!("unknown function `{}`", name)))?;
     let body = inline_lets(body);
-    check_occurrences(name, arity, &body)?;
-    check_decreasing(name, arity, &body)
+    check_group(&[Member {
+        name: name.to_string(),
+        arity,
+        body,
+    }])
 }
 
-/// Re-check every committed definition in the program. Definitions are sealed
-/// while their own body is checked, so the checker never relies on the body it
-/// is trying to justify.
+/// Re-check every committed definition in the program. Definitions are grouped
+/// by strongly connected component so mutual recursion is checked too.
 pub fn check_program(globals: &Globals) -> Result<()> {
     check::check_enums(globals)?;
-    for name in globals.fn_names() {
-        let Some(body) = globals.get_fn_body(&name) else {
+
+    let mut names = globals.fn_names();
+    names.sort();
+    let mut members = Vec::new();
+    for name in &names {
+        let Some(body) = globals.get_fn_body(name) else {
             continue;
         };
-        let sealed = globals.sealed(&[&name]);
-        check_def(&sealed, &name, body)?;
+        let arity = globals
+            .get_fn_num_params(name)
+            .ok_or_else(|| Error::new(format!("unknown function `{}`", name)))?;
+        members.push(Member {
+            name: name.clone(),
+            arity,
+            body: inline_lets(body),
+        });
+    }
 
+    check_sccs(&members)?;
+
+    for member in &members {
+        let sealed = globals.sealed(&[&member.name]);
         let ty = sealed
-            .get_ty(&name)
-            .ok_or_else(|| Error::new(format!("unknown type for `{}`", name)))?;
+            .get_ty(&member.name)
+            .ok_or_else(|| Error::new(format!("unknown type for `{}`", member.name)))?;
         let mut type_ctx = Ctx::new();
         check::infer_sort(&sealed, &mut type_ctx, ty).map_err(|e| {
             Error::new(format!(
                 "kernel rejected the type of `{}`: {}",
-                name, e.message
+                member.name, e.message
             ))
         })?;
         let ty_v = eval(&sealed, &Vec::new(), ty);
         let mut ctx = Ctx::new();
-        check::check(&sealed, &mut ctx, body, &ty_v)
-            .map_err(|e| Error::new(format!("kernel rejected `{}`: {}", name, e.message)))?;
+        check::check(&sealed, &mut ctx, &member.body, &ty_v)
+            .map_err(|e| Error::new(format!("kernel rejected `{}`: {}", member.name, e.message)))?;
     }
     Ok(())
 }
 
-/// Beta-reduce single-use `let`/block bindings for checking. The surface
-/// elaborator represents blocks and variable patterns as applied lambdas, so
-/// this exposes the underlying variables and calls without duplicating terms.
-///
-/// This pass is not part of the trusted evaluator: it only canonicalises a
-/// well-typed term before the structural checks.
+fn check_sccs(members: &[Member]) -> Result<()> {
+    if members.is_empty() {
+        return Ok(());
+    }
+    let mut by_name: HashMap<&str, usize> = HashMap::new();
+    for (i, m) in members.iter().enumerate() {
+        by_name.insert(&m.name, i);
+    }
+    let mut edges: Vec<Vec<usize>> = vec![Vec::new(); members.len()];
+    for (i, m) in members.iter().enumerate() {
+        let mut direct = HashSet::new();
+        collect_direct_callees(&m.body, &by_name, &mut direct);
+        let mut v: Vec<usize> = direct.into_iter().collect();
+        v.sort_unstable();
+        edges[i] = v;
+    }
+    let mut failures = Vec::new();
+    for component in tarjan_sccs(members.len(), &edges) {
+        let group: Vec<Member> = component
+            .iter()
+            .map(|&i| Member {
+                name: members[i].name.clone(),
+                arity: members[i].arity,
+                body: members[i].body.clone(),
+            })
+            .collect();
+        // Members in a singleton SCC with no self-edge need no termination
+        // check: there is no recursive call to restrict.
+        if group.len() == 1 {
+            let idx = component[0];
+            if !edges[idx].contains(&idx) {
+                continue;
+            }
+        }
+        if let Err(e) = check_group(&group) {
+            failures.push(format!("{}: {}", group[0].name, e.message));
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::new(format!(
+            "recursive group checks failed: {}",
+            failures.join("; ")
+        )))
+    }
+}
+
+fn tarjan_sccs(n: usize, edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    struct State<'a> {
+        edges: &'a [Vec<usize>],
+        next: usize,
+        index: Vec<Option<usize>>,
+        low: Vec<usize>,
+        stack: Vec<usize>,
+        on_stack: Vec<bool>,
+        out: Vec<Vec<usize>>,
+    }
+    fn visit(v: usize, s: &mut State<'_>) {
+        s.index[v] = Some(s.next);
+        s.low[v] = s.next;
+        s.next += 1;
+        s.stack.push(v);
+        s.on_stack[v] = true;
+        let outgoing = s.edges[v].clone();
+        for w in outgoing {
+            if s.index[w].is_none() {
+                visit(w, s);
+                s.low[v] = s.low[v].min(s.low[w]);
+            } else if s.on_stack[w] {
+                s.low[v] = s.low[v].min(s.index[w].unwrap());
+            }
+        }
+        if s.low[v] == s.index[v].unwrap() {
+            let mut comp = Vec::new();
+            loop {
+                let w = s.stack.pop().unwrap();
+                s.on_stack[w] = false;
+                comp.push(w);
+                if w == v {
+                    break;
+                }
+            }
+            s.out.push(comp);
+        }
+    }
+    let mut s = State {
+        edges,
+        next: 0,
+        index: vec![None; n],
+        low: vec![0; n],
+        stack: Vec::new(),
+        on_stack: vec![false; n],
+        out: Vec::new(),
+    };
+    for v in 0..n {
+        if s.index[v].is_none() {
+            visit(v, &mut s);
+        }
+    }
+    s.out
+}
+
+fn collect_direct_callees(tm: &RcTm, by_name: &HashMap<&str, usize>, out: &mut HashSet<usize>) {
+    match &**tm {
+        Tm::App(..) => {
+            let (head, args) = spine(tm);
+            if let Tm::Const(n) = &**head
+                && let Some(&idx) = by_name.get(n.as_str())
+            {
+                out.insert(idx);
+            } else {
+                collect_direct_callees(head, by_name, out);
+            }
+            for arg in args {
+                collect_direct_callees(arg, by_name, out);
+            }
+        }
+        Tm::Const(n) => {
+            if let Some(&idx) = by_name.get(n.as_str()) {
+                out.insert(idx);
+            }
+        }
+        Tm::VecLit(items) | Tm::TupTy(items) | Tm::Tup(items) => {
+            for item in items {
+                collect_direct_callees(item, by_name, out);
+            }
+        }
+        Tm::PrimOp(_, args) | Tm::Ind(_, args) | Tm::Ctor(_, _, args) => {
+            for arg in args {
+                collect_direct_callees(arg, by_name, out);
+            }
+        }
+        Tm::Lam { dom, body, .. } => {
+            collect_direct_callees(dom, by_name, out);
+            collect_direct_callees(body, by_name, out);
+        }
+        Tm::Pi { dom, cod, .. } => {
+            collect_direct_callees(dom, by_name, out);
+            collect_direct_callees(cod, by_name, out);
+        }
+        Tm::Io(t) | Tm::IoPure(t) | Tm::Proj(t, _) | Tm::Refl(t) => {
+            collect_direct_callees(t, by_name, out);
+        }
+        Tm::IoBind { m, k } => {
+            collect_direct_callees(m, by_name, out);
+            collect_direct_callees(k, by_name, out);
+        }
+        Tm::Extern { args, .. } => {
+            for arg in args {
+                collect_direct_callees(arg, by_name, out);
+            }
+        }
+        Tm::Match {
+            motive,
+            scrut,
+            branches,
+        } => {
+            collect_direct_callees(motive, by_name, out);
+            collect_direct_callees(scrut, by_name, out);
+            for branch in branches {
+                collect_direct_callees(&branch.body, by_name, out);
+            }
+        }
+        Tm::Eq(a, b, c) => {
+            collect_direct_callees(a, by_name, out);
+            collect_direct_callees(b, by_name, out);
+            collect_direct_callees(c, by_name, out);
+        }
+        Tm::J {
+            ty,
+            lhs,
+            rhs,
+            proof,
+            motive,
+            refl_case,
+        } => {
+            collect_direct_callees(ty, by_name, out);
+            collect_direct_callees(lhs, by_name, out);
+            collect_direct_callees(rhs, by_name, out);
+            collect_direct_callees(proof, by_name, out);
+            collect_direct_callees(motive, by_name, out);
+            collect_direct_callees(refl_case, by_name, out);
+        }
+        Tm::Var(_) | Tm::Type(_) | Tm::Prop | Tm::PrimTy(_) | Tm::PrimLit(_) => {}
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EdgeRel {
+    Equal,
+    Less,
+    Unknown,
+}
+
+struct Edge {
+    caller: usize,
+    callee: usize,
+    rels: Vec<EdgeRel>,
+}
+
+fn check_group(members: &[Member]) -> Result<()> {
+    let mut arities: HashMap<&str, usize> = HashMap::new();
+    let mut indices: HashMap<&str, usize> = HashMap::new();
+    for (i, m) in members.iter().enumerate() {
+        arities.insert(&m.name, m.arity);
+        indices.insert(&m.name, i);
+    }
+    for m in members {
+        check_occurrences(&m.name, &arities, &m.body)?;
+    }
+
+    let mut edges: Vec<Edge> = Vec::new();
+    for (caller, m) in members.iter().enumerate() {
+        let (doms, inner) = peel_lams(&m.body, m.arity)?;
+        for (k, dom) in doms.iter().enumerate() {
+            let env: Env = (0..k).map(|_| fresh(m.arity)).collect();
+            check_calls(&indices, caller, m.arity, dom, &env, &mut edges)?;
+        }
+        let mut env: Env = (0..m.arity).map(|_| fresh(m.arity)).collect();
+        for (idx, entry) in env.iter_mut().enumerate() {
+            let k = m.arity - 1 - idx;
+            entry.rels[k] = Rel::Equal;
+        }
+        check_calls(&indices, caller, m.arity, inner, &env, &mut edges)?;
+    }
+    if edges.is_empty() {
+        return Ok(());
+    }
+
+    let mut max_arity = 0;
+    for m in members {
+        max_arity = max_arity.max(m.arity);
+    }
+    let mut found = false;
+    for k in 0..max_arity {
+        if members.iter().any(|m| m.arity <= k) {
+            continue;
+        }
+        let mut valid = true;
+        for edge in &edges {
+            match edge.rels.get(k).copied().unwrap_or(EdgeRel::Unknown) {
+                EdgeRel::Unknown => {
+                    valid = false;
+                    break;
+                }
+                EdgeRel::Equal | EdgeRel::Less => {}
+            }
+        }
+        if !valid {
+            continue;
+        }
+        // The non-decreasing (equal) call edges must be acyclic, so every
+        // cycle in the group contains a strict decrease at position `k`.
+        let n = members.len();
+        let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for edge in &edges {
+            if edge.rels.get(k).copied() == Some(EdgeRel::Equal) {
+                adj[edge.caller].push(edge.callee);
+            }
+        }
+        let mut state = vec![0u8; n];
+        let mut stack: Vec<usize> = Vec::new();
+        fn cycle(
+            v: usize,
+            adj: &[Vec<usize>],
+            state: &mut [u8],
+            stack: &mut Vec<usize>,
+        ) -> Option<Vec<usize>> {
+            state[v] = 1;
+            stack.push(v);
+            for &w in &adj[v] {
+                if state[w] == 1 {
+                    let pos = stack.iter().position(|&x| x == w).unwrap_or(0);
+                    let mut path = stack[pos..].to_vec();
+                    path.push(w);
+                    return Some(path);
+                }
+                if state[w] == 0
+                    && let Some(p) = cycle(w, adj, state, stack)
+                {
+                    return Some(p);
+                }
+            }
+            stack.pop();
+            state[v] = 2;
+            None
+        }
+        let mut cycle_path = None;
+        for v in 0..n {
+            if state[v] == 0
+                && let Some(p) = cycle(v, &adj, &mut state, &mut stack)
+            {
+                cycle_path = Some(p);
+                break;
+            }
+        }
+        if cycle_path.is_some() {
+            valid = false;
+        }
+        if valid {
+            found = true;
+            break;
+        }
+    }
+    if !found {
+        return Err(Error::new(
+            "recursive calls do not decrease a single consistent parameter position",
+        ));
+    }
+    Ok(())
+}
+
+/// Beta-reduce single-use `let`/block bindings for checking.
 fn inline_lets(tm: &RcTm) -> RcTm {
     match &**tm {
         Tm::VecLit(items) => rc(Tm::VecLit(items.iter().map(inline_lets).collect())),
@@ -90,8 +429,6 @@ fn inline_lets(tm: &RcTm) -> RcTm {
             if let Tm::Lam { body, .. } = &*f
                 && count_var(body, 0, 0) == 1
             {
-                // Beta-reduce: lift the argument over the removed binder, then
-                // shift the result back down.
                 let lifted = crate::core::shift(&a, 1, 0);
                 let reduced = crate::core::subst(body, 0, &lifted);
                 return inline_lets(&crate::core::shift(&reduced, -1, 0));
@@ -224,111 +561,93 @@ fn spine(tm: &RcTm) -> (&RcTm, Vec<&RcTm>) {
     (cur, args)
 }
 
-fn check_occurrences(name: &str, arity: usize, tm: &RcTm) -> Result<()> {
+fn check_occurrences(_caller: &str, arities: &HashMap<&str, usize>, tm: &RcTm) -> Result<()> {
     match &**tm {
-        Tm::VecLit(items) => {
-            for item in items {
-                check_occurrences(name, arity, item)?;
-            }
-            Ok(())
-        }
         Tm::App(..) => {
             let (head, args) = spine(tm);
             if let Tm::Const(n) = &**head
-                && n == name
+                && let Some(&arity) = arities.get(n.as_str())
             {
                 if args.len() != arity {
                     return Err(Error::new(format!(
                         "recursive call to `{}` has {} argument(s), but it takes {}",
-                        name,
+                        n,
                         args.len(),
                         arity
                     )));
                 }
                 for arg in args {
-                    check_occurrences(name, arity, arg)?;
+                    check_occurrences(_caller, arities, arg)?;
                 }
                 Ok(())
             } else {
-                check_occurrences(name, arity, head)?;
+                check_occurrences(_caller, arities, head)?;
                 for arg in args {
-                    check_occurrences(name, arity, arg)?;
+                    check_occurrences(_caller, arities, arg)?;
                 }
                 Ok(())
             }
         }
-        Tm::Const(n) if n == name => {
-            if arity == 0 {
-                // A nullary recursive reference is a nullary call. The
-                // decreasing check rejects it because nothing can decrease.
+        Tm::Const(n) if arities.contains_key(n.as_str()) => {
+            if arities[n.as_str()] == 0 {
                 Ok(())
             } else {
                 Err(Error::new(format!(
                     "recursive function `{}` is used as a value; recursive calls must be fully applied",
-                    name
+                    n
                 )))
             }
         }
-        Tm::Var(_) | Tm::Const(_) | Tm::Type(_) | Tm::Prop | Tm::PrimTy(_) | Tm::PrimLit(_) => {
-            Ok(())
-        }
-        Tm::PrimOp(_, args) => {
-            for arg in args {
-                check_occurrences(name, arity, arg)?;
+        Tm::VecLit(items) | Tm::TupTy(items) | Tm::Tup(items) => {
+            for item in items {
+                check_occurrences(_caller, arities, item)?;
             }
             Ok(())
         }
-        Tm::Io(t) => check_occurrences(name, arity, t),
-        Tm::IoPure(v) => check_occurrences(name, arity, v),
+        Tm::PrimOp(_, args) | Tm::Ind(_, args) | Tm::Ctor(_, _, args) => {
+            for arg in args {
+                check_occurrences(_caller, arities, arg)?;
+            }
+            Ok(())
+        }
+        Tm::Lam { dom, body, .. } => {
+            check_occurrences(_caller, arities, dom)?;
+            check_occurrences(_caller, arities, body)
+        }
+        Tm::Pi { dom, cod, .. } => {
+            check_occurrences(_caller, arities, dom)?;
+            check_occurrences(_caller, arities, cod)
+        }
+        Tm::Io(t) | Tm::IoPure(t) | Tm::Proj(t, _) | Tm::Refl(t) => {
+            check_occurrences(_caller, arities, t)
+        }
         Tm::IoBind { m, k } => {
-            check_occurrences(name, arity, m)?;
-            check_occurrences(name, arity, k)
+            check_occurrences(_caller, arities, m)?;
+            check_occurrences(_caller, arities, k)
         }
         Tm::Extern { args, .. } => {
             for arg in args {
-                check_occurrences(name, arity, arg)?;
+                check_occurrences(_caller, arities, arg)?;
             }
             Ok(())
         }
-        Tm::Pi { dom, cod, .. } => {
-            check_occurrences(name, arity, dom)?;
-            check_occurrences(name, arity, cod)
-        }
-        Tm::Lam { dom, body, .. } => {
-            check_occurrences(name, arity, dom)?;
-            check_occurrences(name, arity, body)
-        }
-        Tm::Ind(_, args) | Tm::Ctor(_, _, args) => {
-            for arg in args {
-                check_occurrences(name, arity, arg)?;
-            }
-            Ok(())
-        }
-        Tm::TupTy(items) | Tm::Tup(items) => {
-            for item in items {
-                check_occurrences(name, arity, item)?;
-            }
-            Ok(())
-        }
-        Tm::Proj(scrut, _) => check_occurrences(name, arity, scrut),
         Tm::Match {
             motive,
             scrut,
             branches,
         } => {
-            check_occurrences(name, arity, motive)?;
-            check_occurrences(name, arity, scrut)?;
+            check_occurrences(_caller, arities, motive)?;
+            check_occurrences(_caller, arities, scrut)?;
             for branch in branches {
-                check_occurrences(name, arity, &branch.body)?;
+                check_occurrences(_caller, arities, &branch.body)?;
             }
             Ok(())
         }
         Tm::Eq(a, b, c) => {
-            check_occurrences(name, arity, a)?;
-            check_occurrences(name, arity, b)?;
-            check_occurrences(name, arity, c)
+            check_occurrences(_caller, arities, a)?;
+            check_occurrences(_caller, arities, b)?;
+            check_occurrences(_caller, arities, c)
         }
-        Tm::Refl(a) => check_occurrences(name, arity, a),
         Tm::J {
             ty,
             lhs,
@@ -337,61 +656,17 @@ fn check_occurrences(name: &str, arity: usize, tm: &RcTm) -> Result<()> {
             motive,
             refl_case,
         } => {
-            check_occurrences(name, arity, ty)?;
-            check_occurrences(name, arity, lhs)?;
-            check_occurrences(name, arity, rhs)?;
-            check_occurrences(name, arity, proof)?;
-            check_occurrences(name, arity, motive)?;
-            check_occurrences(name, arity, refl_case)
+            check_occurrences(_caller, arities, ty)?;
+            check_occurrences(_caller, arities, lhs)?;
+            check_occurrences(_caller, arities, rhs)?;
+            check_occurrences(_caller, arities, proof)?;
+            check_occurrences(_caller, arities, motive)?;
+            check_occurrences(_caller, arities, refl_case)
+        }
+        Tm::Var(_) | Tm::Const(_) | Tm::Type(_) | Tm::Prop | Tm::PrimTy(_) | Tm::PrimLit(_) => {
+            Ok(())
         }
     }
-}
-
-fn check_decreasing(name: &str, arity: usize, body: &RcTm) -> Result<()> {
-    let mut calls = Vec::new();
-    let (doms, inner) = peel_lams(body, arity)?;
-
-    // Domains are checked conservatively: no parameter is known to be smaller
-    // inside a later parameter's type.
-    for (k, dom) in doms.iter().enumerate() {
-        let env = vec![unknown(arity); k];
-        check_decreasing_tm(name, arity, dom, &env, &mut calls)?;
-    }
-
-    let mut env = vec![unknown(arity); arity];
-    for k in 0..arity {
-        // At the innermost body, `Var(arity - 1 - k)` is parameter `k`.
-        env[arity - 1 - k][k] = Rel::Equal;
-    }
-    check_decreasing_tm(name, arity, inner, &env, &mut calls)?;
-
-    if calls.is_empty() {
-        return Ok(());
-    }
-
-    let mut common: Option<Vec<usize>> = None;
-    for smaller in calls {
-        if smaller.is_empty() {
-            return Err(Error::new(format!(
-                "recursive call to `{}` is not structurally decreasing; no argument is a strict subterm of a parameter",
-                name
-            )));
-        }
-        common = Some(match common {
-            None => smaller,
-            Some(previous) => previous
-                .into_iter()
-                .filter(|i| smaller.contains(i))
-                .collect(),
-        });
-        if common.as_ref().is_some_and(|v| v.is_empty()) {
-            return Err(Error::new(format!(
-                "recursive calls to `{}` do not decrease in a single consistent argument position",
-                name
-            )));
-        }
-    }
-    Ok(())
 }
 
 fn peel_lams(mut tm: &RcTm, arity: usize) -> Result<(Vec<&RcTm>, &RcTm)> {
@@ -412,130 +687,116 @@ fn peel_lams(mut tm: &RcTm, arity: usize) -> Result<(Vec<&RcTm>, &RcTm)> {
     Ok((doms, tm))
 }
 
-fn check_decreasing_tm(
-    name: &str,
+fn check_calls(
+    indices: &HashMap<&str, usize>,
+    caller: usize,
     arity: usize,
     tm: &RcTm,
-    env: &[Rels],
-    calls: &mut Vec<Vec<usize>>,
+    env: &Env,
+    edges: &mut Vec<Edge>,
 ) -> Result<()> {
     match &**tm {
-        Tm::VecLit(items) => {
-            for item in items {
-                check_decreasing_tm(name, arity, item, env, calls)?;
-            }
-            Ok(())
-        }
         Tm::App(..) => {
             let (head, args) = spine(tm);
             if let Tm::Const(n) = &**head
-                && n == name
+                && indices.contains_key(n.as_str())
             {
-                if args.len() != arity {
-                    return Err(Error::new(format!(
-                        "recursive call to `{}` has {} argument(s), but it takes {}",
-                        name,
-                        args.len(),
-                        arity
-                    )));
-                }
-                let mut smaller = Vec::new();
-                for (i, arg) in args.iter().enumerate() {
-                    if i >= arity {
-                        break;
-                    }
-                    let rels = size_of(arg, env, arity);
-                    if rels[i] == Rel::Less {
-                        smaller.push(i);
-                    }
-                }
-                calls.push(smaller);
-                for arg in &args {
-                    check_decreasing_tm(name, arity, arg, env, calls)?;
+                record_call(indices, caller, arity, n, &args, env, edges)?;
+                for arg in args {
+                    check_calls(indices, caller, arity, arg, env, edges)?;
                 }
                 Ok(())
             } else {
-                check_decreasing_tm(name, arity, head, env, calls)?;
-                for arg in &args {
-                    check_decreasing_tm(name, arity, arg, env, calls)?;
+                check_calls(indices, caller, arity, head, env, edges)?;
+                for arg in args {
+                    check_calls(indices, caller, arity, arg, env, edges)?;
                 }
                 Ok(())
             }
         }
-        Tm::Const(n) if n == name => {
-            // A nullary recursive call: there is no argument that can be
-            // structurally smaller, so this can never be accepted.
-            if arity == 0 {
-                calls.push(Vec::new());
+        Tm::Const(n) if indices.get(n.as_str()).is_some() => {
+            record_call(indices, caller, arity, n, &[], env, edges)
+        }
+        Tm::VecLit(items) | Tm::TupTy(items) | Tm::Tup(items) => {
+            for item in items {
+                check_calls(indices, caller, arity, item, env, edges)?;
             }
             Ok(())
         }
-        Tm::Var(_) | Tm::Const(_) | Tm::Type(_) | Tm::Prop | Tm::PrimTy(_) | Tm::PrimLit(_) => {
-            Ok(())
-        }
-        Tm::PrimOp(_, args) => {
+        Tm::PrimOp(_, args) | Tm::Ind(_, args) | Tm::Ctor(_, _, args) => {
             for arg in args {
-                check_decreasing_tm(name, arity, arg, env, calls)?;
+                check_calls(indices, caller, arity, arg, env, edges)?;
             }
             Ok(())
         }
-        Tm::Io(t) => check_decreasing_tm(name, arity, t, env, calls),
-        Tm::IoPure(v) => check_decreasing_tm(name, arity, v, env, calls),
+        Tm::Lam { dom, body, .. } => {
+            check_calls(indices, caller, arity, dom, env, edges)?;
+            let mut inner = env.clone();
+            inner.insert(0, fresh(arity));
+            check_calls(indices, caller, arity, body, &inner, edges)
+        }
+        Tm::Pi { dom, cod, .. } => {
+            check_calls(indices, caller, arity, dom, env, edges)?;
+            let mut inner = env.clone();
+            inner.insert(0, fresh(arity));
+            check_calls(indices, caller, arity, cod, &inner, edges)
+        }
+        Tm::Io(t) | Tm::IoPure(t) | Tm::Proj(t, _) | Tm::Refl(t) => {
+            check_calls(indices, caller, arity, t, env, edges)
+        }
         Tm::IoBind { m, k } => {
-            check_decreasing_tm(name, arity, m, env, calls)?;
-            check_decreasing_tm(name, arity, k, env, calls)
+            check_calls(indices, caller, arity, m, env, edges)?;
+            check_calls(indices, caller, arity, k, env, edges)
         }
         Tm::Extern { args, .. } => {
             for arg in args {
-                check_decreasing_tm(name, arity, arg, env, calls)?;
+                check_calls(indices, caller, arity, arg, env, edges)?;
             }
             Ok(())
         }
-        Tm::Pi { dom, cod, .. } => {
-            check_decreasing_tm(name, arity, dom, env, calls)?;
-            check_decreasing_tm(name, arity, cod, &push_unknown(env, arity), calls)
-        }
-        Tm::Lam { dom, body, .. } => {
-            check_decreasing_tm(name, arity, dom, env, calls)?;
-            check_decreasing_tm(name, arity, body, &push_unknown(env, arity), calls)
-        }
-        Tm::Ind(_, args) | Tm::Ctor(_, _, args) => {
-            for arg in args {
-                check_decreasing_tm(name, arity, arg, env, calls)?;
-            }
-            Ok(())
-        }
-        Tm::TupTy(items) | Tm::Tup(items) => {
-            for item in items {
-                check_decreasing_tm(name, arity, item, env, calls)?;
-            }
-            Ok(())
-        }
-        Tm::Proj(scrut, _) => check_decreasing_tm(name, arity, scrut, env, calls),
         Tm::Match {
             motive,
             scrut,
             branches,
         } => {
-            check_decreasing_tm(name, arity, motive, env, calls)?;
-            check_decreasing_tm(name, arity, scrut, env, calls)?;
+            check_calls(indices, caller, arity, motive, env, edges)?;
+            check_calls(indices, caller, arity, scrut, env, edges)?;
             let scrut_rels = size_of(scrut, env, arity);
-            let field_rels = field_rels(&scrut_rels);
+            let fields = field_rels(&scrut_rels);
+            let guard = comparison_zero_var(scrut);
             for branch in branches {
-                let mut inner = env.to_vec();
+                let mut inner = env.clone();
                 for _ in 0..branch.binders {
-                    inner.insert(0, field_rels.clone());
+                    inner.insert(
+                        0,
+                        Entry {
+                            rels: fields.clone(),
+                            nonzero: false,
+                        },
+                    );
                 }
-                check_decreasing_tm(name, arity, &branch.body, &inner, calls)?;
+                if let Some((v, true_nonzero, false_nonzero)) = guard {
+                    let proves_nonzero = if is_true_branch(&branch.ctor) {
+                        true_nonzero
+                    } else {
+                        false_nonzero
+                    };
+                    if proves_nonzero {
+                        let idx = v + branch.binders;
+                        if let Some(entry) = inner.get_mut(idx) {
+                            entry.nonzero = true;
+                        }
+                    }
+                }
+                check_calls(indices, caller, arity, &branch.body, &inner, edges)?;
             }
             Ok(())
         }
         Tm::Eq(a, b, c) => {
-            check_decreasing_tm(name, arity, a, env, calls)?;
-            check_decreasing_tm(name, arity, b, env, calls)?;
-            check_decreasing_tm(name, arity, c, env, calls)
+            check_calls(indices, caller, arity, a, env, edges)?;
+            check_calls(indices, caller, arity, b, env, edges)?;
+            check_calls(indices, caller, arity, c, env, edges)
         }
-        Tm::Refl(a) => check_decreasing_tm(name, arity, a, env, calls),
         Tm::J {
             ty,
             lhs,
@@ -544,21 +805,49 @@ fn check_decreasing_tm(
             motive,
             refl_case,
         } => {
-            check_decreasing_tm(name, arity, ty, env, calls)?;
-            check_decreasing_tm(name, arity, lhs, env, calls)?;
-            check_decreasing_tm(name, arity, rhs, env, calls)?;
-            check_decreasing_tm(name, arity, proof, env, calls)?;
-            check_decreasing_tm(name, arity, motive, env, calls)?;
-            check_decreasing_tm(name, arity, refl_case, env, calls)
+            check_calls(indices, caller, arity, ty, env, edges)?;
+            check_calls(indices, caller, arity, lhs, env, edges)?;
+            check_calls(indices, caller, arity, rhs, env, edges)?;
+            check_calls(indices, caller, arity, proof, env, edges)?;
+            check_calls(indices, caller, arity, motive, env, edges)?;
+            check_calls(indices, caller, arity, refl_case, env, edges)
+        }
+        Tm::Var(_) | Tm::Const(_) | Tm::Type(_) | Tm::Prop | Tm::PrimTy(_) | Tm::PrimLit(_) => {
+            Ok(())
         }
     }
 }
 
-fn push_unknown(env: &[Rels], arity: usize) -> Vec<Rels> {
-    let mut inner = Vec::with_capacity(env.len() + 1);
-    inner.push(unknown(arity));
-    inner.extend_from_slice(env);
-    inner
+fn record_call(
+    indices: &HashMap<&str, usize>,
+    caller: usize,
+    arity: usize,
+    name: &str,
+    args: &[&RcTm],
+    env: &Env,
+    edges: &mut Vec<Edge>,
+) -> Result<()> {
+    let callee = *indices.get(name).expect("callee must be in group");
+    let mut rels = Vec::new();
+    for (i, arg) in args.iter().enumerate() {
+        let arg_rels = size_of(arg, env, arity);
+        let rel = if i < arity {
+            match arg_rels.get(i).copied().unwrap_or(Rel::Unknown) {
+                Rel::Less => EdgeRel::Less,
+                Rel::Equal => EdgeRel::Equal,
+                Rel::Unknown => EdgeRel::Unknown,
+            }
+        } else {
+            EdgeRel::Unknown
+        };
+        rels.push(rel);
+    }
+    edges.push(Edge {
+        caller,
+        callee,
+        rels,
+    });
+    Ok(())
 }
 
 fn field_rels(scrut: &Rels) -> Rels {
@@ -571,37 +860,91 @@ fn field_rels(scrut: &Rels) -> Rels {
         .collect()
 }
 
+fn is_true_branch(ctor: &str) -> bool {
+    ctor == "True" || ctor.ends_with("::True")
+}
+
+fn is_u32_zero(tm: &Tm) -> bool {
+    matches!(tm, Tm::PrimLit(PrimLit::U32(0)))
+}
+
+fn is_u32_one(tm: &Tm) -> bool {
+    matches!(tm, Tm::PrimLit(PrimLit::U32(1)))
+}
+
+/// If `scrut` is a zero comparison, return the variable and whether the
+/// True/False branches prove it non-zero.
+fn comparison_zero_var(scrut: &RcTm) -> Option<(usize, bool, bool)> {
+    if let Tm::PrimOp(op, args) = &**scrut
+        && args.len() == 2
+    {
+        if let (Tm::Var(i), zero) = (&*args[0], &*args[1])
+            && is_u32_zero(zero)
+        {
+            match op {
+                PrimOp::Eq => return Some((*i, false, true)),
+                PrimOp::Ne => return Some((*i, true, false)),
+                PrimOp::Gt => return Some((*i, true, false)),
+                _ => {}
+            }
+        }
+        if let (zero, Tm::Var(i)) = (&*args[0], &*args[1])
+            && is_u32_zero(zero)
+        {
+            match op {
+                PrimOp::Eq => return Some((*i, false, true)),
+                PrimOp::Ne => return Some((*i, true, false)),
+                PrimOp::Lt => return Some((*i, true, false)),
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
 /// Compute the structural relation of an expression to the parameters. Only
-/// variables and applied lambdas can have a known relation; everything else is
-/// conservative.
-fn size_of(tm: &RcTm, env: &[Rels], arity: usize) -> Rels {
+/// variables, beta-redexes, and guarded machine-word decrements carry a
+/// relation; everything else is conservative.
+fn size_of(tm: &RcTm, env: &Env, arity: usize) -> Rels {
     match &**tm {
-        Tm::Var(i) => env.get(*i).cloned().unwrap_or_else(|| unknown(arity)),
+        Tm::Var(i) => env
+            .get(*i)
+            .map(|e| e.rels.clone())
+            .unwrap_or_else(|| unknown(arity)),
         Tm::App(f, a) => {
             if let Tm::Lam { body, .. } = &**f {
-                let arg = size_of(a, env, arity);
-                let mut inner = Vec::with_capacity(env.len() + 1);
-                inner.push(arg);
-                inner.extend_from_slice(env);
+                let arg_rels = size_of(a, env, arity);
+                let arg_nonzero = match &**a {
+                    Tm::Var(i) => env.get(*i).is_some_and(|e| e.nonzero),
+                    _ => false,
+                };
+                let mut inner = env.clone();
+                inner.insert(
+                    0,
+                    Entry {
+                        rels: arg_rels,
+                        nonzero: arg_nonzero,
+                    },
+                );
                 size_of(body, &inner, arity)
             } else {
                 unknown(arity)
             }
         }
-        // A machine-word budget decrement `x - 1` is treated as a strict
-        // decrease. Fuel is operational: running out is an error, never an
-        // acceptance, so this does not weaken the logical termination check.
-        Tm::PrimOp(crate::core::PrimOp::Sub, args)
-            if args.len() == 2
-                && matches!(&*args[1], Tm::PrimLit(crate::core::PrimLit::U32(1))) =>
-        {
-            size_of(&args[0], env, arity)
-                .into_iter()
-                .map(|r| match r {
-                    Rel::Equal | Rel::Less => Rel::Less,
-                    Rel::Unknown => Rel::Unknown,
-                })
-                .collect()
+        Tm::PrimOp(PrimOp::Sub, args) if args.len() == 2 && is_u32_one(&args[1]) => {
+            if let Tm::Var(i) = &*args[0]
+                && env.get(*i).is_some_and(|e| e.nonzero)
+            {
+                let base = &env[*i].rels;
+                base.iter()
+                    .map(|r| match r {
+                        Rel::Equal | Rel::Less => Rel::Less,
+                        Rel::Unknown => Rel::Unknown,
+                    })
+                    .collect()
+            } else {
+                unknown(arity)
+            }
         }
         _ => unknown(arity),
     }

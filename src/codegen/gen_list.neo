@@ -210,7 +210,9 @@ pub fn gen_closure_app(
     env: List[U32],
     next: U32
 ): Result[Gen, LowerError] {
-    if codegen::shapes::count_args(args) >= caps {
+    if fuel == 0u32 {
+        Err(LowerError::LErOutOfFuel)
+    } else if codegen::shapes::count_args(args) >= caps {
         let fields = take_args(1000u32, caps, args)
         let rest = drop_args(1000u32, caps, args)
         let size = 8u32 + 4u32 * caps
@@ -445,64 +447,70 @@ pub fn gen_do_read(
     env: List[U32],
     next: U32
 ): Result[Gen, LowerError] {
-    if args is
-        Cons(path, Nil) {
-            if codegen::gen_app::gen(
-                fuel - 1u32,
-                path,
-                ctors,
-                entries,
-                lits,
-                tag_base,
-                env,
-                next,
-                False
-            ) is
-                Err(e) {
-                    Err(e)
-                }
-                Ok(compiled) {
-                    if compiled is
-                        Gen::G(path_code, next_one) {
-                            if ctor_index_named(ctors, "Ok") is
-                                Err(e) { Err(e) }
-                                Ok(ok_idx) {
-                                    if ctor_index_named(ctors, "Err") is
-                                        Err(e) { Err(e) }
-                                        Ok(err_idx) {
-                                            if io_error_cells(ctors, tag_base) is
-                                                Err(e) { Err(e) }
-                                                Ok(cells) {
-                                                    Ok(
-                                                        Gen::G(
-                                                            codegen::emit::code_append(
-                                                                path_code,
-                                                                codegen::literals::code_chunk(
-                                                                    codegen::ops::i32_const(ok_idx)
-                                                                        .concat(
+    if fuel == 0u32 {
+        Err(LowerError::LErOutOfFuel)
+    } else {
+        if args is
+            Cons(path, Nil) {
+                if codegen::gen_app::gen(
+                    fuel - 1u32,
+                    path,
+                    ctors,
+                    entries,
+                    lits,
+                    tag_base,
+                    env,
+                    next,
+                    False
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(compiled) {
+                        if compiled is
+                            Gen::G(path_code, next_one) {
+                                if ctor_index_named(ctors, "Ok") is
+                                    Err(e) { Err(e) }
+                                    Ok(ok_idx) {
+                                        if ctor_index_named(ctors, "Err") is
+                                            Err(e) { Err(e) }
+                                            Ok(err_idx) {
+                                                if io_error_cells(ctors, tag_base) is
+                                                    Err(e) { Err(e) }
+                                                    Ok(cells) {
+                                                        Ok(
+                                                            Gen::G(
+                                                                codegen::emit::code_append(
+                                                                    path_code,
+                                                                    codegen::literals::code_chunk(
                                                                         codegen::ops::i32_const(
-                                                                            err_idx
+                                                                            ok_idx
+                                                                        )
+                                                                            .concat(
+                                                                            codegen::ops::i32_const(
+                                                                                err_idx
+                                                                            )
+                                                                        )
+                                                                            .concat(cells)
+                                                                            .concat(
+                                                                            codegen::ops::call(
+                                                                                io::read_index()
+                                                                            )
                                                                         )
                                                                     )
-                                                                        .concat(cells)
-                                                                        .concat(
-                                                                        codegen::ops::call(
-                                                                            io::read_index()
-                                                                        )
-                                                                    )
-                                                                )
-                                                            ),
-                                                            next_one
+                                                                ),
+                                                                next_one
+                                                            )
                                                         )
-                                                    )
-                                                }
-                                        }
-                                }
-                        }
-                }
-        }
-        Nil { Err(LowerError::LErCallArity) }
-        Cons(_, _) { Err(LowerError::LErCallArity) }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+            Nil { Err(LowerError::LErCallArity) }
+            Cons(_, _) { Err(LowerError::LErCallArity) }
+    }
 }
 
 pub fn gen_do_write(
@@ -515,111 +523,120 @@ pub fn gen_do_write(
     env: List[U32],
     next: U32
 ): Result[Gen, LowerError] {
-    if args is
-        Cons(path, Cons(data, Nil)) {
-            if codegen::gen_app::gen(
-                fuel - 1u32,
-                path,
-                ctors,
-                entries,
-                lits,
-                tag_base,
-                env,
-                next,
-                False
-            ) is
-                Err(e) {
-                    Err(e)
-                }
-                Ok(path_compiled) {
-                    if path_compiled is
-                        Gen::G(path_code, next_one) {
-                            if codegen::gen_app::gen(
-                                fuel - 1u32,
-                                data,
-                                ctors,
-                                entries,
-                                lits,
-                                tag_base,
-                                env,
-                                next_one,
-                                False
-                            ) is
-                                Err(e) {
-                                    Err(e)
-                                }
-                                Ok(data_compiled) {
-                                    if data_compiled is
-                                        Gen::G(data_code, next_two) {
-                                            if ctor_index_named(ctors, "Ok") is
-                                                Err(e) { Err(e) }
-                                                Ok(ok_idx) {
-                                                    if ctor_index_named(ctors, "Err") is
-                                                        Err(e) { Err(e) }
-                                                        Ok(err_idx) {
-                                                            if codegen::gen_prim::ctor_tag(
-                                                                ctors,
-                                                                "Unit"
-                                                            ) is
-                                                                None {
-                                                                    Err(LowerError::LErCtorMissing)
-                                                                }
-                                                                Some(unit_tag) {
-                                                                    if io_error_cells(
-                                                                        ctors,
-                                                                        tag_base
-                                                                    ) is
-                                                                        Err(e) { Err(e) }
-                                                                        Ok(cells) {
-                                                                            Ok(
-                                                                                Gen::G(
-                                                                                    codegen::emit::code_append(
+    if fuel == 0u32 {
+        Err(LowerError::LErOutOfFuel)
+    } else {
+        if args is
+            Cons(path, Cons(data, Nil)) {
+                if codegen::gen_app::gen(
+                    fuel - 1u32,
+                    path,
+                    ctors,
+                    entries,
+                    lits,
+                    tag_base,
+                    env,
+                    next,
+                    False
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(path_compiled) {
+                        if path_compiled is
+                            Gen::G(path_code, next_one) {
+                                if codegen::gen_app::gen(
+                                    fuel - 1u32,
+                                    data,
+                                    ctors,
+                                    entries,
+                                    lits,
+                                    tag_base,
+                                    env,
+                                    next_one,
+                                    False
+                                ) is
+                                    Err(e) {
+                                        Err(e)
+                                    }
+                                    Ok(data_compiled) {
+                                        if data_compiled is
+                                            Gen::G(data_code, next_two) {
+                                                if ctor_index_named(ctors, "Ok") is
+                                                    Err(e) { Err(e) }
+                                                    Ok(ok_idx) {
+                                                        if ctor_index_named(
+                                                            ctors,
+                                                            "Err"
+                                                        ) is
+                                                            Err(e) { Err(e) }
+                                                            Ok(err_idx) {
+                                                                if codegen::gen_prim::ctor_tag(
+                                                                    ctors,
+                                                                    "Unit"
+                                                                ) is
+                                                                    None {
+                                                                        Err(
+                                                                            LowerError::LErCtorMissing
+                                                                        )
+                                                                    }
+                                                                    Some(unit_tag) {
+                                                                        if io_error_cells(
+                                                                            ctors,
+                                                                            tag_base
+                                                                        ) is
+                                                                            Err(e) { Err(e) }
+                                                                            Ok(cells) {
+                                                                                Ok(
+                                                                                    Gen::G(
                                                                                         codegen::emit::code_append(
-                                                                                            path_code,
-                                                                                            data_code
-                                                                                        ),
-                                                                                        codegen::literals::code_chunk(
-                                                                                            codegen::ops::i32_const(
-                                                                                                ok_idx
-                                                                                            )
-                                                                                                .concat(
+                                                                                            codegen::emit::code_append(
+                                                                                                path_code,
+                                                                                                data_code
+                                                                                            ),
+                                                                                            codegen::literals::code_chunk(
                                                                                                 codegen::ops::i32_const(
-                                                                                                    err_idx
+                                                                                                    ok_idx
                                                                                                 )
-                                                                                            )
-                                                                                                .concat(
-                                                                                                codegen::ops::i32_const(
-                                                                                                    codegen::gen_core::tag_cell(
-                                                                                                        tag_base,
-                                                                                                        unit_tag
+                                                                                                    .concat(
+                                                                                                    codegen::ops::i32_const(
+                                                                                                        err_idx
+                                                                                                    )
+                                                                                                )
+                                                                                                    .concat(
+                                                                                                    codegen::ops::i32_const(
+                                                                                                        codegen::gen_core::tag_cell(
+                                                                                                            tag_base,
+                                                                                                            unit_tag
+                                                                                                        )
+                                                                                                    )
+                                                                                                )
+                                                                                                    .concat(
+                                                                                                    cells
+                                                                                                )
+                                                                                                    .concat(
+                                                                                                    codegen::ops::call(
+                                                                                                        io::write_index()
                                                                                                     )
                                                                                                 )
                                                                                             )
-                                                                                                .concat(
-                                                                                                cells
-                                                                                            )
-                                                                                                .concat(
-                                                                                                codegen::ops::call(
-                                                                                                    io::write_index()
-                                                                                                )
-                                                                                            )
-                                                                                        )
-                                                                                    ),
-                                                                                    next_two
+                                                                                        ),
+                                                                                        next_two
+                                                                                    )
                                                                                 )
-                                                                            )
-                                                                        }
-                                                                }
-                                                        }
-                                                }
-                                        }
-                                }
-                        }
-                }
-        }
-        Nil { Err(LowerError::LErCallArity) }
-        Cons(_, _) { Err(LowerError::LErCallArity) }
-        Cons(_, Cons(_, _)) { Err(LowerError::LErCallArity) }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+            Nil { Err(LowerError::LErCallArity) }
+            Cons(_, _) { Err(LowerError::LErCallArity) }
+            Cons(_, Cons(_, _)) { Err(LowerError::LErCallArity) }
+    }
 }
 
 pub fn gen_do_stream(
@@ -633,109 +650,118 @@ pub fn gen_do_stream(
     next: U32,
     stream: U32
 ): Result[Gen, LowerError] {
-    if args is
-        Cons(data, Nil) {
-            if codegen::gen_app::gen(
-                fuel - 1u32,
-                data,
-                ctors,
-                entries,
-                lits,
-                tag_base,
-                env,
-                next,
-                False
-            ) is
-                Err(e) {
-                    Err(e)
-                }
-                Ok(compiled) {
-                    if compiled is
-                        Gen::G(data_code, next_one) {
-                            if ctor_index_named(ctors, "Ok") is
-                                Err(e) { Err(e) }
-                                Ok(ok_idx) {
-                                    if ctor_index_named(ctors, "Err") is
-                                        Err(e) { Err(e) }
-                                        Ok(err_idx) {
-                                            if codegen::gen_prim::ctor_tag(ctors, "Unit") is
-                                                None {
-                                                    Err(LowerError::LErCtorMissing)
-                                                }
-                                                Some(unit_tag) {
-                                                    if codegen::gen_prim::ctor_tag(
-                                                        ctors,
-                                                        "Closed"
-                                                    ) is
-                                                        None {
-                                                            Err(LowerError::LErCtorMissing)
-                                                        }
-                                                        Some(closed_tag) {
-                                                            if codegen::gen_prim::ctor_tag(
-                                                                ctors,
-                                                                "Failed"
-                                                            ) is
-                                                                None {
-                                                                    Err(LowerError::LErCtorMissing)
-                                                                }
-                                                                Some(failed_tag) {
-                                                                    Ok(
-                                                                        Gen::G(
-                                                                            codegen::emit::code_append(
-                                                                                data_code,
-                                                                                codegen::literals::code_chunk(
-                                                                                    codegen::ops::i32_const(
-                                                                                        ok_idx
-                                                                                    )
-                                                                                        .concat(
-                                                                                        codegen::ops::i32_const(
-                                                                                            err_idx
-                                                                                        )
-                                                                                    )
-                                                                                        .concat(
-                                                                                        codegen::ops::i32_const(
-                                                                                            codegen::gen_core::tag_cell(
-                                                                                                tag_base,
-                                                                                                unit_tag
-                                                                                            )
-                                                                                        )
-                                                                                    )
-                                                                                        .concat(
-                                                                                        codegen::ops::i32_const(
-                                                                                            codegen::gen_core::tag_cell(
-                                                                                                tag_base,
-                                                                                                closed_tag
-                                                                                            )
-                                                                                        )
-                                                                                    )
-                                                                                        .concat(
-                                                                                        codegen::ops::i32_const(
-                                                                                            codegen::gen_core::tag_cell(
-                                                                                                tag_base,
-                                                                                                failed_tag
-                                                                                            )
-                                                                                        )
-                                                                                    )
-                                                                                        .concat(
-                                                                                        codegen::ops::call(
-                                                                                            stream
-                                                                                        )
-                                                                                    )
-                                                                                )
-                                                                            ),
-                                                                            next_one
+    if fuel == 0u32 {
+        Err(LowerError::LErOutOfFuel)
+    } else {
+        if args is
+            Cons(data, Nil) {
+                if codegen::gen_app::gen(
+                    fuel - 1u32,
+                    data,
+                    ctors,
+                    entries,
+                    lits,
+                    tag_base,
+                    env,
+                    next,
+                    False
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(compiled) {
+                        if compiled is
+                            Gen::G(data_code, next_one) {
+                                if ctor_index_named(ctors, "Ok") is
+                                    Err(e) { Err(e) }
+                                    Ok(ok_idx) {
+                                        if ctor_index_named(ctors, "Err") is
+                                            Err(e) { Err(e) }
+                                            Ok(err_idx) {
+                                                if codegen::gen_prim::ctor_tag(
+                                                    ctors,
+                                                    "Unit"
+                                                ) is
+                                                    None {
+                                                        Err(LowerError::LErCtorMissing)
+                                                    }
+                                                    Some(unit_tag) {
+                                                        if codegen::gen_prim::ctor_tag(
+                                                            ctors,
+                                                            "Closed"
+                                                        ) is
+                                                            None {
+                                                                Err(LowerError::LErCtorMissing)
+                                                            }
+                                                            Some(closed_tag) {
+                                                                if codegen::gen_prim::ctor_tag(
+                                                                    ctors,
+                                                                    "Failed"
+                                                                ) is
+                                                                    None {
+                                                                        Err(
+                                                                            LowerError::LErCtorMissing
                                                                         )
-                                                                    )
-                                                                }
-                                                        }
-                                                }
-                                        }
-                                }
-                        }
-                }
-        }
-        Nil { Err(LowerError::LErCallArity) }
-        Cons(_, _) { Err(LowerError::LErCallArity) }
+                                                                    }
+                                                                    Some(failed_tag) {
+                                                                        Ok(
+                                                                            Gen::G(
+                                                                                codegen::emit::code_append(
+                                                                                    data_code,
+                                                                                    codegen::literals::code_chunk(
+                                                                                        codegen::ops::i32_const(
+                                                                                            ok_idx
+                                                                                        )
+                                                                                            .concat(
+                                                                                            codegen::ops::i32_const(
+                                                                                                err_idx
+                                                                                            )
+                                                                                        )
+                                                                                            .concat(
+                                                                                            codegen::ops::i32_const(
+                                                                                                codegen::gen_core::tag_cell(
+                                                                                                    tag_base,
+                                                                                                    unit_tag
+                                                                                                )
+                                                                                            )
+                                                                                        )
+                                                                                            .concat(
+                                                                                            codegen::ops::i32_const(
+                                                                                                codegen::gen_core::tag_cell(
+                                                                                                    tag_base,
+                                                                                                    closed_tag
+                                                                                                )
+                                                                                            )
+                                                                                        )
+                                                                                            .concat(
+                                                                                            codegen::ops::i32_const(
+                                                                                                codegen::gen_core::tag_cell(
+                                                                                                    tag_base,
+                                                                                                    failed_tag
+                                                                                                )
+                                                                                            )
+                                                                                        )
+                                                                                            .concat(
+                                                                                            codegen::ops::call(
+                                                                                                stream
+                                                                                            )
+                                                                                        )
+                                                                                    )
+                                                                                ),
+                                                                                next_one
+                                                                            )
+                                                                        )
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+            Nil { Err(LowerError::LErCallArity) }
+            Cons(_, _) { Err(LowerError::LErCallArity) }
+    }
 }
 
 pub fn gen_do_dir_list(
@@ -748,99 +774,106 @@ pub fn gen_do_dir_list(
     env: List[U32],
     next: U32
 ): Result[Gen, LowerError] {
-    if args is
-        Cons(path, Nil) {
-            if codegen::gen_app::gen(
-                fuel - 1u32,
-                path,
-                ctors,
-                entries,
-                lits,
-                tag_base,
-                env,
-                next,
-                False
-            ) is
-                Err(e) {
-                    Err(e)
-                }
-                Ok(compiled) {
-                    if compiled is
-                        Gen::G(path_code, next_one) {
-                            if ctor_index_named(ctors, "Ok") is
-                                Err(e) { Err(e) }
-                                Ok(ok_idx) {
-                                    if ctor_index_named(ctors, "Err") is
-                                        Err(e) { Err(e) }
-                                        Ok(err_idx) {
-                                            if codegen::gen_prim::ctor_tag(ctors, "Nil") is
-                                                None {
-                                                    Err(LowerError::LErCtorMissing)
-                                                }
-                                                Some(nil_tag) {
-                                                    if codegen::gen_prim::ctor_tag(
-                                                        ctors,
-                                                        "Cons"
-                                                    ) is
-                                                        None {
-                                                            Err(LowerError::LErCtorMissing)
-                                                        }
-                                                        Some(cons_tag) {
-                                                            if io_error_cells(
-                                                                ctors,
-                                                                tag_base
-                                                            ) is
-                                                                Err(e) { Err(e) }
-                                                                Ok(cells) {
-                                                                    Ok(
-                                                                        Gen::G(
-                                                                            codegen::emit::code_append(
-                                                                                path_code,
-                                                                                codegen::literals::code_chunk(
-                                                                                    codegen::ops::i32_const(
-                                                                                        ok_idx
-                                                                                    )
-                                                                                        .concat(
+    if fuel == 0u32 {
+        Err(LowerError::LErOutOfFuel)
+    } else {
+        if args is
+            Cons(path, Nil) {
+                if codegen::gen_app::gen(
+                    fuel - 1u32,
+                    path,
+                    ctors,
+                    entries,
+                    lits,
+                    tag_base,
+                    env,
+                    next,
+                    False
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(compiled) {
+                        if compiled is
+                            Gen::G(path_code, next_one) {
+                                if ctor_index_named(ctors, "Ok") is
+                                    Err(e) { Err(e) }
+                                    Ok(ok_idx) {
+                                        if ctor_index_named(ctors, "Err") is
+                                            Err(e) { Err(e) }
+                                            Ok(err_idx) {
+                                                if codegen::gen_prim::ctor_tag(
+                                                    ctors,
+                                                    "Nil"
+                                                ) is
+                                                    None {
+                                                        Err(LowerError::LErCtorMissing)
+                                                    }
+                                                    Some(nil_tag) {
+                                                        if codegen::gen_prim::ctor_tag(
+                                                            ctors,
+                                                            "Cons"
+                                                        ) is
+                                                            None {
+                                                                Err(LowerError::LErCtorMissing)
+                                                            }
+                                                            Some(cons_tag) {
+                                                                if io_error_cells(
+                                                                    ctors,
+                                                                    tag_base
+                                                                ) is
+                                                                    Err(e) { Err(e) }
+                                                                    Ok(cells) {
+                                                                        Ok(
+                                                                            Gen::G(
+                                                                                codegen::emit::code_append(
+                                                                                    path_code,
+                                                                                    codegen::literals::code_chunk(
                                                                                         codegen::ops::i32_const(
-                                                                                            err_idx
+                                                                                            ok_idx
                                                                                         )
-                                                                                    )
-                                                                                        .concat(
-                                                                                        codegen::ops::i32_const(
-                                                                                            codegen::gen_core::tag_cell(
-                                                                                                tag_base,
-                                                                                                nil_tag
+                                                                                            .concat(
+                                                                                            codegen::ops::i32_const(
+                                                                                                err_idx
+                                                                                            )
+                                                                                        )
+                                                                                            .concat(
+                                                                                            codegen::ops::i32_const(
+                                                                                                codegen::gen_core::tag_cell(
+                                                                                                    tag_base,
+                                                                                                    nil_tag
+                                                                                                )
+                                                                                            )
+                                                                                        )
+                                                                                            .concat(
+                                                                                            codegen::ops::i32_const(
+                                                                                                cons_tag
+                                                                                            )
+                                                                                        )
+                                                                                            .concat(
+                                                                                            cells
+                                                                                        )
+                                                                                            .concat(
+                                                                                            codegen::ops::call(
+                                                                                                io::dir_list_index()
                                                                                             )
                                                                                         )
                                                                                     )
-                                                                                        .concat(
-                                                                                        codegen::ops::i32_const(
-                                                                                            cons_tag
-                                                                                        )
-                                                                                    )
-                                                                                        .concat(
-                                                                                        cells
-                                                                                    )
-                                                                                        .concat(
-                                                                                        codegen::ops::call(
-                                                                                            io::dir_list_index()
-                                                                                        )
-                                                                                    )
-                                                                                )
-                                                                            ),
-                                                                            next_one
+                                                                                ),
+                                                                                next_one
+                                                                            )
                                                                         )
-                                                                    )
-                                                                }
-                                                        }
-                                                }
-                                        }
-                                }
-                        }
-                }
-        }
-        Nil { Err(LowerError::LErCallArity) }
-        Cons(_, _) { Err(LowerError::LErCallArity) }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+            Nil { Err(LowerError::LErCallArity) }
+            Cons(_, _) { Err(LowerError::LErCallArity) }
+    }
 }
 
 pub fn gen_do(
@@ -854,7 +887,9 @@ pub fn gen_do(
     env: List[U32],
     next: U32
 ): Result[Gen, LowerError] {
-    if name == "do:env::args" {
+    if fuel == 0u32 {
+        Err(LowerError::LErOutOfFuel)
+    } else if name == "do:env::args" {
         if codegen::gen_prim::ctor_tag(ctors, "Nil") is
             None { Err(LowerError::LErCtorMissing) }
             Some(nil_tag) {
