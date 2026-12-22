@@ -1,0 +1,248 @@
+use super::position::Span
+use super::lexer
+use kernel::core::show::show_u32
+
+enum LineSet {
+    LSome(Bytes)
+    LNone
+}
+
+fn file_name(fuel: U32, id: U32, files: List[String]): String {
+    if fuel == 0u32 { "" } else if files is
+        Nil { "" }
+        Cons(name, rest) { if id == 0u32 { name } else { file_name(fuel - 1u32, id - 1u32, rest) } }
+}
+
+fn line_end(fuel: U32, bytes: Bytes, index: U32): U32 {
+    if fuel == 0u32 {
+        bytes.length()
+    } else if index >= bytes.length() {
+        bytes.length()
+    } else if bytes.get(index) == 10u32 {
+        index
+    } else {
+        line_end(fuel - 1u32, bytes, index + 1u32)
+    }
+}
+
+fn find_line(
+    fuel: U32,
+    bytes: Bytes,
+    index: U32,
+    current_file: String,
+    current_line: U32,
+    target_file: String,
+    target_line: U32
+): LineSet {
+    if fuel == 0u32 {
+        LineSet::LNone
+    } else if index >= bytes.length() {
+        LineSet::LNone
+    } else {
+        let end = line_end(100000u32, bytes, index)
+        let next = if end < bytes.length() { end + 1u32 } else { end }
+        let line = bytes.slice(index, end)
+        if lexer::core::file_marker(line, 0u32) is
+            Some(mark) {
+                if mark is
+                    lexer::FileMark::MFile(path) {
+                        find_line(fuel - 1u32, bytes, next, path, 1u32, target_file, target_line)
+                    }
+                    lexer::FileMark::MLine(line_no, path) {
+                        find_line(fuel - 1u32, bytes, next, path, line_no, target_file, target_line)
+                    }
+            }
+            None {
+                if current_file == target_file {
+                    if current_line == target_line {
+                        LineSet::LSome(line)
+                    } else {
+                        find_line(
+                            fuel - 1u32,
+                            bytes,
+                            next,
+                            current_file,
+                            current_line + 1u32,
+                            target_file,
+                            target_line
+                        )
+                    }
+                } else {
+                    find_line(
+                        fuel - 1u32,
+                        bytes,
+                        next,
+                        current_file,
+                        current_line + 1u32,
+                        target_file,
+                        target_line
+                    )
+                }
+            }
+    }
+}
+
+fn find_tab(fuel: U32, line: Bytes, index: U32, end: U32): U32 {
+    if fuel == 0u32 {
+        end
+    } else if index >= end {
+        end
+    } else if line.get(index) == 9u32 {
+        index
+    } else {
+        find_tab(fuel - 1u32, line, index + 1u32, end)
+    }
+}
+
+fn segment_text(bytes: Bytes): String {
+    if bytes.to_str() is
+        Ok(text) { text }
+        Err(_) { "<invalid UTF-8>" }
+}
+
+fn expand_tabs(fuel: U32, line: Bytes, index: U32, end: U32, acc: String): String {
+    if fuel == 0u32 {
+        acc
+    } else if index >= end {
+        acc.concat(segment_text(line.slice(index, end)))
+    } else {
+        let tab = find_tab(100000u32, line, index, end)
+        let head = acc.concat(segment_text(line.slice(index, tab)))
+        if tab >= end {
+            head
+        } else {
+            expand_tabs(fuel - 1u32, line, tab + 1u32, end, head.concat("    "))
+        }
+    }
+}
+
+fn trim_end(fuel: U32, text: String): String {
+    if fuel == 0u32 {
+        text
+    } else if text.length() == 0u32 {
+        text
+    } else {
+        let last = text.to_bytes().get(text.length() - 1u32)
+        if last == 32u32 {
+            trim_end(fuel - 1u32, text.slice(0u32, text.length() - 1u32))
+        } else if last == 9u32 {
+            trim_end(fuel - 1u32, text.slice(0u32, text.length() - 1u32))
+        } else if last == 13u32 {
+            trim_end(fuel - 1u32, text.slice(0u32, text.length() - 1u32))
+        } else {
+            text
+        }
+    }
+}
+
+fn repeat_char(fuel: U32, count: U32, ch: String, acc: String): String {
+    if fuel == 0u32 {
+        acc
+    } else if count == 0u32 {
+        acc
+    } else {
+        repeat_char(fuel - 1u32, count - 1u32, ch, acc.concat(ch))
+    }
+}
+
+fn visual_col(fuel: U32, line: Bytes, limit: U32, index: U32, width: U32): U32 {
+    if fuel == 0u32 {
+        width
+    } else if index >= limit {
+        width
+    } else if index >= line.length() {
+        width
+    } else if line.get(index) == 9u32 {
+        visual_col(fuel - 1u32, line, limit, index + 1u32, width + 4u32)
+    } else {
+        visual_col(fuel - 1u32, line, limit, index + 1u32, width + 1u32)
+    }
+}
+
+fn clamp_col(col: U32, limit: U32): U32 {
+    if col == 0u32 { 0u32 } else if col > limit { limit } else { col }
+}
+
+fn render_with_line(
+    path: String,
+    line_no: U32,
+    col: U32,
+    end_line: U32,
+    end_col: U32,
+    line: Bytes,
+    message: String
+): String {
+    let line_len = line.length()
+    let text = trim_end(100000u32, expand_tabs(100000u32, line, 0u32, line_len, ""))
+    let start_byte = if col == 0u32 { 0u32 } else { col - 1u32 }
+    let start_byte = if start_byte > line_len { line_len } else { start_byte }
+    let raw_end = if end_line != line_no {
+        line_len
+    } else if end_col == 0u32 {
+        line_len
+    } else {
+        end_col - 1u32
+    }
+    let raw_end = if raw_end > line_len { line_len } else { raw_end }
+    let raw_end = if raw_end < start_byte { start_byte } else { raw_end }
+    let indent = visual_col(100000u32, line, start_byte, 0u32, 0u32)
+    let end_width = visual_col(100000u32, line, raw_end, 0u32, 0u32)
+    let width = if end_width > indent { end_width - indent } else { 1u32 }
+    let num = show_u32(20u32, line_no)
+    let col_text = show_u32(20u32, col)
+    let loc = (path.concat(":").concat(num).concat(":").concat(col_text))
+    let gutter = num.length()
+    let blank_bar = repeat_char(20u32, gutter + 1u32, " ", "").concat("|")
+    let source_row = if text == "" { num.concat(" |") } else { num.concat(" | ").concat(text) }
+    let caret_row = (
+        repeat_char(1000u32, gutter + 1u32, " ", "")
+            .concat("| ")
+            .concat(repeat_char(1000u32, indent, " ", ""))
+            .concat(repeat_char(1000u32, width, "^", ""))
+    )
+    (
+        "error: "
+            .concat(message)
+            .concat("\n --> ")
+            .concat(loc)
+            .concat("\n")
+            .concat(blank_bar)
+            .concat("\n")
+            .concat(source_row)
+            .concat("\n")
+            .concat(caret_row)
+    )
+}
+
+pub fn render_error(bytes: Bytes, files: List[String], message: String, span: Span): String {
+    if span is
+        Span::SAt(file, line, col, end_line, end_col) {
+            let path = file_name(1000u32, file, files)
+            if find_line(
+                100000u32,
+                bytes,
+                0u32,
+                "",
+                1u32,
+                path,
+                line
+            ) is
+                LineSet::LSome(line_bytes) {
+                    render_with_line(path, line, col, end_line, end_col, line_bytes, message)
+                }
+                LineSet::LNone {
+                    (
+                        "error: "
+                            .concat(message)
+                            .concat("\n --> ")
+                            .concat(path)
+                            .concat(":")
+                            .concat(show_u32(20u32, line))
+                            .concat(":")
+                            .concat(show_u32(20u32, col))
+                    )
+                }
+        }
+        Span::SNone { "error: ".concat(message) }
+        Span::SByte(_, _) { "error: ".concat(message) }
+}

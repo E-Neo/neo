@@ -2,6 +2,8 @@
 
 use frontend::entry
 use frontend::loader
+use frontend::diagnostic
+use frontend::position::Span
 use frontend::source
 use frontend::source::bytes_len_via_list
 use frontend::resolve::CtorKey
@@ -80,4 +82,33 @@ pub fn demo_ambiguous_ctor(): U32 {
                         }
                 }
         }
+}
+
+pub fn demo_diagnostic_render(): U32 {
+    let source = b"//@file demo.neo\nfn main(): IO[U32] {\n  IO::pure(nope)\n}\n"
+    let span = Span::SAt(0u32, 2u32, 12u32, 2u32, 16u32)
+    let expected =
+        "error: unknown name `nope`\n --> demo.neo:2:12\n  |\n2 |   IO::pure(nope)\n  |            ^^^^"
+    let rendered = diagnostic::render_error(
+        source,
+        Cons("demo.neo", Nil),
+        "unknown name `nope`",
+        span
+    )
+    if rendered == expected { 1u32 } else { 0u32 }
+}
+
+pub fn demo_diagnostic_restore(): U32 {
+    let source = (
+        b"//@file main.neo\nmod child {\n//@file child.neo\nfn f(): U32 { 0u32 }\n//@line 2 main.neo\n  )\n"
+    )
+    let span = Span::SAt(0u32, 2u32, 3u32, 2u32, 4u32)
+    let expected = "error: bad token\n --> main.neo:2:3\n  |\n2 |   )\n  |   ^"
+    let rendered = diagnostic::render_error(
+        source,
+        Cons("main.neo", Cons("child.neo", Nil)),
+        "bad token",
+        span
+    )
+    if rendered == expected { 1u32 } else { 0u32 }
 }

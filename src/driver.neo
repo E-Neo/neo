@@ -41,12 +41,27 @@ fn after_spliced(
         Ok(component) { IO::bind(file::write(output, component), after_write) }
 }
 
+fn lower_error_report(source: Bytes, e: codegen::LowerError): String {
+    if e is
+        codegen::LowerError::LErElab(err) { elab::render_error(source, err) }
+        codegen::LowerError::LErOutOfFuel { "error: code generation ran out of fuel" }
+        codegen::LowerError::LErUnsupported { "error: unsupported construct for code generation" }
+        codegen::LowerError::LErUnbound { "error: unbound name in code generation" }
+        codegen::LowerError::LErCallArity { "error: call arity mismatch" }
+        codegen::LowerError::LErNoEntry { "error: missing `main` function" }
+        codegen::LowerError::LErCtorMissing { "error: missing constructor in code generation" }
+        codegen::LowerError::LErMissingName(name) {
+            "error: missing name `".concat(name).concat("`")
+        }
+}
+
 fn after_compiled(
     output: String,
+    source: Bytes,
     compiled: Result[Bytes, codegen::LowerError]
 ): IO[Result[U32, IoError]] {
     if compiled is
-        Err(e) { fail(codegen::lower_message(e)) }
+        Err(e) { stop(lower_error_report(source, e)) }
         Ok(core) {
             after_spliced(output, codegen::component::splice(codegen::shell::shell(), core))
         }
@@ -58,7 +73,7 @@ fn after_loaded(
 ): IO[Result[U32, IoError]] {
     if loaded is
         Err(e) { fail(frontend::loader::load_message(e)) }
-        Ok(bytes) { after_compiled(output, codegen::compile_source(100000u32, bytes)) }
+        Ok(bytes) { after_compiled(output, bytes, codegen::compile_source(100000u32, bytes)) }
 }
 
 fn after_read(output: String, source: String, r: Result[Bytes, IoError]): IO[Result[U32, IoError]] {
@@ -249,7 +264,11 @@ fn after_test_harness(
                     .concat(expanded)
                     .concat(test_registry(tests, Cons(harness_path, files)).to_bytes())
             )
-            after_compiled_tests(output, codegen::compile_source_tests(100000u32, combined))
+            after_compiled_tests(
+                output,
+                combined,
+                codegen::compile_source_tests(100000u32, combined)
+            )
         }
 }
 
@@ -260,7 +279,7 @@ fn after_test_parse(
     r: Result[frontend::parser::Source, frontend::parser::ParseError]
 ): IO[Result[U32, IoError]] {
     if r is
-        Err(e) { fail(elab::error_report(elab::ElabError::Parse(e))) }
+        Err(e) { stop(elab::render_error(expanded, elab::ElabError::Parse(e))) }
         Ok(frontend::parser::Source::Src(surf, files)) {
             let tests = frontend::testplan::collect_tests(
                 frontend::surface::program_items(surf),
@@ -356,10 +375,11 @@ fn after_test_args(rest: List[String]): IO[Result[U32, IoError]] {
 
 fn after_compiled_tests(
     output: String,
+    source: Bytes,
     compiled: Result[Bytes, codegen::LowerError]
 ): IO[Result[U32, IoError]] {
     if compiled is
-        Err(e) { fail(codegen::lower_message(e)) }
+        Err(e) { stop(lower_error_report(source, e)) }
         Ok(core) {
             after_spliced(output, codegen::component::splice(codegen::shell::shell(), core))
         }
@@ -749,7 +769,7 @@ fn lint_parse_report(source: String, e: frontend::parser::ParseError): String {
     if frontend::parser::parse_span(e) is
         Some(span) {
             if span is
-                frontend::position::Span::SAt(_, line, col) {
+                frontend::position::Span::SAt(_, line, col, _, _) {
                     (
                         source
                             .concat(":")

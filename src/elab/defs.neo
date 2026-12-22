@@ -1,5 +1,6 @@
 use super::super::frontend::entry
 use super::super::frontend::surface
+use super::super::frontend::position::Span
 use super::super::frontend::surface::Surf
 use super::super::frontend::resolve
 use super::super::kernel::core
@@ -454,6 +455,7 @@ pub fn defs_to_fns(defs: List[GlobalDef]): core::FnList {
 pub fn check_enum_positivity(
     fuel: U32,
     enums: List[EnumSig],
+    spans: List[Span],
     globals: fn(String) -> Option[core::EnumInfo]
 ): Result[Unit, ElabError] {
     if fuel == 0u32 {
@@ -462,11 +464,17 @@ pub fn check_enum_positivity(
         if enums is
             Nil { Ok(Unit) }
             Cons(EnumSig::ESig(name, _), rest) {
-                if core::positivity::check_positivity(globals, name) is
-                    Err(e) {
-                        Err(ElabError::Positivity(e))
+                if spans is
+                    Nil { Err(ElabError::Unsupported) }
+                    Cons(span, rest_spans) {
+                        if core::positivity::check_positivity(globals, name) is
+                            Err(e) {
+                                Err(elab::locate(span, ElabError::Positivity(e)))
+                            }
+                            Ok(Unit) {
+                                check_enum_positivity(fuel - 1u32, rest, rest_spans, globals)
+                            }
                     }
-                    Ok(Unit) { check_enum_positivity(fuel - 1u32, rest, globals) }
             }
     }
 }

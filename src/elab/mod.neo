@@ -98,8 +98,8 @@ fn file_name(fuel: U32, id: U32, files: List[String]): String {
 fn position_text(span: Span, files: List[String]): String {
     if span is
         Span::SNone { "" }
-        Span::SByte(pos) { "byte ".concat(core::show::show_u32(20u32, pos)) }
-        Span::SAt(file, line, col) {
+        Span::SByte(pos, _) { "byte ".concat(core::show::show_u32(20u32, pos)) }
+        Span::SAt(file, line, col, _, _) {
             let place = (
                 core::show::show_u32(20u32, line)
                     .concat(":")
@@ -447,6 +447,29 @@ pub fn error_message(e: ElabError): String {
 
 /// A one-line report: `file:line:col: message` when the failure carries a
 /// position, the bare message otherwise.
+pub fn diagnostic_files(e: ElabError): List[String] {
+    if e is
+        InFiles(files, _) { files }
+        Parse(err) { parser::parse_files(err) }
+        Located(_, inner) { diagnostic_files(inner) }
+        OutOfFuel { Nil }
+        Kernel(_) { Nil }
+        Unsupported { Nil }
+        Termination(_) { Nil }
+        Positivity(_) { Nil }
+        Trace(_) { Nil }
+        Message(_) { Nil }
+}
+
+pub fn render_error(source: Bytes, e: ElabError): String {
+    let message = error_message(e)
+    if error_position(e) is
+        Some(span) {
+            frontend::diagnostic::render_error(source, diagnostic_files(e), message, span)
+        }
+        None { "error: ".concat(message) }
+}
+
 pub fn error_report(e: ElabError): String {
     if e is
         InFiles(files, inner) {

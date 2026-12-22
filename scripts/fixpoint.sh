@@ -111,6 +111,27 @@ else
   fi
 fi
 
+echo "fixpoint: rich diagnostics"
+mkdir -p "$work/diagnostics"
+printf 'fn main(): IO[U32] {\n  IO::pure(nope)\n}\n' >"$work/diagnostics/name.neo"
+diag_status=0
+run_guest "$work/s2.wasm" build "$work/diagnostics/name.neo" -o "$work/diagnostics/name.wasm" \
+  >"$work/diagnostics/name.log" 2>&1 || diag_status=$?
+if [[ "$diag_status" -ne 1 ]]; then
+  fail "S2 rich diagnostic fixture exited $diag_status, expected 1"
+fi
+if ! has_message 'error: unknown name `nope`' "$work/diagnostics/name.log" \
+  || ! has_message "--> $work/diagnostics/name.neo:2:12" "$work/diagnostics/name.log" \
+  || ! has_message '2 |   IO::pure(nope)' "$work/diagnostics/name.log" \
+  || ! grep -q '^.*| *\^\+$' "$work/diagnostics/name.log"; then
+  fail "S2 rich diagnostic output is missing its span rendering"
+  sed 's/^/  /' "$work/diagnostics/name.log" >&2
+fi
+if grep -n '[[:blank:]]$' "$work/diagnostics/name.log" >/dev/null; then
+  fail "S2 diagnostic contains trailing whitespace"
+  sed 's/^/  /' "$work/diagnostics/name.log" >&2
+fi
+
 echo "fixpoint: loader diagnostics"
 loader_work="$work/loader"
 mkdir -p "$loader_work/missing" "$loader_work/ambig/m" "$loader_work/cycle" \
@@ -186,14 +207,14 @@ fi
 
 status=0
 run_loader_status s2 "$loader_work/childparse/main.neo" "$loader_work/childparse.s2.log" || status=$?
-if [[ "$status" -ne 1 ]] || ! has_message 'bad.neo:3:1:' "$loader_work/childparse.s2.log"; then
+if [[ "$status" -ne 1 ]] || ! has_message 'bad.neo:3:1' "$loader_work/childparse.s2.log"; then
   fail "S2 child module parse diagnostic is wrong"
   sed 's/^/  /' "$loader_work/childparse.s2.log" >&2
 fi
 
 status=0
 run_loader_status s2 "$loader_work/after/main.neo" "$loader_work/after.s2.log" || status=$?
-if [[ "$status" -ne 1 ]] || ! has_message 'main.neo:5:3:' "$loader_work/after.s2.log" \
+if [[ "$status" -ne 1 ]] || ! has_message 'main.neo:5:3' "$loader_work/after.s2.log" \
   || has_message 'child.neo' "$loader_work/after.s2.log"; then
   fail "S2 parent file position was not restored after a module"
   sed 's/^/  /' "$loader_work/after.s2.log" >&2

@@ -210,6 +210,7 @@ pub fn number_step(value: U32, byte: U32): Result[U32, LexError] {
 pub fn finish_number(
     bytes: Bytes,
     pos: U32,
+    start: U32,
     paren: U32,
     bracket: U32,
     acc: List[Lexeme],
@@ -220,7 +221,7 @@ pub fn finish_number(
             pos + 3u32,
             paren,
             bracket,
-            Cons(Lexeme::Lex(Token::TkNumU32(value), Span::SByte(pos)), acc),
+            Cons(Lexeme::Lex(Token::TkNumU32(value), Span::SByte(start, pos + 3u32)), acc),
             State::Normal
         )
     } else {
@@ -228,7 +229,7 @@ pub fn finish_number(
             pos,
             paren,
             bracket,
-            Cons(Lexeme::Lex(Token::TkNum(value), Span::SByte(pos)), acc),
+            Cons(Lexeme::Lex(Token::TkNum(value), Span::SByte(start, pos)), acc),
             State::Normal
         )
     }
@@ -236,6 +237,7 @@ pub fn finish_number(
 
 pub fn append_quote(
     pos: U32,
+    start: U32,
     paren: U32,
     bracket: U32,
     quote: Bytes,
@@ -243,7 +245,13 @@ pub fn append_quote(
     byte: U32,
     acc: List[Lexeme]
 ): Step {
-    Step::Go(pos + 1u32, paren, bracket, acc, State::Quoted(quote.concat(byte.to_byte()), is_bytes))
+    Step::Go(
+        pos + 1u32,
+        paren,
+        bracket,
+        acc,
+        State::Quoted(quote.concat(byte.to_byte()), is_bytes, start)
+    )
 }
 
 pub fn lex_punct(
@@ -261,7 +269,7 @@ pub fn lex_punct(
                 pos + 1u32,
                 paren + 1u32,
                 bracket,
-                Cons(Lexeme::Lex(Token::TkLParen, Span::SByte(pos)), acc),
+                Cons(Lexeme::Lex(Token::TkLParen, Span::SByte(pos, pos + 1u32)), acc),
                 State::Normal
             )
         )
@@ -271,7 +279,7 @@ pub fn lex_punct(
                 pos + 1u32,
                 dec(paren),
                 bracket,
-                Cons(Lexeme::Lex(Token::TkRParen, Span::SByte(pos)), acc),
+                Cons(Lexeme::Lex(Token::TkRParen, Span::SByte(pos, pos + 1u32)), acc),
                 State::Normal
             )
         )
@@ -281,7 +289,7 @@ pub fn lex_punct(
                 pos + 1u32,
                 paren,
                 bracket + 1u32,
-                Cons(Lexeme::Lex(Token::TkLBracket, Span::SByte(pos)), acc),
+                Cons(Lexeme::Lex(Token::TkLBracket, Span::SByte(pos, pos + 1u32)), acc),
                 State::Normal
             )
         )
@@ -291,7 +299,7 @@ pub fn lex_punct(
                 pos + 1u32,
                 paren,
                 dec(bracket),
-                Cons(Lexeme::Lex(Token::TkRBracket, Span::SByte(pos)), acc),
+                Cons(Lexeme::Lex(Token::TkRBracket, Span::SByte(pos, pos + 1u32)), acc),
                 State::Normal
             )
         )
@@ -301,7 +309,7 @@ pub fn lex_punct(
                 pos + 1u32,
                 paren,
                 bracket,
-                Cons(Lexeme::Lex(Token::TkLBrace, Span::SByte(pos)), acc),
+                Cons(Lexeme::Lex(Token::TkLBrace, Span::SByte(pos, pos + 1u32)), acc),
                 State::Normal
             )
         )
@@ -311,7 +319,7 @@ pub fn lex_punct(
                 pos + 1u32,
                 paren,
                 bracket,
-                Cons(Lexeme::Lex(Token::TkRBrace, Span::SByte(pos)), acc),
+                Cons(Lexeme::Lex(Token::TkRBrace, Span::SByte(pos, pos + 1u32)), acc),
                 State::Normal
             )
         )
@@ -321,7 +329,7 @@ pub fn lex_punct(
                 pos + 1u32,
                 paren,
                 bracket,
-                Cons(Lexeme::Lex(Token::TkComma, Span::SByte(pos)), acc),
+                Cons(Lexeme::Lex(Token::TkComma, Span::SByte(pos, pos + 1u32)), acc),
                 State::Normal
             )
         )
@@ -331,7 +339,7 @@ pub fn lex_punct(
                 pos + 1u32,
                 paren,
                 bracket,
-                Cons(Lexeme::Lex(Token::TkDot, Span::SByte(pos)), acc),
+                Cons(Lexeme::Lex(Token::TkDot, Span::SByte(pos, pos + 1u32)), acc),
                 State::Normal
             )
         )
@@ -341,7 +349,7 @@ pub fn lex_punct(
                 pos + 1u32,
                 paren,
                 bracket,
-                Cons(Lexeme::Lex(Token::TkSemicolon, Span::SByte(pos)), acc),
+                Cons(Lexeme::Lex(Token::TkSemicolon, Span::SByte(pos, pos + 1u32)), acc),
                 State::Normal
             )
         )
@@ -352,7 +360,7 @@ pub fn lex_punct(
                     pos + 2u32,
                     paren,
                     bracket,
-                    Cons(Lexeme::Lex(Token::TkColonColon, Span::SByte(pos)), acc),
+                    Cons(Lexeme::Lex(Token::TkColonColon, Span::SByte(pos, pos + 2u32)), acc),
                     State::Normal
                 )
             )
@@ -362,7 +370,7 @@ pub fn lex_punct(
                     pos + 1u32,
                     paren,
                     bracket,
-                    Cons(Lexeme::Lex(Token::TkColon, Span::SByte(pos)), acc),
+                    Cons(Lexeme::Lex(Token::TkColon, Span::SByte(pos, pos + 1u32)), acc),
                     State::Normal
                 )
             )
@@ -374,7 +382,7 @@ pub fn lex_punct(
                     pos + 2u32,
                     paren,
                     bracket,
-                    Cons(Lexeme::Lex(Token::TkEqEq, Span::SByte(pos)), acc),
+                    Cons(Lexeme::Lex(Token::TkEqEq, Span::SByte(pos, pos + 2u32)), acc),
                     State::Normal
                 )
             )
@@ -384,7 +392,7 @@ pub fn lex_punct(
                     pos + 2u32,
                     paren,
                     bracket,
-                    Cons(Lexeme::Lex(Token::TkFatArrow, Span::SByte(pos)), acc),
+                    Cons(Lexeme::Lex(Token::TkFatArrow, Span::SByte(pos, pos + 2u32)), acc),
                     State::Normal
                 )
             )
@@ -394,7 +402,7 @@ pub fn lex_punct(
                     pos + 1u32,
                     paren,
                     bracket,
-                    Cons(Lexeme::Lex(Token::TkEq, Span::SByte(pos)), acc),
+                    Cons(Lexeme::Lex(Token::TkEq, Span::SByte(pos, pos + 1u32)), acc),
                     State::Normal
                 )
             )
@@ -406,7 +414,7 @@ pub fn lex_punct(
                     pos + 2u32,
                     paren,
                     bracket,
-                    Cons(Lexeme::Lex(Token::TkArrow, Span::SByte(pos)), acc),
+                    Cons(Lexeme::Lex(Token::TkArrow, Span::SByte(pos, pos + 2u32)), acc),
                     State::Normal
                 )
             )
@@ -416,7 +424,7 @@ pub fn lex_punct(
                     pos + 1u32,
                     paren,
                     bracket,
-                    Cons(Lexeme::Lex(Token::TkMinus, Span::SByte(pos)), acc),
+                    Cons(Lexeme::Lex(Token::TkMinus, Span::SByte(pos, pos + 1u32)), acc),
                     State::Normal
                 )
             )
@@ -427,7 +435,7 @@ pub fn lex_punct(
                 pos + 1u32,
                 paren,
                 bracket,
-                Cons(Lexeme::Lex(Token::TkPlus, Span::SByte(pos)), acc),
+                Cons(Lexeme::Lex(Token::TkPlus, Span::SByte(pos, pos + 1u32)), acc),
                 State::Normal
             )
         )
@@ -437,7 +445,7 @@ pub fn lex_punct(
                 pos + 1u32,
                 paren,
                 bracket,
-                Cons(Lexeme::Lex(Token::TkStar, Span::SByte(pos)), acc),
+                Cons(Lexeme::Lex(Token::TkStar, Span::SByte(pos, pos + 1u32)), acc),
                 State::Normal
             )
         )
@@ -447,7 +455,7 @@ pub fn lex_punct(
                 pos + 1u32,
                 paren,
                 bracket,
-                Cons(Lexeme::Lex(Token::TkSlash, Span::SByte(pos)), acc),
+                Cons(Lexeme::Lex(Token::TkSlash, Span::SByte(pos, pos + 1u32)), acc),
                 State::Normal
             )
         )
@@ -457,7 +465,7 @@ pub fn lex_punct(
                 pos + 1u32,
                 paren,
                 bracket,
-                Cons(Lexeme::Lex(Token::TkPercent, Span::SByte(pos)), acc),
+                Cons(Lexeme::Lex(Token::TkPercent, Span::SByte(pos, pos + 1u32)), acc),
                 State::Normal
             )
         )
@@ -467,7 +475,7 @@ pub fn lex_punct(
                 pos + 1u32,
                 paren,
                 bracket,
-                Cons(Lexeme::Lex(Token::TkAmp, Span::SByte(pos)), acc),
+                Cons(Lexeme::Lex(Token::TkAmp, Span::SByte(pos, pos + 1u32)), acc),
                 State::Normal
             )
         )
@@ -477,7 +485,7 @@ pub fn lex_punct(
                 pos + 1u32,
                 paren,
                 bracket,
-                Cons(Lexeme::Lex(Token::TkPipe, Span::SByte(pos)), acc),
+                Cons(Lexeme::Lex(Token::TkPipe, Span::SByte(pos, pos + 1u32)), acc),
                 State::Normal
             )
         )
@@ -487,7 +495,7 @@ pub fn lex_punct(
                 pos + 1u32,
                 paren,
                 bracket,
-                Cons(Lexeme::Lex(Token::TkCaret, Span::SByte(pos)), acc),
+                Cons(Lexeme::Lex(Token::TkCaret, Span::SByte(pos, pos + 1u32)), acc),
                 State::Normal
             )
         )
@@ -498,7 +506,7 @@ pub fn lex_punct(
                     pos + 2u32,
                     paren,
                     bracket,
-                    Cons(Lexeme::Lex(Token::TkShl, Span::SByte(pos)), acc),
+                    Cons(Lexeme::Lex(Token::TkShl, Span::SByte(pos, pos + 2u32)), acc),
                     State::Normal
                 )
             )
@@ -508,7 +516,7 @@ pub fn lex_punct(
                     pos + 2u32,
                     paren,
                     bracket,
-                    Cons(Lexeme::Lex(Token::TkLe, Span::SByte(pos)), acc),
+                    Cons(Lexeme::Lex(Token::TkLe, Span::SByte(pos, pos + 2u32)), acc),
                     State::Normal
                 )
             )
@@ -518,7 +526,7 @@ pub fn lex_punct(
                     pos + 1u32,
                     paren,
                     bracket,
-                    Cons(Lexeme::Lex(Token::TkLt, Span::SByte(pos)), acc),
+                    Cons(Lexeme::Lex(Token::TkLt, Span::SByte(pos, pos + 1u32)), acc),
                     State::Normal
                 )
             )
@@ -530,7 +538,7 @@ pub fn lex_punct(
                     pos + 2u32,
                     paren,
                     bracket,
-                    Cons(Lexeme::Lex(Token::TkShr, Span::SByte(pos)), acc),
+                    Cons(Lexeme::Lex(Token::TkShr, Span::SByte(pos, pos + 2u32)), acc),
                     State::Normal
                 )
             )
@@ -540,7 +548,7 @@ pub fn lex_punct(
                     pos + 2u32,
                     paren,
                     bracket,
-                    Cons(Lexeme::Lex(Token::TkGe, Span::SByte(pos)), acc),
+                    Cons(Lexeme::Lex(Token::TkGe, Span::SByte(pos, pos + 2u32)), acc),
                     State::Normal
                 )
             )
@@ -550,7 +558,7 @@ pub fn lex_punct(
                     pos + 1u32,
                     paren,
                     bracket,
-                    Cons(Lexeme::Lex(Token::TkGt, Span::SByte(pos)), acc),
+                    Cons(Lexeme::Lex(Token::TkGt, Span::SByte(pos, pos + 1u32)), acc),
                     State::Normal
                 )
             )
@@ -561,7 +569,7 @@ pub fn lex_punct(
                 pos + 1u32,
                 paren,
                 bracket,
-                Cons(Lexeme::Lex(Token::TkHash, Span::SByte(pos)), acc),
+                Cons(Lexeme::Lex(Token::TkHash, Span::SByte(pos, pos + 1u32)), acc),
                 State::Normal
             )
         )
@@ -572,7 +580,7 @@ pub fn lex_punct(
                     pos + 2u32,
                     paren,
                     bracket,
-                    Cons(Lexeme::Lex(Token::TkNe, Span::SByte(pos)), acc),
+                    Cons(Lexeme::Lex(Token::TkNe, Span::SByte(pos, pos + 2u32)), acc),
                     State::Normal
                 )
             )
@@ -582,7 +590,7 @@ pub fn lex_punct(
                     pos + 1u32,
                     paren,
                     bracket,
-                    Cons(Lexeme::Lex(Token::TkBang, Span::SByte(pos)), acc),
+                    Cons(Lexeme::Lex(Token::TkBang, Span::SByte(pos, pos + 1u32)), acc),
                     State::Normal
                 )
             )

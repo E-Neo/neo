@@ -38,7 +38,7 @@ pub fn lex_full(
                         Ok(
                             LexOutcome::LDone(
                                 list_reverse[Lexeme](
-                                    Cons(Lexeme::Lex(Token::TkEof, Span::SByte(pos)), acc),
+                                    Cons(Lexeme::Lex(Token::TkEof, Span::SByte(pos, pos)), acc),
                                     Nil
                                 )
                             )
@@ -56,7 +56,13 @@ pub fn lex_full(
                                         pos + 1u32,
                                         paren,
                                         bracket,
-                                        Cons(Lexeme::Lex(Token::TkNewline, Span::SByte(pos)), acc),
+                                        Cons(
+                                            Lexeme::Lex(
+                                                Token::TkNewline,
+                                                Span::SByte(pos, pos + 1u32)
+                                            ),
+                                            acc
+                                        ),
                                         State::Normal
                                     )
                                 } else {
@@ -87,7 +93,10 @@ pub fn lex_full(
                                                 Cons(
                                                     Lexeme::Lex(
                                                         Token::TkFile(mark),
-                                                        Span::SByte(pos)
+                                                        Span::SByte(
+                                                            pos,
+                                                            marker_end(10000, bytes, pos + 2u32)
+                                                        )
                                                     ),
                                                     acc
                                                 ),
@@ -139,7 +148,7 @@ pub fn lex_full(
                                 paren,
                                 bracket,
                                 acc,
-                                State::Quoted(b"", False)
+                                State::Quoted(b"", False, pos)
                             )
                         } else if byte == 98u32 {
                             if pos + 1u32 < bytes.length() {
@@ -151,7 +160,7 @@ pub fn lex_full(
                                         paren,
                                         bracket,
                                         acc,
-                                        State::Quoted(b"", True)
+                                        State::Quoted(b"", True, pos)
                                     )
                                 } else {
                                     lex_full(k, bytes, pos, paren, bracket, acc, State::Ident(pos))
@@ -169,7 +178,7 @@ pub fn lex_full(
                                 paren,
                                 bracket,
                                 acc,
-                                State::Number(byte - 48u32)
+                                State::Number(byte - 48u32, pos)
                             )
                         } else {
                             if lex_punct(
@@ -186,11 +195,12 @@ pub fn lex_full(
                         }
                     }
                 }
-                State::Number(value) {
+                State::Number(value, start) {
                     if pos >= bytes.length() {
                         if finish_number(
                             bytes,
                             pos,
+                            start,
                             paren,
                             bracket,
                             acc,
@@ -210,12 +220,13 @@ pub fn lex_full(
                                     paren,
                                     bracket,
                                     acc,
-                                    State::Number(next)
+                                    State::Number(next, start)
                                 )
                             }
                     } else if finish_number(
                         bytes,
                         pos,
+                        start,
                         paren,
                         bracket,
                         acc,
@@ -235,7 +246,7 @@ pub fn lex_full(
                                     pos,
                                     paren,
                                     bracket,
-                                    Cons(Lexeme::Lex(keyword(text), Span::SByte(start)), acc),
+                                    Cons(Lexeme::Lex(keyword(text), Span::SByte(start, pos)), acc),
                                     State::Normal
                                 )
                             }
@@ -251,14 +262,14 @@ pub fn lex_full(
                                     pos,
                                     paren,
                                     bracket,
-                                    Cons(Lexeme::Lex(keyword(text), Span::SByte(start)), acc),
+                                    Cons(Lexeme::Lex(keyword(text), Span::SByte(start, pos)), acc),
                                     State::Normal
                                 )
                             }
                             Err(_) { Err(at(pos, LexError::BadUtf8)) }
                     }
                 }
-                State::Quoted(quote, is_bytes) {
+                State::Quoted(quote, is_bytes, start) {
                     if pos >= bytes.length() {
                         Err(at(pos, LexError::Unterminated))
                     } else {
@@ -271,7 +282,13 @@ pub fn lex_full(
                                     pos + 1u32,
                                     paren,
                                     bracket,
-                                    Cons(Lexeme::Lex(Token::TkBytes(quote), Span::SByte(pos)), acc),
+                                    Cons(
+                                        Lexeme::Lex(
+                                            Token::TkBytes(quote),
+                                            Span::SByte(start, pos + 1u32)
+                                        ),
+                                        acc
+                                    ),
                                     State::Normal
                                 )
                             } else {
@@ -281,7 +298,13 @@ pub fn lex_full(
                                     pos + 1u32,
                                     paren,
                                     bracket,
-                                    Cons(Lexeme::Lex(Token::TkStr(quote), Span::SByte(pos)), acc),
+                                    Cons(
+                                        Lexeme::Lex(
+                                            Token::TkStr(quote),
+                                            Span::SByte(start, pos + 1u32)
+                                        ),
+                                        acc
+                                    ),
                                     State::Normal
                                 )
                             }
@@ -295,13 +318,14 @@ pub fn lex_full(
                                 paren,
                                 bracket,
                                 acc,
-                                State::Escape(quote, is_bytes)
+                                State::Escape(quote, is_bytes, start)
                             )
                         } else if is_bytes {
                             if byte > 127u32 {
                                 Err(at(pos, LexError::BadEscape))
                             } else if append_quote(
                                 pos,
+                                start,
                                 paren,
                                 bracket,
                                 quote,
@@ -314,6 +338,7 @@ pub fn lex_full(
                                 }
                         } else if append_quote(
                             pos,
+                            start,
                             paren,
                             bracket,
                             quote,
@@ -326,7 +351,7 @@ pub fn lex_full(
                             }
                     }
                 }
-                State::Escape(quote, is_bytes) {
+                State::Escape(quote, is_bytes, start) {
                     if pos >= bytes.length() {
                         Err(at(pos, LexError::Unterminated))
                     } else {
@@ -334,6 +359,7 @@ pub fn lex_full(
                         if byte == 110u32 {
                             if append_quote(
                                 pos,
+                                start,
                                 paren,
                                 bracket,
                                 quote,
@@ -347,6 +373,7 @@ pub fn lex_full(
                         } else if byte == 116u32 {
                             if append_quote(
                                 pos,
+                                start,
                                 paren,
                                 bracket,
                                 quote,
@@ -360,6 +387,7 @@ pub fn lex_full(
                         } else if byte == 114u32 {
                             if append_quote(
                                 pos,
+                                start,
                                 paren,
                                 bracket,
                                 quote,
@@ -373,6 +401,7 @@ pub fn lex_full(
                         } else if byte == 92u32 {
                             if append_quote(
                                 pos,
+                                start,
                                 paren,
                                 bracket,
                                 quote,
@@ -386,6 +415,7 @@ pub fn lex_full(
                         } else if byte == 34u32 {
                             if append_quote(
                                 pos,
+                                start,
                                 paren,
                                 bracket,
                                 quote,
@@ -404,14 +434,14 @@ pub fn lex_full(
                                 paren,
                                 bracket,
                                 acc,
-                                State::Hex(quote, is_bytes, 0u32, 0u32)
+                                State::Hex(quote, is_bytes, 0u32, 0u32, start)
                             )
                         } else {
                             Err(at(pos, LexError::BadEscape))
                         }
                     }
                 }
-                State::Hex(quote, is_bytes, value, count) {
+                State::Hex(quote, is_bytes, value, count, start) {
                     if pos >= bytes.length() {
                         Err(at(pos, LexError::Unterminated))
                     } else {
@@ -426,13 +456,14 @@ pub fn lex_full(
                                 paren,
                                 bracket,
                                 acc,
-                                State::Hex(quote, is_bytes, digit, 1u32)
+                                State::Hex(quote, is_bytes, digit, 1u32, start)
                             )
                         } else {
                             let combined = value * 16u32 + digit
                             if is_bytes {
                                 if append_quote(
                                     pos,
+                                    start,
                                     paren,
                                     bracket,
                                     quote,
@@ -447,6 +478,7 @@ pub fn lex_full(
                                 Err(at(pos, LexError::BadEscape))
                             } else if append_quote(
                                 pos,
+                                start,
                                 paren,
                                 bracket,
                                 quote,
@@ -465,7 +497,7 @@ pub fn lex_full(
                         Ok(
                             LexOutcome::LDone(
                                 list_reverse[Lexeme](
-                                    Cons(Lexeme::Lex(Token::TkEof, Span::SByte(pos)), acc),
+                                    Cons(Lexeme::Lex(Token::TkEof, Span::SByte(pos, pos)), acc),
                                     Nil
                                 )
                             )
