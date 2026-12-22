@@ -111,6 +111,106 @@ else
   fi
 fi
 
+echo "fixpoint: loader diagnostics"
+loader_work="$work/loader"
+mkdir -p "$loader_work/missing" "$loader_work/ambig/m" "$loader_work/cycle" \
+  "$loader_work/childparse" "$loader_work/after" "$loader_work/comments" \
+  "$loader_work/crlf" "$loader_work/flat/m" "$loader_work/nested/m"
+printf 'mod nope;\nfn main(): IO[U32] { IO::pure(0u32) }\n' \
+  >"$loader_work/missing/main.neo"
+printf 'mod m;\nfn main(): IO[U32] { IO::pure(0u32) }\n' \
+  >"$loader_work/ambig/main.neo"
+printf 'pub fn a(): U32 { 1u32 }\n' >"$loader_work/ambig/m.neo"
+printf 'pub fn a(): U32 { 2u32 }\n' >"$loader_work/ambig/m/mod.neo"
+printf 'mod a;\nfn main(): IO[U32] { IO::pure(0u32) }\n' \
+  >"$loader_work/cycle/a.neo"
+printf 'mod bad;\nfn main(): IO[U32] { IO::pure(0u32) }\n' \
+  >"$loader_work/childparse/main.neo"
+printf 'fn bad(): U32 {\n  let x =\n}\n' >"$loader_work/childparse/bad.neo"
+printf 'mod child;\nfn main(): IO[U32] {\n  let x = 1u32\n  let y = 2u32\n  )\n}\n' \
+  >"$loader_work/after/main.neo"
+printf 'pub fn f(): U32 { 1u32 }\n' >"$loader_work/after/child.neo"
+printf 'pub mod m; // trailing comment\nfn main(): IO[U32] { IO::pure(m::value()) }\n' \
+  >"$loader_work/comments/main.neo"
+printf 'pub fn value(): U32 { 3u32 }\n' >"$loader_work/comments/m.neo"
+printf 'mod m;\r\nfn main(): IO[U32] { IO::pure(0u32) }\r\n' \
+  >"$loader_work/crlf/main.neo"
+printf 'pub fn value(): U32 { 4u32 }\n' >"$loader_work/crlf/m.neo"
+printf 'mod m;\nfn main(): IO[U32] { IO::pure(m::value()) }\n' \
+  >"$loader_work/flat/main.neo"
+printf 'mod child;\npub fn value(): U32 { child::v() }\n' >"$loader_work/flat/m.neo"
+printf 'pub fn v(): U32 { 9u32 }\n' >"$loader_work/flat/m/child.neo"
+printf 'mod m;\nfn main(): IO[U32] { IO::pure(m::value()) }\n' \
+  >"$loader_work/nested/main.neo"
+printf 'pub fn value(): U32 { 7u32 }\n' >"$loader_work/nested/m/mod.neo"
+
+run_loader_status() {
+  local stage="$1" file="$2" log="$3" status=0
+  if [[ "$stage" == "s0" ]]; then
+    "$stage0" build "$file" -o "$loader_work/out.wasm" >"$log" 2>&1 || status=$?
+  else
+    run_guest "$work/s2.wasm" build "$file" -o "$loader_work/out.wasm" >"$log" 2>&1 || status=$?
+  fi
+  return "$status"
+}
+
+status=0
+run_loader_status s0 "$loader_work/missing/main.neo" "$loader_work/missing.s0.log" || status=$?
+if [[ "$status" -ne 1 ]] || ! has_message 'cannot find module `nope`' "$loader_work/missing.s0.log"; then
+  fail "Stage 0 missing module diagnostic changed"
+  sed 's/^/  /' "$loader_work/missing.s0.log" >&2
+fi
+status=0
+run_loader_status s2 "$loader_work/missing/main.neo" "$loader_work/missing.s2.log" || status=$?
+if [[ "$status" -ne 1 ]] || ! has_message 'main.neo:1:1: cannot find module `nope`' "$loader_work/missing.s2.log"; then
+  fail "S2 missing module diagnostic is wrong"
+  sed 's/^/  /' "$loader_work/missing.s2.log" >&2
+fi
+
+status=0
+run_loader_status s2 "$loader_work/ambig/main.neo" "$loader_work/ambig.s2.log" || status=$?
+if [[ "$status" -ne 1 ]] || ! has_message 'module `m` is ambiguous' "$loader_work/ambig.s2.log" \
+  || ! has_message 'm.neo' "$loader_work/ambig.s2.log" \
+  || ! has_message 'm/mod.neo' "$loader_work/ambig.s2.log"; then
+  fail "S2 ambiguous module diagnostic is wrong"
+  sed 's/^/  /' "$loader_work/ambig.s2.log" >&2
+fi
+
+status=0
+run_loader_status s2 "$loader_work/cycle/a.neo" "$loader_work/cycle.s2.log" || status=$?
+if [[ "$status" -ne 1 ]] || ! has_message 'cyclic module files:' "$loader_work/cycle.s2.log" \
+  || ! has_message 'a.neo ->' "$loader_work/cycle.s2.log"; then
+  fail "S2 cyclic module diagnostic is wrong"
+  sed 's/^/  /' "$loader_work/cycle.s2.log" >&2
+fi
+
+status=0
+run_loader_status s2 "$loader_work/childparse/main.neo" "$loader_work/childparse.s2.log" || status=$?
+if [[ "$status" -ne 1 ]] || ! has_message 'bad.neo:3:1:' "$loader_work/childparse.s2.log"; then
+  fail "S2 child module parse diagnostic is wrong"
+  sed 's/^/  /' "$loader_work/childparse.s2.log" >&2
+fi
+
+status=0
+run_loader_status s2 "$loader_work/after/main.neo" "$loader_work/after.s2.log" || status=$?
+if [[ "$status" -ne 1 ]] || ! has_message 'main.neo:5:3:' "$loader_work/after.s2.log" \
+  || has_message 'child.neo' "$loader_work/after.s2.log"; then
+  fail "S2 parent file position was not restored after a module"
+  sed 's/^/  /' "$loader_work/after.s2.log" >&2
+fi
+
+for case_name in comments crlf flat nested; do
+  for stage in s0 s2; do
+    status=0
+    run_loader_status "$stage" "$loader_work/$case_name/main.neo" \
+      "$loader_work/$case_name.$stage.log" || status=$?
+    if [[ "$status" -ne 0 ]]; then
+      fail "$stage failed loader fixture '$case_name' (status $status)"
+      sed 's/^/  /' "$loader_work/$case_name.$stage.log" >&2
+    fi
+  done
+done
+
 echo "fixpoint: formatter and linter"
 fmt_root="$work/fmt-root"
 mkdir -p "$fmt_root"

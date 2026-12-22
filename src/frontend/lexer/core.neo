@@ -4,6 +4,7 @@ use super::LexError
 use super::Lexeme
 use super::State
 use super::Step
+use super::FileMark
 use super::Token
 
 pub fn is_space(byte: U32): Bool {
@@ -120,17 +121,66 @@ pub fn marker_end(fuel: Nat, bytes: Bytes, index: U32): U32 {
         }
 }
 
-pub fn file_marker(bytes: Bytes, pos: U32): Option[String] {
+fn digits_to_u32(fuel: U32, bytes: Bytes, index: U32, end: U32, acc: U32): Option[U32] {
+    if fuel == 0u32 {
+        None
+    } else if index >= end {
+        Some(acc)
+    } else {
+        let byte = bytes.get(index)
+        if byte >= 48u32 {
+            if byte <= 57u32 {
+                if acc > 429496729u32 {
+                    None
+                } else {
+                    digits_to_u32(fuel - 1u32, bytes, index + 1u32, end, acc * 10u32 + byte - 48u32)
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    }
+}
+
+fn next_space(fuel: U32, bytes: Bytes, index: U32, end: U32): U32 {
+    if fuel == 0u32 {
+        end
+    } else if index >= end {
+        end
+    } else if bytes.get(index) == 32u32 {
+        index
+    } else {
+        next_space(fuel - 1u32, bytes, index + 1u32, end)
+    }
+}
+
+pub fn file_marker(bytes: Bytes, pos: U32): Option[FileMark] {
     if pos + 8u32 <= bytes.length() {
         if bytes.slice(pos + 2u32, pos + 8u32).to_str() is
             Err(_) { None }
             Ok(text) {
                 if text == "@file " {
-                    if bytes.slice(pos + 8u32, marker_end(10000, bytes, pos + 8u32)).to_str() is
-                        Ok(path) {
-                            Some(path)
-                        }
-                        Err(_) { None }
+                    if marker_path(bytes, pos + 8u32) is
+                        Some(path) { Some(FileMark::MFile(path)) }
+                        None { None }
+                } else if text == "@line " {
+                    let end = marker_end(10000, bytes, pos + 2u32)
+                    let space = next_space(10000, bytes, pos + 8u32, end)
+                    if space < end {
+                        if digits_to_u32(20u32, bytes, pos + 8u32, space, 0u32) is
+                            Some(line) {
+                                if bytes.slice(space + 1u32, end).to_str() is
+                                    Ok(path) {
+                                        Some(FileMark::MLine(line, path))
+                                    }
+                                    Err(_) { None }
+                            }
+                            None { None }
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 }
@@ -138,6 +188,12 @@ pub fn file_marker(bytes: Bytes, pos: U32): Option[String] {
     } else {
         None
     }
+}
+
+fn marker_path(bytes: Bytes, index: U32): Option[String] {
+    if bytes.slice(index, marker_end(10000, bytes, index)).to_str() is
+        Ok(path) { Some(path) }
+        Err(_) { None }
 }
 
 pub fn number_step(value: U32, byte: U32): Result[U32, LexError] {

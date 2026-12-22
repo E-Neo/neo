@@ -1,6 +1,7 @@
 use super::super::position::Span
 use list_reverse
 use super::Annotated
+use super::FileMark
 use super::Lexeme
 use super::PosInfo
 use super::Token
@@ -22,16 +23,30 @@ pub fn scan_position(
         PosInfo::PInfo(file, line, col)
     } else {
         if file_marker(bytes, index) is
-            Some(path) {
-                scan_position(
-                    fuel - 1u32,
-                    bytes,
-                    marker_end(10000, bytes, index + 8u32) + 1u32,
-                    limit,
-                    path,
-                    1u32,
-                    1u32
-                )
+            Some(mark) {
+                if mark is
+                    FileMark::MFile(path) {
+                        scan_position(
+                            fuel - 1u32,
+                            bytes,
+                            marker_end(10000, bytes, index + 2u32) + 1u32,
+                            limit,
+                            path,
+                            1u32,
+                            1u32
+                        )
+                    }
+                    FileMark::MLine(line, path) {
+                        scan_position(
+                            fuel - 1u32,
+                            bytes,
+                            marker_end(10000, bytes, index + 2u32) + 1u32,
+                            limit,
+                            path,
+                            line,
+                            1u32
+                        )
+                    }
             }
             None {
                 if bytes.get(index) == 10u32 {
@@ -57,9 +72,77 @@ pub fn scan_to(fuel: U32, bytes: Bytes, from: U32, to: U32, line: U32, col: U32)
     }
 }
 
+fn token_mark(token: Token): Option[FileMark] {
+    if token is
+        Token::TkFile(mark) { Some(mark) }
+        Token::TkIdent(_) { None }
+        Token::TkNum(_) { None }
+        Token::TkNumU32(_) { None }
+        Token::TkStr(_) { None }
+        Token::TkBytes(_) { None }
+        Token::TkAs { None }
+        Token::TkEnum { None }
+        Token::TkExtern { None }
+        Token::TkFn { None }
+        Token::TkImpl { None }
+        Token::TkLet { None }
+        Token::TkIf { None }
+        Token::TkElse { None }
+        Token::TkIs { None }
+        Token::TkAnd { None }
+        Token::TkOr { None }
+        Token::TkBang { None }
+        Token::TkMod { None }
+        Token::TkProp { None }
+        Token::TkPub { None }
+        Token::TkStruct { None }
+        Token::TkType { None }
+        Token::TkTypeAlias { None }
+        Token::TkUse { None }
+        Token::TkEqEq { None }
+        Token::TkArrow { None }
+        Token::TkFatArrow { None }
+        Token::TkEq { None }
+        Token::TkPlus { None }
+        Token::TkMinus { None }
+        Token::TkStar { None }
+        Token::TkSlash { None }
+        Token::TkPercent { None }
+        Token::TkAmp { None }
+        Token::TkPipe { None }
+        Token::TkCaret { None }
+        Token::TkShl { None }
+        Token::TkShr { None }
+        Token::TkLt { None }
+        Token::TkLe { None }
+        Token::TkGt { None }
+        Token::TkGe { None }
+        Token::TkNe { None }
+        Token::TkLParen { None }
+        Token::TkRParen { None }
+        Token::TkLBracket { None }
+        Token::TkRBracket { None }
+        Token::TkLBrace { None }
+        Token::TkRBrace { None }
+        Token::TkComma { None }
+        Token::TkDot { None }
+        Token::TkColon { None }
+        Token::TkColonColon { None }
+        Token::TkSemicolon { None }
+        Token::TkUnderscore { None }
+        Token::TkNewline { None }
+        Token::TkHash { None }
+        Token::TkAssertEq { None }
+        Token::TkEof { None }
+}
+
 pub fn token_file(token: Token): Option[String] {
     if token is
-        Token::TkFile(path) { Some(path) }
+        Token::TkFile(mark) {
+            if mark is
+                FileMark::MFile(path) { Some(path) }
+                FileMark::MLine(_, path) { Some(path) }
+        }
         Token::TkIdent(_) { None }
         Token::TkNum(_) { None }
         Token::TkNumU32(_) { None }
@@ -129,6 +212,24 @@ pub fn count_tokens(tokens: List[Lexeme], acc: U32): U32 {
         Cons(_, rest) { count_tokens(rest, acc + 1u32) }
 }
 
+fn find_path(
+    fuel: U32,
+    path: String,
+    paths: List[String],
+    next_file: U32,
+    depth: U32
+): Option[U32] {
+    if fuel == 0u32 { None } else if paths is
+        Nil { None }
+        Cons(other, rest) {
+            if other == path {
+                if depth < next_file { Some(next_file - 1u32 - depth) } else { None }
+            } else {
+                find_path(fuel - 1u32, path, rest, next_file, depth + 1u32)
+            }
+        }
+}
+
 pub fn annotate(
     fuel: U32,
     bytes: Bytes,
@@ -164,21 +265,68 @@ pub fn annotate(
                             col
                         ) is
                             LineCol::AtLine(line2, col2) {
-                                if token_file(token) is
-                                    Some(path) {
-                                        annotate(
-                                            fuel - 1u32,
-                                            bytes,
-                                            rest,
-                                            pos,
-                                            line2,
-                                            col2,
-                                            next_file,
-                                            next_file + 1u32,
-                                            line2 + 1u32,
-                                            Cons(path, paths),
-                                            acc
-                                        )
+                                if token_mark(token) is
+                                    Some(mark) {
+                                        if mark is
+                                            FileMark::MFile(path) {
+                                                annotate(
+                                                    fuel - 1u32,
+                                                    bytes,
+                                                    rest,
+                                                    pos,
+                                                    line2,
+                                                    col2,
+                                                    next_file,
+                                                    next_file + 1u32,
+                                                    line2 + 1u32,
+                                                    Cons(path, paths),
+                                                    acc
+                                                )
+                                            }
+                                            FileMark::MLine(target, path) {
+                                                let state_line: U32 = if target == 0u32 {
+                                                    0u32
+                                                } else {
+                                                    target - 1u32
+                                                }
+                                                if find_path(
+                                                    1000u32,
+                                                    path,
+                                                    paths,
+                                                    next_file,
+                                                    0u32
+                                                ) is
+                                                    Some(index) {
+                                                        annotate(
+                                                            fuel - 1u32,
+                                                            bytes,
+                                                            rest,
+                                                            pos,
+                                                            state_line,
+                                                            1u32,
+                                                            index,
+                                                            next_file,
+                                                            1u32,
+                                                            paths,
+                                                            acc
+                                                        )
+                                                    }
+                                                    None {
+                                                        annotate(
+                                                            fuel - 1u32,
+                                                            bytes,
+                                                            rest,
+                                                            pos,
+                                                            state_line,
+                                                            1u32,
+                                                            next_file,
+                                                            next_file + 1u32,
+                                                            1u32,
+                                                            Cons(path, paths),
+                                                            acc
+                                                        )
+                                                    }
+                                            }
                                     }
                                     None {
                                         annotate(
