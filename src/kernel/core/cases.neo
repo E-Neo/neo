@@ -25,7 +25,12 @@ fn check_prop_result(
             if sort is
                 Sort::SProp {
                     if eliminable {
-                        Ok(Unit)
+                        if kernel::core::enums::check_enum(fuel, globals, enum_name) is
+                            Ok(True) {
+                                Ok(Unit)
+                            }
+                            Ok(False) { Err(KernelError::BadEnum) }
+                            Err(e) { Err(e) }
                     } else {
                         if kernel::core::infer::infer_sort(
                             fuel,
@@ -46,6 +51,59 @@ fn check_prop_result(
         None { Err(KernelError::UnknownEnum) }
 }
 
+fn branch_tag_seen(fuel: U32, tag: U32, seen: List[U32]): Bool {
+    if fuel == 0u32 { False } else if seen is
+        Nil { False }
+        Cons(other, rest) {
+            if other == tag { True } else { branch_tag_seen(fuel - 1u32, tag, rest) }
+        }
+}
+
+fn ctor_fields_by_index(fuel: U32, ctors: CtorList, tag: U32): Option[U32] {
+    if fuel == 0u32 { None } else if ctors is
+        CtorList::CNil { None }
+        CtorList::CCons(CtorInfo::CtorData(_, _, index, _, fields, _), rest) {
+            if index == tag { Some(fields) } else { ctor_fields_by_index(fuel - 1u32, rest, tag) }
+        }
+}
+
+fn validate_branches(
+    fuel: U32,
+    ctors: CtorList,
+    branches: Tm,
+    seen: List[U32]
+): Result[Unit, KernelError] {
+    if fuel == 0u32 {
+        Err(KernelError::OutOfFuel)
+    } else if branches is
+        Tm::TBrNil {
+            Ok(Unit)
+        }
+    else {
+        if branches is
+            Tm::TBrCons(tag, binders, _, rest) {
+                if branch_tag_seen(10000u32, tag, seen) {
+                    Err(KernelError::BadBranch)
+                } else {
+                    if ctor_fields_by_index(10000u32, ctors, tag) is
+                        None {
+                            Err(KernelError::BadBranch)
+                        }
+                        Some(fields) {
+                            if binders == fields {
+                                validate_branches(fuel - 1u32, ctors, rest, Cons(tag, seen))
+                            } else {
+                                Err(KernelError::BadBranch)
+                            }
+                        }
+                }
+            }
+        else {
+            Err(KernelError::BadBranch)
+        }
+    }
+}
+
 pub fn infer_match(
     fuel: U32,
     globals: fn(String) -> Option[EnumInfo],
@@ -55,18 +113,34 @@ pub fn infer_match(
 ): Result[Val, KernelError] {
     if kernel::core::infer::infer(fuel, globals, ctx, scrut) is
         Ok(Val::VInd(enum_name, params)) {
-            if globals(enum_name) is
-                Some(EnumInfo::EnumData(_, _, _, _, ctors)) {
-                    infer_ctors(
-                        fuel,
-                        globals,
-                        ctx,
+            if globals(
+                enum_name
+            ) is
+                Some(EnumInfo::EnumData(stored_name, num_params, _, _, ctors)) {
+                    if kernel::core::enums::check_enum_type(
+                        fuel - 1u32,
                         enum_name,
-                        params,
-                        ctors,
-                        branches,
-                        InferState::InferNone
-                    )
+                        stored_name,
+                        num_params,
+                        ctors
+                    ) is
+                        Ok(Unit) {
+                            if validate_branches(fuel - 1u32, ctors, branches, Nil) is
+                                Ok(Unit) {
+                                    infer_ctors(
+                                        fuel,
+                                        globals,
+                                        ctx,
+                                        enum_name,
+                                        params,
+                                        ctors,
+                                        branches,
+                                        InferState::InferNone
+                                    )
+                                }
+                                Err(e) { Err(e) }
+                        }
+                        Err(e) { Err(e) }
                 }
                 Some(EnumInfo::FnData(_, _, _)) { Err(KernelError::UnknownEnum) }
                 None { Err(KernelError::UnknownEnum) }
@@ -217,22 +291,48 @@ pub fn check_match(
 ): Result[Unit, KernelError] {
     if kernel::core::infer::infer(fuel, globals, ctx, scrut) is
         Ok(Val::VInd(enum_name, params)) {
-            if globals(enum_name) is
-                Some(EnumInfo::EnumData(_, _, _, _, ctors)) {
-                    if check_prop_result(fuel, globals, enum_name, ctx, expected) is
-                        Err(e) { Err(e) }
+            if globals(
+                enum_name
+            ) is
+                Some(EnumInfo::EnumData(stored_name, num_params, _, _, ctors)) {
+                    if kernel::core::enums::check_enum_type(
+                        fuel - 1u32,
+                        enum_name,
+                        stored_name,
+                        num_params,
+                        ctors
+                    ) is
+                        Err(e) {
+                            Err(e)
+                        }
                         Ok(Unit) {
-                            check_ctors(
-                                fuel,
-                                globals,
-                                ctx,
-                                expected,
-                                enum_name,
-                                params,
-                                ctors,
-                                branches,
-                                scrutinee_level(ctx, scrut)
-                            )
+                            if validate_branches(fuel - 1u32, ctors, branches, Nil) is
+                                Err(e) { Err(e) }
+                                Ok(Unit) {
+                                    if check_prop_result(
+                                        fuel,
+                                        globals,
+                                        enum_name,
+                                        ctx,
+                                        expected
+                                    ) is
+                                        Err(e) {
+                                            Err(e)
+                                        }
+                                        Ok(Unit) {
+                                            check_ctors(
+                                                fuel,
+                                                globals,
+                                                ctx,
+                                                expected,
+                                                enum_name,
+                                                params,
+                                                ctors,
+                                                branches,
+                                                scrutinee_level(ctx, scrut)
+                                            )
+                                        }
+                                }
                         }
                 }
                 Some(EnumInfo::FnData(_, _, _)) { Err(KernelError::UnknownEnum) }

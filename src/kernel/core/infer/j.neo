@@ -1,0 +1,181 @@
+use super::super::EnumInfo
+use super::super::KernelError
+use super::super::Tm
+use super::super::Val
+
+/// Infer the type of a `J` eliminator, validating the equality type, both
+/// endpoints, the proof, the motive's results, and the `Refl` branch.
+pub fn infer_j(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    ctx: List[Val],
+    ty: Tm,
+    lhs: Tm,
+    rhs: Tm,
+    proof: Tm,
+    motive: Tm,
+    refl_case: Tm
+): Result[Val, KernelError] {
+    if fuel == 0u32 {
+        Err(KernelError::OutOfFuel)
+    } else {
+        if kernel::core::eval::eval(fuel - 1u32, kernel::core::apply::ctx_env(ctx), ty) is
+            Err(e) {
+                Err(e)
+            }
+            Ok(vty) {
+                if super::infer_sort(fuel - 1u32, globals, ctx, vty) is
+                    Err(e) { Err(e) }
+                    Ok(_) {
+                        if kernel::core::check::check(
+                            fuel - 1u32,
+                            globals,
+                            ctx,
+                            lhs,
+                            vty
+                        ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(Unit) {
+                                if kernel::core::check::check(
+                                    fuel - 1u32,
+                                    globals,
+                                    ctx,
+                                    rhs,
+                                    vty
+                                ) is
+                                    Err(e) {
+                                        Err(e)
+                                    }
+                                    Ok(Unit) {
+                                        if kernel::core::eval::eval(
+                                            fuel - 1u32,
+                                            kernel::core::apply::ctx_env(ctx),
+                                            lhs
+                                        ) is
+                                            Err(e) {
+                                                Err(e)
+                                            }
+                                            Ok(vlhs) {
+                                                if kernel::core::eval::eval(
+                                                    fuel - 1u32,
+                                                    kernel::core::apply::ctx_env(ctx),
+                                                    rhs
+                                                ) is
+                                                    Err(e) {
+                                                        Err(e)
+                                                    }
+                                                    Ok(vrhs) {
+                                                        if kernel::core::check::check(
+                                                            fuel - 1u32,
+                                                            globals,
+                                                            ctx,
+                                                            proof,
+                                                            Val::VInd(
+                                                                "Eq",
+                                                                Val::VCons(
+                                                                    vlhs,
+                                                                    Val::VCons(vrhs, Val::VNil)
+                                                                )
+                                                            )
+                                                        ) is
+                                                            Err(e) {
+                                                                Err(e)
+                                                            }
+                                                            Ok(Unit) {
+                                                                if kernel::core::eval::eval(
+                                                                    fuel - 1u32,
+                                                                    kernel::core::apply::ctx_env(
+                                                                        ctx
+                                                                    ),
+                                                                    motive
+                                                                ) is
+                                                                    Err(e) {
+                                                                        Err(e)
+                                                                    }
+                                                                    Ok(vmotive) {
+                                                                        if kernel::core::apply::apply_val(
+                                                                            fuel - 1u32,
+                                                                            vmotive,
+                                                                            vlhs
+                                                                        ) is
+                                                                            Err(e) {
+                                                                                Err(e)
+                                                                            }
+                                                                            Ok(lhs_ty) {
+                                                                                if kernel::core::apply::apply_val(
+                                                                                    fuel - 1u32,
+                                                                                    vmotive,
+                                                                                    vrhs
+                                                                                ) is
+                                                                                    Err(e) {
+                                                                                        Err(e)
+                                                                                    }
+                                                                                    Ok(rhs_ty) {
+                                                                                        if super::infer_sort(
+                                                                                            fuel -
+                                                                                                1u32,
+                                                                                            globals,
+                                                                                            ctx,
+                                                                                            lhs_ty
+                                                                                        ) is
+                                                                                            Err(e) {
+                                                                                                Err(
+                                                                                                    e
+                                                                                                )
+                                                                                            }
+                                                                                            Ok(_) {
+                                                                                                if super::infer_sort(
+                                                                                                    fuel -
+                                                                                                        1u32,
+                                                                                                    globals,
+                                                                                                    ctx,
+                                                                                                    rhs_ty
+                                                                                                ) is
+                                                                                                    Err(
+                                                                                                        e
+                                                                                                    ) {
+                                                                                                        Err(
+                                                                                                            e
+                                                                                                        )
+                                                                                                    }
+                                                                                                    Ok(
+                                                                                                        _
+                                                                                                    ) {
+                                                                                                        if kernel::core::check::check(
+                                                                                                            fuel -
+                                                                                                                1u32,
+                                                                                                            globals,
+                                                                                                            ctx,
+                                                                                                            refl_case,
+                                                                                                            lhs_ty
+                                                                                                        ) is
+                                                                                                            Ok(
+                                                                                                                Unit
+                                                                                                            ) {
+                                                                                                                Ok(
+                                                                                                                    rhs_ty
+                                                                                                                )
+                                                                                                            }
+                                                                                                            Err(
+                                                                                                                e
+                                                                                                            ) {
+                                                                                                                Err(
+                                                                                                                    e
+                                                                                                                )
+                                                                                                            }
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}

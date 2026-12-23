@@ -119,67 +119,132 @@ pub fn check(
                     Val::VApp(_, _) { Err(KernelError::TypeMismatch) }
                     Val::VError(e) { Err(e) }
             }
-            Tm::J(_, lhs, rhs, proof, motive, refl_case) {
+            Tm::J(ty, lhs, rhs, proof, motive, refl_case) {
                 if kernel::core::eval::eval(
                     fuel - 1u32,
                     kernel::core::apply::ctx_env(ctx),
-                    lhs
+                    ty
                 ) is
-                    Ok(vlhs) {
-                        if kernel::core::eval::eval(
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(vty) {
+                        if kernel::core::infer::infer_sort(
                             fuel - 1u32,
-                            kernel::core::apply::ctx_env(ctx),
-                            rhs
+                            globals,
+                            ctx,
+                            vty
                         ) is
-                            Ok(vrhs) {
-                                if check(
-                                    fuel - 1u32,
-                                    globals,
-                                    ctx,
-                                    proof,
-                                    Val::VInd("Eq", Val::VCons(vlhs, Val::VCons(vrhs, Val::VNil)))
-                                ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(_) {
+                                if check(fuel - 1u32, globals, ctx, lhs, vty) is
+                                    Err(e) { Err(e) }
                                     Ok(Unit) {
-                                        if kernel::core::eval::eval(
-                                            fuel - 1u32,
-                                            kernel::core::apply::ctx_env(ctx),
-                                            motive
-                                        ) is
-                                            Ok(vmotive) {
-                                                if kernel::core::apply::apply_val(
+                                        if check(fuel - 1u32, globals, ctx, rhs, vty) is
+                                            Err(e) { Err(e) }
+                                            Ok(Unit) {
+                                                if kernel::core::eval::eval(
                                                     fuel - 1u32,
-                                                    vmotive,
-                                                    vlhs
+                                                    kernel::core::apply::ctx_env(ctx),
+                                                    lhs
                                                 ) is
-                                                    Ok(lhs_ty) {
-                                                        if kernel::core::apply::apply_val(
+                                                    Ok(vlhs) {
+                                                        if kernel::core::eval::eval(
                                                             fuel - 1u32,
-                                                            vmotive,
-                                                            vrhs
+                                                            kernel::core::apply::ctx_env(ctx),
+                                                            rhs
                                                         ) is
-                                                            Ok(rhs_ty) {
-                                                                if kernel::core::eval::conv(
+                                                            Ok(vrhs) {
+                                                                if check(
                                                                     fuel - 1u32,
                                                                     globals,
-                                                                    kernel::core::apply::ctx_len(
-                                                                        ctx
-                                                                    ),
-                                                                    rhs_ty,
-                                                                    expected
+                                                                    ctx,
+                                                                    proof,
+                                                                    Val::VInd(
+                                                                        "Eq",
+                                                                        Val::VCons(
+                                                                            vlhs,
+                                                                            Val::VCons(
+                                                                                vrhs,
+                                                                                Val::VNil
+                                                                            )
+                                                                        )
+                                                                    )
                                                                 ) is
-                                                                    Ok(True) {
-                                                                        check(
+                                                                    Ok(Unit) {
+                                                                        if kernel::core::eval::eval(
                                                                             fuel - 1u32,
-                                                                            globals,
-                                                                            ctx,
-                                                                            refl_case,
-                                                                            lhs_ty
-                                                                        )
-                                                                    }
-                                                                    Ok(False) {
-                                                                        Err(
-                                                                            KernelError::TypeMismatch
-                                                                        )
+                                                                            kernel::core::apply::ctx_env(
+                                                                                ctx
+                                                                            ),
+                                                                            motive
+                                                                        ) is
+                                                                            Ok(vmotive) {
+                                                                                if kernel::core::apply::apply_val(
+                                                                                    fuel - 1u32,
+                                                                                    vmotive,
+                                                                                    vlhs
+                                                                                ) is
+                                                                                    Ok(lhs_ty) {
+                                                                                        if kernel::core::apply::apply_val(
+                                                                                            fuel -
+                                                                                                1u32,
+                                                                                            vmotive,
+                                                                                            vrhs
+                                                                                        ) is
+                                                                                            Ok(
+                                                                                                rhs_ty
+                                                                                            ) {
+                                                                                                if kernel::core::eval::conv(
+                                                                                                    fuel -
+                                                                                                        1u32,
+                                                                                                    globals,
+                                                                                                    kernel::core::apply::ctx_len(
+                                                                                                        ctx
+                                                                                                    ),
+                                                                                                    rhs_ty,
+                                                                                                    expected
+                                                                                                ) is
+                                                                                                    Ok(
+                                                                                                        True
+                                                                                                    ) {
+                                                                                                        check(
+                                                                                                            fuel -
+                                                                                                                1u32,
+                                                                                                            globals,
+                                                                                                            ctx,
+                                                                                                            refl_case,
+                                                                                                            lhs_ty
+                                                                                                        )
+                                                                                                    }
+                                                                                                    Ok(
+                                                                                                        False
+                                                                                                    ) {
+                                                                                                        Err(
+                                                                                                            KernelError::TypeMismatch
+                                                                                                        )
+                                                                                                    }
+                                                                                                    Err(
+                                                                                                        e
+                                                                                                    ) {
+                                                                                                        Err(
+                                                                                                            e
+                                                                                                        )
+                                                                                                    }
+                                                                                            }
+                                                                                            Err(e) {
+                                                                                                Err(
+                                                                                                    e
+                                                                                                )
+                                                                                            }
+                                                                                    }
+                                                                                    Err(e) {
+                                                                                        Err(e)
+                                                                                    }
+                                                                            }
+                                                                            Err(e) { Err(e) }
                                                                     }
                                                                     Err(e) { Err(e) }
                                                             }
@@ -187,13 +252,9 @@ pub fn check(
                                                     }
                                                     Err(e) { Err(e) }
                                             }
-                                            Err(e) { Err(e) }
                                     }
-                                    Err(e) { Err(e) }
                             }
-                            Err(e) { Err(e) }
                     }
-                    Err(e) { Err(e) }
             }
             Tm::Var(_) { kernel::core::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected) }
             Tm::Ty(_) { kernel::core::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected) }

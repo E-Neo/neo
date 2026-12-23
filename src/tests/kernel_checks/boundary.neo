@@ -1,0 +1,395 @@
+// Kernel boundary regression tests: malformed metadata, branches, J, and
+// primitive type arity.
+
+use kernel::core
+use kernel::core::CtorInfo
+use kernel::core::CtorList
+use kernel::core::EnumInfo
+use kernel::core::KernelError
+use kernel::core::Sort
+use kernel::core::Tm
+use kernel::core::Val
+use kernel::core::apply::bool_globals
+use kernel::core::apply::empty_globals
+use kernel::core::check::check
+use kernel::core::infer::infer
+use super::support::global_globals
+use super::support::idx_globals
+
+fn enum_with(name: String, stored: String, ctor: CtorInfo): Option[EnumInfo] {
+    if name == "E" {
+        Some(
+            EnumInfo::EnumData(
+                stored,
+                0u32,
+                Sort::SType(0u32),
+                False,
+                CtorList::CCons(ctor, CtorList::CNil)
+            )
+        )
+    } else {
+        None
+    }
+}
+
+fn simple_enum_globals(name: String): Option[EnumInfo] {
+    enum_with(name, "E", CtorInfo::CtorData("C", "E", 0u32, 0u32, 0u32, Tm::Ind("E", Tm::TNil)))
+}
+
+fn bad_name_globals(name: String): Option[EnumInfo] {
+    enum_with(name, "Other", CtorInfo::CtorData("C", "E", 0u32, 0u32, 0u32, Tm::Ind("E", Tm::TNil)))
+}
+
+fn bad_owner_globals(name: String): Option[EnumInfo] {
+    enum_with(name, "E", CtorInfo::CtorData("C", "Other", 0u32, 0u32, 0u32, Tm::Ind("E", Tm::TNil)))
+}
+
+fn bad_index_globals(name: String): Option[EnumInfo] {
+    enum_with(name, "E", CtorInfo::CtorData("C", "E", 1u32, 0u32, 0u32, Tm::Ind("E", Tm::TNil)))
+}
+
+fn bad_fields_globals(name: String): Option[EnumInfo] {
+    enum_with(name, "E", CtorInfo::CtorData("C", "E", 0u32, 0u32, 1u32, Tm::Ind("E", Tm::TNil)))
+}
+
+fn bad_result_globals(name: String): Option[EnumInfo] {
+    enum_with(name, "E", CtorInfo::CtorData("C", "E", 0u32, 0u32, 0u32, Tm::Ind("Other", Tm::TNil)))
+}
+
+fn dup_name_globals(name: String): Option[EnumInfo] {
+    if name == "E" {
+        Some(
+            EnumInfo::EnumData(
+                "E",
+                0u32,
+                Sort::SType(0u32),
+                False,
+                CtorList::CCons(
+                    CtorInfo::CtorData("C", "E", 0u32, 0u32, 0u32, Tm::Ind("E", Tm::TNil)),
+                    CtorList::CCons(
+                        CtorInfo::CtorData("C", "E", 1u32, 0u32, 0u32, Tm::Ind("E", Tm::TNil)),
+                        CtorList::CNil
+                    )
+                )
+            )
+        )
+    } else {
+        None
+    }
+}
+
+fn bad_elim_globals(name: String): Option[EnumInfo] {
+    if name == "P" {
+        Some(
+            EnumInfo::EnumData(
+                "P",
+                0u32,
+                Sort::SProp,
+                True,
+                CtorList::CCons(
+                    CtorInfo::CtorData("A", "P", 0u32, 0u32, 0u32, Tm::Ind("P", Tm::TNil)),
+                    CtorList::CCons(
+                        CtorInfo::CtorData("B", "P", 1u32, 0u32, 0u32, Tm::Ind("P", Tm::TNil)),
+                        CtorList::CNil
+                    )
+                )
+            )
+        )
+    } else {
+        None
+    }
+}
+
+fn good_prop_globals(name: String): Option[EnumInfo] {
+    if name == "P" {
+        Some(
+            EnumInfo::EnumData(
+                "P",
+                0u32,
+                Sort::SProp,
+                True,
+                CtorList::CCons(
+                    CtorInfo::CtorData("Mk", "P", 0u32, 0u32, 0u32, Tm::Ind("P", Tm::TNil)),
+                    CtorList::CNil
+                )
+            )
+        )
+    } else {
+        None
+    }
+}
+
+fn rejects_enum(globals: fn(String) -> Option[EnumInfo]): U32 {
+    if infer(200, globals, Nil, Tm::Ind("E", Tm::TNil)) is
+        Err(KernelError::BadEnum) { 1u32 }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_bad_enum_name_reject(): U32 { rejects_enum(bad_name_globals) }
+
+pub fn demo_bad_ctor_owner_reject(): U32 { rejects_enum(bad_owner_globals) }
+
+pub fn demo_bad_ctor_index_reject(): U32 { rejects_enum(bad_index_globals) }
+
+pub fn demo_bad_ctor_fields_reject(): U32 { rejects_enum(bad_fields_globals) }
+
+pub fn demo_dup_ctor_name_reject(): U32 { rejects_enum(dup_name_globals) }
+
+pub fn demo_bad_ctor_result_reject(): U32 { rejects_enum(bad_result_globals) }
+
+pub fn demo_synthetic_global_not_type(): U32 {
+    if infer(200, global_globals, Nil, Tm::Ind("id", Tm::TNil)) is
+        Err(KernelError::BadEnum) {
+            1u32
+        }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_good_enum_accept(): U32 {
+    if infer(200, simple_enum_globals, Nil, Tm::Ind("E", Tm::TNil)) is
+        Ok(Val::VType(level)) {
+            if level == 0u32 { 1u32 } else { 0u32 }
+        }
+        Ok(_) { 0u32 }
+        Err(_) { 0u32 }
+}
+
+pub fn demo_invalid_elim_flag_reject(): U32 {
+    let branches = Tm::TBrCons(
+        0u32,
+        0u32,
+        Tm::Ty(0u32),
+        Tm::TBrCons(1u32, 0u32, Tm::Ty(0u32), Tm::TBrNil)
+    )
+    if infer(
+        200,
+        bad_elim_globals,
+        Nil,
+        Tm::Match(Tm::Ctor("P", 0u32, Tm::TNil), branches)
+    ) is
+        Err(KernelError::BadEnum) {
+            1u32
+        }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_valid_prop_accept(): U32 {
+    let branches = Tm::TBrCons(0u32, 0u32, Tm::Ty(0u32), Tm::TBrNil)
+    if check(
+        200,
+        good_prop_globals,
+        Nil,
+        Tm::Match(Tm::Ctor("P", 0u32, Tm::TNil), branches),
+        Val::VType(1u32)
+    ) is
+        Ok(Unit) {
+            1u32
+        }
+        Err(_) { 0u32 }
+}
+
+pub fn demo_duplicate_branch_reject(): U32 {
+    let branches = Tm::TBrCons(
+        1u32,
+        0u32,
+        Tm::Ty(0u32),
+        Tm::TBrCons(0u32, 0u32, Tm::Ty(0u32), Tm::TBrCons(1u32, 0u32, Tm::Ty(0u32), Tm::TBrNil))
+    )
+    if check(
+        200,
+        bool_globals,
+        Nil,
+        Tm::Match(Tm::Ctor("Bool", 1u32, Tm::TNil), branches),
+        Val::VType(1u32)
+    ) is
+        Err(KernelError::BadBranch) {
+            1u32
+        }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_infer_duplicate_branch_reject(): U32 {
+    let branches = Tm::TBrCons(
+        1u32,
+        0u32,
+        Tm::Ty(0u32),
+        Tm::TBrCons(0u32, 0u32, Tm::Ty(0u32), Tm::TBrCons(1u32, 0u32, Tm::Ty(0u32), Tm::TBrNil))
+    )
+    if infer(
+        200,
+        bool_globals,
+        Nil,
+        Tm::Match(Tm::Ctor("Bool", 1u32, Tm::TNil), branches)
+    ) is
+        Err(KernelError::BadBranch) {
+            1u32
+        }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_unknown_branch_reject(): U32 {
+    let branches = Tm::TBrCons(2u32, 0u32, Tm::Ty(0u32), Tm::TBrNil)
+    if check(
+        200,
+        bool_globals,
+        Nil,
+        Tm::Match(Tm::Ctor("Bool", 1u32, Tm::TNil), branches),
+        Val::VType(1u32)
+    ) is
+        Err(KernelError::BadBranch) {
+            1u32
+        }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_bad_branch_tail_reject(): U32 {
+    if check(
+        200,
+        bool_globals,
+        Nil,
+        Tm::Match(Tm::Ctor("Bool", 1u32, Tm::TNil), Tm::Var(0u32)),
+        Val::VType(1u32)
+    ) is
+        Err(KernelError::BadBranch) {
+            1u32
+        }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_impossible_binder_reject(): U32 {
+    let scrut = Tm::Ctor("Idx", 0u32, Tm::TCons(Tm::Ctor("Zero", 0u32, Tm::TNil), Tm::TNil))
+    let branches = Tm::TBrCons(
+        0u32,
+        0u32,
+        Tm::Ty(0u32),
+        Tm::TBrCons(1u32, 1u32, Tm::Ty(0u32), Tm::TBrNil)
+    )
+    if check(
+        200,
+        idx_globals,
+        Nil,
+        Tm::Match(scrut, branches),
+        Val::VType(1u32)
+    ) is
+        Err(KernelError::BadBranch) {
+            1u32
+        }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_j_infer_refl_reject(): U32 {
+    if infer(
+        200,
+        empty_globals,
+        Nil,
+        Tm::J(
+            Tm::Ty(1u32),
+            Tm::Ty(0u32),
+            Tm::Ty(0u32),
+            Tm::ReflTm(Tm::Ty(0u32)),
+            Tm::Lam("x", Tm::Ty(1u32), Tm::Ty(1u32)),
+            Tm::Ctor("U32", 0u32, Tm::TNil)
+        )
+    ) is
+        Err(KernelError::TypeMismatch) {
+            1u32
+        }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_j_check_type_reject(): U32 {
+    if check(
+        200,
+        empty_globals,
+        Nil,
+        Tm::J(
+            Tm::Ty(0u32),
+            Tm::Ty(0u32),
+            Tm::Ty(0u32),
+            Tm::ReflTm(Tm::Ty(0u32)),
+            Tm::Lam("x", Tm::Ty(1u32), Tm::Ty(1u32)),
+            Tm::Ty(0u32)
+        ),
+        Val::VType(1u32)
+    ) is
+        Err(KernelError::TypeMismatch) {
+            1u32
+        }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_pi_bad_enum_arg_reject(): U32 {
+    if infer(
+        200,
+        global_globals,
+        Nil,
+        Tm::Pi("x", Tm::Ind("IO", Tm::TNil), Tm::Ty(0u32))
+    ) is
+        Err(KernelError::TypeMismatch) {
+            1u32
+        }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_primitive_arity_reject(): U32 {
+    if infer(
+        200,
+        empty_globals,
+        Nil,
+        Tm::Ind("U32", Tm::TCons(Tm::Ty(0u32), Tm::TNil))
+    ) is
+        Err(KernelError::TypeMismatch) {
+            1u32
+        }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_primitive_ctor_arity_reject(): U32 {
+    if infer(
+        200,
+        empty_globals,
+        Nil,
+        Tm::Ctor("U32", 0u32, Tm::TCons(Tm::Ty(0u32), Tm::TNil))
+    ) is
+        Err(KernelError::TypeMismatch) {
+            1u32
+        }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_eq_arity_reject(): U32 {
+    if infer(200, empty_globals, Nil, Tm::Ind("Eq", Tm::TNil)) is
+        Err(KernelError::TypeMismatch) {
+            1u32
+        }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_vec_elem_not_type_reject(): U32 {
+    let elem = Tm::Ctor("U32", 0u32, Tm::TNil)
+    if infer(
+        200,
+        empty_globals,
+        Nil,
+        Tm::Ind("Vec", Tm::TCons(elem, Tm::TNil))
+    ) is
+        Err(KernelError::NotType) {
+            1u32
+        }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}

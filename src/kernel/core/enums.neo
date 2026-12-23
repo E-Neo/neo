@@ -266,10 +266,11 @@ fn check_ctor(
     enum_name: String,
     enum_sort: Sort,
     num_params: U32,
+    ctor_params: U32,
     num_fields: U32,
     ty: Tm
 ): Result[Bool, KernelError] {
-    if walk_params(fuel, globals, num_params, Nil, ty) is
+    if walk_params(fuel, globals, ctor_params, Nil, ty) is
         Err(e) { Err(e) }
         Ok(EnumWalk::EParams(ctx, rest)) {
             if walk_fields(
@@ -361,36 +362,33 @@ fn check_ctor_list(
             ) {
                 if ctor_enum == enum_name {
                     if ctor_index == index {
-                        if ctor_params == num_params {
-                            if check_ctor(
-                                fuel - 1u32,
-                                globals,
-                                enum_name,
-                                enum_sort,
-                                num_params,
-                                num_fields,
-                                ty
-                            ) is
-                                Err(e) {
-                                    Err(e)
-                                }
-                                Ok(ctor_ok) {
-                                    let next_first = if count == 0u32 { ctor_ok } else { first }
-                                    check_ctor_list(
-                                        fuel - 1u32,
-                                        globals,
-                                        enum_name,
-                                        enum_sort,
-                                        num_params,
-                                        rest,
-                                        index + 1u32,
-                                        count + 1u32,
-                                        next_first
-                                    )
-                                }
-                        } else {
-                            Err(KernelError::BadEnum)
-                        }
+                        if check_ctor(
+                            fuel - 1u32,
+                            globals,
+                            enum_name,
+                            enum_sort,
+                            num_params,
+                            ctor_params,
+                            num_fields,
+                            ty
+                        ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(ctor_ok) {
+                                let next_first = if count == 0u32 { ctor_ok } else { first }
+                                check_ctor_list(
+                                    fuel - 1u32,
+                                    globals,
+                                    enum_name,
+                                    enum_sort,
+                                    num_params,
+                                    rest,
+                                    index + 1u32,
+                                    count + 1u32,
+                                    next_first
+                                )
+                            }
                     } else {
                         Err(KernelError::BadEnum)
                     }
@@ -398,6 +396,170 @@ fn check_ctor_list(
                     Err(KernelError::BadEnum)
                 }
             }
+    }
+}
+
+fn tm_pi_count(fuel: U32, tm: Tm): U32 {
+    if fuel == 0u32 {
+        0u32
+    } else if tm is
+        Tm::Pi(_, _, cod) {
+            1u32 + tm_pi_count(fuel - 1u32, cod)
+        }
+    else {
+        0u32
+    }
+}
+
+fn ctor_name_in(fuel: U32, name: String, names: List[String]): Bool {
+    if fuel == 0u32 { False } else if names is
+        Nil { False }
+        Cons(other, rest) {
+            if other == name { True } else { ctor_name_in(fuel - 1u32, name, rest) }
+        }
+}
+
+fn check_meta_go(
+    fuel: U32,
+    enum_name: String,
+    num_params: U32,
+    ctors: CtorList,
+    index: U32,
+    names: List[String]
+): Result[Unit, KernelError] {
+    if fuel == 0u32 { Err(KernelError::OutOfFuel) } else if ctors is
+        CtorList::CNil { Ok(Unit) }
+        CtorList::CCons(
+            CtorInfo::CtorData(name, owner, ctor_index, ctor_params, num_fields, ty),
+            rest
+        ) {
+            let synthetic_global: Bool = if name == enum_name {
+                if ctor_params == 0u32 { num_fields == 0u32 } else { False }
+            } else {
+                False
+            }
+            let fields_ok: Bool = if synthetic_global {
+                True
+            } else {
+                tm_pi_count(10000u32, ty) == ctor_params + num_fields
+            }
+            if owner == enum_name {
+                if ctor_index == index {
+                    if fields_ok {
+                        if name == "" {
+                            Err(KernelError::BadEnum)
+                        } else if ctor_name_in(10000u32, name, names) {
+                            Err(KernelError::BadEnum)
+                        } else {
+                            check_meta_go(
+                                fuel - 1u32,
+                                enum_name,
+                                num_params,
+                                rest,
+                                index + 1u32,
+                                Cons(name, names)
+                            )
+                        }
+                    } else {
+                        Err(KernelError::BadEnum)
+                    }
+                } else {
+                    Err(KernelError::BadEnum)
+                }
+            } else {
+                Err(KernelError::BadEnum)
+            }
+        }
+}
+
+/// Lightweight structural validation of stored enum metadata. This does not
+/// infer constructor field types; callers use it before trusting constructor
+/// ownership, indices, parameter counts, and names.
+pub fn check_meta(
+    fuel: U32,
+    enum_name: String,
+    num_params: U32,
+    ctors: CtorList
+): Result[Unit, KernelError] { check_meta_go(fuel, enum_name, num_params, ctors, 0u32, Nil) }
+
+/// Validate the enum entry stored under `key`, including its declared name.
+pub fn check_enum_data(
+    fuel: U32,
+    key: String,
+    stored_name: String,
+    num_params: U32,
+    ctors: CtorList
+): Result[Unit, KernelError] {
+    if stored_name == key {
+        check_meta(fuel, key, num_params, ctors)
+    } else {
+        Err(KernelError::BadEnum)
+    }
+}
+
+fn drop_pis(fuel: U32, count: U32, tm: Tm): Option[Tm] {
+    if fuel == 0u32 {
+        None
+    } else if count == 0u32 {
+        Some(tm)
+    } else if tm is
+        Tm::Pi(_, _, cod) {
+            drop_pis(fuel - 1u32, count - 1u32, cod)
+        }
+    else {
+        None
+    }
+}
+
+fn type_shape_go(
+    fuel: U32,
+    enum_name: String,
+    num_params: U32,
+    ctors: CtorList
+): Result[Unit, KernelError] {
+    if fuel == 0u32 { Err(KernelError::OutOfFuel) } else if ctors is
+        CtorList::CNil { Ok(Unit) }
+        CtorList::CCons(CtorInfo::CtorData(_, _, _, ctor_params, num_fields, ty), rest) {
+            if drop_pis(10000u32, ctor_params + num_fields, ty) is
+                Some(result) {
+                    if result is
+                        Tm::Ind(result_name, args) {
+                            if result_name == enum_name {
+                                if tm_spine_len(10000u32, args) == num_params {
+                                    type_shape_go(fuel - 1u32, enum_name, num_params, rest)
+                                } else {
+                                    Err(KernelError::BadEnum)
+                                }
+                            } else {
+                                Err(KernelError::BadEnum)
+                            }
+                        }
+                    else {
+                        Err(KernelError::BadEnum)
+                    }
+                }
+                None { Err(KernelError::BadEnum) }
+        }
+}
+
+/// Validate that stored metadata describes an actual enum type: constructors
+/// return the enum applied to `num_params` indices after their parameters and
+/// fields. This rejects synthetic globals and malformed constructor results.
+pub fn check_enum_type(
+    fuel: U32,
+    key: String,
+    stored_name: String,
+    num_params: U32,
+    ctors: CtorList
+): Result[Unit, KernelError] {
+    if stored_name == key {
+        if check_meta(fuel - 1u32, key, num_params, ctors) is
+            Ok(Unit) {
+                type_shape_go(fuel - 1u32, key, num_params, ctors)
+            }
+            Err(e) { Err(e) }
+    } else {
+        Err(KernelError::BadEnum)
     }
 }
 
@@ -414,18 +576,26 @@ pub fn check_enum(
         Err(KernelError::OutOfFuel)
     } else {
         if globals(name) is
-            Some(EnumInfo::EnumData(_, num_params, sort, _, ctors)) {
-                check_ctor_list(
-                    fuel - 1u32,
-                    globals,
-                    name,
-                    sort,
-                    num_params,
-                    ctors,
-                    0u32,
-                    0u32,
-                    False
-                )
+            Some(EnumInfo::EnumData(stored_name, num_params, sort, _, ctors)) {
+                if stored_name == name {
+                    if check_meta(fuel - 1u32, name, num_params, ctors) is
+                        Ok(Unit) {
+                            check_ctor_list(
+                                fuel - 1u32,
+                                globals,
+                                name,
+                                sort,
+                                num_params,
+                                ctors,
+                                0u32,
+                                0u32,
+                                False
+                            )
+                        }
+                        Err(e) { Err(e) }
+                } else {
+                    Err(KernelError::BadEnum)
+                }
             }
             Some(EnumInfo::FnData(_, _, _)) { Err(KernelError::UnknownEnum) }
             None { Err(KernelError::UnknownEnum) }
