@@ -2,7 +2,8 @@ use super::super::frontend::surface
 use super::super::frontend::position::Span
 use super::super::frontend::surface::Surf
 use super::ElabError
-use super::locate
+use super::super::frontend::diagnostic::Diagnostic
+use super::super::frontend::diagnostic::Label
 
 pub enum ItemName { INName(String, Span) }
 
@@ -10,7 +11,15 @@ pub enum ItemName { INName(String, Span) }
 /// flattened to ordinary functions before this check runs.
 pub fn check(items: List[Surf]): Result[Unit, ElabError] { check_items(100000u32, items, Nil) }
 
-fn check_items(fuel: U32, items: List[Surf], seen: List[String]): Result[Unit, ElabError] {
+fn find_seen(fuel: U32, name: String, seen: List[ItemName]): Option[Span] {
+    if fuel == 0u32 { None } else if seen is
+        Nil { None }
+        Cons(ItemName::INName(other, span), rest) {
+            if other == name { Some(span) } else { find_seen(fuel - 1u32, name, rest) }
+        }
+}
+
+fn check_items(fuel: U32, items: List[Surf], seen: List[ItemName]): Result[Unit, ElabError] {
     if fuel == 0u32 {
         Ok(Unit)
     } else {
@@ -20,29 +29,40 @@ fn check_items(fuel: U32, items: List[Surf], seen: List[String]): Result[Unit, E
                 if item_name(item) is
                     None { check_items(fuel - 1u32, rest, seen) }
                     Some(ItemName::INName(name, span)) {
-                        if name_in(seen, name) {
-                            Err(
-                                locate(
-                                    span,
-                                    ElabError::Message(
-                                        "`"
-                                            .concat(elab::enums::path_short(name))
-                                            .concat("` is already defined in this module")
+                        if find_seen(100000u32, name, seen) is
+                            Some(previous) {
+                                Err(
+                                    ElabError::Diagnostic(
+                                        Diagnostic::Diag(
+                                            "`"
+                                                .concat(elab::enums::path_short(name))
+                                                .concat("` is already defined in this module"),
+                                            Cons(
+                                                Label::Lab(span, "", True),
+                                                Cons(
+                                                    Label::Lab(
+                                                        previous,
+                                                        "first defined here",
+                                                        False
+                                                    ),
+                                                    Nil
+                                                )
+                                            ),
+                                            Nil
+                                        )
                                     )
                                 )
-                            )
-                        } else {
-                            check_items(fuel - 1u32, rest, Cons(name, seen))
-                        }
+                            }
+                            None {
+                                check_items(
+                                    fuel - 1u32,
+                                    rest,
+                                    Cons(ItemName::INName(name, span), seen)
+                                )
+                            }
                     }
             }
     }
-}
-
-fn name_in(names: List[String], name: String): Bool {
-    if names is
-        Nil { False }
-        Cons(other, rest) { if other == name { True } else { name_in(rest, name) } }
 }
 
 fn item_name(item: Surf): Option[ItemName] {

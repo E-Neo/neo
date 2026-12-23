@@ -1,5 +1,7 @@
 use super::super::lexer
+use super::super::position
 use super::super::position::Span
+use super::super::surface
 use super::super::surface::Surf
 use list_reverse
 use super::ParseError
@@ -139,10 +141,11 @@ pub fn parse_ctors(
                 Err(e) { Err(e) }
                 Ok(after_newlines) {
                     if at(after_newlines, Tag::TRBrace) {
+                        let full_span = position::span_join(span, lexeme_span(peek(after_newlines)))
                         Ok(
                             Parsed::P(
                                 Surf::SEnum(
-                                    span,
+                                    full_span,
                                     name,
                                     is_pub,
                                     surf_of_list(params),
@@ -229,7 +232,21 @@ pub fn finish_ctor(
     result: Surf
 ): Result[Parsed[Surf], ParseError] {
     if at_terminator(tokens) {
-        Ok(Parsed::P(Surf::SCtor(span, name, surf_of_list(fields), result), tokens))
+        let end_span = position::span_join(
+            surface::span_of(surf_of_list(fields)),
+            surface::span_of(result)
+        )
+        Ok(
+            Parsed::P(
+                Surf::SCtor(
+                    position::span_join(span, end_span),
+                    name,
+                    surf_of_list(fields),
+                    result
+                ),
+                tokens
+            )
+        )
     } else {
         Err(ParseError::Unexpected)
     }

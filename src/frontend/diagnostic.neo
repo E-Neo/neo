@@ -7,6 +7,15 @@ enum LineSet {
     LNone
 }
 
+pub enum Label { Lab(Span, String, Bool) }
+
+pub enum Diagnostic { Diag(String, List[Label], List[String]) }
+
+pub enum Severity {
+    SError
+    SWarning
+}
+
 fn file_name(fuel: U32, id: U32, files: List[String]): String {
     if fuel == 0u32 { "" } else if files is
         Nil { "" }
@@ -152,10 +161,19 @@ fn visual_col(fuel: U32, line: Bytes, limit: U32, index: U32, width: U32): U32 {
         width
     } else if index >= line.length() {
         width
-    } else if line.get(index) == 9u32 {
-        visual_col(fuel - 1u32, line, limit, index + 1u32, width + 4u32)
     } else {
-        visual_col(fuel - 1u32, line, limit, index + 1u32, width + 1u32)
+        let byte = line.get(index)
+        if byte == 9u32 {
+            visual_col(fuel - 1u32, line, limit, index + 1u32, width + 4u32)
+        } else if byte >= 128u32 {
+            if byte < 192u32 {
+                visual_col(fuel - 1u32, line, limit, index + 1u32, width)
+            } else {
+                visual_col(fuel - 1u32, line, limit, index + 1u32, width + 1u32)
+            }
+        } else {
+            visual_col(fuel - 1u32, line, limit, index + 1u32, width + 1u32)
+        }
     }
 }
 
@@ -163,78 +181,393 @@ fn clamp_col(col: U32, limit: U32): U32 {
     if col == 0u32 { 0u32 } else if col > limit { limit } else { col }
 }
 
-fn render_with_line(
-    path: String,
-    line_no: U32,
-    col: U32,
-    end_line: U32,
-    end_col: U32,
-    line: Bytes,
-    message: String
-): String {
-    let line_len = line.length()
-    let text = trim_end(100000u32, expand_tabs(100000u32, line, 0u32, line_len, ""))
-    let start_byte = if col == 0u32 { 0u32 } else { col - 1u32 }
-    let start_byte = if start_byte > line_len { line_len } else { start_byte }
-    let raw_end = if end_line != line_no {
-        line_len
-    } else if end_col == 0u32 {
-        line_len
-    } else {
-        end_col - 1u32
-    }
-    let raw_end = if raw_end > line_len { line_len } else { raw_end }
-    let raw_end = if raw_end < start_byte { start_byte } else { raw_end }
-    let indent = visual_col(100000u32, line, start_byte, 0u32, 0u32)
-    let end_width = visual_col(100000u32, line, raw_end, 0u32, 0u32)
-    let width = if end_width > indent { end_width - indent } else { 1u32 }
-    let num = show_u32(20u32, line_no)
-    let col_text = show_u32(20u32, col)
-    let loc = (path.concat(":").concat(num).concat(":").concat(col_text))
-    let gutter = num.length()
-    let blank_bar = repeat_char(20u32, gutter + 1u32, " ", "").concat("|")
-    let source_row = if text == "" { num.concat(" |") } else { num.concat(" | ").concat(text) }
-    let caret_row = (
-        repeat_char(1000u32, gutter + 1u32, " ", "")
-            .concat("| ")
-            .concat(repeat_char(1000u32, indent, " ", ""))
-            .concat(repeat_char(1000u32, width, "^", ""))
-    )
-    (
-        "error: "
-            .concat(message)
-            .concat("\n --> ")
-            .concat(loc)
-            .concat("\n")
-            .concat(blank_bar)
-            .concat("\n")
-            .concat(source_row)
-            .concat("\n")
-            .concat(caret_row)
-    )
+fn label_span(label: Label): Span {
+    if label is
+        Label::Lab(span, _, _) { span }
+    else { Span::SNone }
 }
 
-pub fn render_error(bytes: Bytes, files: List[String], message: String, span: Span): String {
+fn label_text(label: Label): String {
+    if label is
+        Label::Lab(_, text, _) { trim_end(10000u32, text) }
+    else { "" }
+}
+
+fn label_primary(label: Label): Bool {
+    if label is
+        Label::Lab(_, _, primary) { primary }
+    else { False }
+}
+
+fn choose_primary(fuel: U32, labels: List[Label]): Span {
+    if fuel == 0u32 { Span::SNone } else if labels is
+        Nil { Span::SNone }
+        Cons(label, rest) {
+            if label_primary(label) { label_span(label) } else { choose_primary(fuel - 1u32, rest) }
+        }
+}
+
+fn first_span(fuel: U32, labels: List[Label]): Span {
+    if fuel == 0u32 { Span::SNone } else if labels is
+        Nil { Span::SNone }
+        Cons(label, rest) {
+            if label_span(label) is
+                Span::SNone { first_span(fuel - 1u32, rest) }
+                Span::SByte(_, _) { first_span(fuel - 1u32, rest) }
+                Span::SAt(_, _, _, _, _) { label_span(label) }
+        }
+}
+
+fn labels_location_span(labels: List[Label]): Span {
+    let primary = choose_primary(10000u32, labels)
+    if primary is
+        Span::SNone { first_span(10000u32, labels) }
+        Span::SByte(_, _) { first_span(10000u32, labels) }
+        Span::SAt(_, _, _, _, _) { primary }
+}
+
+fn max_line(fuel: U32, labels: List[Label], current: U32): U32 {
+    if fuel == 0u32 { current } else if labels is
+        Nil { current }
+        Cons(label, rest) {
+            let next = if label_span(label) is
+                Span::SAt(_, line, _, end_line, _) {
+                    let line_max = if end_line > line { end_line } else { line }
+                    if line_max > current { line_max } else { current }
+                }
+            else {
+                current
+            }
+            max_line(fuel - 1u32, rest, next)
+        }
+}
+
+fn label_line_max(span: Span): U32 {
+    if span is
+        Span::SAt(_, line, _, end_line, _) {
+            if end_line > line { end_line } else { line }
+        }
+    else {
+        0u32
+    }
+}
+
+fn gutter_width(maximum: U32): U32 {
+    let width = show_u32(20u32, maximum).length()
+    if width == 0u32 { 1u32 } else { width }
+}
+
+fn covered_row(
+    path: String,
+    line_no: U32,
+    start_col: U32,
+    end_col: U32,
+    line: Bytes,
+    primary: Bool,
+    text: String,
+    width: U32
+): String {
+    let line_len = line.length()
+    let display = trim_end(100000u32, expand_tabs(100000u32, line, 0u32, line_len, ""))
+    let start_one = if start_col == 0u32 { 1u32 } else { start_col }
+    let start_byte = clamp_col(start_one - 1u32, line_len)
+    let end_byte = if end_col == 0u32 { line_len } else { clamp_col(end_col - 1u32, line_len) }
+    let raw_end = if end_byte < start_byte { start_byte } else { end_byte }
+    let indent = visual_col(100000u32, line, start_byte, 0u32, 0u32)
+    let end_width = visual_col(100000u32, line, raw_end, 0u32, 0u32)
+    let marker_width = if end_width > indent { end_width - indent } else { 1u32 }
+    let num = show_u32(20u32, line_no)
+    let pad_count = if width > num.length() { width - num.length() } else { 0u32 }
+    let pad = repeat_char(20u32, pad_count, " ", "")
+    let blank_bar = repeat_char(20u32, width + 1u32, " ", "").concat("|")
+    let source_row = if display == "" {
+        pad.concat(num).concat(" |")
+    } else {
+        pad.concat(num).concat(" | ").concat(display)
+    }
+    let marker = if primary { "^" } else { "-" }
+    let marker_label = if text == "" { "" } else { " ".concat(text) }
+    let marker_row = (
+        repeat_char(1000u32, width + 1u32, " ", "")
+            .concat("| ")
+            .concat(repeat_char(1000u32, indent, " ", ""))
+            .concat(repeat_char(1000u32, marker_width, marker, ""))
+            .concat(marker_label)
+    )
+    blank_bar.concat("\n").concat(source_row).concat("\n").concat(marker_row)
+}
+
+fn render_multiline(
+    fuel: U32,
+    bytes: Bytes,
+    path: String,
+    line_no: U32,
+    end_line: U32,
+    start_col: U32,
+    end_col: U32,
+    primary: Bool,
+    text: String,
+    width: U32,
+    first: Bool
+): String {
+    if fuel == 0u32 {
+        ""
+    } else if line_no > end_line {
+        ""
+    } else {
+        if find_line(
+            100000u32,
+            bytes,
+            0u32,
+            "",
+            1u32,
+            path,
+            line_no
+        ) is
+            LineSet::LSome(line_bytes) {
+                let sc = if first { start_col } else { 1u32 }
+                let ec = if line_no == end_line { end_col } else { 0u32 }
+                let label_part = if first { text } else { "" }
+                let row = covered_row(path, line_no, sc, ec, line_bytes, primary, label_part, width)
+                if line_no == end_line {
+                    row
+                } else {
+                    (
+                        row
+                            .concat("\n")
+                            .concat(
+                            render_multiline(
+                                fuel - 1u32,
+                                bytes,
+                                path,
+                                line_no + 1u32,
+                                end_line,
+                                start_col,
+                                end_col,
+                                primary,
+                                text,
+                                width,
+                                False
+                            )
+                        )
+                    )
+                }
+            }
+            LineSet::LNone { "" }
+    }
+}
+
+fn render_label_block(bytes: Bytes, files: List[String], label: Label, width: U32): String {
+    let span = label_span(label)
+    let text = label_text(label)
+    let primary = label_primary(label)
     if span is
         Span::SAt(file, line, col, end_line, end_col) {
             let path = file_name(1000u32, file, files)
-            if find_line(
-                100000u32,
-                bytes,
-                0u32,
-                "",
-                1u32,
+            if end_line > line {
+                render_multiline(
+                    1000u32,
+                    bytes,
+                    path,
+                    line,
+                    end_line,
+                    col,
+                    end_col,
+                    primary,
+                    text,
+                    width,
+                    True
+                )
+            } else {
+                if find_line(
+                    100000u32,
+                    bytes,
+                    0u32,
+                    "",
+                    1u32,
+                    path,
+                    line
+                ) is
+                    LineSet::LSome(line_bytes) {
+                        covered_row(path, line, col, end_col, line_bytes, primary, text, width)
+                    }
+                    LineSet::LNone { "" }
+            }
+        }
+    else {
+        ""
+    }
+}
+
+fn render_blocks(
+    fuel: U32,
+    bytes: Bytes,
+    files: List[String],
+    labels: List[Label],
+    width: U32
+): String {
+    if fuel == 0u32 { "" } else if labels is
+        Nil { "" }
+        Cons(label, rest) {
+            let block = render_label_block(bytes, files, label, width)
+            let tail = render_blocks(fuel - 1u32, bytes, files, rest, width)
+            if block == "" {
+                tail
+            } else if tail == "" {
+                block
+            } else {
+                block.concat("\n").concat(tail)
+            }
+        }
+}
+
+fn render_notes(fuel: U32, notes: List[String]): String {
+    if fuel == 0u32 { "" } else if notes is
+        Nil { "" }
+        Cons(note, rest) {
+            let text = trim_end(10000u32, note)
+            let tail = render_notes(fuel - 1u32, rest)
+            if text == "" {
+                tail
+            } else if tail == "" {
+                "\n = note: ".concat(text)
+            } else {
+                "\n = note: ".concat(text).concat(tail)
+            }
+        }
+}
+
+fn header_text(severity: Severity, message: String): String {
+    let label = if severity is
+        Severity::SError { "error" }
+        Severity::SWarning { "warning" }
+    else { "error" }
+    label.concat(": ").concat(trim_end(10000u32, message))
+}
+
+pub fn diagnostic_span(diagnostic: Diagnostic): Span {
+    if diagnostic is
+        Diagnostic::Diag(_, labels, _) {
+            labels_location_span(labels)
+        }
+    else {
+        Span::SNone
+    }
+}
+
+fn render_line_body(
+    severity: Severity,
+    line_bytes: Bytes,
+    path: String,
+    line_no: U32,
+    start_col: U32,
+    end_col: U32,
+    message: String
+): String {
+    let header = header_text(severity, message)
+    let col = if start_col == 0u32 { 1u32 } else { start_col }
+    let location = (
+        "\n --> "
+            .concat(path)
+            .concat(":")
+            .concat(show_u32(20u32, line_no))
+            .concat(":")
+            .concat(show_u32(20u32, col))
+    )
+    let width = gutter_width(line_no)
+    let row = covered_row(path, line_no, col, end_col, line_bytes, True, "", width)
+    header.concat(location).concat("\n").concat(row)
+}
+
+pub fn render_line_error(
+    line_bytes: Bytes,
+    path: String,
+    line_no: U32,
+    start_col: U32,
+    message: String
+): String {
+    render_line_body(
+        Severity::SError,
+        line_bytes,
+        path,
+        line_no,
+        start_col,
+        line_bytes.length() + 1u32,
+        message
+    )
+}
+
+fn token_end(fuel: U32, line: Bytes, index: U32): U32 {
+    if fuel == 0u32 {
+        index
+    } else if index >= line.length() {
+        index
+    } else {
+        let byte = line.get(index)
+        if byte == 95u32 {
+            token_end(fuel - 1u32, line, index + 1u32)
+        } else if byte >= 97u32 {
+            if byte <= 122u32 { token_end(fuel - 1u32, line, index + 1u32) } else { index }
+        } else if byte >= 65u32 {
+            if byte <= 90u32 { token_end(fuel - 1u32, line, index + 1u32) } else { index }
+        } else if byte >= 48u32 {
+            if byte <= 57u32 { token_end(fuel - 1u32, line, index + 1u32) } else { index }
+        } else {
+            index
+        }
+    }
+}
+
+pub fn render_source_warning(
+    source: Bytes,
+    path: String,
+    line_no: U32,
+    start_col: U32,
+    message: String
+): String {
+    if find_line(100000u32, source, 0u32, "", 1u32, "", line_no) is
+        LineSet::LSome(line_bytes) {
+            let first = if start_col == 0u32 { 0u32 } else { start_col - 1u32 }
+            let end_byte = token_end(1000u32, line_bytes, first)
+            let end_col = if end_byte > first { end_byte + 1u32 } else { start_col + 1u32 }
+            render_line_body(
+                Severity::SWarning,
+                line_bytes,
                 path,
-                line
-            ) is
-                LineSet::LSome(line_bytes) {
-                    render_with_line(path, line, col, end_line, end_col, line_bytes, message)
-                }
-                LineSet::LNone {
+                line_no,
+                start_col,
+                end_col,
+                message
+            )
+        }
+        LineSet::LNone {
+            (
+                "warning: "
+                    .concat(trim_end(10000u32, message))
+                    .concat("\n --> ")
+                    .concat(path)
+                    .concat(":")
+                    .concat(show_u32(20u32, line_no))
+                    .concat(":")
+                    .concat(show_u32(20u32, start_col))
+            )
+        }
+}
+
+pub fn render_diagnostic(
+    bytes: Bytes,
+    files: List[String],
+    diagnostic: Diagnostic,
+    severity: Severity
+): String {
+    if diagnostic is
+        Diagnostic::Diag(message, labels, notes) {
+            let header = header_text(severity, message)
+            let location = if labels_location_span(labels) is
+                Span::SAt(file, line, col, _, _) {
+                    let path = file_name(1000u32, file, files)
                     (
-                        "error: "
-                            .concat(message)
-                            .concat("\n --> ")
+                        "\n --> "
                             .concat(path)
                             .concat(":")
                             .concat(show_u32(20u32, line))
@@ -242,7 +575,21 @@ pub fn render_error(bytes: Bytes, files: List[String], message: String, span: Sp
                             .concat(show_u32(20u32, col))
                     )
                 }
+            else {
+                ""
+            }
+            let width = gutter_width(max_line(10000u32, labels, 0u32))
+            let blocks = render_blocks(10000u32, bytes, files, labels, width)
+            let body = if blocks == "" { "" } else { "\n".concat(blocks) }
+            header.concat(location).concat(body).concat(render_notes(10000u32, notes))
         }
-        Span::SNone { "error: ".concat(message) }
-        Span::SByte(_, _) { "error: ".concat(message) }
+}
+
+pub fn render_error(bytes: Bytes, files: List[String], message: String, span: Span): String {
+    render_diagnostic(
+        bytes,
+        files,
+        Diagnostic::Diag(message, Cons(Label::Lab(span, "", True), Nil), Nil),
+        Severity::SError
+    )
 }

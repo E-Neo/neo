@@ -112,3 +112,174 @@ pub fn demo_diagnostic_restore(): U32 {
     )
     if rendered == expected { 1u32 } else { 0u32 }
 }
+
+fn clean_line_end(bytes: Bytes, index: U32, start: U32): Bool {
+    if index <= start {
+        True
+    } else {
+        let last = bytes.get(index - 1u32)
+        if last == 32u32 {
+            False
+        } else if last == 9u32 {
+            False
+        } else if last == 13u32 {
+            False
+        } else {
+            True
+        }
+    }
+}
+
+fn no_trailing_ws_go(fuel: U32, bytes: Bytes, index: U32, start: U32): U32 {
+    if fuel == 0u32 {
+        0u32
+    } else if index >= bytes.length() {
+        if clean_line_end(bytes, bytes.length(), start) { 1u32 } else { 0u32 }
+    } else if bytes.get(index) == 10u32 {
+        if clean_line_end(bytes, index, start) {
+            no_trailing_ws_go(fuel - 1u32, bytes, index + 1u32, index + 1u32)
+        } else {
+            0u32
+        }
+    } else {
+        no_trailing_ws_go(fuel - 1u32, bytes, index + 1u32, start)
+    }
+}
+
+fn no_trailing_ws(text: String): U32 { no_trailing_ws_go(100000u32, text.to_bytes(), 0u32, 0u32) }
+
+fn exact_clean(rendered: String, expected: String): U32 {
+    if rendered == expected { no_trailing_ws(rendered) } else { 0u32 }
+}
+
+fn exact_clean_bytes(rendered: String, expected: Bytes): U32 {
+    if rendered.to_bytes() == expected { no_trailing_ws(rendered) } else { 0u32 }
+}
+
+pub fn demo_diagnostic_labels(): U32 {
+    let source = b"//@file dup.neo\nfn x(): U32 { 0u32 }\nfn x(): U32 { 2u32 }\n"
+    let diag = diagnostic::Diagnostic::Diag(
+        "`x` is already defined in this module",
+        Cons(
+            diagnostic::Label::Lab(Span::SAt(0u32, 2u32, 4u32, 2u32, 5u32), "", True),
+            Cons(
+                diagnostic::Label::Lab(
+                    Span::SAt(0u32, 1u32, 4u32, 1u32, 5u32),
+                    "first defined here",
+                    False
+                ),
+                Nil
+            )
+        ),
+        Cons("duplicate definition", Nil)
+    )
+    let expected = (
+        "error: `x` is already defined in this module\n"
+            .concat(" --> dup.neo:2:4\n")
+            .concat("  |\n")
+            .concat("2 | fn x(): U32 { 2u32 }\n")
+            .concat("  |    ^\n")
+            .concat("  |\n")
+            .concat("1 | fn x(): U32 { 0u32 }\n")
+            .concat("  |    - first defined here\n")
+            .concat(" = note: duplicate definition")
+    )
+    exact_clean(
+        diagnostic::render_diagnostic(
+            source,
+            Cons("dup.neo", Nil),
+            diag,
+            diagnostic::Severity::SError
+        ),
+        expected
+    )
+}
+
+pub fn demo_diagnostic_multiline(): U32 {
+    let source = (
+        b"//@file multi.neo\nfn main(): IO[U32] {\n  IO::pure(\n    bad(\n      1u32\n    )\n  )\n}\n"
+    )
+    let expected = (
+        "error: bad span\n"
+            .concat(" --> multi.neo:3:5\n")
+            .concat("  |\n")
+            .concat("3 |     bad(\n")
+            .concat("  |     ^^^^\n")
+            .concat("  |\n")
+            .concat("4 |       1u32\n")
+            .concat("  | ^^^^^^^^^^")
+    )
+    exact_clean(
+        diagnostic::render_error(
+            source,
+            Cons("multi.neo", Nil),
+            "bad span",
+            Span::SAt(0u32, 3u32, 5u32, 4u32, 11u32)
+        ),
+        expected
+    )
+}
+
+pub fn demo_diagnostic_tabs_utf8(): U32 {
+    let source = b"//@file u.neo\nfn main(): IO[U32] {\n\t// caf\xc3\xa9 x\n}\n"
+    let expected = (
+        b"error: bad unicode\n"
+            .concat(b" --> u.neo:2:11\n")
+            .concat(b"  |\n")
+            .concat(b"2 |     // caf\xc3\xa9 x\n")
+            .concat(b"  |             ^")
+    )
+    exact_clean_bytes(
+        diagnostic::render_error(
+            source,
+            Cons("u.neo", Nil),
+            "bad unicode",
+            Span::SAt(0u32, 2u32, 11u32, 2u32, 12u32)
+        ),
+        expected
+    )
+}
+
+pub fn demo_diagnostic_line_formats(): U32 {
+    let warn_source = (
+        b"fn f(a: Bool): U32 {\n  if a { 1u32 } else { if a { 2u32 } else { 3u32 } }\n}\n"
+    )
+    let warn_expected = (
+        "warning: nested-else-if: flatten\n"
+            .concat(" --> dirty.neo:2:17\n")
+            .concat("  |\n")
+            .concat("2 |   if a { 1u32 } else { if a { 2u32 } else { 3u32 } }\n")
+            .concat("  |                 ^^^^")
+    )
+    let err_expected = (
+        "error: cannot find module `nope`\n"
+            .concat(" --> main.neo:1:1\n")
+            .concat("  |\n")
+            .concat("1 | mod nope;\n")
+            .concat("  | ^^^^^^^^^")
+    )
+    let warn = exact_clean(
+        diagnostic::render_source_warning(
+            warn_source,
+            "dirty.neo",
+            2u32,
+            17u32,
+            "nested-else-if: flatten"
+        ),
+        warn_expected
+    )
+    if warn == 1u32 {
+        exact_clean(
+            diagnostic::render_line_error(
+                b"mod nope;",
+                "main.neo",
+                1u32,
+                1u32,
+                "cannot find module `nope`"
+            ),
+            err_expected
+        )
+    } else {
+        0u32
+    }
+}

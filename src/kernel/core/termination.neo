@@ -1,6 +1,7 @@
 use super::FnInfo
 use super::FnList
 use super::TerminationError
+use super::TerminationFailure
 use super::Tm
 use super::termination_graph::sccs
 use super::termination_rels::EnvEntry
@@ -669,24 +670,46 @@ fn check_group(fuel: U32, names: List[String], fns: FnList): Result[Unit, Termin
         }
 }
 
+fn first_group_name(groups: List[List[String]]): String {
+    if groups is
+        Nil { "" }
+        Cons(group, _) {
+            if group is
+                Nil { "" }
+                Cons(name, _) { name }
+        }
+}
+
 fn check_groups(
     fuel: U32,
     groups: List[List[String]],
     fns: FnList
-): Result[Unit, TerminationError] {
-    if fuel == 0u32 { Err(TerminationError::TooDeep) } else if groups is
-        Nil { Ok(Unit) }
+): Result[Unit, TerminationFailure] {
+    if fuel == 0u32 {
+        Err(TerminationFailure::TFail("", TerminationError::TooDeep))
+    } else if groups is
+        Nil {
+            Ok(Unit)
+        }
         Cons(group, rest) {
             if check_group(fuel - 1u32, group, fns) is
-                Err(e) { Err(e) }
+                Err(e) {
+                    Err(TerminationFailure::TFail(first_group_name(groups), e))
+                }
                 Ok(Unit) { check_groups(fuel - 1u32, rest, fns) }
         }
 }
 
-pub fn check_termination(fns: FnList): Result[Unit, TerminationError] {
+pub fn check_termination_named(fns: FnList): Result[Unit, TerminationFailure] {
     if sccs(fns) is
-        Err(e) { Err(e) }
+        Err(e) { Err(TerminationFailure::TFail("", e)) }
         Ok(groups) { check_groups(1000000u32, groups, fns) }
+}
+
+pub fn check_termination(fns: FnList): Result[Unit, TerminationError] {
+    if check_termination_named(fns) is
+        Err(TerminationFailure::TFail(_, e)) { Err(e) }
+        Ok(Unit) { Ok(Unit) }
 }
 
 pub fn check_fn(info: FnInfo): Result[Unit, TerminationError] {

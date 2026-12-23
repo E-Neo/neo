@@ -1,4 +1,5 @@
 use super::super::super::lexer
+use super::super::super::position
 use super::super::super::position::Span
 use super::super::super::surface
 use super::super::super::surface::Surf
@@ -76,7 +77,7 @@ pub fn parse_app_loop(
                                             k,
                                             after,
                                             Surf::SApp(
-                                                surface::span_of(f),
+                                                surface::span_of_call(f, implicit, args),
                                                 f,
                                                 surf_of_list(implicit),
                                                 surf_of_list(args)
@@ -89,7 +90,7 @@ pub fn parse_app_loop(
                                     k,
                                     rest,
                                     Surf::SApp(
-                                        surface::span_of(f),
+                                        surface::span_of_call(f, implicit, Nil),
                                         f,
                                         surf_of_list(implicit),
                                         Surf::SNil
@@ -115,7 +116,10 @@ pub fn parse_app_loop(
                                                         k,
                                                         after_bracket,
                                                         Surf::SMethod(
-                                                            lexeme_span(peek(tokens)),
+                                                            position::span_join(
+                                                                surface::span_of(f),
+                                                                surface::span_of(index)
+                                                            ),
                                                             f,
                                                             "",
                                                             "@index",
@@ -138,7 +142,12 @@ pub fn parse_app_loop(
                         parse_app_loop(
                             k,
                             after,
-                            Surf::SApp(surface::span_of(f), f, Surf::SNil, surf_of_list(args)),
+                            Surf::SApp(
+                                surface::span_of_call(f, Nil, args),
+                                f,
+                                Surf::SNil,
+                                surf_of_list(args)
+                            ),
                             in_type
                         )
                     }
@@ -149,7 +158,10 @@ pub fn parse_app_loop(
                             k,
                             advance(advance(tokens)),
                             Surf::SMethod(
-                                surface::span_of(f),
+                                position::span_join(
+                                    surface::span_of(f),
+                                    lexeme_span(peek(advance(tokens)))
+                                ),
                                 f,
                                 "",
                                 "@proj",
@@ -196,7 +208,10 @@ pub fn parse_app_loop(
                                         k,
                                         rest,
                                         Surf::SMethod(
-                                            surface::span_of(f),
+                                            position::span_join(
+                                                surface::span_of(f),
+                                                lexeme_span(peek(advance(tokens)))
+                                            ),
                                             f,
                                             name,
                                             "@field",
@@ -222,7 +237,7 @@ pub fn parse_app_loop(
                                     k,
                                     rest,
                                     Surf::SApp(
-                                        surface::span_of(f),
+                                        surface::span_of_call(f, Nil, fields),
                                         f,
                                         Surf::SNil,
                                         surf_of_list(fields)
@@ -273,7 +288,14 @@ pub fn parse_record_args(
                                                             k,
                                                             after_value,
                                                             acc,
-                                                            Surf::SField(span, name, value)
+                                                            Surf::SField(
+                                                                position::span_join(
+                                                                    span,
+                                                                    surface::span_of(value)
+                                                                ),
+                                                                name,
+                                                                value
+                                                            )
                                                         )
                                                     }
                                             }
@@ -335,7 +357,7 @@ pub fn parse_method_args(
                             k,
                             after,
                             Surf::SMethod(
-                                surface::span_of(receiver),
+                                surface::span_of_call(receiver, implicit, args),
                                 receiver,
                                 name,
                                 "",
@@ -544,7 +566,10 @@ pub fn parse_atom(
                                                     Ok(
                                                         Parsed::P(
                                                             Surf::SAscribe(
-                                                                lexeme_span(peek(tokens)),
+                                                                position::span_join(
+                                                                    lexeme_span(peek(tokens)),
+                                                                    surface::span_of(ty)
+                                                                ),
                                                                 inner,
                                                                 ty
                                                             ),
@@ -560,7 +585,13 @@ pub fn parse_atom(
                                 Ok(after) {
                                     Ok(
                                         Parsed::P(
-                                            Surf::SParen(lexeme_span(peek(tokens)), inner),
+                                            Surf::SParen(
+                                                position::span_join(
+                                                    lexeme_span(peek(tokens)),
+                                                    surface::span_of(inner)
+                                                ),
+                                                inner
+                                            ),
                                             after
                                         )
                                     )

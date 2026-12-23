@@ -11,9 +11,9 @@ use kernel::core::show::show_u32
 pub enum LoadError {
     LParse
     LIo(String, IoError)
-    LCycle(String)
-    LMissing(String, String, String, String, U32, U32)
-    LAmbiguous(String, String, String, String, U32, U32)
+    LCycle(String, String, U32, U32, Bytes)
+    LMissing(String, String, String, String, U32, U32, Bytes)
+    LAmbiguous(String, String, String, String, U32, U32, Bytes)
 }
 
 pub enum ModuleSource { MSrc(String, String, Bytes) }
@@ -323,11 +323,14 @@ fn after_probe_nested(
     parent_path: String,
     line: U32,
     col: U32,
+    line_bytes: Bytes,
     r: Result[Bytes, IoError]
 ): IO[Result[ModuleSource, LoadError]] {
     if r is
         Ok(_) {
-            IO::pure(Err(LoadError::LAmbiguous(name, flat, nested, parent_path, line, col)))
+            IO::pure(
+                Err(LoadError::LAmbiguous(name, flat, nested, parent_path, line, col, line_bytes))
+            )
         }
         Err(IoError::NotFound) { IO::pure(Ok(ModuleSource::MSrc(flat, child_dir, flat_bytes))) }
         Err(_) { IO::pure(Ok(ModuleSource::MSrc(flat, child_dir, flat_bytes))) }
@@ -341,6 +344,7 @@ fn after_flat_read(
     parent_path: String,
     line: U32,
     col: U32,
+    line_bytes: Bytes,
     r: Result[Bytes, IoError]
 ): IO[Result[ModuleSource, LoadError]] {
     if r is
@@ -356,6 +360,7 @@ fn after_flat_read(
                     parent_path,
                     line,
                     col,
+                    line_bytes,
                     nested_r
                 )
             )
@@ -371,6 +376,7 @@ fn after_flat_read(
                     parent_path,
                     line,
                     col,
+                    line_bytes,
                     nested_r
                 )
             )
@@ -386,12 +392,15 @@ fn after_nested_read(
     parent_path: String,
     line: U32,
     col: U32,
+    line_bytes: Bytes,
     r: Result[Bytes, IoError]
 ): IO[Result[ModuleSource, LoadError]] {
     if r is
         Ok(bytes) { IO::pure(Ok(ModuleSource::MSrc(nested, child_dir, bytes))) }
         Err(IoError::NotFound) {
-            IO::pure(Err(LoadError::LMissing(name, flat, nested, parent_path, line, col)))
+            IO::pure(
+                Err(LoadError::LMissing(name, flat, nested, parent_path, line, col, line_bytes))
+            )
         }
         Err(e) { IO::pure(Err(LoadError::LIo(nested, e))) }
 }
@@ -401,7 +410,8 @@ fn read_module(
     name: String,
     parent_path: String,
     line: U32,
-    col: U32
+    col: U32,
+    line_bytes: Bytes
 ): IO[Result[ModuleSource, LoadError]] {
     let base = join_module(dir, name)
     let flat = base.concat(".neo")
@@ -416,6 +426,7 @@ fn read_module(
             parent_path,
             line,
             col,
+            line_bytes,
             r
         )
     )
@@ -466,6 +477,8 @@ fn after_module_read(
     dir: String,
     parent_path: String,
     parent_line: U32,
+    parent_col: U32,
+    parent_line_bytes: Bytes,
     bytes: Bytes,
     next: U32,
     active: List[String],
@@ -482,7 +495,11 @@ fn after_module_read(
                 IO::pure(
                     Err(
                         LoadError::LCycle(
-                            join_paths(100000u32, active, "").concat(" -> ").concat(key)
+                            join_paths(100000u32, active, "").concat(" -> ").concat(key),
+                            parent_path,
+                            parent_line,
+                            parent_col,
+                            parent_line_bytes
                         )
                     )
                 )
@@ -542,12 +559,14 @@ fn expand_lines(
             }
             ModLine::MSome(name, is_pub, col) {
                 IO::bind(
-                    read_module(dir, name, file_path, line_no, col),
+                    read_module(dir, name, file_path, line_no, col, line),
                     fn(r: Result[ModuleSource, LoadError]) => after_module_read(
                         fuel - 1u32,
                         dir,
                         file_path,
                         line_no,
+                        col,
+                        line,
                         bytes,
                         next,
                         active,
@@ -587,17 +606,16 @@ fn location(path: String, line: U32, col: U32): String {
 }
 
 /// A one-line description of a module loading failure, without a prefix.
-pub fn load_message(e: LoadError): String {
+pub fn load_title(e: LoadError): String {
     if e is
         LoadError::LParse { "module expansion ran out of fuel" }
         LoadError::LIo(path, err) {
             "cannot read `".concat(path).concat("`: ").concat(io_message(err))
         }
-        LoadError::LCycle(chain) { "cyclic module files: ".concat(chain) }
-        LoadError::LMissing(name, flat, nested, path, line, col) {
+        LoadError::LCycle(chain, _, _, _, _) { "cyclic module files: ".concat(chain) }
+        LoadError::LMissing(name, flat, nested, _, _, _, _) {
             (
-                location(path, line, col)
-                    .concat(": cannot find module `")
+                "cannot find module `"
                     .concat(name)
                     .concat("`: expected `")
                     .concat(flat)
@@ -606,10 +624,9 @@ pub fn load_message(e: LoadError): String {
                     .concat("`")
             )
         }
-        LoadError::LAmbiguous(name, flat, nested, path, line, col) {
+        LoadError::LAmbiguous(name, flat, nested, _, _, _, _) {
             (
-                location(path, line, col)
-                    .concat(": module `")
+                "module `"
                     .concat(name)
                     .concat("` is ambiguous: both `")
                     .concat(flat)
@@ -618,6 +635,20 @@ pub fn load_message(e: LoadError): String {
                     .concat("` exist")
             )
         }
+}
+
+/// A one-line description of a module loading failure, without a prefix.
+pub fn load_message(e: LoadError): String {
+    if e is
+        LoadError::LMissing(_, _, _, path, line, col, _) {
+            location(path, line, col).concat(": ").concat(load_title(e))
+        }
+        LoadError::LAmbiguous(_, _, _, path, line, col, _) {
+            location(path, line, col).concat(": ").concat(load_title(e))
+        }
+    else {
+        load_title(e)
+    }
 }
 
 fn file_marker(path: String): Bytes { b"//@file ".concat(path.to_bytes()).concat(b"\n") }

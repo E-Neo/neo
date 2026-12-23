@@ -1,5 +1,6 @@
 use super::super::frontend::entry
 use super::super::frontend::position::Span
+use super::super::frontend::diagnostic
 use super::super::frontend::surface
 use super::super::frontend::surface::Surf
 use super::super::frontend::resolve
@@ -83,7 +84,8 @@ pub fn elab_resolved(
                                                 enum_spans,
                                                 rctx,
                                                 keep_reduced,
-                                                sigs
+                                                sigs,
+                                                items2
                                             )
                                         }
                                 }
@@ -92,13 +94,53 @@ pub fn elab_resolved(
         }
 }
 
+fn find_fn_span(fuel: U32, name: String, items: List[Surf]): Span {
+    if fuel == 0u32 { Span::SNone } else if items is
+        Nil { Span::SNone }
+        Cons(item, rest) {
+            if item is
+                Surf::SFn(span, _, _, full_name, _, _, _, _) {
+                    if full_name == name { span } else { find_fn_span(fuel - 1u32, name, rest) }
+                }
+            else {
+                find_fn_span(fuel - 1u32, name, rest)
+            }
+        }
+}
+
+fn termination_failure(name: String, e: core::TerminationError, items: List[Surf]): ElabError {
+    let message = if name == "" {
+        "termination check failed: ".concat(super::termination_message(e))
+    } else {
+        (
+            "termination check failed in `"
+                .concat(name)
+                .concat("`: ")
+                .concat(super::termination_message(e))
+        )
+    }
+    let span = if name == "" { Span::SNone } else { find_fn_span(1000000u32, name, items) }
+    if span.is_none() {
+        ElabError::Termination(e)
+    } else {
+        ElabError::Diagnostic(
+            diagnostic::Diagnostic::Diag(
+                message,
+                Cons(diagnostic::Label::Lab(span, "", True), Nil),
+                Nil
+            )
+        )
+    }
+}
+
 pub fn elab_defs(
     enums: List[EnumSig],
     ctors: List[CtorSig],
     enum_spans: List[Span],
     rctx: resolve::RContext,
     keep_reduced: Bool,
-    sigs: List[GlobalSig]
+    sigs: List[GlobalSig],
+    items: List[Surf]
 ): Result[ProgramElab, ElabError] {
     let globals0 = elab::globals::program_globals2(sigs, enums, ctors)
     if elab::enums::refresh_enums(100000u32, globals0, enums, enum_spans) is
@@ -133,11 +175,11 @@ pub fn elab_defs(
                                             Err(e)
                                         }
                                         Ok(Unit) {
-                                            if core::termination::check_termination(
+                                            if core::termination::check_termination_named(
                                                 elab::defs::defs_to_fns(lowered)
                                             ) is
-                                                Err(e) {
-                                                    Err(ElabError::Termination(e))
+                                                Err(core::TerminationFailure::TFail(fn_name, err)) {
+                                                    Err(termination_failure(fn_name, err, items))
                                                 }
                                                 Ok(Unit) {
                                                     let kept = region_persist()

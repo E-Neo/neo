@@ -1,5 +1,7 @@
 use super::super::lexer
+use super::super::position
 use super::super::position::Span
+use super::super::surface
 use super::super::surface::Surf
 use list_reverse
 use super::ParseError
@@ -158,7 +160,11 @@ pub fn parse_struct_field(
                                                 k,
                                                 after_ty,
                                                 acc,
-                                                Surf::SField(span, name, ty)
+                                                Surf::SField(
+                                                    position::span_join(span, surface::span_of(ty)),
+                                                    name,
+                                                    ty
+                                                )
                                             )
                                         }
                                 }
@@ -219,7 +225,14 @@ pub fn parse_record_fields(
                                                             k,
                                                             after_ty,
                                                             acc,
-                                                            Surf::SField(span, name, ty)
+                                                            Surf::SField(
+                                                                position::span_join(
+                                                                    span,
+                                                                    surface::span_of(ty)
+                                                                ),
+                                                                name,
+                                                                ty
+                                                            )
                                                         )
                                                     }
                                             }
@@ -273,16 +286,26 @@ pub fn finish_struct(
     if fuel is
         Zero { Err(ParseError::OutOfFuel) }
         Succ(k) {
+            let full_span = position::span_join(
+                span,
+                position::span_join(
+                    surface::span_of(surf_of_list(params)),
+                    surface::span_of(surf_of_list(fields))
+                )
+            )
             Ok(
                 Parsed::P(
                     Surf::SEnum(
-                        span,
+                        full_span,
                         name_key,
                         is_pub,
                         surf_of_list(params),
                         Surf::ONone,
                         surf_of_list(
-                            Cons(Surf::SCtor(span, name, surf_of_list(fields), Surf::ONone), Nil)
+                            Cons(
+                                Surf::SCtor(full_span, name, surf_of_list(fields), Surf::ONone),
+                                Nil
+                            )
                         )
                     ),
                     tokens

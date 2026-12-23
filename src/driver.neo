@@ -41,6 +41,40 @@ fn after_spliced(
         Ok(component) { IO::bind(file::write(output, component), after_write) }
 }
 
+fn load_report(e: frontend::loader::LoadError): String {
+    if e is
+        frontend::loader::LoadError::LCycle(_, path, line, col, line_bytes) {
+            frontend::diagnostic::render_line_error(
+                line_bytes,
+                path,
+                line,
+                col,
+                frontend::loader::load_title(e)
+            )
+        }
+        frontend::loader::LoadError::LMissing(_, _, _, path, line, col, line_bytes) {
+            frontend::diagnostic::render_line_error(
+                line_bytes,
+                path,
+                line,
+                col,
+                frontend::loader::load_title(e)
+            )
+        }
+        frontend::loader::LoadError::LAmbiguous(_, _, _, path, line, col, line_bytes) {
+            frontend::diagnostic::render_line_error(
+                line_bytes,
+                path,
+                line,
+                col,
+                frontend::loader::load_title(e)
+            )
+        }
+    else {
+        "error: ".concat(frontend::loader::load_title(e))
+    }
+}
+
 fn lower_error_report(source: Bytes, e: codegen::LowerError): String {
     if e is
         codegen::LowerError::LErElab(err) { elab::render_error(source, err) }
@@ -72,7 +106,7 @@ fn after_loaded(
     loaded: Result[Bytes, frontend::loader::LoadError]
 ): IO[Result[U32, IoError]] {
     if loaded is
-        Err(e) { fail(frontend::loader::load_message(e)) }
+        Err(e) { stop(load_report(e)) }
         Ok(bytes) { after_compiled(output, bytes, codegen::compile_source(100000u32, bytes)) }
 }
 
@@ -306,7 +340,7 @@ fn after_test_load(
     expanded: Result[Bytes, frontend::loader::LoadError]
 ): IO[Result[U32, IoError]] {
     if expanded is
-        Err(e) { fail(frontend::loader::load_message(e)) }
+        Err(e) { stop(load_report(e)) }
         Ok(bytes) {
             after_test_parse(root, output, bytes, frontend::entry::parse_source_tests(bytes))
         }
@@ -764,42 +798,16 @@ fn fmt_args(rest: List[String], check: Bool, to_stdout: Bool): IO[Result[U32, Io
     fmt_args_loop(rest, check, to_stdout, Nil)
 }
 
-fn lint_parse_report(source: String, e: frontend::parser::ParseError): String {
-    let message = frontend::parser::parse_message(e)
-    if frontend::parser::parse_span(e) is
-        Some(span) {
-            if span is
-                frontend::position::Span::SAt(_, line, col, _, _) {
-                    (
-                        source
-                            .concat(":")
-                            .concat(kernel::core::show::show_u32(20u32, line))
-                            .concat(":")
-                            .concat(kernel::core::show::show_u32(20u32, col))
-                            .concat(": ")
-                            .concat(message)
-                    )
-                }
-            else {
-                source.concat(": ").concat(message)
-            }
-        }
-    else {
-        source.concat(": ").concat(message)
-    }
+fn lint_parse_report(source: String, bytes: Bytes, e: frontend::parser::ParseError): String {
+    let marked = b"//@file ".concat(source.to_bytes()).concat(b"\n").concat(bytes)
+    elab::render_error(marked, elab::ElabError::Parse(e))
 }
 
-fn finding_text(source: String, f: frontend::fmt::lint::Finding): String {
+fn finding_text(source: String, bytes: Bytes, f: frontend::fmt::lint::Finding): String {
     if f is
         frontend::fmt::lint::Finding::Fnd(line, col, message) {
             (
-                source
-                    .concat(":")
-                    .concat(kernel::core::show::show_u32(20u32, line))
-                    .concat(":")
-                    .concat(kernel::core::show::show_u32(20u32, col))
-                    .concat(": ")
-                    .concat(message)
+                frontend::diagnostic::render_source_warning(bytes, source, line, col, message)
                     .concat("\n")
             )
         }
@@ -808,14 +816,19 @@ fn finding_text(source: String, f: frontend::fmt::lint::Finding): String {
     }
 }
 
-fn findings_text(source: String, findings: List[frontend::fmt::lint::Finding]): String {
+fn findings_text(
+    source: String,
+    bytes: Bytes,
+    findings: List[frontend::fmt::lint::Finding]
+): String {
     if findings is
         Nil { "" }
-        Cons(f, rest) { finding_text(source, f).concat(findings_text(source, rest)) }
+        Cons(f, rest) { finding_text(source, bytes, f).concat(findings_text(source, bytes, rest)) }
 }
 
 fn after_lint_scan(
     source: String,
+    bytes: Bytes,
     r: Result[List[frontend::fmt::lint::Finding], String]
 ): IO[Result[U32, IoError]] {
     if r is
@@ -827,7 +840,7 @@ fn after_lint_scan(
                 }
             else {
                 IO::bind(
-                    stderr::write(findings_text(source, findings)),
+                    stderr::write(findings_text(source, bytes, findings)),
                     fn(_done: Result[Unit, IoError]) => IO::pure(Ok(1u32))
                 )
             }
@@ -842,11 +855,11 @@ fn after_lint_parse(
     if r is
         Err(e) {
             IO::bind(
-                stderr::write(lint_parse_report(source, e).concat("\n")),
+                stderr::write(lint_parse_report(source, bytes, e).concat("\n")),
                 fn(_done: Result[Unit, IoError]) => IO::pure(Ok(1u32))
             )
         }
-        Ok(_surf) { after_lint_scan(source, frontend::fmt::lint::lint_source(bytes)) }
+        Ok(_surf) { after_lint_scan(source, bytes, frontend::fmt::lint::lint_source(bytes)) }
 }
 
 fn after_lint_read(source: String, r: Result[Bytes, IoError]): IO[Result[U32, IoError]] {
@@ -859,7 +872,10 @@ fn after_lint_read(source: String, r: Result[Bytes, IoError]): IO[Result[U32, Io
                     .concat(frontend::loader::io_message(e))
             )
         }
-        Ok(bytes) { after_lint_parse(source, bytes, frontend::entry::parse_source(bytes)) }
+        Ok(bytes) {
+            let marked = (b"//@file ".concat(source.to_bytes()).concat(b"\n").concat(bytes))
+            after_lint_parse(source, bytes, frontend::entry::parse_source(marked))
+        }
 }
 
 fn lint_file(source: String): IO[Result[U32, IoError]] {

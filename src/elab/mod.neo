@@ -51,6 +51,7 @@ pub enum ElabError {
     Parse(ParseError)
     Located(Span, ElabError)
     InFiles(List[String], ElabError)
+    Diagnostic(frontend::diagnostic::Diagnostic)
 }
 
 /// Attach `span` to an error that does not have a position yet. The
@@ -60,6 +61,7 @@ pub fn locate(span: Span, e: ElabError): ElabError {
         Located(_, _) { e }
         InFiles(_, _) { e }
         Parse(_) { e }
+        Diagnostic(_) { e }
         OutOfFuel { ElabError::Located(span, e) }
         Kernel(_) { ElabError::Located(span, e) }
         Unsupported { ElabError::Located(span, e) }
@@ -74,6 +76,12 @@ pub fn error_position(e: ElabError): Option[Span] {
         Located(span, inner) { if span.is_none() { error_position(inner) } else { Some(span) } }
         InFiles(_, inner) { error_position(inner) }
         Parse(err) { parser::parse_span(err) }
+        Diagnostic(diag) {
+            if frontend::diagnostic::diagnostic_span(diag) is
+                Span::SNone { None }
+                Span::SByte(_, _) { None }
+                Span::SAt(_, _, _, _, _) { Some(frontend::diagnostic::diagnostic_span(diag)) }
+        }
         OutOfFuel { None }
         Kernel(_) { None }
         Unsupported { None }
@@ -390,6 +398,7 @@ pub fn error_code(e: ElabError): U32 {
         Parse(_) { 15u32 }
         Located(_, inner) { error_code(inner) }
         InFiles(_, inner) { error_code(inner) }
+        Diagnostic(_) { 16u32 }
         Kernel(UnknownEnum) { 5u32 }
         Kernel(UnknownCtor) { 6u32 }
         Kernel(NotExhaustive) { 7u32 }
@@ -417,7 +426,7 @@ fn kernel_message(e: core::KernelError): String {
         core::KernelError::LargeElimination { "cannot eliminate this proposition into a type" }
 }
 
-fn termination_message(e: core::TerminationError): String {
+pub fn termination_message(e: core::TerminationError): String {
     if e is
         core::TerminationError::NotDecreasing { "recursive call does not decrease" }
         core::TerminationError::TooDeep { "recursion is too deep" }
@@ -442,6 +451,11 @@ pub fn error_message(e: ElabError): String {
         Parse(err) { parser::parse_message(err) }
         Located(_, inner) { error_message(inner) }
         InFiles(_, inner) { error_message(inner) }
+        Diagnostic(diag) {
+            if diag is
+                frontend::diagnostic::Diagnostic::Diag(msg, _, _) { msg }
+            else { "diagnostic" }
+        }
         Kernel(err) { kernel_message(err) }
 }
 
@@ -452,6 +466,7 @@ pub fn diagnostic_files(e: ElabError): List[String] {
         InFiles(files, _) { files }
         Parse(err) { parser::parse_files(err) }
         Located(_, inner) { diagnostic_files(inner) }
+        Diagnostic(_) { Nil }
         OutOfFuel { Nil }
         Kernel(_) { Nil }
         Unsupported { Nil }
@@ -461,13 +476,101 @@ pub fn diagnostic_files(e: ElabError): List[String] {
         Message(_) { Nil }
 }
 
-pub fn render_error(source: Bytes, e: ElabError): String {
-    let message = error_message(e)
-    if error_position(e) is
-        Some(span) {
-            frontend::diagnostic::render_error(source, diagnostic_files(e), message, span)
+fn render_error_inner(source: Bytes, files: List[String], located: Span, e: ElabError): String {
+    if e is
+        InFiles(inner_files, inner) {
+            if inner_files is
+                Nil {
+                    render_error_inner(source, files, located, inner)
+                }
+            else {
+                render_error_inner(source, inner_files, located, inner)
+            }
         }
-        None { "error: ".concat(message) }
+        Located(span, inner) {
+            let next_span = if span.is_none() { located } else { span }
+            render_error_inner(source, files, next_span, inner)
+        }
+        Diagnostic(diag) {
+            frontend::diagnostic::render_diagnostic(
+                source,
+                files,
+                diag,
+                frontend::diagnostic::Severity::SError
+            )
+        }
+        Parse(err) {
+            let parse_files = parser::parse_files(err)
+            let use_files = if parse_files is
+                Nil { files }
+            else { parse_files }
+            let message = parser::parse_message(err)
+            if parser::parse_span(err) is
+                Some(span) {
+                    frontend::diagnostic::render_error(source, use_files, message, span)
+                }
+                None { "error: ".concat(message) }
+        }
+        OutOfFuel {
+            let message = error_message(e)
+            if located.is_none() {
+                "error: ".concat(message)
+            } else {
+                frontend::diagnostic::render_error(source, files, message, located)
+            }
+        }
+        Kernel(_) {
+            let message = error_message(e)
+            if located.is_none() {
+                "error: ".concat(message)
+            } else {
+                frontend::diagnostic::render_error(source, files, message, located)
+            }
+        }
+        Unsupported {
+            let message = error_message(e)
+            if located.is_none() {
+                "error: ".concat(message)
+            } else {
+                frontend::diagnostic::render_error(source, files, message, located)
+            }
+        }
+        Termination(_) {
+            let message = error_message(e)
+            if located.is_none() {
+                "error: ".concat(message)
+            } else {
+                frontend::diagnostic::render_error(source, files, message, located)
+            }
+        }
+        Positivity(_) {
+            let message = error_message(e)
+            if located.is_none() {
+                "error: ".concat(message)
+            } else {
+                frontend::diagnostic::render_error(source, files, message, located)
+            }
+        }
+        Trace(_) {
+            let message = error_message(e)
+            if located.is_none() {
+                "error: ".concat(message)
+            } else {
+                frontend::diagnostic::render_error(source, files, message, located)
+            }
+        }
+        Message(_) {
+            let message = error_message(e)
+            if located.is_none() {
+                "error: ".concat(message)
+            } else {
+                frontend::diagnostic::render_error(source, files, message, located)
+            }
+        }
+}
+
+pub fn render_error(source: Bytes, e: ElabError): String {
+    render_error_inner(source, diagnostic_files(e), Span::SNone, e)
 }
 
 pub fn error_report(e: ElabError): String {
@@ -498,6 +601,7 @@ pub fn error_report(e: ElabError): String {
         Positivity(err) { error_message(ElabError::Positivity(err)) }
         Trace(at) { error_message(ElabError::Trace(at)) }
         Message(msg) { msg }
+        Diagnostic(diag) { error_message(ElabError::Diagnostic(diag)) }
 }
 
 pub fn verdict_code(bytes: Bytes): U32 {

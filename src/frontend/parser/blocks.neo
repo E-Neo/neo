@@ -1,6 +1,7 @@
 use super::super::lexer
 use super::super::surface
 use super::super::surface::Surf
+use super::super::position
 use super::super::position::Span
 use list_reverse
 use super::ParseError
@@ -41,7 +42,14 @@ pub fn parse_pattern(fuel: Nat, tokens: List[lexer::Lexeme]): Result[Parsed[Surf
                                 Ok(Parsed::P(args, after)) {
                                     Ok(
                                         Parsed::P(
-                                            Surf::SPatCtor(lexeme_span(peek(tokens)), name, args),
+                                            Surf::SPatCtor(
+                                                position::span_join(
+                                                    lexeme_span(peek(tokens)),
+                                                    surface::span_of(args)
+                                                ),
+                                                name,
+                                                args
+                                            ),
                                             after
                                         )
                                     )
@@ -57,7 +65,14 @@ pub fn parse_pattern(fuel: Nat, tokens: List[lexer::Lexeme]): Result[Parsed[Surf
                                 Ok(Parsed::P(args, after)) {
                                     Ok(
                                         Parsed::P(
-                                            Surf::SPatCtor(lexeme_span(peek(tokens)), name, args),
+                                            Surf::SPatCtor(
+                                                position::span_join(
+                                                    lexeme_span(peek(tokens)),
+                                                    surface::span_of(args)
+                                                ),
+                                                name,
+                                                args
+                                            ),
                                             after
                                         )
                                     )
@@ -165,7 +180,14 @@ pub fn parse_block_items(
                                             if at(after_tail, Tag::TRBrace) {
                                                 Ok(
                                                     Parsed::P(
-                                                        finish_block(block_span, acc, tail),
+                                                        finish_block(
+                                                            position::span_join(
+                                                                block_span,
+                                                                surface::span_of(tail)
+                                                            ),
+                                                            acc,
+                                                            tail
+                                                        ),
                                                         advance(after_tail)
                                                     )
                                                 )
@@ -195,7 +217,14 @@ pub fn parse_block_items(
                                         Ok(after_close) {
                                             Ok(
                                                 Parsed::P(
-                                                    finish_block(block_span, acc, tail),
+                                                    finish_block(
+                                                        position::span_join(
+                                                            block_span,
+                                                            surface::span_of(tail)
+                                                        ),
+                                                        acc,
+                                                        tail
+                                                    ),
                                                     after_close
                                                 )
                                             )
@@ -256,7 +285,7 @@ pub fn parse_binding_name(
                                             name,
                                             mutable,
                                             Some(ty),
-                                            binding_span,
+                                            position::span_join(binding_span, surface::span_of(ty)),
                                             block_span,
                                             acc
                                         )
@@ -300,6 +329,10 @@ pub fn parse_binding_value(
                             if parse_expr(k, value_tokens) is
                                 Err(e) { Err(e) }
                                 Ok(Parsed::P(value, rest)) {
+                                    let full_span = position::span_join(
+                                        binding_span,
+                                        surface::span_of(value)
+                                    )
                                     if at(rest, Tag::TNewline) {
                                         parse_block_items(
                                             k,
@@ -307,7 +340,7 @@ pub fn parse_binding_value(
                                             block_span,
                                             Cons(
                                                 Surf::SBinding(
-                                                    binding_span,
+                                                    full_span,
                                                     name,
                                                     mutable,
                                                     opt_surf(ty),

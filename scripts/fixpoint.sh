@@ -43,6 +43,14 @@ has_message() {
   [[ "$actual" == *"$expected"* ]]
 }
 
+check_clean_log() {
+  local label="$1" log="$2"
+  if grep -n '[[:blank:]]$' "$log" >/dev/null; then
+    fail "$label contains trailing whitespace"
+    sed 's/^/  /' "$log" >&2
+  fi
+}
+
 echo "fixpoint: building Stage 0"
 (cd "$root/boot" && cargo build --quiet)
 stage0="$root/boot/target/debug/neo"
@@ -127,10 +135,99 @@ if ! has_message 'error: unknown name `nope`' "$work/diagnostics/name.log" \
   fail "S2 rich diagnostic output is missing its span rendering"
   sed 's/^/  /' "$work/diagnostics/name.log" >&2
 fi
-if grep -n '[[:blank:]]$' "$work/diagnostics/name.log" >/dev/null; then
-  fail "S2 diagnostic contains trailing whitespace"
-  sed 's/^/  /' "$work/diagnostics/name.log" >&2
+check_clean_log "S2 name diagnostic" "$work/diagnostics/name.log"
+
+printf 'fn dup(): U32 { 0u32 }\nfn dup(): U32 { 1u32 }\nfn main(): IO[U32] { IO::pure(0u32) }\n' \
+  >"$work/diagnostics/dup.neo"
+diag_status=0
+run_guest "$work/s2.wasm" build "$work/diagnostics/dup.neo" -o "$work/diagnostics/dup.wasm" \
+  >"$work/diagnostics/dup.log" 2>&1 || diag_status=$?
+if [[ "$diag_status" -ne 1 ]] \
+  || ! has_message 'error: `dup` is already defined in this module' "$work/diagnostics/dup.log" \
+  || ! has_message "--> $work/diagnostics/dup.neo:2:1" "$work/diagnostics/dup.log" \
+  || ! has_message '2 | fn dup(): U32 { 1u32 }' "$work/diagnostics/dup.log" \
+  || ! has_message '1 | fn dup(): U32 { 0u32 }' "$work/diagnostics/dup.log" \
+  || ! has_message 'first defined here' "$work/diagnostics/dup.log" \
+  || ! grep -q '^.*| *-* *first defined here$' "$work/diagnostics/dup.log"; then
+  fail "S2 duplicate diagnostic is missing its labels"
+  sed 's/^/  /' "$work/diagnostics/dup.log" >&2
 fi
+check_clean_log "S2 duplicate diagnostic" "$work/diagnostics/dup.log"
+
+printf 'fn loop(n: Nat): Nat {\n  loop(\n    n\n  )\n}\nfn main(): IO[U32] { IO::pure(0u32) }\n' \
+  >"$work/diagnostics/term.neo"
+diag_status=0
+run_guest "$work/s2.wasm" build "$work/diagnostics/term.neo" -o "$work/diagnostics/term.wasm" \
+  >"$work/diagnostics/term.log" 2>&1 || diag_status=$?
+if [[ "$diag_status" -ne 1 ]] \
+  || ! has_message 'error: termination check failed in `loop`: recursive call does not decrease' \
+    "$work/diagnostics/term.log" \
+  || ! has_message "--> $work/diagnostics/term.neo:1:1" "$work/diagnostics/term.log" \
+  || ! has_message '1 | fn loop(n: Nat): Nat {' "$work/diagnostics/term.log" \
+  || ! has_message '2 |   loop(' "$work/diagnostics/term.log" \
+  || ! has_message '3 |     n' "$work/diagnostics/term.log"; then
+  fail "S2 termination diagnostic is missing its multiline span"
+  sed 's/^/  /' "$work/diagnostics/term.log" >&2
+fi
+check_clean_log "S2 termination diagnostic" "$work/diagnostics/term.log"
+
+printf 'fn main(): IO[U32] {\n  let x =\n}\n' >"$work/diagnostics/parse.neo"
+diag_status=0
+run_guest "$work/s2.wasm" build "$work/diagnostics/parse.neo" -o "$work/diagnostics/parse.wasm" \
+  >"$work/diagnostics/parse.log" 2>&1 || diag_status=$?
+if [[ "$diag_status" -ne 1 ]] \
+  || ! has_message 'error: unexpected token' "$work/diagnostics/parse.log" \
+  || ! has_message "--> $work/diagnostics/parse.neo:3:1" "$work/diagnostics/parse.log" \
+  || ! has_message '3 | }' "$work/diagnostics/parse.log" \
+  || ! grep -q '^.*| *\^$' "$work/diagnostics/parse.log"; then
+  fail "S2 parse diagnostic is missing its span"
+  sed 's/^/  /' "$work/diagnostics/parse.log" >&2
+fi
+check_clean_log "S2 parse diagnostic" "$work/diagnostics/parse.log"
+
+printf 'fn f(n: Nat): Nat {\n  let x: Nat = 1u32\n  x\n}\nfn main(): IO[U32] { IO::pure(0u32) }\n' \
+  >"$work/diagnostics/type.neo"
+diag_status=0
+run_guest "$work/s2.wasm" build "$work/diagnostics/type.neo" -o "$work/diagnostics/type.wasm" \
+  >"$work/diagnostics/type.log" 2>&1 || diag_status=$?
+if [[ "$diag_status" -ne 1 ]] \
+  || ! has_message 'error: type mismatch' "$work/diagnostics/type.log" \
+  || ! has_message "--> $work/diagnostics/type.neo:2:16" "$work/diagnostics/type.log" \
+  || ! has_message '2 |   let x: Nat = 1u32' "$work/diagnostics/type.log" \
+  || ! grep -q '^.*| *\^\{4\}$' "$work/diagnostics/type.log"; then
+  fail "S2 type diagnostic is missing its span"
+  sed 's/^/  /' "$work/diagnostics/type.log" >&2
+fi
+check_clean_log "S2 type diagnostic" "$work/diagnostics/type.log"
+
+printf 'struct S { x: U32, }\nfn take(s: S): U32 { s.x }\nfn main(): IO[U32] {\n  let s = S { x: 1u32 }\n  let a = take(s)\n  let b = take(s)\n  IO::pure(a + b)\n}\n' \
+  >"$work/diagnostics/own.neo"
+diag_status=0
+run_guest "$work/s2.wasm" build "$work/diagnostics/own.neo" -o "$work/diagnostics/own.wasm" \
+  >"$work/diagnostics/own.log" 2>&1 || diag_status=$?
+if [[ "$diag_status" -ne 1 ]] \
+  || ! has_message 'error: `s` was moved and cannot be used again' "$work/diagnostics/own.log" \
+  || ! has_message "--> $work/diagnostics/own.neo:6:16" "$work/diagnostics/own.log" \
+  || ! has_message '6 |   let b = take(s)' "$work/diagnostics/own.log" \
+  || ! grep -q '^.*| *\^$' "$work/diagnostics/own.log"; then
+  fail "S2 ownership diagnostic is missing its span"
+  sed 's/^/  /' "$work/diagnostics/own.log" >&2
+fi
+check_clean_log "S2 ownership diagnostic" "$work/diagnostics/own.log"
+
+printf 'enum Bad { Mk(f: fn(Bad) -> Nat) }\nfn main(): IO[U32] { IO::pure(0u32) }\n' \
+  >"$work/diagnostics/pos.neo"
+diag_status=0
+run_guest "$work/s2.wasm" build "$work/diagnostics/pos.neo" -o "$work/diagnostics/pos.wasm" \
+  >"$work/diagnostics/pos.log" 2>&1 || diag_status=$?
+if [[ "$diag_status" -ne 1 ]] \
+  || ! has_message "--> $work/diagnostics/pos.neo:1:1" "$work/diagnostics/pos.log" \
+  || ! has_message '1 | enum Bad { Mk(f: fn(Bad) -> Nat) }' "$work/diagnostics/pos.log" \
+  || ! grep -q '^.*| *\^\{34\}$' "$work/diagnostics/pos.log"; then
+  fail "S2 enum diagnostic is missing its declaration span"
+  sed 's/^/  /' "$work/diagnostics/pos.log" >&2
+fi
+check_clean_log "S2 enum diagnostic" "$work/diagnostics/pos.log"
 
 echo "fixpoint: loader diagnostics"
 loader_work="$work/loader"
@@ -183,42 +280,56 @@ if [[ "$status" -ne 1 ]] || ! has_message 'cannot find module `nope`' "$loader_w
 fi
 status=0
 run_loader_status s2 "$loader_work/missing/main.neo" "$loader_work/missing.s2.log" || status=$?
-if [[ "$status" -ne 1 ]] || ! has_message 'main.neo:1:1: cannot find module `nope`' "$loader_work/missing.s2.log"; then
+if [[ "$status" -ne 1 ]] \
+  || ! has_message 'error: cannot find module `nope`' "$loader_work/missing.s2.log" \
+  || ! has_message "--> $loader_work/missing/main.neo:1:1" "$loader_work/missing.s2.log" \
+  || ! has_message '1 | mod nope;' "$loader_work/missing.s2.log" \
+  || ! grep -q '^.*| *\^\{9\}$' "$loader_work/missing.s2.log"; then
   fail "S2 missing module diagnostic is wrong"
   sed 's/^/  /' "$loader_work/missing.s2.log" >&2
 fi
+check_clean_log "S2 missing module diagnostic" "$loader_work/missing.s2.log"
 
 status=0
 run_loader_status s2 "$loader_work/ambig/main.neo" "$loader_work/ambig.s2.log" || status=$?
 if [[ "$status" -ne 1 ]] || ! has_message 'module `m` is ambiguous' "$loader_work/ambig.s2.log" \
   || ! has_message 'm.neo' "$loader_work/ambig.s2.log" \
-  || ! has_message 'm/mod.neo' "$loader_work/ambig.s2.log"; then
+  || ! has_message 'm/mod.neo' "$loader_work/ambig.s2.log" \
+  || ! has_message "--> $loader_work/ambig/main.neo:1:1" "$loader_work/ambig.s2.log" \
+  || ! has_message '1 | mod m;' "$loader_work/ambig.s2.log"; then
   fail "S2 ambiguous module diagnostic is wrong"
   sed 's/^/  /' "$loader_work/ambig.s2.log" >&2
 fi
+check_clean_log "S2 ambiguous module diagnostic" "$loader_work/ambig.s2.log"
 
 status=0
 run_loader_status s2 "$loader_work/cycle/a.neo" "$loader_work/cycle.s2.log" || status=$?
 if [[ "$status" -ne 1 ]] || ! has_message 'cyclic module files:' "$loader_work/cycle.s2.log" \
-  || ! has_message 'a.neo ->' "$loader_work/cycle.s2.log"; then
+  || ! has_message 'a.neo ->' "$loader_work/cycle.s2.log" \
+  || ! has_message '1 | mod a;' "$loader_work/cycle.s2.log"; then
   fail "S2 cyclic module diagnostic is wrong"
   sed 's/^/  /' "$loader_work/cycle.s2.log" >&2
 fi
+check_clean_log "S2 cyclic module diagnostic" "$loader_work/cycle.s2.log"
 
 status=0
 run_loader_status s2 "$loader_work/childparse/main.neo" "$loader_work/childparse.s2.log" || status=$?
-if [[ "$status" -ne 1 ]] || ! has_message 'bad.neo:3:1' "$loader_work/childparse.s2.log"; then
+if [[ "$status" -ne 1 ]] || ! has_message 'bad.neo:3:1' "$loader_work/childparse.s2.log" \
+  || ! has_message '3 | }' "$loader_work/childparse.s2.log"; then
   fail "S2 child module parse diagnostic is wrong"
   sed 's/^/  /' "$loader_work/childparse.s2.log" >&2
 fi
+check_clean_log "S2 child module parse diagnostic" "$loader_work/childparse.s2.log"
 
 status=0
 run_loader_status s2 "$loader_work/after/main.neo" "$loader_work/after.s2.log" || status=$?
 if [[ "$status" -ne 1 ]] || ! has_message 'main.neo:5:3' "$loader_work/after.s2.log" \
+  || ! has_message '5 |   )' "$loader_work/after.s2.log" \
   || has_message 'child.neo' "$loader_work/after.s2.log"; then
   fail "S2 parent file position was not restored after a module"
   sed 's/^/  /' "$loader_work/after.s2.log" >&2
 fi
+check_clean_log "S2 restored parent diagnostic" "$loader_work/after.s2.log"
 
 for case_name in comments crlf flat nested; do
   for stage in s0 s2; do
@@ -292,18 +403,21 @@ else
   fi
   while IFS= read -r line; do
     [[ -z "$line" ]] && continue
-    if [[ "$line" == *": nested-else-if: "* || "$line" == *": redundant-block: "* ]]; then
+    if [[ "$line" == warning:\ nested-else-if:* || "$line" == warning:\ redundant-block:* ]] \
+      || [[ "$line" == error:* ]] \
+      || [[ "$line" == *" --> "* ]] \
+      || [[ "$line" =~ ^[[:space:]]*[0-9]*[[:space:]]*\| ]] \
+      || [[ "$line" =~ ^[[:space:]]*=\ note: ]]; then
       continue
     fi
-    if [[ ! "$line" =~ ^.*:[0-9]+:[0-9]+:\ .+$ ]]; then
-      fail "unexpected lint output: $line"
-      break
-    fi
+    fail "unexpected lint output: $line"
+    break
   done <"$work/lint-corpus.err"
-  if ! grep -q "bytes_literal_non_ascii.neo:.*invalid escape sequence" \
-    "$work/lint-corpus.err"; then
+  if ! grep -q "bytes_literal_non_ascii.neo" "$work/lint-corpus.err" \
+    || ! grep -q "invalid escape sequence" "$work/lint-corpus.err"; then
     fail "lint did not report the parse error in a rejected corpus file"
   fi
+  check_clean_log "lint corpus output" "$work/lint-corpus.err"
 fi
 
 fixture="$work/fmt-fixture"
@@ -358,9 +472,15 @@ run_guest "$work/s2.wasm" lint "$work/lint-dirty.neo" \
 if [[ "$lint_dirty_status" -ne 1 ]]; then
   fail "lint on a finding exited $lint_dirty_status, expected 1"
 fi
-if ! grep -q ":2:17: nested-else-if:" "$work/lint-dirty.err"; then
-  fail "lint did not report the nested else-if location"
+if ! has_message 'warning: nested-else-if:' "$work/lint-dirty.err" \
+  || ! has_message "--> $work/lint-dirty.neo:2:17" "$work/lint-dirty.err" \
+  || ! has_message '2 |   if a { 1u32 } else { if a { 2u32 } else { 3u32 } }' \
+    "$work/lint-dirty.err" \
+  || ! grep -q '^.*| *\^\{4\}$' "$work/lint-dirty.err"; then
+  fail "lint did not report the nested else-if location with its span"
+  sed 's/^/  /' "$work/lint-dirty.err" >&2
 fi
+check_clean_log "lint finding diagnostic" "$work/lint-dirty.err"
 
 printf 'fn bad( {\n' >"$work/lint-bad.neo"
 lint_bad_status=0
@@ -369,9 +489,14 @@ run_guest "$work/s2.wasm" lint "$work/lint-bad.neo" \
 if [[ "$lint_bad_status" -ne 1 ]]; then
   fail "lint on a parse error exited $lint_bad_status, expected 1"
 fi
-if ! grep -q "lint-bad.neo:1:" "$work/lint-bad.err"; then
-  fail "lint did not report the parse error location"
+if ! has_message 'error: unexpected token' "$work/lint-bad.err" \
+  || ! has_message "--> $work/lint-bad.neo:1:" "$work/lint-bad.err" \
+  || ! has_message '1 | fn bad( {' "$work/lint-bad.err" \
+  || ! grep -q '^.*| *\^$' "$work/lint-bad.err"; then
+  fail "lint did not report the parse error location with its span"
+  sed 's/^/  /' "$work/lint-bad.err" >&2
 fi
+check_clean_log "lint parse diagnostic" "$work/lint-bad.err"
 
 printf 'fn bad(): U32 {\n' >"$work/fmt-bad.neo"
 fmt_bad_status=0

@@ -1,5 +1,7 @@
 use super::super::lexer
+use super::super::position
 use super::super::position::Span
+use super::super::surface
 use super::super::surface::Surf
 use list_reverse
 use super::ParseError
@@ -39,13 +41,14 @@ pub fn parse_fn(
             if expect(tokens, Tag::TFn) is
                 Err(e) { Err(e) }
                 Ok(after_fn) {
+                    let name_span = position::span_join(span, lexeme_span(peek(after_fn)))
                     if expect_ident(after_fn) is
                         Err(e) { Err(e) }
                         Ok(Parsed::P(name, rest)) {
                             parse_fn_params(
                                 k,
                                 rest,
-                                span,
+                                name_span,
                                 prefix,
                                 join_module(prefix, name),
                                 is_pub,
@@ -104,10 +107,17 @@ pub fn parse_fn_params(
                                                         if parse_block(k, body_tokens) is
                                                             Err(e) { Err(e) }
                                                             Ok(Parsed::P(body, after_body)) {
+                                                                let full_span = position::span_join(
+                                                                    span,
+                                                                    position::span_join(
+                                                                        surface::span_of(ret),
+                                                                        surface::span_of(body)
+                                                                    )
+                                                                )
                                                                 Ok(
                                                                     Parsed::P(
                                                                         Surf::SFn(
-                                                                            span,
+                                                                            full_span,
                                                                             test_ns(is_test),
                                                                             module,
                                                                             name,
@@ -268,10 +278,11 @@ pub fn parse_impl_methods(
                 Err(e) { Err(e) }
                 Ok(after_newlines) {
                     if at(after_newlines, Tag::TRBrace) {
+                        let full_span = position::span_join(span, lexeme_span(peek(after_newlines)))
                         Ok(
                             Parsed::P(
                                 Surf::SImpl(
-                                    span,
+                                    full_span,
                                     surf_of_list(params),
                                     target,
                                     surf_of_list(list_reverse[Surf](acc, Nil))
@@ -416,10 +427,17 @@ pub fn parse_import(
                 Payload::PStr(bytes) {
                     if bytes.to_str() is
                         Ok(import) {
+                            let full_span = position::span_join(
+                                span,
+                                position::span_join(
+                                    surface::span_of(ret),
+                                    lexeme_span(peek(tokens))
+                                )
+                            )
                             Ok(
                                 Parsed::P(
                                     Surf::SExtern(
-                                        span,
+                                        full_span,
                                         "",
                                         name,
                                         is_pub,
