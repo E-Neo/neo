@@ -79,6 +79,31 @@ pub fn type_display(ctx: List[core::Val], names: List[String], ty: core::Val): S
         Err(_) { "?" }
 }
 
+pub fn check_term(
+    span: Span,
+    globals: fn(String) -> Option[core::EnumInfo],
+    ctx: List[core::Val],
+    names: List[String],
+    tm: core::Tm,
+    expected: core::Val
+): Result[Unit, ElabError] {
+    if core::check::check(10000u32, globals, ctx, tm, expected) is
+        Ok(Unit) { Ok(Unit) }
+        Err(e) {
+            if e is
+                core::KernelError::TypeMismatch {
+                    if core::infer::infer(10000u32, globals, ctx, tm) is
+                        Ok(found_ty) {
+                            Err(mismatch_error_single(span, found_ty, expected, ctx, names))
+                        }
+                        Err(_) { Err(ElabError::Kernel(core::KernelError::TypeMismatch)) }
+                }
+            else {
+                Err(ElabError::Kernel(e))
+            }
+        }
+}
+
 pub fn mismatch_error_single(
     value_span: Span,
     found_ty: core::Val,
