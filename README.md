@@ -92,6 +92,17 @@ under wasmtime's defaults.
 runs. A `U32` or `Ok(U32)` result from `main` becomes the process exit status;
 the value itself is never printed.
 
+Run seeded differential fuzzing between Stage 0 and the self-hosted compiler:
+
+```sh
+bash scripts/fuzz.sh [cases] [seed]
+```
+
+The fuzzer generates deterministic programs from a seed, requires Stage 0 and
+S2 to agree on accept/reject verdicts, and compares the exit status of accepted
+programs. It uses the Stage 0 binary and self-hosted component produced by
+`scripts/fixpoint.sh`.
+
 ## Formatting and linting
 
 The self-hosted compiler includes a canonical formatter and a parse-based
