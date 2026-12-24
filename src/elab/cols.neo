@@ -433,6 +433,110 @@ pub fn branches_continue(
     }
 }
 
+fn collect_missing_names(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    enum_name: String,
+    ctor_sigs: List[CtorSig],
+    ctx: List[core::Val],
+    params: core::Val,
+    all_infos: List[core::CtorInfo],
+    rows: List[MatRow],
+    column: U32,
+    acc: List[String]
+): List[String] {
+    if fuel == 0u32 { acc } else if all_infos is
+        Nil { acc }
+        Cons(core::CtorInfo::CtorData(ctor_name, _, ctor_index, _, num_fields, _), rest) {
+            if elab::patterns::rows_for_ctor(
+                1000,
+                rows,
+                ctor_name,
+                num_fields,
+                column,
+                all_infos,
+                ctor_sigs,
+                Nil
+            ) is
+                Nil {
+                    if core::refine::refine_constructor(
+                        fuel - 1u32,
+                        globals,
+                        enum_name,
+                        ctor_index,
+                        params,
+                        ctx
+                    ) is
+                        Ok(core::Refinement::RImpossible) {
+                            collect_missing_names(
+                                fuel - 1u32,
+                                globals,
+                                enum_name,
+                                ctor_sigs,
+                                ctx,
+                                params,
+                                rest,
+                                rows,
+                                column,
+                                acc
+                            )
+                        }
+                        Err(_) {
+                            collect_missing_names(
+                                fuel - 1u32,
+                                globals,
+                                enum_name,
+                                ctor_sigs,
+                                ctx,
+                                params,
+                                rest,
+                                rows,
+                                column,
+                                acc
+                            )
+                        }
+                        Ok(_) {
+                            collect_missing_names(
+                                fuel - 1u32,
+                                globals,
+                                enum_name,
+                                ctor_sigs,
+                                ctx,
+                                params,
+                                rest,
+                                rows,
+                                column,
+                                Cons(elab::enums::short_path_name(ctor_name), acc)
+                            )
+                        }
+                }
+                Cons(_, _) {
+                    collect_missing_names(
+                        fuel - 1u32,
+                        globals,
+                        enum_name,
+                        ctor_sigs,
+                        ctx,
+                        params,
+                        rest,
+                        rows,
+                        column,
+                        acc
+                    )
+                }
+        }
+}
+
+fn missing_labels(fuel: U32, names: List[String], acc: String): String {
+    if fuel == 0u32 { acc } else if names is
+        Nil { acc }
+        Cons(name, rest) {
+            let label = "`".concat(name).concat("`")
+            let next = if acc == "" { label } else { acc.concat(", ").concat(label) }
+            missing_labels(fuel - 1u32, rest, next)
+        }
+}
+
 pub fn branches_one(
     fuel: U32,
     globals: fn(String) -> Option[core::EnumInfo],
@@ -498,11 +602,30 @@ pub fn branches_one(
                             )
                         }
                         Ok(_) {
+                            let missing = list_reverse[String](
+                                collect_missing_names(
+                                    fuel,
+                                    globals,
+                                    enum_name,
+                                    ctor_sigs,
+                                    ctx,
+                                    params,
+                                    all_infos,
+                                    rows,
+                                    index,
+                                    Nil
+                                ),
+                                Nil
+                            )
+                            let noun = if missing is
+                                Cons(_, Nil) { "constructor " }
+                            else { "constructors " }
                             Err(
                                 ElabError::Message(
-                                    "conditional is not exhaustive: missing constructor `"
-                                        .concat(elab::enums::short_path_name(ctor_name))
-                                        .concat("`; add an `else` branch")
+                                    "conditional is not exhaustive: missing "
+                                        .concat(noun)
+                                        .concat(missing_labels(100u32, missing, ""))
+                                        .concat("; add an `else` branch")
                                 )
                             )
                         }

@@ -33,18 +33,12 @@ fn sort_of_type_tm(
 ): Result[Sort, KernelError] {
     if fuel == 0u32 {
         Err(KernelError::OutOfFuel)
-    } else if kernel::core::infer::infer(fuel, globals, ctx, tm) is
+    } else if eval_in_ctx(fuel - 1u32, ctx, tm) is
         Err(e) {
             Err(e)
         }
-        Ok(ty) {
-            if kernel::core::eval::whnf(fuel - 1u32, globals, ty) is
-                Val::VType(level) {
-                    Ok(Sort::SType(level))
-                }
-                Val::VProp { Ok(Sort::SProp) }
-                Val::VError(e) { Err(e) }
-            else { Err(KernelError::NotType) }
+        Ok(value) {
+            kernel::core::infer::sort::infer_sort_shallow(fuel - 1u32, globals, ctx, value)
         }
 }
 
@@ -54,28 +48,50 @@ fn sort_of_index_tm(
     ctx: List[Val],
     tm: Tm
 ): Result[Sort, KernelError] {
-    if kernel::core::infer::infer(fuel, globals, ctx, tm) is
-        Err(e) { Err(e) }
-        Ok(ty) {
-            if ty is
-                Val::VType(level) { Ok(Sort::SType(level)) }
-                Val::VNil { kernel::core::infer::sort::infer_sort(fuel, globals, ctx, ty) }
-                Val::VCons(_, _) { kernel::core::infer::sort::infer_sort(fuel, globals, ctx, ty) }
-                Val::VVar(_) { kernel::core::infer::sort::infer_sort(fuel, globals, ctx, ty) }
-                Val::VConst(_) { kernel::core::infer::sort::infer_sort(fuel, globals, ctx, ty) }
-                Val::VProp { kernel::core::infer::sort::infer_sort(fuel, globals, ctx, ty) }
-                Val::VInd(_, _) { kernel::core::infer::sort::infer_sort(fuel, globals, ctx, ty) }
-                Val::VCtor(_, _, _) {
-                    kernel::core::infer::sort::infer_sort(fuel, globals, ctx, ty)
+    if fuel == 0u32 {
+        Err(KernelError::OutOfFuel)
+    } else if eval_in_ctx(fuel - 1u32, ctx, tm) is
+        Err(e) {
+            Err(e)
+        }
+        Ok(value) {
+            if kernel::core::infer::sort::infer_sort_shallow(
+                fuel - 1u32,
+                globals,
+                ctx,
+                value
+            ) is
+                Ok(sort) {
+                    Ok(sort)
                 }
-                Val::VPi(_, _, _, _) {
-                    kernel::core::infer::sort::infer_sort(fuel, globals, ctx, ty)
+                Err(KernelError::NotType) {
+                    if kernel::core::infer::sort::infer_value_type(
+                        fuel - 1u32,
+                        globals,
+                        ctx,
+                        value
+                    ) is
+                        Err(e) {
+                            Err(e)
+                        }
+                        Ok(ty) {
+                            if ty is
+                                Val::VType(level) { Ok(Sort::SType(level)) }
+                                Val::VProp { Ok(Sort::SProp) }
+                                Val::VError(e) {
+                                    Err(e)
+                                }
+                            else {
+                                kernel::core::infer::sort::infer_sort_shallow(
+                                    fuel - 1u32,
+                                    globals,
+                                    ctx,
+                                    ty
+                                )
+                            }
+                        }
                 }
-                Val::VLam(_, _, _, _) {
-                    kernel::core::infer::sort::infer_sort(fuel, globals, ctx, ty)
-                }
-                Val::VApp(_, _) { kernel::core::infer::sort::infer_sort(fuel, globals, ctx, ty) }
-                Val::VError(e) { Err(e) }
+                Err(e) { Err(e) }
         }
 }
 
@@ -624,6 +640,7 @@ fn check_single_entry(
 /// constructor and extern entries are single self-named entries.
 pub fn check_constructor_source(
     fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
     key: String,
     stored_name: String,
     num_params: U32,
@@ -634,7 +651,9 @@ pub fn check_constructor_source(
     } else if stored_name == key {
         if check_enum_type(fuel - 1u32, key, stored_name, num_params, ctors) is
             Ok(Unit) {
-                Ok(Unit)
+                if check_enum(fuel - 1u32, globals, key) is
+                    Ok(_) { Ok(Unit) }
+                    Err(e) { Err(e) }
             }
             Err(_) { check_single_entry(fuel - 1u32, key, stored_name, ctors) }
     } else {

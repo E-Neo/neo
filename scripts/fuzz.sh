@@ -139,8 +139,62 @@ gen_list_program() {
     "$x" "$y" "$z"
 }
 
+gen_generic_program() {
+  local a b
+  next_rand 9
+  a=$(( RVAL + 1 ))
+  next_rand 9
+  b=$(( RVAL + 1 ))
+  printf 'fn choose[T: Type](x: T, y: T, first: Bool): T {\n    if first { x } else { y }\n}\n\nfn main(): IO[U32] {\n    IO::pure(choose(%du32, %du32, True))\n}\n' \
+    "$a" "$b"
+}
+
+gen_struct_program() {
+  local x y z
+  next_rand 9
+  x=$(( RVAL + 1 ))
+  next_rand 9
+  y=$(( RVAL + 1 ))
+  next_rand 9
+  z=$(( RVAL + 1 ))
+  printf 'struct Point { x: U32, y: U32 }\n\nfn sum(p: Point): U32 { p.x + p.y }\n\nfn main(): IO[U32] {\n    let p = Point { x: %du32, y: %du32 }\n    IO::pure(sum(p) + %du32)\n}\n' \
+    "$x" "$y" "$z"
+}
+
+gen_option_program() {
+  local a b c
+  next_rand 9
+  a=$(( RVAL + 1 ))
+  next_rand 9
+  b=$(( RVAL + 1 ))
+  next_rand 9
+  c=$(( RVAL + 1 ))
+  printf 'fn value(o: Option[U32], fallback: U32): U32 {\n    if o is\n        Some(x) { x }\n        None { fallback }\n}\n\nfn main(): IO[U32] {\n    IO::pure(value(Some(%du32), %du32) + value(None, %du32))\n}\n' \
+    "$a" "$b" "$c"
+}
+
+gen_indexed_program() {
+  local a b
+  next_rand 9
+  a=$(( RVAL + 1 ))
+  next_rand 9
+  b=$(( RVAL + 1 ))
+  printf 'enum IxVec[T: Type, n: Nat] {\n    Vnil: IxVec[T, Zero]\n    Vcons(m: Nat, x: T, xs: IxVec[T, m]): IxVec[T, Succ(m)]\n}\n\nfn length[T: Type, n: Nat](v: IxVec[T, n]): Nat {\n    if v is\n        Vnil { Zero }\n        Vcons(m, x, xs) { Succ(length(xs)) }\n}\n\nfn to_u32(n: Nat): U32 {\n    if n is\n        Zero { 0u32 }\n        Succ(k) { 1u32 + to_u32(k) }\n}\n\nfn main(): IO[U32] {\n    let v: IxVec[U32, 2] = Vcons(1, %du32, Vcons(0, %du32, Vnil))\n    IO::pure(to_u32(length(v)))\n}\n' \
+    "$a" "$b"
+}
+
+gen_module_program() {
+  local a b
+  next_rand 9
+  a=$(( RVAL + 1 ))
+  next_rand 9
+  b=$(( RVAL + 1 ))
+  printf 'pub fn value(): U32 { %du32 }\n' "$a" >"$work/m.neo"
+  printf 'mod m;\n\nfn main(): IO[U32] {\n    IO::pure(m::value() + %du32)\n}\n' "$b"
+}
+
 gen_reject_program() {
-  next_rand 7
+  next_rand 12
   case "$RVAL" in
     0)
       printf 'fn main(): IO[U32] { IO::pure(missing) }\n'
@@ -162,6 +216,21 @@ gen_reject_program() {
       ;;
     6)
       printf 'fn id(x: U32): U32 { x }\nfn main(): IO[U32] { IO::pure(id(1u32, 2u32)) }\n'
+      ;;
+    7)
+      printf 'fn main(): IO[Nat] {\n    let x = 42\n    IO::pure(x)\n}\n'
+      ;;
+    8)
+      printf 'fn main(): IO[U32] { IO::pure("a".length(1)) }\n'
+      ;;
+    9)
+      printf 'struct S { x: U32, }\nfn take(s: S): U32 { s.x }\nfn pick(b: Bool, s: S): U32 {\n    let u = if b { take(s) } else { take(s) }\n    take(s)\n}\nfn main(): IO[U32] { IO::pure(0u32) }\n'
+      ;;
+    10)
+      printf 'fn main(): IO[Bool] { IO::pure(1u32 < 2u32 < 3u32) }\n'
+      ;;
+    11)
+      printf 'fn bad( {\n'
       ;;
   esac
 }
@@ -192,9 +261,10 @@ accepted=0
 rejected=0
 case_index=0
 while (( case_index < cases )); do
-  next_rand 9
+  next_rand 15
   kind="$RVAL"
   program="$work/case.neo"
+  rm -f "$work/m.neo"
   case "$kind" in
     0|1)
       next_rand 3
@@ -213,10 +283,22 @@ while (( case_index < cases )); do
     5)
       gen_list_program >"$program"
       ;;
-    6|7)
-      gen_reject_program >"$program"
+    6)
+      gen_generic_program >"$program"
+      ;;
+    7)
+      gen_struct_program >"$program"
       ;;
     8)
+      gen_option_program >"$program"
+      ;;
+    9)
+      gen_indexed_program >"$program"
+      ;;
+    10)
+      gen_module_program >"$program"
+      ;;
+    11|12|13|14)
       gen_reject_program >"$program"
       ;;
   esac

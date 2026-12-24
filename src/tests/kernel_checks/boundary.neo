@@ -16,9 +16,11 @@ use kernel::core::eval::eval
 use kernel::core::eval::normalize
 use kernel::core::infer::infer
 use kernel::core::infer::sort::infer_sort
+use super::support::bad_universe_globals
 use super::support::bool_branches
 use super::support::global_globals
 use super::support::idx_globals
+use super::support::negative_globals
 
 fn enum_with(name: String, stored: String, ctor: CtorInfo): Option[EnumInfo] {
     if name == "E" {
@@ -715,6 +717,57 @@ pub fn demo_infer_sort_eq_good_accept(): U32 {
     )
     if infer_sort(100, empty_globals, Nil, value) is
         Ok(Sort::SProp) { 1u32 }
+        Ok(_) { 0u32 }
+        Err(_) { 0u32 }
+}
+
+fn recursive_globals(name: String): Option[EnumInfo] {
+    if name == "Rec" {
+        Some(
+            EnumInfo::EnumData(
+                "Rec",
+                0u32,
+                Sort::SType(0u32),
+                False,
+                CtorList::CCons(
+                    CtorInfo::CtorData(
+                        "Mk",
+                        "Rec",
+                        0u32,
+                        0u32,
+                        1u32,
+                        Tm::Pi("x", Tm::Ind("Rec", Tm::TNil), Tm::Ind("Rec", Tm::TNil))
+                    ),
+                    CtorList::CNil
+                )
+            )
+        )
+    } else {
+        None
+    }
+}
+
+pub fn demo_bad_universe_type_use_reject(): U32 {
+    if infer(200, bad_universe_globals, Nil, Tm::Ind("U", Tm::TNil)) is
+        Err(KernelError::BadEnum) {
+            1u32
+        }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_negative_type_use_reject(): U32 {
+    if infer(200, negative_globals, Nil, Tm::Ind("Bad", Tm::TNil)) is
+        Err(KernelError::BadEnum) {
+            1u32
+        }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_recursive_type_use_accept(): U32 {
+    if infer(200, recursive_globals, Nil, Tm::Ind("Rec", Tm::TNil)) is
+        Ok(Val::VType(_)) { 1u32 }
         Ok(_) { 0u32 }
         Err(_) { 0u32 }
 }
