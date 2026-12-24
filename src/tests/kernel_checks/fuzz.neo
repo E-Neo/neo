@@ -1,0 +1,170 @@
+// Deterministic malformed-term smoke tests for the kernel boundary.
+
+use kernel::core
+use kernel::core::apply::bool_globals
+use kernel::core::eval::conv
+use kernel::core::eval::eval
+use kernel::core::eval::normalize
+use kernel::core::eval::quote
+use kernel::core::infer::infer
+use kernel::core::KernelError
+use kernel::core::Tm
+use kernel::core::Val
+
+fn mix(state: U32): U32 { state * 1664525u32 + 1013904223u32 }
+
+fn small_list(value: Val): Val { Val::VCons(value, Val::VNil) }
+
+fn tm_at(fuel: U32, state: U32): Tm {
+    if fuel == 0u32 {
+        let k = state % 7u32
+        if k == 0u32 {
+            Tm::Var(state % 5u32)
+        } else if k == 1u32 {
+            Tm::Const("x")
+        } else if k == 2u32 {
+            Tm::Ty(state % 3u32)
+        } else if k == 3u32 {
+            Tm::PropTy
+        } else if k == 4u32 {
+            Tm::Ctor("U32", state % 4u32, Tm::TNil)
+        } else if k == 5u32 {
+            Tm::NatLit(state % 8u32)
+        } else {
+            Tm::TNil
+        }
+    } else {
+        let k = mix(state) % 16u32
+        if k == 0u32 {
+            Tm::Var(state % 5u32)
+        } else if k == 1u32 {
+            Tm::Ind("Bool", Tm::TCons(tm_at(fuel - 1u32, mix(state)), Tm::TNil))
+        } else if k == 2u32 {
+            Tm::Ctor("Bool", state % 2u32, Tm::TCons(tm_at(fuel - 1u32, state), Tm::TNil))
+        } else if k == 3u32 {
+            Tm::Pi("x", tm_at(fuel - 1u32, mix(state)), tm_at(fuel - 1u32, mix(mix(state))))
+        } else if k == 4u32 {
+            Tm::Lam("x", tm_at(fuel - 1u32, mix(state)), tm_at(fuel - 1u32, mix(mix(state))))
+        } else if k == 5u32 {
+            Tm::App(tm_at(fuel - 1u32, mix(state)), tm_at(fuel - 1u32, mix(mix(state))))
+        } else if k == 6u32 {
+            Tm::Match(tm_at(fuel - 1u32, mix(state)), tm_at(fuel - 1u32, mix(mix(state))))
+        } else if k == 7u32 {
+            Tm::TBrCons(state % 3u32, state % 4u32, tm_at(fuel - 1u32, mix(state)), Tm::TBrNil)
+        } else if k == 8u32 {
+            Tm::TBrCons(
+                state % 3u32,
+                state % 4u32,
+                tm_at(fuel - 1u32, mix(state)),
+                tm_at(fuel - 1u32, mix(mix(state)))
+            )
+        } else if k == 9u32 {
+            Tm::Eq(tm_at(fuel - 1u32, mix(state)), tm_at(fuel - 1u32, mix(mix(state))))
+        } else if k == 10u32 {
+            Tm::ReflTm(tm_at(fuel - 1u32, mix(state)))
+        } else if k == 11u32 {
+            Tm::J(
+                tm_at(fuel - 1u32, mix(state)),
+                tm_at(fuel - 1u32, mix(mix(state))),
+                tm_at(fuel - 1u32, mix(mix(mix(state)))),
+                tm_at(fuel - 1u32, mix(mix(mix(mix(state))))),
+                tm_at(fuel - 1u32, mix(mix(mix(mix(mix(state)))))),
+                tm_at(fuel - 1u32, mix(mix(mix(mix(mix(mix(state)))))))
+            )
+        } else if k == 12u32 {
+            Tm::Ind("U32", tm_at(fuel - 1u32, mix(state)))
+        } else if k == 13u32 {
+            Tm::Const("nat_add")
+        } else if k == 14u32 {
+            Tm::Ctor("U32", state % 2u32, Tm::TNil)
+        } else {
+            Tm::Ty(state % 3u32)
+        }
+    }
+}
+
+fn val_at(fuel: U32, state: U32): Val {
+    if fuel == 0u32 {
+        let k = state % 6u32
+        if k == 0u32 {
+            Val::VNil
+        } else if k == 1u32 {
+            Val::VVar(state % 5u32)
+        } else if k == 2u32 {
+            Val::VConst("x")
+        } else if k == 3u32 {
+            Val::VType(state % 3u32)
+        } else if k == 4u32 {
+            Val::VProp
+        } else {
+            Val::VError(KernelError::Unbound)
+        }
+    } else {
+        let k = mix(state) % 11u32
+        if k == 0u32 {
+            Val::VNil
+        } else if k == 1u32 {
+            Val::VCons(val_at(fuel - 1u32, mix(state)), val_at(fuel - 1u32, mix(mix(state))))
+        } else if k == 2u32 {
+            Val::VInd("U32", small_list(val_at(fuel - 1u32, state)))
+        } else if k == 3u32 {
+            Val::VCtor("Bool", state % 2u32, small_list(val_at(fuel - 1u32, state)))
+        } else if k == 4u32 {
+            Val::VPi(
+                "x",
+                val_at(fuel - 1u32, mix(state)),
+                tm_at(fuel - 1u32, state),
+                val_at(fuel - 1u32, mix(mix(state)))
+            )
+        } else if k == 5u32 {
+            Val::VLam(
+                "x",
+                val_at(fuel - 1u32, mix(state)),
+                tm_at(fuel - 1u32, state),
+                val_at(fuel - 1u32, mix(mix(state)))
+            )
+        } else if k == 6u32 {
+            Val::VApp(val_at(fuel - 1u32, mix(state)), val_at(fuel - 1u32, mix(mix(state))))
+        } else if k == 7u32 {
+            Val::VError(KernelError::NotType)
+        } else if k == 8u32 {
+            Val::VCtor("Refl", state % 2u32, small_list(val_at(fuel - 1u32, state)))
+        } else if k == 9u32 {
+            Val::VConst("u32_add")
+        } else {
+            Val::VVar(state % 4u32)
+        }
+    }
+}
+
+fn run_tm_fuzz(fuel: U32, state: U32): U32 {
+    if fuel == 0u32 {
+        1u32
+    } else {
+        let tm = tm_at(3u32, state)
+        let e = eval(12u32, Val::VNil, tm)
+        let n = normalize(12u32, tm)
+        let i = infer(12u32, bool_globals, Nil, tm)
+        let c = core::check::check(12u32, bool_globals, Nil, tm, Val::VType(0u32))
+        run_tm_fuzz(fuel - 1u32, mix(state))
+    }
+}
+
+fn run_val_fuzz(fuel: U32, state: U32): U32 {
+    if fuel == 0u32 {
+        1u32
+    } else {
+        let left = val_at(3u32, mix(state))
+        let right = val_at(3u32, val_at_state(state))
+        let q = quote(12u32, 2u32, left)
+        let c = conv(12u32, bool_globals, 2u32, left, right)
+        let a = core::apply::apply_val(12u32, left, right)
+        run_val_fuzz(fuel - 1u32, mix(mix(state)))
+    }
+}
+
+fn val_at_state(state: U32): U32 { mix(mix(mix(state))) }
+
+pub fn demo_tm_fuzz_stable(): U32 { run_tm_fuzz(80u32, 7u32) }
+
+pub fn demo_val_fuzz_stable(): U32 { run_val_fuzz(60u32, 11u32) }
