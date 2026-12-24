@@ -197,6 +197,18 @@ gen_module_program() {
   printf 'mod m;\n\nfn main(): IO[U32] {\n    IO::pure(m::value() + %du32)\n}\n' "$c"
 }
 
+gen_method_program() {
+  local a b c
+  next_rand 9
+  a=$(( RVAL + 1 ))
+  next_rand 9
+  b=$(( RVAL + 1 ))
+  next_rand 9
+  c=$(( RVAL + 1 ))
+  printf 'enum Box[T: Type] {\n    Empty\n    Full(T)\n}\n\nimpl[T: Type] Box[T] {\n    pub fn get(self: Box[T], fallback: T): T {\n        if self is\n            Full(x) { x }\n            Empty { fallback }\n    }\n}\n\nfn main(): IO[U32] {\n    let full: Box[U32] = Full(%du32)\n    let empty: Box[U32] = Empty\n    IO::pure(full.get(%du32) + empty.get(%du32))\n}\n' \
+    "$a" "$b" "$c"
+}
+
 gen_pipeline_program() {
   local a b c d
   next_rand 9
@@ -315,7 +327,7 @@ accepted=0
 rejected=0
 case_index=0
 while (( case_index < cases )); do
-  next_rand 18
+  next_rand 19
   kind="$RVAL"
   program="$work/case.neo"
   rm -rf "$work/m" "$work/m.neo"
@@ -366,7 +378,10 @@ while (( case_index < cases )); do
     13)
       gen_pipeline_program >"$program"
       ;;
-    14|15|16|17)
+    14)
+      gen_method_program >"$program"
+      ;;
+    15|16|17|18)
       gen_reject_program >"$program"
       ;;
   esac
@@ -391,6 +406,13 @@ while (( case_index < cases )); do
     echo "fuzz: case $case_index (seed $seed): verdict mismatch: Stage 0=$s0_status S2=$s2_status" >&2
     echo "  program: $work/case.neo (preserved)" >&2
     sed 's/^/  s0: /' "$work/s0.log" >&2
+    sed 's/^/  s2: /' "$work/s2.log" >&2
+    keep=1
+    exit 1
+  fi
+  if grep -n '[[:blank:]]$' "$work/s2.log" >/dev/null; then
+    echo "fuzz: case $case_index (seed $seed): S2 output has trailing whitespace" >&2
+    echo "  program: $work/case.neo (preserved)" >&2
     sed 's/^/  s2: /' "$work/s2.log" >&2
     keep=1
     exit 1
