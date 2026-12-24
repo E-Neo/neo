@@ -197,6 +197,32 @@ gen_module_program() {
   printf 'mod m;\n\nfn main(): IO[U32] {\n    IO::pure(m::value() + %du32)\n}\n' "$c"
 }
 
+gen_guard_program() {
+  local a b c
+  next_rand 9
+  a=$(( RVAL + 1 ))
+  next_rand 9
+  b=$(( RVAL + 1 ))
+  next_rand 9
+  c=$(( RVAL + 1 ))
+  printf 'fn guarded(flag: Bool): U32 {\n    if flag and let x = %du32 and x > %du32 { x } else { %du32 }\n}\n\nfn main(): IO[U32] {\n    IO::pure(guarded(True) + guarded(False))\n}\n' \
+    "$a" "$b" "$c"
+}
+
+gen_proof_program() {
+  printf 'fn preserve(x: Nat, y: Nat, p: x = y): y = x {\n    if p is\n        Refl { Refl }\n}\n\nfn main(): IO[U32] { IO::pure(0u32) }\n'
+}
+
+gen_io_program() {
+  local a b
+  next_rand 9
+  a=$(( RVAL + 1 ))
+  next_rand 9
+  b=$(( RVAL + 1 ))
+  printf 'fn step(x: U32): IO[U32] {\n    IO::bind(IO::pure(x + %du32), fn(y: U32) => IO::pure(y * 2u32))\n}\n\nfn main(): IO[U32] {\n    IO::bind(step(%du32), fn(x: U32) => IO::pure(x + 1u32))\n}\n' \
+    "$a" "$b"
+}
+
 gen_method_program() {
   local a b c
   next_rand 9
@@ -327,7 +353,7 @@ accepted=0
 rejected=0
 case_index=0
 while (( case_index < cases )); do
-  next_rand 19
+  next_rand 22
   kind="$RVAL"
   program="$work/case.neo"
   rm -rf "$work/m" "$work/m.neo"
@@ -381,7 +407,16 @@ while (( case_index < cases )); do
     14)
       gen_method_program >"$program"
       ;;
-    15|16|17|18)
+    15)
+      gen_guard_program >"$program"
+      ;;
+    16)
+      gen_proof_program >"$program"
+      ;;
+    17)
+      gen_io_program >"$program"
+      ;;
+    18|19|20|21)
       gen_reject_program >"$program"
       ;;
   esac

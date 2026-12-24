@@ -121,6 +121,10 @@ errors on stderr. Diagnostics and findings go to stderr, and a nonzero status
 is returned when a file needs formatting under `--check`, when lint reports a
 finding or parse error, or when an input cannot be processed.
 
+Compiler diagnostics include source locations and span labels; type mismatch
+diagnostics include expected and found type names where available, and code
+generation failures point to the enclosing function declaration.
+
 
 ## Requirements
 
