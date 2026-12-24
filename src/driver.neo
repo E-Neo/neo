@@ -75,6 +75,26 @@ fn load_report(e: frontend::loader::LoadError): String {
     }
 }
 
+fn codegen_function_report(source: Bytes, name: String, e: codegen::LowerError): String {
+    let detail = codegen::lower_message(e)
+    if frontend::entry::parse_source_files(
+        source
+    ) is
+        Ok(frontend::parser::Source::Src(surf, files)) {
+            let span = elab::program::find_fn_span(
+                1000000u32,
+                name,
+                frontend::surface::program_items(surf)
+            )
+            if span.is_none() {
+                "error: ".concat(detail)
+            } else {
+                frontend::diagnostic::render_error(source, files, detail, span)
+            }
+        }
+        Err(_) { "error: ".concat(detail) }
+}
+
 fn lower_error_report(source: Bytes, e: codegen::LowerError): String {
     if e is
         codegen::LowerError::LErElab(err) { elab::render_error(source, err) }
@@ -87,6 +107,7 @@ fn lower_error_report(source: Bytes, e: codegen::LowerError): String {
         codegen::LowerError::LErMissingName(name) {
             "error: missing name `".concat(name).concat("`")
         }
+        codegen::LowerError::LErInFn(name, inner) { codegen_function_report(source, name, inner) }
 }
 
 fn after_compiled(
