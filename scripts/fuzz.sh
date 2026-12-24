@@ -197,6 +197,20 @@ gen_module_program() {
   printf 'mod m;\n\nfn main(): IO[U32] {\n    IO::pure(m::value() + %du32)\n}\n' "$c"
 }
 
+gen_pipeline_program() {
+  local a b c d
+  next_rand 9
+  a=$(( RVAL + 1 ))
+  next_rand 9
+  b=$(( RVAL + 1 ))
+  next_rand 9
+  c=$(( RVAL + 1 ))
+  next_rand 9
+  d=$(( RVAL + 1 ))
+  printf 'fn inc(x: U32): U32 { x + %du32 }\n\nfn twice(x: U32): U32 { x * %du32 }\n\nfn choose(x: U32): U32 {\n    if x > %du32 { inc(x) } else { twice(x) }\n}\n\nfn main(): IO[U32] {\n    IO::pure(choose(%du32))\n}\n' \
+    "$a" "$b" "$c" "$d"
+}
+
 gen_result_program() {
   local a b c d
   next_rand 9
@@ -301,7 +315,7 @@ accepted=0
 rejected=0
 case_index=0
 while (( case_index < cases )); do
-  next_rand 17
+  next_rand 18
   kind="$RVAL"
   program="$work/case.neo"
   rm -rf "$work/m" "$work/m.neo"
@@ -349,7 +363,10 @@ while (( case_index < cases )); do
         gen_array_program >"$program"
       fi
       ;;
-    13|14|15|16)
+    13)
+      gen_pipeline_program >"$program"
+      ;;
+    14|15|16|17)
       gen_reject_program >"$program"
       ;;
   esac
