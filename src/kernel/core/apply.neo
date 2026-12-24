@@ -28,16 +28,17 @@ pub fn apply_val(fuel: U32, f: Val, arg: Val): Result[Val, KernelError] {
             Val::VPi(_, _, cod, env) {
                 kernel::core::eval::eval(fuel - 1u32, kernel::core::env::env_ext(env, arg), cod)
             }
+            Val::VApp(Val::VConst(name), x) { Ok(kernel::core::env::apply_builtin(name, x, arg)) }
+            Val::VApp(_, _) { Ok(Val::VApp(f, arg)) }
+            Val::VVar(_) { Ok(Val::VApp(f, arg)) }
+            Val::VConst(_) { Ok(Val::VApp(f, arg)) }
             Val::VError(e) { Err(e) }
             Val::VNil { Err(KernelError::NotFunction) }
             Val::VCons(_, _) { Err(KernelError::NotFunction) }
-            Val::VVar(_) { Err(KernelError::NotFunction) }
-            Val::VConst(_) { Err(KernelError::NotFunction) }
             Val::VType(_) { Err(KernelError::NotFunction) }
             Val::VProp { Err(KernelError::NotFunction) }
             Val::VInd(_, _) { Err(KernelError::NotFunction) }
             Val::VCtor(_, _, _) { Err(KernelError::NotFunction) }
-            Val::VApp(_, _) { Err(KernelError::NotFunction) }
     }
 }
 
@@ -214,6 +215,70 @@ pub fn env_extend_list(fuel: U32, env: Val, args: Val): Val {
             Val::VLam(_, _, _, _) { env }
             Val::VApp(_, _) { env }
             Val::VError(_) { env }
+    }
+}
+
+fn val_chain_len(fuel: U32, value: Val, acc: U32): U32 {
+    if fuel == 0u32 {
+        acc
+    } else if value is
+        Val::VCons(_, rest) {
+            val_chain_len(fuel - 1u32, rest, acc + 1u32)
+        }
+    else {
+        acc
+    }
+}
+
+fn val_chain_drop(fuel: U32, count: U32, value: Val): Option[Val] {
+    if fuel == 0u32 {
+        None
+    } else if count == 0u32 {
+        Some(value)
+    } else if value is
+        Val::VCons(_, rest) {
+            val_chain_drop(fuel - 1u32, count - 1u32, rest)
+        }
+    else {
+        None
+    }
+}
+
+fn env_extend_exact(fuel: U32, env: Val, args: Val, remaining: U32): Option[Val] {
+    if fuel == 0u32 {
+        None
+    } else if remaining == 0u32 {
+        if args is
+            Val::VNil { Some(env) }
+        else { None }
+    } else if args is
+        Val::VCons(head, rest) {
+            env_extend_exact(
+                fuel - 1u32,
+                kernel::core::env::env_ext(env, head),
+                rest,
+                remaining - 1u32
+            )
+        }
+    else {
+        None
+    }
+}
+
+/// Bind the last `fields` constructor arguments into `env`. Parameters before
+/// the fields must not shift the surrounding context seen by a match branch.
+pub fn env_extend_fields(fuel: U32, env: Val, args: Val, fields: U32): Option[Val] {
+    if fuel == 0u32 {
+        None
+    } else {
+        let total = val_chain_len(fuel, args, 0u32)
+        if total < fields {
+            None
+        } else if val_chain_drop(fuel, total - fields, args) is
+            Some(tail) {
+                env_extend_exact(fuel, env, tail, fields)
+            }
+            None { None }
     }
 }
 

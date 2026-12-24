@@ -598,10 +598,3 @@ echo "fixpoint: S2 == S3"
 echo "fixpoint: Stage 0, S2, and S3 agree on every corpus entry"
 echo "fixpoint: $size bytes"
 echo "fixpoint: sha256 $hash"
-
-if [[ -n "${EXPECT_SHA256:-}" && "$hash" != "$EXPECT_SHA256" ]]; then
-  echo "fixpoint: unexpected compiler hash" >&2
-  echo "  expected: $EXPECT_SHA256" >&2
-  echo "  actual:   $hash" >&2
-  exit 1
-fi

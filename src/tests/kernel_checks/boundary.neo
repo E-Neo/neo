@@ -12,7 +12,11 @@ use kernel::core::Val
 use kernel::core::apply::bool_globals
 use kernel::core::apply::empty_globals
 use kernel::core::check::check
+use kernel::core::eval::eval
+use kernel::core::eval::normalize
 use kernel::core::infer::infer
+use kernel::core::infer::infer_sort
+use super::support::bool_branches
 use super::support::global_globals
 use super::support::idx_globals
 
@@ -392,4 +396,157 @@ pub fn demo_vec_elem_not_type_reject(): U32 {
         }
         Err(_) { 0u32 }
         Ok(_) { 0u32 }
+}
+
+pub fn demo_unknown_const_stuck(): U32 {
+    let one = Tm::Ctor("U32", 1u32, Tm::TNil)
+    let two = Tm::Ctor("U32", 2u32, Tm::TNil)
+    let term = Tm::App(Tm::App(Tm::Const("mystery"), one), two)
+    if eval(100, Val::VNil, term) is
+        Ok(Val::VApp(_, _)) { 1u32 }
+        Ok(_) { 0u32 }
+        Err(_) { 0u32 }
+}
+
+pub fn demo_eval_match_binds_fields_only(): U32 {
+    let scrut = Tm::Ctor(
+        "IO",
+        0u32,
+        Tm::TCons(Tm::Ty(0u32), Tm::TCons(Tm::Ctor("U32", 9u32, Tm::TNil), Tm::TNil))
+    )
+    let branches = Tm::TBrCons(0u32, 1u32, Tm::Var(1u32), Tm::TBrNil)
+    let term = Tm::App(
+        Tm::Lam("x", Tm::Ty(0u32), Tm::Match(scrut, branches)),
+        Tm::Ctor("U32", 7u32, Tm::TNil)
+    )
+    if normalize(100, term) is
+        Ok(Tm::Ctor(name, index, args)) {
+            if name == "U32" {
+                if index == 7u32 {
+                    if args is
+                        Tm::TNil { 1u32 }
+                    else { 0u32 }
+                } else { 0u32 }
+            } else {
+                0u32
+            }
+        }
+        Ok(_) { 0u32 }
+        Err(_) { 0u32 }
+}
+
+pub fn demo_eval_match_bad_binders_reject(): U32 {
+    let scrut = Tm::Ctor(
+        "IO",
+        0u32,
+        Tm::TCons(Tm::Ty(0u32), Tm::TCons(Tm::Ctor("U32", 9u32, Tm::TNil), Tm::TNil))
+    )
+    let branches = Tm::TBrCons(0u32, 3u32, Tm::Ty(0u32), Tm::TBrNil)
+    if eval(100, Val::VNil, Tm::Match(scrut, branches)) is
+        Err(KernelError::BadBranch) { 1u32 }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_eval_match_unbound_scrutinee(): U32 {
+    if normalize(100, Tm::Match(Tm::Var(0u32), bool_branches())) is
+        Err(KernelError::Unbound) {
+            1u32
+        }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_bad_refl_ctor_stuck(): U32 {
+    let term = Tm::J(
+        Tm::Ty(0u32),
+        Tm::Ty(0u32),
+        Tm::Ty(0u32),
+        Tm::Ctor("Refl", 1u32, Tm::TNil),
+        Tm::Lam("x", Tm::Ty(0u32), Tm::Ty(0u32)),
+        Tm::Ty(1u32)
+    )
+    if normalize(100, term) is
+        Ok(Tm::J(_, _, _, proof, _, refl_case)) {
+            if proof is
+                Tm::Ctor(name, index, _) {
+                    if name == "Refl" {
+                        if index == 1u32 {
+                            if refl_case is
+                                Tm::Ty(level) {
+                                    if level == 1u32 { 1u32 } else { 0u32 }
+                                }
+                            else {
+                                0u32
+                            }
+                        } else {
+                            0u32
+                        }
+                    } else {
+                        0u32
+                    }
+                }
+            else {
+                0u32
+            }
+        }
+        Ok(_) { 0u32 }
+        Err(_) { 0u32 }
+}
+
+fn motive_var_ctx(): List[Val] {
+    Cons(
+        Val::VApp(Val::VVar(0u32), Val::VType(0u32)),
+        Cons(Val::VPi("x", Val::VType(1u32), Tm::Ty(1u32), Val::VNil), Nil)
+    )
+}
+
+fn motive_var_term(): Tm {
+    Tm::J(
+        Tm::Ty(1u32),
+        Tm::Ty(0u32),
+        Tm::Ty(0u32),
+        Tm::ReflTm(Tm::Ty(0u32)),
+        Tm::Var(1u32),
+        Tm::Var(0u32)
+    )
+}
+
+pub fn demo_j_infer_var_motive_accept(): U32 {
+    if infer(
+        200,
+        empty_globals,
+        motive_var_ctx(),
+        motive_var_term()
+    ) is
+        Ok(Val::VApp(Val::VVar(level), Val::VType(universe))) {
+            if level == 0u32 { if universe == 0u32 { 1u32 } else { 0u32 } } else { 0u32 }
+        }
+        Ok(_) { 0u32 }
+        Err(_) { 0u32 }
+}
+
+pub fn demo_j_check_var_motive_accept(): U32 {
+    let expected = Val::VApp(Val::VVar(0u32), Val::VType(0u32))
+    if check(200, empty_globals, motive_var_ctx(), motive_var_term(), expected) is
+        Ok(Unit) { 1u32 }
+        Err(_) { 0u32 }
+}
+
+pub fn demo_infer_sort_var_not_type(): U32 {
+    let ctx: List[Val] = Cons(Val::VInd("U32", Val::VNil), Nil)
+    if infer_sort(100, empty_globals, ctx, Val::VVar(0u32)) is
+        Err(KernelError::NotType) { 1u32 }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_infer_sort_var_universe(): U32 {
+    let ctx: List[Val] = Cons(Val::VType(0u32), Nil)
+    if infer_sort(100, empty_globals, ctx, Val::VVar(0u32)) is
+        Ok(Sort::SType(level)) {
+            if level == 0u32 { 1u32 } else { 0u32 }
+        }
+        Ok(_) { 0u32 }
+        Err(_) { 0u32 }
 }

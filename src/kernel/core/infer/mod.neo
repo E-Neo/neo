@@ -25,6 +25,22 @@ fn val_spine_ok(fuel: U32, value: Val, expected: U32): Bool {
     }
 }
 
+fn sort_of_type_value(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    ty: Val
+): Result[Sort, KernelError] {
+    if fuel == 0u32 {
+        Err(KernelError::OutOfFuel)
+    } else if kernel::core::eval::whnf(fuel - 1u32, globals, ty) is
+        Val::VType(level) {
+            Ok(Sort::SType(level))
+        }
+        Val::VProp { Ok(Sort::SProp) }
+        Val::VError(e) { Err(e) }
+    else { Err(KernelError::NotType) }
+}
+
 pub fn infer_sort(
     fuel: U32,
     globals: fn(String) -> Option[EnumInfo],
@@ -43,21 +59,7 @@ pub fn infer_sort(
             Val::VVar(level) {
                 if kernel::core::apply::ctx_type_of(fuel - 1u32, ctx, level) is
                     Err(e) { Err(e) }
-                    Ok(ty) {
-                        if ty is
-                            Val::VType(universe) { Ok(Sort::SType(universe)) }
-                            Val::VNil { infer_sort(fuel - 1u32, globals, ctx, ty) }
-                            Val::VCons(_, _) { infer_sort(fuel - 1u32, globals, ctx, ty) }
-                            Val::VVar(_) { infer_sort(fuel - 1u32, globals, ctx, ty) }
-                            Val::VConst(_) { infer_sort(fuel - 1u32, globals, ctx, ty) }
-                            Val::VProp { infer_sort(fuel - 1u32, globals, ctx, ty) }
-                            Val::VInd(_, _) { infer_sort(fuel - 1u32, globals, ctx, ty) }
-                            Val::VCtor(_, _, _) { infer_sort(fuel - 1u32, globals, ctx, ty) }
-                            Val::VPi(_, _, _, _) { infer_sort(fuel - 1u32, globals, ctx, ty) }
-                            Val::VLam(_, _, _, _) { infer_sort(fuel - 1u32, globals, ctx, ty) }
-                            Val::VApp(_, _) { infer_sort(fuel - 1u32, globals, ctx, ty) }
-                            Val::VError(e) { Err(e) }
-                    }
+                    Ok(ty) { sort_of_type_value(fuel - 1u32, globals, ty) }
             }
             Val::VConst(_) { Err(KernelError::NotType) }
             Val::VInd(name, args) {
@@ -175,7 +177,21 @@ pub fn infer_sort(
                     }
             }
             Val::VLam(_, _, _, _) { Err(KernelError::NotType) }
-            Val::VApp(_, _) { Err(KernelError::NotType) }
+            Val::VApp(_, _) {
+                if kernel::core::eval::quote(
+                    fuel - 1u32,
+                    kernel::core::apply::ctx_len(ctx),
+                    value
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(tm) {
+                        if infer(fuel - 1u32, globals, ctx, tm) is
+                            Err(e) { Err(e) }
+                            Ok(ty) { sort_of_type_value(fuel - 1u32, globals, ty) }
+                    }
+            }
     }
 }
 

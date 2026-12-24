@@ -8,7 +8,19 @@ use super::ValSpine
 
 pub fn is_refl_value(value: Val): Bool {
     if value is
-        Val::VCtor(name, _, _) { name == "Refl" }
+        Val::VCtor(name, index, args) {
+            if name == "Refl" {
+                if index == 0u32 {
+                    if args is
+                        Val::VCons(_, Val::VNil) { True }
+                    else { False }
+                } else {
+                    False
+                }
+            } else {
+                False
+            }
+        }
         Val::VNil { False }
         Val::VCons(_, _) { False }
         Val::VVar(_) { False }
@@ -71,7 +83,7 @@ pub fn j_spine(fuel: U32, value: Val, acc: List[Val]): Option[List[Val]] {
     } else {
         if value is
             Val::VApp(f, a) { j_spine(fuel - 1u32, f, Cons(a, acc)) }
-            Val::VConst(name) { if name == "prim:J" { Some(acc.reverse()) } else { None } }
+            Val::VConst(name) { if name == "prim:J" { Some(acc) } else { None } }
             Val::VNil { None }
             Val::VCons(_, _) { None }
             Val::VVar(_) { None }
@@ -266,15 +278,21 @@ pub fn eval(fuel: U32, env: Val, tm: Tm): Result[Val, KernelError] {
                             branches,
                             index
                         ) is
-                            BranchLookup::BSome(_, body) {
-                                eval(
+                            BranchLookup::BSome(binders, body) {
+                                if kernel::core::apply::env_extend_fields(
                                     fuel - 1u32,
-                                    kernel::core::apply::env_extend_list(fuel - 1u32, env, args),
-                                    body
-                                )
+                                    env,
+                                    args,
+                                    binders
+                                ) is
+                                    Some(branch_env) {
+                                        eval(fuel - 1u32, branch_env, body)
+                                    }
+                                    None { Err(KernelError::BadBranch) }
                             }
                             BranchLookup::BNone { Err(KernelError::Unsupported) }
                     }
+                    Ok(Val::VError(e)) { Err(e) }
                     Ok(_) { Err(KernelError::Unsupported) }
                     Err(e) { Err(e) }
             }
