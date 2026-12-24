@@ -194,8 +194,9 @@ if [[ "$diag_status" -ne 1 ]] \
   || ! has_message 'error: type mismatch' "$work/diagnostics/type.log" \
   || ! has_message "--> $work/diagnostics/type.neo:2:16" "$work/diagnostics/type.log" \
   || ! has_message '2 |   let x: Nat = 1u32' "$work/diagnostics/type.log" \
-  || ! grep -q '^.*| *\^\{4\}$' "$work/diagnostics/type.log"; then
-  fail "S2 type diagnostic is missing its span"
+  || ! has_message 'found `U32`, expected `Nat`' "$work/diagnostics/type.log" \
+  || ! grep -q '^.*| *\^\{4\} found `U32`, expected `Nat`$' "$work/diagnostics/type.log"; then
+  fail "S2 type diagnostic is missing its span or type labels"
   sed 's/^/  /' "$work/diagnostics/type.log" >&2
 fi
 check_clean_log "S2 type diagnostic" "$work/diagnostics/type.log"

@@ -25,6 +25,86 @@ pub fn fits_universe(enum_sort: Sort, member_sort: Sort): Bool {
         }
 }
 
+fn sort_of_value(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    ctx: List[Val],
+    value: Val
+): Result[Sort, KernelError] {
+    if fuel == 0u32 { Err(KernelError::OutOfFuel) } else if value is
+        Val::VProp { Ok(Sort::SProp) }
+        Val::VType(level) { Ok(Sort::SType(level + 1u32)) }
+        Val::VError(e) { Err(e) }
+        Val::VVar(level) {
+            if kernel::core::apply::ctx_type_of(fuel - 1u32, ctx, level) is
+                Err(e) { Err(e) }
+                Ok(ty) {
+                    if ty is
+                        Val::VType(universe) { Ok(Sort::SType(universe)) }
+                        Val::VProp { Ok(Sort::SProp) }
+                        Val::VError(e) { Err(e) }
+                    else { Err(KernelError::NotType) }
+                }
+        }
+        Val::VInd(name, _) {
+            if name == "Eq" {
+                Ok(Sort::SProp)
+            } else if name == "Vec" {
+                Ok(Sort::SType(0u32))
+            } else if name == "Array" {
+                Ok(Sort::SType(0u32))
+            } else if name == "U32" {
+                Ok(Sort::SType(0u32))
+            } else if name == "String" {
+                Ok(Sort::SType(0u32))
+            } else if name == "Bytes" {
+                Ok(Sort::SType(0u32))
+            } else if name == "Unit" {
+                Ok(Sort::SType(0u32))
+            } else if globals(name) is
+                Some(EnumInfo::EnumData(_, _, sort, _, _)) {
+                    Ok(sort)
+                }
+            else {
+                if globals(name) is
+                    Some(EnumInfo::FnData(_, _, _)) {
+                        Err(KernelError::NotType)
+                    }
+                else {
+                    Err(KernelError::NotType)
+                }
+            }
+        }
+        Val::VPi(_, dom, cod, env) {
+            if sort_of_value(fuel - 1u32, globals, ctx, dom) is
+                Err(e) { Err(e) }
+                Ok(sdom) {
+                    if kernel::core::eval::eval(
+                        fuel - 1u32,
+                        kernel::core::env::env_ext(
+                            env,
+                            Val::VVar(kernel::core::apply::ctx_len(ctx))
+                        ),
+                        cod
+                    ) is
+                        Err(e) {
+                            Err(e)
+                        }
+                        Ok(vcod) {
+                            if sort_of_value(fuel - 1u32, globals, Cons(dom, ctx), vcod) is
+                                Err(e) { Err(e) }
+                                Ok(scod) { Ok(kernel::core::apply::sort_max(sdom, scod)) }
+                        }
+                }
+        }
+        Val::VNil { Err(KernelError::NotType) }
+        Val::VCons(_, _) { Err(KernelError::NotType) }
+        Val::VConst(_) { Err(KernelError::NotType) }
+        Val::VCtor(_, _, _) { Err(KernelError::NotType) }
+        Val::VLam(_, _, _, _) { Err(KernelError::NotType) }
+        Val::VApp(_, _) { Err(KernelError::NotType) }
+}
+
 fn sort_of_type_tm(
     fuel: U32,
     globals: fn(String) -> Option[EnumInfo],
@@ -37,9 +117,7 @@ fn sort_of_type_tm(
         Err(e) {
             Err(e)
         }
-        Ok(value) {
-            kernel::core::infer::sort::infer_sort_shallow(fuel - 1u32, globals, ctx, value)
-        }
+        Ok(value) { sort_of_value(fuel - 1u32, globals, ctx, value) }
 }
 
 fn sort_of_index_tm(
@@ -55,41 +133,35 @@ fn sort_of_index_tm(
             Err(e)
         }
         Ok(value) {
-            if kernel::core::infer::sort::infer_sort_shallow(
-                fuel - 1u32,
-                globals,
-                ctx,
-                value
-            ) is
-                Ok(sort) {
-                    Ok(sort)
-                }
+            if sort_of_value(fuel - 1u32, globals, ctx, value) is
+                Ok(sort) { Ok(sort) }
                 Err(KernelError::NotType) {
-                    if kernel::core::infer::sort::infer_value_type(
-                        fuel - 1u32,
-                        globals,
-                        ctx,
-                        value
-                    ) is
-                        Err(e) {
-                            Err(e)
-                        }
-                        Ok(ty) {
-                            if ty is
-                                Val::VType(level) { Ok(Sort::SType(level)) }
-                                Val::VProp { Ok(Sort::SProp) }
-                                Val::VError(e) {
-                                    Err(e)
+                    if value is
+                        Val::VCtor(name, _, _) {
+                            if globals(name) is
+                                Some(EnumInfo::EnumData(_, _, sort, _, _)) {
+                                    Ok(sort)
                                 }
                             else {
-                                kernel::core::infer::sort::infer_sort_shallow(
-                                    fuel - 1u32,
-                                    globals,
-                                    ctx,
-                                    ty
-                                )
+                                if name == "Nat" {
+                                    Ok(Sort::SType(0u32))
+                                } else if name == "Bool" {
+                                    Ok(Sort::SType(0u32))
+                                } else if name == "U32" {
+                                    Ok(Sort::SType(0u32))
+                                } else if name == "String" {
+                                    Ok(Sort::SType(0u32))
+                                } else if name == "Bytes" {
+                                    Ok(Sort::SType(0u32))
+                                } else if name == "Unit" {
+                                    Ok(Sort::SType(0u32))
+                                } else {
+                                    Err(KernelError::NotType)
+                                }
                             }
                         }
+                        Val::VError(e) { Err(e) }
+                    else { Err(KernelError::NotType) }
                 }
                 Err(e) { Err(e) }
         }
@@ -698,4 +770,14 @@ pub fn check_enum(
             Some(EnumInfo::FnData(_, _, _)) { Err(KernelError::UnknownEnum) }
             None { Err(KernelError::UnknownEnum) }
     }
+}
+
+pub fn check_enum_context(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    name: String
+): Result[Unit, KernelError] {
+    if check_enum(fuel, globals, name) is
+        Ok(_) { Ok(Unit) }
+        Err(e) { Err(e) }
 }

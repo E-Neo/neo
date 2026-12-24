@@ -184,13 +184,53 @@ gen_indexed_program() {
 }
 
 gen_module_program() {
+  local a b c
+  next_rand 9
+  a=$(( RVAL + 1 ))
+  next_rand 9
+  b=$(( RVAL + 1 ))
+  next_rand 9
+  c=$(( RVAL + 1 ))
+  mkdir -p "$work/m"
+  printf 'pub fn child_value(): U32 { %du32 }\n' "$a" >"$work/m/child.neo"
+  printf 'mod child;\npub fn value(): U32 { child::child_value() + %du32 }\n' "$b" >"$work/m/mod.neo"
+  printf 'mod m;\n\nfn main(): IO[U32] {\n    IO::pure(m::value() + %du32)\n}\n' "$c"
+}
+
+gen_result_program() {
+  local a b c d
+  next_rand 9
+  a=$(( RVAL + 1 ))
+  next_rand 9
+  b=$(( RVAL + 1 ))
+  next_rand 9
+  c=$(( RVAL + 1 ))
+  next_rand 9
+  d=$(( RVAL + 1 ))
+  printf 'fn unwrap(r: Result[U32, U32], fallback: U32): U32 {\n    if r is\n        Ok(x) { x }\n        Err(e) { e + fallback }\n}\n\nfn main(): IO[U32] {\n    IO::pure(unwrap(Ok(%du32), %du32) + unwrap(Err(%du32), %du32))\n}\n' \
+    "$a" "$b" "$c" "$d"
+}
+
+gen_vec_program() {
+  local a b c
+  next_rand 9
+  a=$(( RVAL + 1 ))
+  next_rand 9
+  b=$(( RVAL + 1 ))
+  next_rand 9
+  c=$(( RVAL + 1 ))
+  printf 'fn main(): IO[U32] {\n    let xs: List[U32] = Cons(%du32, Cons(%du32, Nil))\n    let mut v = xs.to_vec()\n    let u0 = v.push(%du32)\n    IO::pure(v.length() * 10u32 + v.get(1))\n}\n' \
+    "$a" "$b" "$c"
+}
+
+gen_array_program() {
   local a b
   next_rand 9
   a=$(( RVAL + 1 ))
   next_rand 9
   b=$(( RVAL + 1 ))
-  printf 'pub fn value(): U32 { %du32 }\n' "$a" >"$work/m.neo"
-  printf 'mod m;\n\nfn main(): IO[U32] {\n    IO::pure(m::value() + %du32)\n}\n' "$b"
+  printf 'fn main(): IO[U32] {\n    let xs: List[U32] = Cons(%du32, Cons(%du32, Nil))\n    if xs.to_vec().to_array() is\n        APair(n, a) {\n            if a.get(1u32) is\n                Some(x) { IO::pure(n * 10u32 + x) }\n                None { IO::pure(0u32) }\n        }\n}\n' \
+    "$a" "$b"
 }
 
 gen_reject_program() {
@@ -261,10 +301,10 @@ accepted=0
 rejected=0
 case_index=0
 while (( case_index < cases )); do
-  next_rand 15
+  next_rand 17
   kind="$RVAL"
   program="$work/case.neo"
-  rm -f "$work/m.neo"
+  rm -rf "$work/m" "$work/m.neo"
   case "$kind" in
     0|1)
       next_rand 3
@@ -298,7 +338,18 @@ while (( case_index < cases )); do
     10)
       gen_module_program >"$program"
       ;;
-    11|12|13|14)
+    11)
+      gen_result_program >"$program"
+      ;;
+    12)
+      next_rand 2
+      if (( RVAL == 0 )); then
+        gen_vec_program >"$program"
+      else
+        gen_array_program >"$program"
+      fi
+      ;;
+    13|14|15|16)
       gen_reject_program >"$program"
       ;;
   esac

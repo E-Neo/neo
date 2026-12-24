@@ -132,6 +132,8 @@ pub fn elab_bindings(
             Cons(binding, rest) {
                 if binding is
                     Surf::SBinding(_, name, mutable, ty_surf, value) {
+                        let annotation_span = surface::span_of(ty_surf)
+                        let value_span = surface::span_of(value)
                         if elab_consumed_value(
                             fuel - 1u32,
                             globals,
@@ -167,7 +169,37 @@ pub fn elab_bindings(
                                                             ty_val
                                                         ) is
                                                             Err(e) {
-                                                                Err(ElabError::Kernel(e))
+                                                                if e is
+                                                                    core::KernelError::TypeMismatch {
+                                                                        if core::infer::infer(
+                                                                            10000,
+                                                                            globals,
+                                                                            ctx,
+                                                                            value_tm
+                                                                        ) is
+                                                                            Ok(found_ty) {
+                                                                                Err(
+                                                                                    elab::mismatch_error(
+                                                                                        value_span,
+                                                                                        found_ty,
+                                                                                        annotation_span,
+                                                                                        ty_val,
+                                                                                        ctx,
+                                                                                        names
+                                                                                    )
+                                                                                )
+                                                                            }
+                                                                            Err(_) {
+                                                                                Err(
+                                                                                    ElabError::Kernel(
+                                                                                        core::KernelError::TypeMismatch
+                                                                                    )
+                                                                                )
+                                                                            }
+                                                                    }
+                                                                else {
+                                                                    Err(ElabError::Kernel(e))
+                                                                }
                                                             }
                                                             Ok(Unit) {
                                                                 finish_binding(

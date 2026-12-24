@@ -128,17 +128,21 @@ fn infer_sort_go(
                                                 Err(e)
                                             }
                                             Ok(_) {
-                                                if check_value(
-                                                    fuel - 1u32,
-                                                    globals,
-                                                    ctx,
-                                                    index,
-                                                    Val::VInd("Nat", Val::VNil)
-                                                ) is
-                                                    Err(e) {
-                                                        Err(e)
-                                                    }
-                                                    Ok(Unit) { Ok(Sort::SType(0u32)) }
+                                                if deep {
+                                                    if check_value(
+                                                        fuel - 1u32,
+                                                        globals,
+                                                        ctx,
+                                                        index,
+                                                        Val::VInd("Nat", Val::VNil)
+                                                    ) is
+                                                        Err(e) {
+                                                            Err(e)
+                                                        }
+                                                        Ok(Unit) { Ok(Sort::SType(0u32)) }
+                                                } else {
+                                                    Ok(Sort::SType(0u32))
+                                                }
                                             }
                                     }
                                 else {
@@ -157,26 +161,32 @@ fn infer_sort_go(
                             Val::VCons(lhs, rest) {
                                 if rest is
                                     Val::VCons(rhs, Val::VNil) {
-                                        if infer_value_type(
-                                            fuel - 1u32,
-                                            globals,
-                                            ctx,
-                                            lhs
-                                        ) is
-                                            Err(e) { Err(e) }
-                                            Ok(lhs_ty) {
-                                                if check_value(
-                                                    fuel - 1u32,
-                                                    globals,
-                                                    ctx,
-                                                    rhs,
-                                                    lhs_ty
-                                                ) is
-                                                    Err(e) {
-                                                        Err(e)
-                                                    }
-                                                    Ok(Unit) { Ok(Sort::SProp) }
-                                            }
+                                        if deep {
+                                            if infer_value_type(
+                                                fuel - 1u32,
+                                                globals,
+                                                ctx,
+                                                lhs
+                                            ) is
+                                                Err(e) {
+                                                    Err(e)
+                                                }
+                                                Ok(lhs_ty) {
+                                                    if check_value(
+                                                        fuel - 1u32,
+                                                        globals,
+                                                        ctx,
+                                                        rhs,
+                                                        lhs_ty
+                                                    ) is
+                                                        Err(e) {
+                                                            Err(e)
+                                                        }
+                                                        Ok(Unit) { Ok(Sort::SProp) }
+                                                }
+                                        } else {
+                                            Ok(Sort::SProp)
+                                        }
                                     }
                                 else {
                                     Err(KernelError::TypeMismatch)
@@ -275,9 +285,13 @@ fn infer_sort_go(
             }
             Val::VLam(_, _, _, _) { Err(KernelError::NotType) }
             Val::VApp(_, _) {
-                if infer_value_type(fuel - 1u32, globals, ctx, value) is
-                    Err(e) { Err(e) }
-                    Ok(ty) { sort_of_type_value(fuel - 1u32, globals, ty) }
+                if deep {
+                    if infer_value_type(fuel - 1u32, globals, ctx, value) is
+                        Err(e) { Err(e) }
+                        Ok(ty) { sort_of_type_value(fuel - 1u32, globals, ty) }
+                } else {
+                    Err(KernelError::NotType)
+                }
             }
     }
 }

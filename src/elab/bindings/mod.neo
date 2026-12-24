@@ -229,12 +229,31 @@ pub fn elab_check_fallback(
     if fuel == 0u32 {
         Err(ElabError::Trace("elab_check_fallback"))
     } else {
+        let span = surface::span_of(surf)
         if elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, surf) is
             Err(e) { Err(e) }
             Ok(tm) {
                 if core::check::check(10000, globals, ctx, tm, expected) is
                     Err(e) {
-                        Err(ElabError::Kernel(e))
+                        if e is
+                            core::KernelError::TypeMismatch {
+                                if core::infer::infer(10000u32, globals, ctx, tm) is
+                                    Ok(found_ty) {
+                                        Err(
+                                            elab::mismatch_error_single(
+                                                span,
+                                                found_ty,
+                                                expected,
+                                                ctx,
+                                                names
+                                            )
+                                        )
+                                    }
+                                    Err(_) { Err(ElabError::Kernel(e)) }
+                            }
+                        else {
+                            Err(ElabError::Kernel(e))
+                        }
                     }
                     Ok(Unit) { Ok(tm) }
             }

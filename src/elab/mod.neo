@@ -71,6 +71,59 @@ pub fn locate(span: Span, e: ElabError): ElabError {
         Message(_) { ElabError::Located(span, e) }
 }
 
+pub fn type_display(ctx: List[core::Val], names: List[String], ty: core::Val): String {
+    if core::eval::quote(10000u32, core::apply::ctx_len(ctx), ty) is
+        Ok(tm) {
+            core::show::show_tm(10000u32, names, tm)
+        }
+        Err(_) { "?" }
+}
+
+pub fn mismatch_error_single(
+    value_span: Span,
+    found_ty: core::Val,
+    expected_ty: core::Val,
+    ctx: List[core::Val],
+    names: List[String]
+): ElabError {
+    let text = (
+        "found `"
+            .concat(type_display(ctx, names, found_ty))
+            .concat("`, expected `")
+            .concat(type_display(ctx, names, expected_ty))
+            .concat("`")
+    )
+    ElabError::Diagnostic(
+        frontend::diagnostic::Diagnostic::Diag(
+            "type mismatch",
+            Cons(frontend::diagnostic::Label::Lab(value_span, text, True), Nil),
+            Nil
+        )
+    )
+}
+
+pub fn mismatch_error(
+    value_span: Span,
+    found_ty: core::Val,
+    annotation_span: Span,
+    expected_ty: core::Val,
+    ctx: List[core::Val],
+    names: List[String]
+): ElabError {
+    let found = "found `".concat(type_display(ctx, names, found_ty)).concat("`")
+    let expected = "expected `".concat(type_display(ctx, names, expected_ty)).concat("`")
+    ElabError::Diagnostic(
+        frontend::diagnostic::Diagnostic::Diag(
+            "type mismatch",
+            Cons(
+                frontend::diagnostic::Label::Lab(value_span, found, True),
+                Cons(frontend::diagnostic::Label::Lab(annotation_span, expected, False), Nil)
+            ),
+            Nil
+        )
+    )
+}
+
 pub fn error_position(e: ElabError): Option[Span] {
     if e is
         Located(span, inner) { if span.is_none() { error_position(inner) } else { Some(span) } }
