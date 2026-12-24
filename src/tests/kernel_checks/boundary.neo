@@ -15,7 +15,7 @@ use kernel::core::check::check
 use kernel::core::eval::eval
 use kernel::core::eval::normalize
 use kernel::core::infer::infer
-use kernel::core::infer::infer_sort
+use kernel::core::infer::sort::infer_sort
 use super::support::bool_branches
 use super::support::global_globals
 use super::support::idx_globals
@@ -547,6 +547,174 @@ pub fn demo_infer_sort_var_universe(): U32 {
         Ok(Sort::SType(level)) {
             if level == 0u32 { 1u32 } else { 0u32 }
         }
+        Ok(_) { 0u32 }
+        Err(_) { 0u32 }
+}
+
+fn synthetic_index_globals(name: String): Option[EnumInfo] {
+    if name == "Entry" {
+        Some(
+            EnumInfo::EnumData(
+                "Entry",
+                0u32,
+                Sort::SType(0u32),
+                False,
+                CtorList::CCons(
+                    CtorInfo::CtorData("Entry", "Entry", 1u32, 0u32, 0u32, Tm::Ind("E", Tm::TNil)),
+                    CtorList::CNil
+                )
+            )
+        )
+    } else {
+        None
+    }
+}
+
+fn bad_field_type_globals(name: String): Option[EnumInfo] {
+    if name == "E" {
+        Some(
+            EnumInfo::EnumData(
+                "E",
+                1u32,
+                Sort::SType(0u32),
+                False,
+                CtorList::CCons(
+                    CtorInfo::CtorData(
+                        "C",
+                        "E",
+                        0u32,
+                        1u32,
+                        1u32,
+                        Tm::Pi(
+                            "x",
+                            Tm::Ind("U32", Tm::TNil),
+                            Tm::Pi(
+                                "f",
+                                Tm::Var(0u32),
+                                Tm::Ind("E", Tm::TCons(Tm::Var(1u32), Tm::TNil))
+                            )
+                        )
+                    ),
+                    CtorList::CNil
+                )
+            )
+        )
+    } else {
+        None
+    }
+}
+
+pub fn demo_bad_ctor_term_result_reject(): U32 {
+    let ctor_ok: U32 = if infer(
+        200,
+        bad_result_globals,
+        Nil,
+        Tm::Ctor("E", 0u32, Tm::TNil)
+    ) is
+        Err(KernelError::BadEnum) {
+            1u32
+        }
+    else {
+        0u32
+    }
+    let const_ok: U32 = if infer(
+        200,
+        bad_result_globals,
+        Nil,
+        Tm::Const("E")
+    ) is
+        Err(KernelError::BadEnum) {
+            1u32
+        }
+    else {
+        0u32
+    }
+    if ctor_ok == 1u32 { const_ok } else { 0u32 }
+}
+
+pub fn demo_ctor_entry_nonzero_index_accept(): U32 {
+    if infer(200, synthetic_index_globals, Nil, Tm::Const("Entry")) is
+        Ok(Val::VInd(name, args)) {
+            if name == "E" {
+                if args is
+                    Val::VNil { 1u32 }
+                else { 0u32 }
+            } else { 0u32 }
+        }
+        Ok(_) { 0u32 }
+        Err(_) { 0u32 }
+}
+
+pub fn demo_enum_field_non_type_reject(): U32 {
+    if kernel::core::enums::check_enum(
+        200,
+        bad_field_type_globals,
+        "E"
+    ) is
+        Err(KernelError::NotType) {
+            1u32
+        }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_pi_array_bad_index_reject(): U32 {
+    let bad = Tm::Ind(
+        "Array",
+        Tm::TCons(Tm::Ty(0u32), Tm::TCons(Tm::Ind("U32", Tm::TNil), Tm::TNil))
+    )
+    if infer(
+        200,
+        empty_globals,
+        Nil,
+        Tm::Pi("x", bad, Tm::Ty(0u32))
+    ) is
+        Err(KernelError::TypeMismatch) {
+            1u32
+        }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_infer_sort_array_good_index_accept(): U32 {
+    let ctx: List[Val] = Cons(Val::VInd("Nat", Val::VNil), Nil)
+    let value = Val::VInd(
+        "Array",
+        Val::VCons(Val::VType(0u32), Val::VCons(Val::VVar(0u32), Val::VNil))
+    )
+    if infer_sort(100, empty_globals, ctx, value) is
+        Ok(Sort::SType(level)) {
+            if level == 0u32 { 1u32 } else { 0u32 }
+        }
+        Ok(_) { 0u32 }
+        Err(_) { 0u32 }
+}
+
+pub fn demo_pi_eq_bad_endpoints_reject(): U32 {
+    let bad = Tm::Ind(
+        "Eq",
+        Tm::TCons(Tm::Ctor("U32", 0u32, Tm::TNil), Tm::TCons(Tm::Ind("U32", Tm::TNil), Tm::TNil))
+    )
+    if infer(
+        200,
+        empty_globals,
+        Nil,
+        Tm::Pi("x", bad, Tm::Ty(0u32))
+    ) is
+        Err(KernelError::TypeMismatch) {
+            1u32
+        }
+        Err(_) { 0u32 }
+        Ok(_) { 0u32 }
+}
+
+pub fn demo_infer_sort_eq_good_accept(): U32 {
+    let value = Val::VInd(
+        "Eq",
+        Val::VCons(Val::VType(0u32), Val::VCons(Val::VType(0u32), Val::VNil))
+    )
+    if infer_sort(100, empty_globals, Nil, value) is
+        Ok(Sort::SProp) { 1u32 }
         Ok(_) { 0u32 }
         Err(_) { 0u32 }
 }
