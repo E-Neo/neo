@@ -25,14 +25,17 @@ use super::tokens::peek
 use super::tokens::skip_newlines
 use super::tokens::surf_of_list
 
-fn test_ns(is_test: Bool): String { if is_test { "#test" } else { "" } }
+fn marker_ns(is_test: Bool, is_theorem: Bool): String {
+    if is_test { "#test" } else if is_theorem { "#theorem" } else { "" }
+}
 
 pub fn parse_fn(
     fuel: Nat,
     tokens: List[lexer::Lexeme],
     prefix: String,
     is_pub: Bool,
-    is_test: Bool
+    is_test: Bool,
+    is_theorem: Bool
 ): Result[Parsed[Surf], ParseError] {
     let span = lexeme_span(peek(tokens))
     if fuel is
@@ -53,7 +56,8 @@ pub fn parse_fn(
                                 join_module(prefix, name),
                                 is_pub,
                                 Nil,
-                                is_test
+                                is_test,
+                                is_theorem
                             )
                         }
                 }
@@ -68,7 +72,8 @@ pub fn parse_fn_params(
     name: String,
     is_pub: Bool,
     acc: List[Surf],
-    is_test: Bool
+    is_test: Bool,
+    is_theorem: Bool
 ): Result[Parsed[Surf], ParseError] {
     if fuel is
         Zero { Err(ParseError::OutOfFuel) }
@@ -85,7 +90,8 @@ pub fn parse_fn_params(
                             name,
                             is_pub,
                             acc.append(params),
-                            is_test
+                            is_test,
+                            is_theorem
                         )
                     }
             } else {
@@ -118,7 +124,10 @@ pub fn parse_fn_params(
                                                                     Parsed::P(
                                                                         Surf::SFn(
                                                                             full_span,
-                                                                            test_ns(is_test),
+                                                                            marker_ns(
+                                                                                is_test,
+                                                                                is_theorem
+                                                                            ),
                                                                             module,
                                                                             name,
                                                                             is_pub,
@@ -198,7 +207,7 @@ pub fn parse_impl(
     fuel: Nat,
     tokens: List[lexer::Lexeme],
     prefix: String,
-    test_mode: Bool
+    cfg: U32
 ): Result[Parsed[Surf], ParseError] {
     let span = lexeme_span(peek(tokens))
     if fuel is
@@ -295,7 +304,7 @@ pub fn parse_impl_methods(
                     } else if parse_pub(after_newlines) is
                         Parsed::P(is_pub, after_pub) {
                             if at(after_pub, Tag::TFn) {
-                                if parse_fn(k, after_pub, prefix, is_pub, False) is
+                                if parse_fn(k, after_pub, prefix, is_pub, False, False) is
                                     Err(e) { Err(e) }
                                     Ok(Parsed::P(method, rest)) {
                                         parse_impl_methods(

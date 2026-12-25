@@ -1,0 +1,93 @@
+// Verification-mode CLI helpers.
+
+fn load_report(e: frontend::loader::LoadError): String {
+    if e is
+        frontend::loader::LoadError::LCycle(_, path, line, col, line_bytes) {
+            frontend::diagnostic::render_line_error(
+                line_bytes,
+                path,
+                line,
+                col,
+                frontend::loader::load_title(e)
+            )
+        }
+        frontend::loader::LoadError::LMissing(_, _, _, path, line, col, line_bytes) {
+            frontend::diagnostic::render_line_error(
+                line_bytes,
+                path,
+                line,
+                col,
+                frontend::loader::load_title(e)
+            )
+        }
+        frontend::loader::LoadError::LAmbiguous(_, _, _, path, line, col, line_bytes) {
+            frontend::diagnostic::render_line_error(
+                line_bytes,
+                path,
+                line,
+                col,
+                frontend::loader::load_title(e)
+            )
+        }
+    else {
+        "error: ".concat(frontend::loader::load_title(e))
+    }
+}
+
+fn stop(message: String): IO[Result[U32, IoError]] {
+    IO::bind(
+        stderr::write(message.concat("\n")),
+        fn(_done: Result[Unit, IoError]) => IO::pure(Ok(1u32))
+    )
+}
+
+fn fail(message: String): IO[Result[U32, IoError]] { stop("error: ".concat(message)) }
+
+fn after_verified(
+    source: Bytes,
+    r: Result[elab::ProgramElab, elab::ElabError]
+): IO[Result[U32, IoError]] {
+    if r is
+        Ok(_) { IO::pure(Ok(0u32)) }
+        Err(e) { stop(elab::render_error(source, e)) }
+}
+
+fn after_verify_loaded(
+    source: Bytes,
+    loaded: Result[Bytes, frontend::loader::LoadError]
+): IO[Result[U32, IoError]] {
+    if loaded is
+        Err(e) { stop(load_report(e)) }
+        Ok(bytes) { after_verified(source, elab::elab_program_lowered_theorems(bytes)) }
+}
+
+fn after_verify_read(source: String, r: Result[Bytes, IoError]): IO[Result[U32, IoError]] {
+    if r is
+        Err(e) {
+            fail(
+                "could not read `"
+                    .concat(source)
+                    .concat("`: ")
+                    .concat(frontend::loader::io_message(e))
+            )
+        }
+        Ok(bytes) {
+            IO::bind(
+                frontend::loader::load_program_cfg(frontend::parser::cfg_theorem(), source, bytes),
+                fn(loaded: Result[Bytes, frontend::loader::LoadError]) => after_verify_loaded(
+                    bytes,
+                    loaded
+                )
+            )
+        }
+}
+
+fn verify_file(source: String): IO[Result[U32, IoError]] {
+    IO::bind(file::read(source), fn(r: Result[Bytes, IoError]) => after_verify_read(source, r))
+}
+
+pub fn verify_args(rest: List[String]): IO[Result[U32, IoError]] {
+    if rest is
+        Cons(source, Nil) { verify_file(source) }
+    else { stop("usage: neo verify <source>") }
+}

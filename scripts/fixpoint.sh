@@ -344,6 +344,45 @@ for case_name in comments crlf flat nested; do
   done
 done
 
+echo "fixpoint: cfg and verification modes"
+cfg_work="$work/cfg"
+mkdir -p "$cfg_work"
+printf '#[cfg(test)]\nmod missing_tests;\n#[cfg(theorem)]\nmod proof;\nfn main(): IO[U32] { IO::pure(1u32) }\n' \
+  >"$cfg_work/main.neo"
+printf '#[theorem]\nfn goal(x: U32): x = x { Refl }\n' >"$cfg_work/proof.neo"
+run_guest "$work/s2.wasm" build "$cfg_work/main.neo" -o "$cfg_work/out.wasm" \
+  >"$cfg_work/build.log" 2>&1 || {
+  fail "normal build should skip cfg(test) and cfg(theorem) modules"
+  sed 's/^/  /' "$cfg_work/build.log" >&2
+}
+run_guest "$work/s2.wasm" verify "$cfg_work/main.neo" \
+  >"$cfg_work/verify.log" 2>&1 || {
+  fail "neo verify failed on a valid theorem module"
+  sed 's/^/  /' "$cfg_work/verify.log" >&2
+}
+rm -f "$cfg_work/proof.neo"
+run_guest "$work/s2.wasm" build "$cfg_work/main.neo" -o "$cfg_work/out.wasm" \
+  >"$cfg_work/build-missing.log" 2>&1 || {
+  fail "normal build should ignore a missing cfg(theorem) module file"
+  sed 's/^/  /' "$cfg_work/build-missing.log" >&2
+}
+verify_missing_status=0
+run_guest "$work/s2.wasm" verify "$cfg_work/main.neo" \
+  >"$cfg_work/verify-missing.log" 2>&1 || verify_missing_status=$?
+if [[ "$verify_missing_status" -ne 1 ]] \
+  || ! has_message 'cannot find module `proof`' "$cfg_work/verify-missing.log"; then
+  fail "neo verify should reject a missing cfg(theorem) module"
+  sed 's/^/  /' "$cfg_work/verify-missing.log" >&2
+fi
+printf '#[cfg(theorem)]\nmod bad {\n  fn broken( {\n}\n' >"$cfg_work/bad.neo"
+lint_cfg_status=0
+run_guest "$work/s2.wasm" lint "$cfg_work/bad.neo" \
+  >"$cfg_work/lint-bad.log" 2>&1 || lint_cfg_status=$?
+if [[ "$lint_cfg_status" -ne 1 ]]; then
+  fail "neo lint should parse cfg(theorem) modules"
+  sed 's/^/  /' "$cfg_work/lint-bad.log" >&2
+fi
+
 echo "fixpoint: formatter and linter"
 fmt_root="$work/fmt-root"
 mkdir -p "$fmt_root"

@@ -103,6 +103,27 @@ S2 to agree on accept/reject verdicts, and compares the exit status of accepted
 programs. It uses the Stage 0 binary and self-hosted component produced by
 `scripts/fixpoint.sh`.
 
+## Testing and verification configuration
+
+Unit tests and proofs can live beside the code they check using Rust-style
+conditional configuration:
+
+```neo
+#[cfg(test)]
+mod tests;
+
+#[cfg(theorem)]
+mod theorems;
+```
+
+`#[cfg(test)]` items are loaded for `neo test`; `#[cfg(theorem)]` modules are
+loaded and checked by `neo verify <source>`, which runs elaboration and kernel
+checking without producing a runtime component. `#[test]` marks test entries
+and `#[theorem]` marks intentional theorem goals, without acting as cfg gates
+themselves. Normal `neo build` skips disabled test/theorem modules before
+loading their files. `neo lint` parses every cfg-enabled item so test and proof
+modules are checked for syntax and lint findings too.
+
 ## Formatting and linting
 
 The self-hosted compiler includes a canonical formatter and a parse-based

@@ -2,6 +2,7 @@ mod kernel;
 mod frontend;
 mod elab;
 mod codegen;
+mod cli_verify;
 
 use list_reverse
 
@@ -19,7 +20,7 @@ fn say(message: String): IO[Result[U32, IoError]] {
 }
 
 fn help_text(): String {
-    "neo 0.1.0 - a dependently typed language for WASI 0.2\n\nUsage:\n  neo <file.neo>\n  neo build <file.neo> [-o out.wasm]\n  neo test [root] [-o out.wasm]\n  neo fmt [--check] [--stdout] <path>...\n  neo lint <path>...\n\nOptions:\n  -h, --help     show this help\n  -V, --version  show the version\n"
+    "neo 0.1.0 - a dependently typed language for WASI 0.2\n\nUsage:\n  neo <file.neo>\n  neo build <file.neo> [-o out.wasm]\n  neo test [root] [-o out.wasm]\n  neo verify <source>\n  neo fmt [--check] [--stdout] <path>...\n  neo lint <path>...\n\nOptions:\n  -h, --help     show this help\n  -V, --version  show the version\n"
 }
 
 fn help_flag(first: String): Bool { if first == "-h" { True } else { first == "--help" } }
@@ -384,7 +385,7 @@ fn after_test_read(
         }
         Ok(bytes) {
             IO::bind(
-                frontend::loader::load_program(source, bytes),
+                frontend::loader::load_program_cfg(frontend::parser::cfg_test(), source, bytes),
                 fn(loaded: Result[Bytes, frontend::loader::LoadError]) => after_test_load(
                     root,
                     output,
@@ -895,7 +896,7 @@ fn after_lint_read(source: String, r: Result[Bytes, IoError]): IO[Result[U32, Io
         }
         Ok(bytes) {
             let marked = (b"//@file ".concat(source.to_bytes()).concat(b"\n").concat(bytes))
-            after_lint_parse(source, bytes, frontend::entry::parse_source(marked))
+            after_lint_parse(source, bytes, frontend::entry::parse_source_all_surf(marked))
         }
 }
 
@@ -980,6 +981,8 @@ fn after_args(args: List[String]): IO[Result[U32, IoError]] {
                     Cons(source, tail) { build_args(source, tail) }
             } else if first == "test" {
                 after_test_args(rest)
+            } else if first == "verify" {
+                cli_verify::verify_args(rest)
             } else if first == "fmt" {
                 fmt_args(rest, False, False)
             } else if first == "lint" {

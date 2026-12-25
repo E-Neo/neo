@@ -208,6 +208,60 @@ pub fn parse_mod_line(line: Bytes): ModLine {
         ModLine::MNone
     }
 }
+fn spaces_only(fuel: U32, line: Bytes, index: U32, end: U32): Bool {
+    if fuel == 0u32 {
+        False
+    } else if index >= end {
+        True
+    } else if is_space(line.get(index)) {
+        spaces_only(fuel - 1u32, line, index + 1u32, end)
+    } else {
+        False
+    }
+}
+
+fn cfg_has_test(cfg: U32): Bool { if cfg == 1u32 { True } else { cfg == 3u32 } }
+
+fn cfg_has_theorem(cfg: U32): Bool { if cfg == 2u32 { True } else { cfg == 3u32 } }
+
+fn cfg_or(a: U32, b: U32): U32 {
+    if a == 0u32 { b } else if b == 0u32 { a } else if a == b { a } else { 3u32 }
+}
+
+fn cfg_enabled(cfg: U32, need: U32): Bool {
+    if need == 0u32 {
+        True
+    } else if need == 1u32 {
+        cfg_has_test(cfg)
+    } else if need == 2u32 {
+        cfg_has_theorem(cfg)
+    } else if cfg_has_test(cfg) {
+        cfg_has_theorem(cfg)
+    } else {
+        False
+    }
+}
+
+fn parse_cfg_line(line: Bytes): U32 {
+    let raw_end = skip_ws_back(100000u32, line, line.length())
+    let start = skip_ws(100000u32, line, 0u32)
+    if start >= raw_end {
+        0u32
+    } else if starts_at(line, start, b"#[cfg(test)]") {
+        if spaces_only(100000u32, line, start + 13u32, raw_end) { 1u32 } else { 0u32 }
+    } else if starts_at(line, start, b"#[cfg(theorem)]") {
+        if spaces_only(100000u32, line, start + 15u32, raw_end) { 2u32 } else { 0u32 }
+    } else {
+        0u32
+    }
+}
+
+fn blank_line(line: Bytes): Bool {
+    let raw_end = skip_ws_back(100000u32, line, line.length())
+    let start = skip_ws(100000u32, line, 0u32)
+    start >= raw_end
+}
+
 fn line_end(fuel: U32, bytes: Bytes, index: U32): U32 {
     if fuel == 0u32 {
         bytes.length()
@@ -434,6 +488,7 @@ fn read_module(
 
 fn after_module_text(
     fuel: U32,
+    cfg: U32,
     dir: String,
     parent_path: String,
     parent_line: U32,
@@ -461,11 +516,13 @@ fn after_module_text(
             )
             expand_lines(
                 fuel,
+                cfg,
                 dir,
                 parent_path,
                 parent_line + 1u32,
                 bytes,
                 next,
+                0u32,
                 active,
                 Cons(wrapped, acc)
             )
@@ -474,6 +531,7 @@ fn after_module_text(
 
 fn after_module_read(
     fuel: U32,
+    cfg: U32,
     dir: String,
     parent_path: String,
     parent_line: U32,
@@ -506,9 +564,10 @@ fn after_module_read(
             } else {
                 let active2 = path_append(100000u32, active, key)
                 IO::bind(
-                    expand_text(fuel, child_dir, child_path, 1u32, child_bytes, active2),
+                    expand_text(fuel, cfg, child_dir, child_path, 1u32, child_bytes, active2),
                     fn(child: Result[Bytes, LoadError]) => after_module_text(
                         fuel,
+                        cfg,
                         dir,
                         parent_path,
                         parent_line,
@@ -528,11 +587,13 @@ fn after_module_read(
 
 fn expand_lines(
     fuel: U32,
+    cfg: U32,
     dir: String,
     file_path: String,
     line_no: U32,
     bytes: Bytes,
     start: U32,
+    pending: U32,
     active: List[String],
     acc: List[Bytes]
 ): IO[Result[Bytes, LoadError]] {
@@ -544,51 +605,85 @@ fn expand_lines(
         let end = line_end(100000u32, bytes, start)
         let next = if end < bytes.length() { end + 1u32 } else { end }
         let line = bytes.slice(start, end)
-        if parse_mod_line(line) is
+        let req = parse_cfg_line(line)
+        if req != 0u32 {
+            expand_lines(
+                fuel - 1u32,
+                cfg,
+                dir,
+                file_path,
+                line_no + 1u32,
+                bytes,
+                next,
+                cfg_or(pending, req),
+                active,
+                Cons(line.concat(b"\n"), acc)
+            )
+        } else if parse_mod_line(line) is
             ModLine::MNone {
+                let next_pending = if blank_line(line) { pending } else { 0u32 }
                 expand_lines(
                     fuel - 1u32,
+                    cfg,
                     dir,
                     file_path,
                     line_no + 1u32,
                     bytes,
                     next,
+                    next_pending,
                     active,
                     Cons(line.concat(b"\n"), acc)
                 )
             }
             ModLine::MSome(name, is_pub, col) {
-                IO::bind(
-                    read_module(dir, name, file_path, line_no, col, line),
-                    fn(r: Result[ModuleSource, LoadError]) => after_module_read(
+                if !cfg_enabled(cfg, pending) {
+                    expand_lines(
                         fuel - 1u32,
+                        cfg,
                         dir,
                         file_path,
-                        line_no,
-                        col,
-                        line,
+                        line_no + 1u32,
                         bytes,
                         next,
+                        0u32,
                         active,
-                        acc,
-                        name,
-                        is_pub,
-                        r
+                        Cons(line.concat(b"\n"), acc)
                     )
-                )
+                } else {
+                    IO::bind(
+                        read_module(dir, name, file_path, line_no, col, line),
+                        fn(r: Result[ModuleSource, LoadError]) => after_module_read(
+                            fuel - 1u32,
+                            cfg,
+                            dir,
+                            file_path,
+                            line_no,
+                            col,
+                            line,
+                            bytes,
+                            next,
+                            active,
+                            acc,
+                            name,
+                            is_pub,
+                            r
+                        )
+                    )
+                }
             }
     }
 }
 
 fn expand_text(
     fuel: U32,
+    cfg: U32,
     dir: String,
     file_path: String,
     line_no: U32,
     bytes: Bytes,
     active: List[String]
 ): IO[Result[Bytes, LoadError]] {
-    expand_lines(fuel, dir, file_path, line_no, bytes, 0u32, active, Nil)
+    expand_lines(fuel, cfg, dir, file_path, line_no, bytes, 0u32, 0u32, active, Nil)
 }
 
 /// A one-line description of a host I/O failure, without a prefix.
@@ -670,11 +765,15 @@ fn after_root_expanded(path: String, r: Result[Bytes, LoadError]): Result[Bytes,
 }
 
 /// Expand every file module under the root file's directory.
-pub fn load_program(path: String, bytes: Bytes): IO[Result[Bytes, LoadError]] {
+pub fn load_program_cfg(cfg: U32, path: String, bytes: Bytes): IO[Result[Bytes, LoadError]] {
     let dir = parent_dir(10000u32, path, 0u32, 0u32, False)
     let active: List[String] = Cons(path_key(1000u32, path), Nil)
     IO::bind(
-        expand_text(100000u32, dir, path, 1u32, bytes, active),
+        expand_text(100000u32, cfg, dir, path, 1u32, bytes, active),
         fn(r: Result[Bytes, LoadError]) => IO::pure(after_root_expanded(path, r))
     )
+}
+
+pub fn load_program(path: String, bytes: Bytes): IO[Result[Bytes, LoadError]] {
+    load_program_cfg(0u32, path, bytes)
 }

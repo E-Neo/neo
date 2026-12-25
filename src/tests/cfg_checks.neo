@@ -1,0 +1,52 @@
+// Cfg-gating and theorem-marker tests.
+
+use elab::elab_program_lowered
+use elab::elab_program_lowered_theorems
+use frontend::entry
+use frontend::surface::program_items
+
+use frontend::surface::program_items
+
+pub fn demo_cfg_gate_parse(): U32 {
+    let test_item = b"#[cfg(test)]\nfn hidden(): U32 { 0u32 }\n"
+    let normal_hidden: U32 = if entry::parse_source(test_item) is
+        Ok(surf) {
+            if program_items(surf) is
+                Nil { 1u32 }
+            else { 0u32 }
+        }
+        Err(_) { 0u32 }
+    let test_kept: U32 = if entry::parse_source_tests_surf(test_item) is
+        Ok(surf) {
+            if program_items(surf) is
+                Cons(_, _) { 1u32 }
+            else { 0u32 }
+        }
+        Err(_) { 0u32 }
+    let marker_plain = b"#[test]\nfn plain(): U32 { 0u32 }\n"
+    let marker_kept: U32 = if entry::parse_source(marker_plain) is
+        Ok(surf) {
+            if program_items(surf) is
+                Cons(_, _) { 1u32 }
+            else { 0u32 }
+        }
+        Err(_) { 0u32 }
+    if normal_hidden == 1u32 {
+        if test_kept == 1u32 { if marker_kept == 1u32 { 1u32 } else { 0u32 } } else { 0u32 }
+    } else {
+        0u32
+    }
+}
+
+pub fn demo_theorem_cfg_elab(): U32 {
+    let src = (
+        b"#[cfg(theorem)]\nmod proofs {\n  #[theorem]\n  fn goal(x: U32): x = x { Refl }\n}\nfn f(): U32 { 0u32 }\n"
+    )
+    let normal_ok: U32 = if elab::elab_program_lowered(src) is
+        Ok(_) { 1u32 }
+    else { 0u32 }
+    let theorem_ok: U32 = if elab::elab_program_lowered_theorems(src) is
+        Ok(_) { 1u32 }
+    else { 0u32 }
+    if normal_ok == 1u32 { if theorem_ok == 1u32 { 1u32 } else { 0u32 } } else { 0u32 }
+}

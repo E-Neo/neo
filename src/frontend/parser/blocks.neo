@@ -639,14 +639,14 @@ fn lex_failure(bytes: Bytes, e: lexer::LexError): ParseError {
         }
 }
 
-pub fn parse_source_mode(fuel: Nat, test_mode: Bool, bytes: Bytes): Result[Source, ParseError] {
+pub fn parse_source_mode(fuel: Nat, cfg: U32, bytes: Bytes): Result[Source, ParseError] {
     // The AST outlives the scratch regions elaboration uses, so parse into
     // persistent memory even when a failed compilation left scratch active.
     let begun = region_begin()
     if lexer::lex_source_at(fuel, bytes) is
         Err(e) { Err(lex_failure(bytes, e)) }
         Ok(Annotated::AAnnotated(tokens, files)) {
-            if parse_items_until_end(1000000u32, 4000, test_mode, tokens, "", Nil) is
+            if parse_items_until_end(1000000u32, 4000, cfg, tokens, "", Nil) is
                 Err(e) {
                     Err(ParseError::InFiles(files, e))
                 }
@@ -657,13 +657,21 @@ pub fn parse_source_mode(fuel: Nat, test_mode: Bool, bytes: Bytes): Result[Sourc
 }
 
 pub fn parse_source(fuel: Nat, bytes: Bytes): Result[Surf, ParseError] {
-    if parse_source_mode(fuel, False, bytes) is
+    if parse_source_mode(fuel, 0u32, bytes) is
         Err(e) { Err(e) }
         Ok(Source::Src(surf, _)) { Ok(surf) }
 }
 
 pub fn parse_source_tests(fuel: Nat, bytes: Bytes): Result[Source, ParseError] {
-    parse_source_mode(fuel, True, bytes)
+    parse_source_mode(fuel, 1u32, bytes)
+}
+
+pub fn parse_source_theorem(fuel: Nat, bytes: Bytes): Result[Source, ParseError] {
+    parse_source_mode(fuel, 2u32, bytes)
+}
+
+pub fn parse_source_all(fuel: Nat, bytes: Bytes): Result[Source, ParseError] {
+    parse_source_mode(fuel, 3u32, bytes)
 }
 
 pub fn parse_source_default(bytes: Bytes): Result[Surf, ParseError] { parse_source(4000, bytes) }
