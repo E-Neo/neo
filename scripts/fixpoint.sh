@@ -425,6 +425,21 @@ if [[ "$verify_lint_status" -ne 1 ]] \
   fail "neo verify did not report proof lint findings after elaboration"
   sed 's/^/  /' "$cfg_work/verify-proof-lint.err" >&2
 fi
+mkdir -p "$cfg_work/standalone"
+cat >"$cfg_work/standalone/theorems.neo" <<'NEO'
+fn dead_helper(y: U32): y = y { Refl }
+
+#[theorem]
+fn goal(x: U32): x = x { Refl }
+NEO
+standalone_status=0
+run_guest "$work/s2.wasm" lint "$cfg_work/standalone/theorems.neo" \
+  >"$cfg_work/standalone.out" 2>"$cfg_work/standalone.err" || standalone_status=$?
+if [[ "$standalone_status" -ne 1 ]] \
+  || ! has_message 'warning: unused-proof:' "$cfg_work/standalone.err"; then
+  fail "neo lint did not treat a standalone theorems.neo file as proof context"
+  sed 's/^/  /' "$cfg_work/standalone.err" >&2
+fi
 
 printf '#[cfg(theorem)]\nmod bad {\n  fn broken( {\n}\n' >"$cfg_work/bad.neo"
 lint_cfg_status=0

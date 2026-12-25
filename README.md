@@ -122,7 +122,9 @@ checking without producing a runtime component. `#[test]` marks test entries
 and `#[theorem]` marks intentional theorem goals, without acting as cfg gates
 themselves. Normal `neo build` skips disabled test/theorem modules before
 loading their files. `neo lint` parses every cfg-enabled item so test and proof
-modules are checked for syntax and lint findings too.
+modules are checked for syntax and lint findings too. Standalone files
+named `theorems.neo` are parsed in proof-module context by `neo lint`, so
+their private proof helpers are analyzed directly.
 
 Both `neo lint` and `neo verify` analyze proof declarations. They report
 unreachable private proof helpers (`unused-proof`), duplicate theorem

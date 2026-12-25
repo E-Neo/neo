@@ -106,6 +106,14 @@ fn after_lint_parse(
         }
 }
 
+fn has_suffix(text: String, suffix: String): Bool {
+    let len = text.length()
+    let slen = suffix.length()
+    if len < slen { False } else { text.slice(len - slen, len) == suffix }
+}
+
+fn is_theorem_source(source: String): Bool { has_suffix(source, "theorems.neo") }
+
 fn after_lint_read(source: String, r: Result[Bytes, IoError]): IO[Result[U32, IoError]] {
     if r is
         Err(e) {
@@ -118,7 +126,15 @@ fn after_lint_read(source: String, r: Result[Bytes, IoError]): IO[Result[U32, Io
         }
         Ok(bytes) {
             let marked = (b"//@file ".concat(source.to_bytes()).concat(b"\n").concat(bytes))
-            after_lint_parse(source, bytes, frontend::entry::parse_source_all_surf(marked))
+            if is_theorem_source(source) {
+                after_lint_parse(
+                    source,
+                    bytes,
+                    frontend::entry::parse_source_all_proof_surf(marked)
+                )
+            } else {
+                after_lint_parse(source, bytes, frontend::entry::parse_source_all_surf(marked))
+            }
         }
 }
 
