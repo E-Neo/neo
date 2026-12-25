@@ -97,6 +97,23 @@ pub fn pi_chain(infos: List[ParamInfo], ret: core::Tm): core::Tm {
         }
 }
 
+fn theorem_result_ok(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    ctx: List[core::Val],
+    ns: String,
+    ret_val: core::Val
+): Result[Unit, ElabError] {
+    if ns != "#theorem" {
+        Ok(Unit)
+    } else if core::infer::sort::infer_sort(fuel, globals, ctx, ret_val) is
+        Ok(core::Sort::SProp) {
+            Ok(Unit)
+        }
+        Ok(_) { Err(ElabError::Message("`#[theorem]` requires a proposition result")) }
+        Err(e) { Err(ElabError::Kernel(e)) }
+}
+
 pub fn elab_fn(
     fuel: U32,
     globals: fn(String) -> Option[core::EnumInfo],
@@ -106,7 +123,7 @@ pub fn elab_fn(
         Err(ElabError::Trace("elab_fn"))
     } else {
         if surf is
-            Surf::SFn(_, _, _, name, _, params, ret, body) {
+            Surf::SFn(_, ns, _, name, _, params, ret, body) {
                 if elab_params(
                     fuel - 1u32,
                     Nil,
@@ -124,43 +141,55 @@ pub fn elab_fn(
                                 if elab::types::elab_eval(ctx, ret_tm) is
                                     Err(e) { Err(e) }
                                     Ok(ret_val) {
-                                        if elab::bindings::elab_check(
+                                        if theorem_result_ok(
                                             fuel - 1u32,
                                             globals,
-                                            elab::prelude::prelude_ctor_sigs(),
                                             ctx,
-                                            names,
-                                            elab::ownership::from_infos(infos),
-                                            body,
+                                            ns,
                                             ret_val
                                         ) is
                                             Err(e) {
                                                 Err(e)
                                             }
-                                            Ok(body_tm) {
-                                                let lowered = elab::lower::lower_ctors(
-                                                    1000,
-                                                    elab::prelude::prelude_ctor_sigs(),
-                                                    body_tm
-                                                )
-                                                if core::check::check(
-                                                    10000,
+                                            Ok(Unit) {
+                                                if elab::bindings::elab_check(
+                                                    fuel - 1u32,
                                                     globals,
+                                                    elab::prelude::prelude_ctor_sigs(),
                                                     ctx,
-                                                    lowered,
+                                                    names,
+                                                    elab::ownership::from_infos(infos),
+                                                    body,
                                                     ret_val
                                                 ) is
                                                     Err(e) {
-                                                        Err(ElabError::Kernel(e))
+                                                        Err(e)
                                                     }
-                                                    Ok(Unit) {
-                                                        Ok(
-                                                            FnElab::FnResult(
-                                                                name,
-                                                                pi_chain(infos, ret_tm),
-                                                                lowered
-                                                            )
+                                                    Ok(body_tm) {
+                                                        let lowered = elab::lower::lower_ctors(
+                                                            1000,
+                                                            elab::prelude::prelude_ctor_sigs(),
+                                                            body_tm
                                                         )
+                                                        if core::check::check(
+                                                            10000,
+                                                            globals,
+                                                            ctx,
+                                                            lowered,
+                                                            ret_val
+                                                        ) is
+                                                            Err(e) {
+                                                                Err(ElabError::Kernel(e))
+                                                            }
+                                                            Ok(Unit) {
+                                                                Ok(
+                                                                    FnElab::FnResult(
+                                                                        name,
+                                                                        pi_chain(infos, ret_tm),
+                                                                        lowered
+                                                                    )
+                                                                )
+                                                            }
                                                     }
                                             }
                                     }

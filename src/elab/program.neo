@@ -13,6 +13,7 @@ use super::EnumSig
 use super::GlobalDef
 use super::GlobalSig
 use super::ProgramElab
+use super::ParamCtx
 
 pub fn check_sigs(
     fuel: U32,
@@ -30,6 +31,113 @@ pub fn check_sigs(
                     Ok(_) { check_sigs(fuel - 1u32, globals, rest) }
             }
     }
+}
+
+fn check_theorem_sigs(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    sigs: List[GlobalSig],
+    items: List[Surf]
+): Result[Unit, ElabError] {
+    if fuel == 0u32 {
+        Err(ElabError::Trace("check_theorem_sigs"))
+    } else if items is
+        Nil {
+            Ok(Unit)
+        }
+        Cons(item, rest) {
+            if item is
+                Surf::SFn(_, ns, _, name, _, _, _, _) {
+                    if ns == "#theorem" {
+                        if elab::lower::find_sig(
+                            name,
+                            sigs
+                        ) is
+                            Some(GlobalSig::GSig(_, _, ParamCtx::PParams(ctx, _, _), ret_tm, _)) {
+                                if core::eval::eval(
+                                    10000,
+                                    core::apply::ctx_env(ctx),
+                                    ret_tm
+                                ) is
+                                    Err(e) {
+                                        Err(ElabError::Kernel(e))
+                                    }
+                                    Ok(ret_val) {
+                                        if core::infer::sort::infer_sort(
+                                            10000,
+                                            globals,
+                                            ctx,
+                                            ret_val
+                                        ) is
+                                            Ok(core::Sort::SProp) {
+                                                check_theorem_sigs(fuel - 1u32, globals, sigs, rest)
+                                            }
+                                            Ok(_) {
+                                                Err(
+                                                    ElabError::Message(
+                                                        "`#[theorem]` requires a proposition result"
+                                                    )
+                                                )
+                                            }
+                                            Err(e) { Err(ElabError::Kernel(e)) }
+                                    }
+                            }
+                            None { Err(ElabError::Trace("theorem signature")) }
+                    } else {
+                        check_theorem_sigs(fuel - 1u32, globals, sigs, rest)
+                    }
+                }
+                Surf::SNil { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SCons(_, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::ONone { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::OSome(_) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SProgram(_) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SMod(_, _, _, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SUse(_, _, _, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SUseName(_, _, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SUseGlob(_, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SUseGroup(_, _, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SEnum(_, _, _, _, _, _) {
+                    check_theorem_sigs(fuel - 1u32, globals, sigs, rest)
+                }
+                Surf::SCtor(_, _, _, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SField(_, _, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SImpl(_, _, _, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SExtern(_, _, _, _, _, _, _) {
+                    check_theorem_sigs(fuel - 1u32, globals, sigs, rest)
+                }
+                Surf::SParam(_, _, _, _, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SBlock(_, _, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SBinding(_, _, _, _, _) {
+                    check_theorem_sigs(fuel - 1u32, globals, sigs, rest)
+                }
+                Surf::SBinder(_, _, _, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SArm(_, _, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SPatWild(_) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SPatVar(_, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SPatCtor(_, _, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SVar(_, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SPath(_, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SNum(_, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SNumU32(_, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SStr(_, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SBytes(_, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SType(_, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SProp(_) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SFnType(_, _, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SFnLam(_, _, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SApp(_, _, _, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SMethod(_, _, _, _, _, _) {
+                    check_theorem_sigs(fuel - 1u32, globals, sigs, rest)
+                }
+                Surf::SBin(_, _, _, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SMatch(_, _, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SEq(_, _, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SRefl(_) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SAscribe(_, _, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SParen(_, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+                Surf::SAssert(_, _, _) { check_theorem_sigs(fuel - 1u32, globals, sigs, rest) }
+        }
 }
 
 pub fn elab_surf_impl(surf: Surf, keep_reduced: Bool): Result[ProgramElab, ElabError] {
@@ -150,47 +258,62 @@ pub fn elab_defs(
             if check_sigs(100000, globals, sigs) is
                 Err(e) { Err(e) }
                 Ok(Unit) {
-                    if elab::defs::collect_defs(
-                        globals,
-                        ctors,
-                        Nil,
-                        elab::delta::def_bucket_list(64u32, 64u32, Nil),
-                        sigs,
-                        keep_reduced,
-                        rctx
-                    ) is
-                        Err(e) {
-                            Err(e)
-                        }
-                        Ok(defs) {
-                            if defs is
-                                DefLists::DLists(reduced, lowered) {
-                                    if elab::defs::check_enum_positivity(
-                                        1000,
-                                        enums2,
-                                        enum_spans,
-                                        globals
-                                    ) is
-                                        Err(e) {
-                                            Err(e)
-                                        }
-                                        Ok(Unit) {
-                                            if core::termination::check_termination_named(
-                                                elab::defs::defs_to_fns(lowered)
+                    if check_theorem_sigs(100000, globals, sigs, items) is
+                        Err(e) { Err(e) }
+                        Ok(Unit) {
+                            if elab::defs::collect_defs(
+                                globals,
+                                ctors,
+                                Nil,
+                                elab::delta::def_bucket_list(64u32, 64u32, Nil),
+                                sigs,
+                                keep_reduced,
+                                rctx
+                            ) is
+                                Err(e) {
+                                    Err(e)
+                                }
+                                Ok(defs) {
+                                    if defs is
+                                        DefLists::DLists(reduced, lowered) {
+                                            if elab::defs::check_enum_positivity(
+                                                1000,
+                                                enums2,
+                                                enum_spans,
+                                                globals
                                             ) is
-                                                Err(core::TerminationFailure::TFail(fn_name, err)) {
-                                                    Err(termination_failure(fn_name, err, items))
+                                                Err(e) {
+                                                    Err(e)
                                                 }
                                                 Ok(Unit) {
-                                                    let kept = region_persist()
-                                                    Ok(
-                                                        ProgramElab::PElab(
-                                                            sigs,
-                                                            reduced,
-                                                            lowered,
-                                                            ctors
-                                                        )
-                                                    )
+                                                    if core::termination::check_termination_named(
+                                                        elab::defs::defs_to_fns(lowered)
+                                                    ) is
+                                                        Err(
+                                                            core::TerminationFailure::TFail(
+                                                                fn_name,
+                                                                err
+                                                            )
+                                                        ) {
+                                                            Err(
+                                                                termination_failure(
+                                                                    fn_name,
+                                                                    err,
+                                                                    items
+                                                                )
+                                                            )
+                                                        }
+                                                        Ok(Unit) {
+                                                            let kept = region_persist()
+                                                            Ok(
+                                                                ProgramElab::PElab(
+                                                                    sigs,
+                                                                    reduced,
+                                                                    lowered,
+                                                                    ctors
+                                                                )
+                                                            )
+                                                        }
                                                 }
                                         }
                                 }
