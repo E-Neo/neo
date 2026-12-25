@@ -1,0 +1,92 @@
+// Core propositional logic and equality reasoning for Neo proofs.
+
+pub enum Truth: Prop {
+    TruthIntro
+}
+
+pub enum Absurd: Prop {
+}
+
+pub enum And[P: Prop, Q: Prop]: Prop {
+    AndIntro(P, Q)
+}
+
+pub enum Or[P: Prop, Q: Prop]: Prop {
+    OrLeft(P)
+    OrRight(Q)
+}
+
+pub fn and_intro[P: Prop, Q: Prop](p: P, q: Q): And[P, Q] { AndIntro(p, q) }
+
+pub fn and_left[P: Prop, Q: Prop](h: And[P, Q]): P {
+    if h is AndIntro(p, q) { p }
+}
+
+pub fn and_right[P: Prop, Q: Prop](h: And[P, Q]): Q {
+    if h is AndIntro(p, q) { q }
+}
+
+pub fn or_left[P: Prop, Q: Prop](p: P): Or[P, Q] { OrLeft(p) }
+
+pub fn or_right[P: Prop, Q: Prop](q: Q): Or[P, Q] { OrRight(q) }
+
+pub fn or_elim[P: Prop, Q: Prop, R: Prop](
+    h: Or[P, Q],
+    left: fn(p: P) -> R,
+    right: fn(q: Q) -> R
+): R {
+    if h is
+        OrLeft(p) { left(p) }
+        OrRight(q) { right(q) }
+}
+
+pub fn eq_sym[T: Type](x: T, y: T, p: x = y): y = x {
+    if p is Refl { Refl }
+}
+
+pub fn eq_trans[T: Type](x: T, y: T, z: T, p: x = y, q: y = z): x = z {
+    if q is Refl { p }
+}
+
+pub fn eq_congr[T: Type, U: Type, f: fn(x: T) -> U](x: T, y: T, p: x = y): f(x) = f(y) {
+    if p is Refl { Refl }
+}
+
+pub fn eq_rewrite[T: Type, P: fn(x: T) -> Prop](x: T, y: T, p: x = y, q: P(x)): P(y) {
+    if p is Refl { q }
+}
+
+pub fn nat_ind[P: fn(n: Nat) -> Prop](
+    z: P(Zero),
+    s: fn(n: Nat) -> fn(p: P(n)) -> P(Succ(n)),
+    n: Nat
+): P(n) {
+    if n is
+        Zero { z }
+        Succ(k) { s(k)(nat_ind[P](z, s, k)) }
+}
+
+pub fn nat_plus(a: Nat, b: Nat): Nat {
+    if a is
+        Zero { b }
+        Succ(p) { Succ(nat_plus(p, b)) }
+}
+
+pub fn nat_plus_zero_left(a: Nat): nat_plus(Zero, a) = a { Refl }
+
+pub fn nat_plus_zero_right(a: Nat): nat_plus(a, Zero) = a {
+    if a is
+        Zero { Refl }
+        Succ(p) {
+            if eq_sym(nat_plus(p, Zero), p, nat_plus_zero_right(p)) is Refl { Refl }
+        }
+}
+
+pub fn nat_plus_succ_right(a: Nat, b: Nat): nat_plus(a, Succ(b)) = Succ(nat_plus(a, b)) {
+    if a is
+        Zero { Refl }
+        Succ(p) {
+            if eq_sym(nat_plus(p, Succ(b)), Succ(nat_plus(p, b)), nat_plus_succ_right(p, b)) is
+                Refl { Refl }
+        }
+}
