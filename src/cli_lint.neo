@@ -1,0 +1,190 @@
+// Lint CLI helpers.
+
+use list_reverse
+use cli_fs::expand_paths
+
+fn stop(message: String): IO[Result[U32, IoError]] {
+    IO::bind(
+        stderr::write(message.concat("\n")),
+        fn(_done: Result[Unit, IoError]) => IO::pure(Ok(1u32))
+    )
+}
+
+fn fail(message: String): IO[Result[U32, IoError]] { stop("error: ".concat(message)) }
+
+fn lint_usage(): IO[Result[U32, IoError]] { stop("usage: neo lint <path>...") }
+
+fn merge_status(first: U32, second: U32): U32 { if first == 0u32 { second } else { 1u32 } }
+
+fn take_path_args(args: List[String], acc: List[String]): List[String] {
+    if args is
+        Nil { acc }
+        Cons(arg, rest) { take_path_args(rest, Cons(arg, acc)) }
+    else { acc }
+}
+
+fn lint_parse_report(source: String, bytes: Bytes, e: frontend::parser::ParseError): String {
+    let marked = b"//@file ".concat(source.to_bytes()).concat(b"\n").concat(bytes)
+    elab::render_error(marked, elab::ElabError::Parse(e))
+}
+
+fn finding_text(source: String, bytes: Bytes, f: frontend::fmt::lint::Finding): String {
+    if f is
+        frontend::fmt::lint::Finding::Fnd(line, col, message) {
+            (
+                frontend::diagnostic::render_source_warning(bytes, source, line, col, message)
+                    .concat("\n")
+            )
+        }
+        frontend::fmt::lint::Finding::FndSpan(span, message) {
+            if span is
+                frontend::position::Span::SAt(_, line, col, _, _) {
+                    (
+                        frontend::diagnostic::render_source_warning(
+                            bytes,
+                            source,
+                            line,
+                            col,
+                            message
+                        ).concat("\n")
+                    )
+                }
+            else {
+                ""
+            }
+        }
+    else {
+        ""
+    }
+}
+
+fn findings_text(
+    source: String,
+    bytes: Bytes,
+    findings: List[frontend::fmt::lint::Finding]
+): String {
+    if findings is
+        Nil { "" }
+        Cons(f, rest) { finding_text(source, bytes, f).concat(findings_text(source, bytes, rest)) }
+}
+
+fn after_lint_scan(
+    source: String,
+    bytes: Bytes,
+    r: Result[List[frontend::fmt::lint::Finding], String]
+): IO[Result[U32, IoError]] {
+    if r is
+        Err(e) { fail(source.concat(": ").concat(e)) }
+        Ok(findings) {
+            if findings is
+                Nil {
+                    IO::pure(Ok(0u32))
+                }
+            else {
+                IO::bind(
+                    stderr::write(findings_text(source, bytes, findings)),
+                    fn(_done: Result[Unit, IoError]) => IO::pure(Ok(1u32))
+                )
+            }
+        }
+}
+
+fn after_lint_parse(
+    source: String,
+    bytes: Bytes,
+    r: Result[frontend::surface::Surf, frontend::parser::ParseError]
+): IO[Result[U32, IoError]] {
+    if r is
+        Err(e) {
+            IO::bind(
+                stderr::write(lint_parse_report(source, bytes, e).concat("\n")),
+                fn(_done: Result[Unit, IoError]) => IO::pure(Ok(1u32))
+            )
+        }
+        Ok(surf) {
+            after_lint_scan(source, bytes, frontend::fmt::lint::lint_source_with_surf(bytes, surf))
+        }
+}
+
+fn after_lint_read(source: String, r: Result[Bytes, IoError]): IO[Result[U32, IoError]] {
+    if r is
+        Err(e) {
+            fail(
+                "could not read `"
+                    .concat(source)
+                    .concat("`: ")
+                    .concat(frontend::loader::io_message(e))
+            )
+        }
+        Ok(bytes) {
+            let marked = (b"//@file ".concat(source.to_bytes()).concat(b"\n").concat(bytes))
+            after_lint_parse(source, bytes, frontend::entry::parse_source_all_surf(marked))
+        }
+}
+
+fn lint_file(source: String): IO[Result[U32, IoError]] {
+    IO::bind(file::read(source), fn(r: Result[Bytes, IoError]) => after_lint_read(source, r))
+}
+
+fn after_lint_one(
+    fuel: U32,
+    rest: List[String],
+    status: U32,
+    r: Result[U32, IoError]
+): IO[Result[U32, IoError]] {
+    if r is
+        Err(e) { IO::pure(Err(e)) }
+        Ok(code) { lint_files(fuel, rest, merge_status(status, code)) }
+}
+
+fn lint_files(fuel: U32, files: List[String], status: U32): IO[Result[U32, IoError]] {
+    if fuel == 0u32 { fail("too many files to lint") } else if files is
+        Nil { IO::pure(Ok(status)) }
+        Cons(path, rest) {
+            IO::bind(
+                lint_file(path),
+                fn(r: Result[U32, IoError]) => after_lint_one(fuel - 1u32, rest, status, r)
+            )
+        }
+}
+
+fn after_lint_paths(r: Result[List[String], String]): IO[Result[U32, IoError]] {
+    if r is
+        Err(e) { fail(e) }
+        Ok(files) { lint_files(1000000u32, files, 0u32) }
+}
+
+fn lint_args_loop(args: List[String], paths: List[String]): IO[Result[U32, IoError]] {
+    if args is
+        Nil {
+            if paths is
+                Nil {
+                    lint_usage()
+                }
+            else {
+                IO::bind(
+                    expand_paths(1000000u32, list_reverse[String](paths, Nil), Nil),
+                    after_lint_paths
+                )
+            }
+        }
+        Cons(arg, tail) {
+            if arg == "--" {
+                after_path_list(take_path_args(tail, paths))
+            } else {
+                lint_args_loop(tail, Cons(arg, paths))
+            }
+        }
+}
+
+fn after_path_list(paths: List[String]): IO[Result[U32, IoError]] {
+    if paths is
+        Nil {
+            lint_usage()
+        }
+    else {
+        IO::bind(expand_paths(1000000u32, paths, Nil), after_lint_paths)
+    }
+}
+
+pub fn lint_args(rest: List[String]): IO[Result[U32, IoError]] { lint_args_loop(rest, Nil) }

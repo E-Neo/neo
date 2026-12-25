@@ -25,8 +25,16 @@ use super::tokens::peek
 use super::tokens::skip_newlines
 use super::tokens::surf_of_list
 
-fn marker_ns(is_test: Bool, is_theorem: Bool): String {
-    if is_test { "#test" } else if is_theorem { "#theorem" } else { "" }
+fn marker_ns(is_test: Bool, is_theorem: Bool, is_proof: Bool): String {
+    if is_test {
+        "#test"
+    } else if is_theorem {
+        "#theorem"
+    } else if is_proof {
+        "#proof"
+    } else {
+        ""
+    }
 }
 
 pub fn parse_fn(
@@ -35,7 +43,8 @@ pub fn parse_fn(
     prefix: String,
     is_pub: Bool,
     is_test: Bool,
-    is_theorem: Bool
+    is_theorem: Bool,
+    is_proof: Bool
 ): Result[Parsed[Surf], ParseError] {
     let span = lexeme_span(peek(tokens))
     if fuel is
@@ -57,7 +66,8 @@ pub fn parse_fn(
                                 is_pub,
                                 Nil,
                                 is_test,
-                                is_theorem
+                                is_theorem,
+                                is_proof
                             )
                         }
                 }
@@ -73,7 +83,8 @@ pub fn parse_fn_params(
     is_pub: Bool,
     acc: List[Surf],
     is_test: Bool,
-    is_theorem: Bool
+    is_theorem: Bool,
+    is_proof: Bool
 ): Result[Parsed[Surf], ParseError] {
     if fuel is
         Zero { Err(ParseError::OutOfFuel) }
@@ -91,7 +102,8 @@ pub fn parse_fn_params(
                             is_pub,
                             acc.append(params),
                             is_test,
-                            is_theorem
+                            is_theorem,
+                            is_proof
                         )
                     }
             } else {
@@ -126,7 +138,8 @@ pub fn parse_fn_params(
                                                                             full_span,
                                                                             marker_ns(
                                                                                 is_test,
-                                                                                is_theorem
+                                                                                is_theorem,
+                                                                                is_proof
                                                                             ),
                                                                             module,
                                                                             name,
@@ -304,8 +317,18 @@ pub fn parse_impl_methods(
                     } else if parse_pub(after_newlines) is
                         Parsed::P(is_pub, after_pub) {
                             if at(after_pub, Tag::TFn) {
-                                if parse_fn(k, after_pub, prefix, is_pub, False, False) is
-                                    Err(e) { Err(e) }
+                                if parse_fn(
+                                    k,
+                                    after_pub,
+                                    prefix,
+                                    is_pub,
+                                    False,
+                                    False,
+                                    False
+                                ) is
+                                    Err(e) {
+                                        Err(e)
+                                    }
                                     Ok(Parsed::P(method, rest)) {
                                         parse_impl_methods(
                                             k,

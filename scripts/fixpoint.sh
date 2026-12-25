@@ -349,7 +349,7 @@ cfg_work="$work/cfg"
 mkdir -p "$cfg_work"
 printf '#[cfg(test)]\nmod missing_tests;\n#[cfg(theorem)]\nmod proof;\nfn main(): IO[U32] { IO::pure(1u32) }\n' \
   >"$cfg_work/main.neo"
-printf '#[theorem]\nfn goal(x: U32): x = x { Refl }\n' >"$cfg_work/proof.neo"
+printf 'fn ident(x: U32): U32 { x }\n#[theorem]\nfn goal(): ident(0u32) = 0u32 { Refl }\n' >"$cfg_work/proof.neo"
 run_guest "$work/s2.wasm" build "$cfg_work/main.neo" -o "$cfg_work/out.wasm" \
   >"$cfg_work/build.log" 2>&1 || {
   fail "normal build should skip cfg(test) and cfg(theorem) modules"
@@ -359,6 +359,11 @@ run_guest "$work/s2.wasm" verify "$cfg_work/main.neo" \
   >"$cfg_work/verify.log" 2>&1 || {
   fail "neo verify failed on a valid theorem module"
   sed 's/^/  /' "$cfg_work/verify.log" >&2
+}
+run_guest "$work/s2.wasm" verify src/driver.neo \
+  >"$cfg_work/verify-source.log" 2>&1 || {
+  fail "neo verify failed on co-located compiler theorem modules"
+  sed 's/^/  /' "$cfg_work/verify-source.log" >&2
 }
 rm -f "$cfg_work/proof.neo"
 run_guest "$work/s2.wasm" build "$cfg_work/main.neo" -o "$cfg_work/out.wasm" \
@@ -374,6 +379,43 @@ if [[ "$verify_missing_status" -ne 1 ]] \
   fail "neo verify should reject a missing cfg(theorem) module"
   sed 's/^/  /' "$cfg_work/verify-missing.log" >&2
 fi
+cat >"$cfg_work/proof-lint.neo" <<'NEO'
+#[cfg(theorem)]
+mod theorems {
+  #[theorem]
+  fn goal(x: U32): x = x { Refl }
+
+  #[theorem]
+  fn goal_again(y: U32): y = y { Refl }
+
+  fn dead_helper(y: U32): y = y { Refl }
+
+  #[theorem]
+  fn unused_arg(x: U32): 0u32 = 0u32 { Refl }
+}
+NEO
+proof_lint_status=0
+run_guest "$work/s2.wasm" lint "$cfg_work/proof-lint.neo" \
+  >"$cfg_work/proof-lint.out" 2>"$cfg_work/proof-lint.err" || proof_lint_status=$?
+if [[ "$proof_lint_status" -ne 1 ]] \
+  || ! has_message 'warning: unused-proof:' "$cfg_work/proof-lint.err" \
+  || ! has_message 'warning: unused-theorem-parameter:' "$cfg_work/proof-lint.err" \
+  || ! has_message 'warning: duplicate-theorem:' "$cfg_work/proof-lint.err" \
+  || ! has_message 'warning: trivial-theorem:' "$cfg_work/proof-lint.err"; then
+  fail "neo lint did not report dead, duplicate, trivial, or unused proof checks"
+  sed 's/^/  /' "$cfg_work/proof-lint.err" >&2
+fi
+verify_lint_status=0
+run_guest "$work/s2.wasm" verify "$cfg_work/proof-lint.neo" \
+  >"$cfg_work/verify-proof-lint.out" 2>"$cfg_work/verify-proof-lint.err" \
+  || verify_lint_status=$?
+if [[ "$verify_lint_status" -ne 1 ]] \
+  || ! has_message 'warning: duplicate-theorem:' "$cfg_work/verify-proof-lint.err" \
+  || ! has_message 'warning: trivial-theorem:' "$cfg_work/verify-proof-lint.err"; then
+  fail "neo verify did not report proof lint findings after elaboration"
+  sed 's/^/  /' "$cfg_work/verify-proof-lint.err" >&2
+fi
+
 printf '#[cfg(theorem)]\nmod bad {\n  fn broken( {\n}\n' >"$cfg_work/bad.neo"
 lint_cfg_status=0
 run_guest "$work/s2.wasm" lint "$cfg_work/bad.neo" \
@@ -443,7 +485,7 @@ else
   fi
   while IFS= read -r line; do
     [[ -z "$line" ]] && continue
-    if [[ "$line" == warning:\ nested-else-if:* || "$line" == warning:\ redundant-block:* ]] \
+    if [[ "$line" == warning:\ nested-else-if:* || "$line" == warning:\ redundant-block:* || "$line" == warning:\ unused-proof:* || "$line" == warning:\ unused-theorem-parameter:* ]] \
       || [[ "$line" == error:* ]] \
       || [[ "$line" == *" --> "* ]] \
       || [[ "$line" =~ ^[[:space:]]*[0-9]*[[:space:]]*\| ]] \

@@ -43,12 +43,69 @@ fn stop(message: String): IO[Result[U32, IoError]] {
 
 fn fail(message: String): IO[Result[U32, IoError]] { stop("error: ".concat(message)) }
 
+fn proof_finding_text(bytes: Bytes, files: List[String], f: frontend::fmt::lint::Finding): String {
+    if f is
+        frontend::fmt::lint::Finding::FndSpan(span, message) {
+            (
+                frontend::diagnostic::render_diagnostic(
+                    bytes,
+                    files,
+                    frontend::diagnostic::Diagnostic::Diag(
+                        message,
+                        Cons(frontend::diagnostic::Label::Lab(span, "", True), Nil),
+                        Nil
+                    ),
+                    frontend::diagnostic::Severity::SWarning
+                ).concat("\n")
+            )
+        }
+        frontend::fmt::lint::Finding::Fnd(_, _, message) { message.concat("\n") }
+    else { "" }
+}
+
+fn proof_findings_text(
+    bytes: Bytes,
+    files: List[String],
+    findings: List[frontend::fmt::lint::Finding]
+): String {
+    if findings is
+        Nil { "" }
+        Cons(f, rest) {
+            (proof_finding_text(bytes, files, f).concat(proof_findings_text(bytes, files, rest)))
+        }
+}
+
+fn after_verify_parsed(
+    bytes: Bytes,
+    surf: frontend::surface::Surf,
+    files: List[String]
+): IO[Result[U32, IoError]] {
+    let findings = frontend::fmt::lint::proof_lint_surf(surf)
+    if findings is
+        Nil { IO::pure(Ok(0u32)) }
+        Cons(_, _) {
+            IO::bind(
+                stderr::write(proof_findings_text(bytes, files, findings)),
+                fn(_done: Result[Unit, IoError]) => IO::pure(Ok(1u32))
+            )
+        }
+}
+
 fn after_verified(
     source: Bytes,
+    loaded: Bytes,
     r: Result[elab::ProgramElab, elab::ElabError]
 ): IO[Result[U32, IoError]] {
     if r is
-        Ok(_) { IO::pure(Ok(0u32)) }
+        Ok(_) {
+            if frontend::entry::parse_source_theorem(loaded) is
+                Err(e) {
+                    stop(elab::render_error(source, elab::ElabError::Parse(e)))
+                }
+                Ok(frontend::parser::Source::Src(surf, files)) {
+                    after_verify_parsed(loaded, surf, files)
+                }
+        }
         Err(e) { stop(elab::render_error(source, e)) }
 }
 
@@ -58,7 +115,7 @@ fn after_verify_loaded(
 ): IO[Result[U32, IoError]] {
     if loaded is
         Err(e) { stop(load_report(e)) }
-        Ok(bytes) { after_verified(source, elab::elab_program_lowered_theorems(bytes)) }
+        Ok(bytes) { after_verified(source, bytes, elab::elab_program_lowered_theorems(bytes)) }
 }
 
 fn after_verify_read(source: String, r: Result[Bytes, IoError]): IO[Result[U32, IoError]] {

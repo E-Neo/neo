@@ -49,7 +49,7 @@ fn parse_item_inner(
         Zero { Err(ParseError::OutOfFuel) }
         Succ(k) {
             if at(tokens, Tag::THash) {
-                parse_attr(k, tokens, prefix, cfg)
+                parse_attr(k, tokens, prefix, cfg, mark)
             } else if parse_pub(tokens) is
                 Parsed::P(is_pub, rest) {
                     parse_item_at(k, cfg, mark, rest, prefix, is_pub, token_code(peek(rest)))
@@ -61,7 +61,8 @@ pub fn parse_attr(
     fuel: Nat,
     tokens: List[lexer::Lexeme],
     prefix: String,
-    cfg: U32
+    cfg: U32,
+    mark: U32
 ): Result[Parsed[Surf], ParseError] {
     if fuel is
         Zero { Err(ParseError::OutOfFuel) }
@@ -76,9 +77,9 @@ pub fn parse_attr(
                                 Err(e) { Err(e) }
                                 Ok(Parsed::P(name, rest)) {
                                     if name == "cfg" {
-                                        parse_cfg_attr(k, rest, prefix, cfg)
+                                        parse_cfg_attr(k, rest, prefix, cfg, mark)
                                     } else {
-                                        parse_attr_end(k, rest, prefix, cfg, name)
+                                        parse_attr_end(k, rest, prefix, cfg, mark, name)
                                     }
                                 }
                         }
@@ -90,7 +91,8 @@ pub fn parse_cfg_attr(
     fuel: Nat,
     tokens: List[lexer::Lexeme],
     prefix: String,
-    cfg: U32
+    cfg: U32,
+    mark: U32
 ): Result[Parsed[Surf], ParseError] {
     if fuel is
         Zero { Err(ParseError::OutOfFuel) }
@@ -105,13 +107,20 @@ pub fn parse_cfg_attr(
                                 if expect(rest, Tag::TRParen) is
                                     Err(e) { Err(e) }
                                     Ok(after_cfg) {
-                                        parse_attr_end(k, after_cfg, prefix, cfg, "cfg(test)")
+                                        parse_attr_end(k, after_cfg, prefix, cfg, mark, "cfg(test)")
                                     }
                             } else if flag == "theorem" {
                                 if expect(rest, Tag::TRParen) is
                                     Err(e) { Err(e) }
                                     Ok(after_cfg) {
-                                        parse_attr_end(k, after_cfg, prefix, cfg, "cfg(theorem)")
+                                        parse_attr_end(
+                                            k,
+                                            after_cfg,
+                                            prefix,
+                                            cfg,
+                                            mark,
+                                            "cfg(theorem)"
+                                        )
                                     }
                             } else {
                                 Err(ParseError::Unexpected)
@@ -126,6 +135,7 @@ pub fn parse_attr_end(
     tokens: List[lexer::Lexeme],
     prefix: String,
     cfg: U32,
+    mark: U32,
     name: String
 ): Result[Parsed[Surf], ParseError] {
     if fuel is
@@ -138,20 +148,25 @@ pub fn parse_attr_end(
                         Err(e) { Err(e) }
                         Ok(rest) {
                             if name == "test" {
-                                let mark = if super::cfg_has_test(cfg) { 1u32 } else { 0u32 }
-                                parse_item(k, cfg, mark, rest, prefix)
+                                let next_mark = if super::cfg_has_test(cfg) { 1u32 } else { mark }
+                                parse_item(k, cfg, next_mark, rest, prefix)
                             } else if name == "theorem" {
-                                let mark = if super::cfg_has_theorem(cfg) { 2u32 } else { 0u32 }
-                                parse_item(k, cfg, mark, rest, prefix)
+                                let next_mark = if super::cfg_has_theorem(cfg) {
+                                    2u32
+                                } else {
+                                    mark
+                                }
+                                parse_item(k, cfg, next_mark, rest, prefix)
                             } else if name == "cfg(test)" {
                                 if super::cfg_has_test(cfg) {
-                                    parse_item(k, cfg, 0u32, rest, prefix)
+                                    parse_item(k, cfg, mark, rest, prefix)
                                 } else {
                                     drop_item(k, rest, prefix)
                                 }
                             } else if name == "cfg(theorem)" {
                                 if super::cfg_has_theorem(cfg) {
-                                    parse_item(k, cfg, 0u32, rest, prefix)
+                                    let next_mark = if mark == 1u32 { 1u32 } else { 3u32 }
+                                    parse_item(k, cfg, next_mark, rest, prefix)
                                 } else {
                                     drop_item(k, rest, prefix)
                                 }
@@ -191,18 +206,18 @@ pub fn parse_item_at(
         Succ(k) {
             if mark == 1u32 {
                 if code == 8u32 {
-                    parse_fn(k, tokens, prefix, is_pub, True, False)
+                    parse_fn(k, tokens, prefix, is_pub, True, False, False)
                 } else {
                     Err(ParseError::Unexpected)
                 }
             } else if mark == 2u32 {
                 if code == 8u32 {
-                    parse_fn(k, tokens, prefix, is_pub, False, True)
+                    parse_fn(k, tokens, prefix, is_pub, False, True, False)
                 } else {
                     Err(ParseError::Unexpected)
                 }
             } else if code == 12u32 {
-                parse_mod(k, tokens, prefix, is_pub, cfg)
+                parse_mod(k, tokens, prefix, is_pub, cfg, mark == 3u32)
             } else if code == 16u32 {
                 parse_use(k, tokens, prefix, is_pub)
             } else if code == 6u32 {
@@ -210,7 +225,7 @@ pub fn parse_item_at(
             } else if code == 7u32 {
                 parse_extern(k, tokens, prefix, is_pub)
             } else if code == 8u32 {
-                parse_fn(k, tokens, prefix, is_pub, False, False)
+                parse_fn(k, tokens, prefix, is_pub, False, False, mark == 3u32)
             } else if code == 9u32 {
                 if is_pub {
                     Err(ParseError::Unexpected)
@@ -324,6 +339,7 @@ pub fn parse_items_until_end(
 pub fn parse_items_until_brace(
     fuel: Nat,
     cfg: U32,
+    proof: Bool,
     tokens: List[lexer::Lexeme],
     prefix: String,
     acc: List[Surf]
@@ -344,7 +360,8 @@ pub fn parse_items_until_brace(
                     } else if at(after_newlines, Tag::TEof) {
                         Err(ParseError::Unexpected)
                     } else {
-                        if parse_item(k, cfg, 0u32, after_newlines, prefix) is
+                        let item_mark = if proof { 3u32 } else { 0u32 }
+                        if parse_item(k, cfg, item_mark, after_newlines, prefix) is
                             Err(e) { Err(e) }
                             Ok(Parsed::P(item, rest)) {
                                 if program_contents(item) is
@@ -352,6 +369,7 @@ pub fn parse_items_until_brace(
                                         parse_items_until_brace(
                                             k,
                                             cfg,
+                                            proof,
                                             rest,
                                             prefix,
                                             Cons(item, acc)
@@ -361,6 +379,7 @@ pub fn parse_items_until_brace(
                                         parse_items_until_brace(
                                             k,
                                             cfg,
+                                            proof,
                                             rest,
                                             prefix,
                                             surface::to_list(4000, inner).reverse().append(acc)

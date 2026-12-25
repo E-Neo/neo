@@ -1,0 +1,230 @@
+// Shared filesystem path expansion for fmt and lint.
+
+fn ends_with(text: String, suffix: String): Bool {
+    let len = text.length()
+    let slen = suffix.length()
+    if len < slen { False } else { text.slice(len - slen, len) == suffix }
+}
+
+fn has_neo_suffix(path: String): Bool { ends_with(path, ".neo") }
+
+fn has_slash_suffix(path: String): Bool { ends_with(path, "/") }
+
+fn trim_trailing_slash(fuel: U32, path: String): String {
+    if fuel == 0u32 {
+        path
+    } else if path.length() <= 1u32 {
+        path
+    } else if has_slash_suffix(path) {
+        trim_trailing_slash(fuel - 1u32, path.slice(0u32, path.length() - 1u32))
+    } else {
+        path
+    }
+}
+
+fn str_lt_at(fuel: U32, a: Bytes, b: Bytes, index: U32, limit: U32): Bool {
+    if fuel == 0u32 {
+        False
+    } else if index >= limit {
+        a.length() < b.length()
+    } else {
+        let x = a.get(index)
+        let y = b.get(index)
+        if x < y {
+            True
+        } else if x > y {
+            False
+        } else {
+            str_lt_at(fuel - 1u32, a, b, index + 1u32, limit)
+        }
+    }
+}
+
+fn str_lt(a: String, b: String): Bool {
+    let ab = a.to_bytes()
+    let bb = b.to_bytes()
+    let al = ab.length()
+    let bl = bb.length()
+    let limit = if al < bl { al } else { bl }
+    str_lt_at(100000u32, ab, bb, 0u32, limit)
+}
+
+fn insert_path(path: String, sorted: List[String]): List[String] {
+    if sorted is
+        Nil { Cons(path, Nil) }
+        Cons(head, rest) {
+            if path == head {
+                sorted
+            } else if str_lt(path, head) {
+                Cons(path, sorted)
+            } else {
+                Cons(head, insert_path(path, rest))
+            }
+        }
+}
+
+fn sort_paths(paths: List[String], acc: List[String]): List[String] {
+    if paths is
+        Nil { acc }
+        Cons(path, rest) { sort_paths(rest, insert_path(path, acc)) }
+}
+
+fn bytes_starts_at(fuel: U32, a: Bytes, b: Bytes, index: U32, limit: U32): Bool {
+    if fuel == 0u32 {
+        True
+    } else if index >= limit {
+        True
+    } else if a.get(index) == b.get(index) {
+        bytes_starts_at(fuel - 1u32, a, b, index + 1u32, limit)
+    } else {
+        False
+    }
+}
+
+fn starts_with(text: String, prefix: String): Bool {
+    let tb = text.to_bytes()
+    let pb = prefix.to_bytes()
+    let plen = pb.length()
+    if tb.length() < plen { False } else { bytes_starts_at(100000u32, tb, pb, 0u32, plen) }
+}
+
+fn join_entry(parent: String, entry: String): String {
+    let base = trim_trailing_slash(1000u32, parent)
+    let prefix = if base == "/" { "/" } else { base.concat("/") }
+    if starts_with(entry, prefix) {
+        entry
+    } else if base == "/" {
+        "/".concat(entry)
+    } else {
+        base.concat("/").concat(entry)
+    }
+}
+
+fn list_error(path: String, e: IoError): String {
+    "could not list `".concat(path).concat("`: ").concat(frontend::loader::io_message(e))
+}
+
+fn walk_entry(
+    fuel: U32,
+    parent: String,
+    entry: String,
+    acc: List[String]
+): IO[Result[List[String], String]] {
+    let full = join_entry(parent, entry)
+    if fuel == 0u32 {
+        IO::pure(Err("directory traversal ran out of fuel"))
+    } else if has_slash_suffix(entry) {
+        IO::bind(
+            dir::list(trim_trailing_slash(1000u32, full)),
+            fn(r: Result[List[String], IoError]) => after_walk_dir(fuel - 1u32, full, acc, r)
+        )
+    } else if has_neo_suffix(full) {
+        IO::pure(Ok(Cons(full, acc)))
+    } else {
+        IO::bind(
+            dir::list(full),
+            fn(r: Result[List[String], IoError]) => after_walk_unknown(fuel - 1u32, full, acc, r)
+        )
+    }
+}
+
+fn after_walk_unknown(
+    fuel: U32,
+    entry: String,
+    acc: List[String],
+    r: Result[List[String], IoError]
+): IO[Result[List[String], String]] {
+    if r is
+        Err(_) { IO::pure(Ok(acc)) }
+        Ok(entries) { walk_entries(fuel, entry, entries, acc) }
+}
+
+fn after_walk_dir(
+    fuel: U32,
+    entry: String,
+    acc: List[String],
+    r: Result[List[String], IoError]
+): IO[Result[List[String], String]] {
+    if r is
+        Err(e) { IO::pure(Err(list_error(entry, e))) }
+        Ok(entries) { walk_entries(fuel, entry, entries, acc) }
+}
+
+fn after_walk_entry(
+    fuel: U32,
+    parent: String,
+    rest: List[String],
+    r: Result[List[String], String]
+): IO[Result[List[String], String]] {
+    if r is
+        Err(e) { IO::pure(Err(e)) }
+        Ok(acc) { walk_entries(fuel, parent, rest, acc) }
+}
+
+fn walk_entries(
+    fuel: U32,
+    parent: String,
+    entries: List[String],
+    acc: List[String]
+): IO[Result[List[String], String]] {
+    if fuel == 0u32 {
+        IO::pure(Err("directory traversal ran out of fuel"))
+    } else if entries is
+        Nil {
+            IO::pure(Ok(acc))
+        }
+        Cons(entry, rest) {
+            IO::bind(
+                walk_entry(fuel - 1u32, parent, entry, acc),
+                fn(r: Result[List[String], String]) => after_walk_entry(
+                    fuel - 1u32,
+                    parent,
+                    rest,
+                    r
+                )
+            )
+        }
+}
+
+fn after_expand(path: String, r: Result[List[String], IoError]): IO[Result[List[String], String]] {
+    if r is
+        Err(_) { IO::pure(Ok(Cons(path, Nil))) }
+        Ok(entries) { walk_entries(1000000u32, path, entries, Nil) }
+}
+
+fn expand_path(path: String): IO[Result[List[String], String]] {
+    IO::bind(
+        dir::list(trim_trailing_slash(1000u32, path)),
+        fn(r: Result[List[String], IoError]) => after_expand(path, r)
+    )
+}
+
+fn after_expand_paths(
+    fuel: U32,
+    rest: List[String],
+    acc: List[String],
+    r: Result[List[String], String]
+): IO[Result[List[String], String]] {
+    if r is
+        Err(e) { IO::pure(Err(e)) }
+        Ok(found) { expand_paths(fuel, rest, found.append(acc)) }
+}
+
+pub fn expand_paths(
+    fuel: U32,
+    paths: List[String],
+    acc: List[String]
+): IO[Result[List[String], String]] {
+    if fuel == 0u32 {
+        IO::pure(Err("directory traversal ran out of fuel"))
+    } else if paths is
+        Nil {
+            IO::pure(Ok(sort_paths(acc, Nil)))
+        }
+        Cons(path, rest) {
+            IO::bind(
+                expand_path(path),
+                fn(r: Result[List[String], String]) => after_expand_paths(fuel - 1u32, rest, acc, r)
+            )
+        }
+}

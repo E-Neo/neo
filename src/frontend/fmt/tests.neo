@@ -1,7 +1,9 @@
-// Test-only formatter and linter checks. Loaded from `src/tests_main.neo`.
+// Unit tests co-located with the formatter and linter.
 
-use frontend::fmt::layout
-use frontend::fmt::lint
+use super::layout
+use super::lint
+use super::super::entry
+use super::super::position::Span
 
 fn fmt_matches(source: Bytes, expected: String): U32 {
     if layout::format_source(source) is
@@ -40,7 +42,14 @@ fn finding_line_at(fuel: U32, findings: List[lint::Finding], index: U32): U32 {
             if index == 0u32 {
                 if f is
                     lint::Finding::Fnd(line, _, _) { line }
-                else { 0u32 }
+                    lint::Finding::FndSpan(span, _) {
+                        if span is
+                            Span::SAt(_, line, _, _, _) { line }
+                        else { 0u32 }
+                    }
+                else {
+                    0u32
+                }
             } else {
                 finding_line_at(fuel - 1u32, rest, index - 1u32)
             }
@@ -54,7 +63,14 @@ fn finding_col_at(fuel: U32, findings: List[lint::Finding], index: U32): U32 {
             if index == 0u32 {
                 if f is
                     lint::Finding::Fnd(_, col, _) { col }
-                else { 0u32 }
+                    lint::Finding::FndSpan(span, _) {
+                        if span is
+                            Span::SAt(_, _, col, _, _) { col }
+                        else { 0u32 }
+                    }
+                else {
+                    0u32
+                }
             } else {
                 finding_col_at(fuel - 1u32, rest, index - 1u32)
             }
@@ -68,6 +84,7 @@ fn finding_text_at(fuel: U32, findings: List[lint::Finding], index: U32): String
             if index == 0u32 {
                 if f is
                     lint::Finding::Fnd(_, _, text) { text }
+                    lint::Finding::FndSpan(_, text) { text }
                 else { "" }
             } else {
                 finding_text_at(fuel - 1u32, rest, index - 1u32)
@@ -426,4 +443,36 @@ fn check_lint_sorts_findings(): Result[Unit, TestFailure] {
 #[test]
 fn check_lint_rejects_unbalanced_delimiters(): Result[Unit, TestFailure] {
     assert_eq(lint_is_err(b"fn f(): U32 {"), 1u32)
+}
+
+fn proof_lint_count(source: Bytes): U32 {
+    if entry::parse_source_all_surf(source) is
+        Ok(surf) {
+            if lint::lint_source_with_surf(source, surf) is
+                Ok(findings) {
+                    finding_count_at(1000u32, findings)
+                }
+            else {
+                0u32
+            }
+        }
+    else {
+        0u32
+    }
+}
+
+#[test]
+fn check_lint_proof_clean_module(): Result[Unit, TestFailure] {
+    let source = (
+        b"#[cfg(theorem)]\nmod theorems {\n  fn ident(x: U32): U32 { x }\n  #[theorem]\n  fn lemma(): ident(0u32) = 0u32 { Refl }\n}\n"
+    )
+    assert_eq(proof_lint_count(source), 0u32)
+}
+
+#[test]
+fn check_lint_proof_findings(): Result[Unit, TestFailure] {
+    let source = (
+        b"#[cfg(theorem)]\nmod theorems {\n  #[theorem]\n  fn goal(x: U32): x = x { Refl }\n\n  #[theorem]\n  fn goal_again(y: U32): y = y { Refl }\n\n  fn dead_helper(y: U32): y = y { Refl }\n\n  #[theorem]\n  fn unused_arg(x: U32): 0u32 = 0u32 { Refl }\n}\n"
+    )
+    assert_eq(proof_lint_count(source), 6u32)
 }
