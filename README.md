@@ -124,6 +124,17 @@ themselves. Normal `neo build` skips disabled test/theorem modules before
 loading their files. `neo lint` parses every cfg-enabled item so test and proof
 modules are checked for syntax and lint findings too.
 
+Both `neo lint` and `neo verify` analyze proof declarations. They report
+unreachable private proof helpers (`unused-proof`), duplicate theorem
+statements (`duplicate-theorem`), trivial theorem statements
+(`trivial-theorem`), and unused theorem parameters
+(`unused-theorem-parameter`). `neo verify --summary <source>` also prints the
+number of theorem modules, theorems, proof helpers, and warnings.
+
+Shared verification lemmas live in `src/logic/mod.neo` and are loaded only in
+theorem configuration. The lexer's co-located `theorems.neo` uses that library
+to check ASCII character-class boundaries and equality transport.
+
 ## Formatting and linting
 
 The self-hosted compiler includes a canonical formatter and a parse-based
@@ -138,9 +149,11 @@ neo lint <path>...
 `neo fmt` prints the formatted program to stdout with `--stdout`, checks
 whether inputs are already canonical with `--check`, and otherwise rewrites
 files in place. `neo lint` never writes files; it reports findings and parse
-errors on stderr. Diagnostics and findings go to stderr, and a nonzero status
-is returned when a file needs formatting under `--check`, when lint reports a
-finding or parse error, or when an input cannot be processed.
+errors on stderr. Proof-aware findings use the same source diagnostics as
+other lint warnings. Diagnostics and findings go to stderr, and a nonzero
+status is returned when a file needs formatting under `--check`, when lint
+reports a finding or parse error, when verification reports proof findings,
+or when an input cannot be processed.
 
 Compiler diagnostics include source locations and span labels; type mismatch
 diagnostics include expected and found type names where available, and code
