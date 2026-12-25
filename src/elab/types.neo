@@ -62,16 +62,35 @@ fn elab_type_inner(
             Surf::SApp(_, head, implicit, args) {
                 if head is
                     Surf::SVar(_, name) {
-                        if elab_types(
-                            fuel - 1u32,
-                            ctx,
-                            names,
-                            surface::to_list(1000, implicit).append(surface::to_list(1000, args))
-                        ) is
-                            Err(e) {
-                                Err(e)
+                        if lookup(name, names) is
+                            Some(index) {
+                                if elab_types(
+                                    fuel - 1u32,
+                                    ctx,
+                                    names,
+                                    surface::to_list(1000, implicit)
+                                        .append(surface::to_list(1000, args))
+                                ) is
+                                    Err(e) {
+                                        Err(e)
+                                    }
+                                    Ok(arg_tms) {
+                                        Ok(apply_type_var(1000u32, core::Tm::Var(index), arg_tms))
+                                    }
                             }
-                            Ok(arg_tms) { Ok(core::Tm::Ind(name, arg_tms)) }
+                            None {
+                                if elab_types(
+                                    fuel - 1u32,
+                                    ctx,
+                                    names,
+                                    surface::to_list(1000, implicit)
+                                        .append(surface::to_list(1000, args))
+                                ) is
+                                    Err(e) {
+                                        Err(e)
+                                    }
+                                    Ok(arg_tms) { Ok(core::Tm::Ind(name, arg_tms)) }
+                            }
                     }
                     Surf::SPath(_, name) {
                         if elab_types(
@@ -173,6 +192,34 @@ fn elab_type_inner(
             }
             Surf::SRefl(_) { Err(ElabError::Unsupported) }
             Surf::SAscribe(_, _, _) { Err(ElabError::Unsupported) }
+    }
+}
+
+fn apply_type_var(fuel: U32, head: core::Tm, args: core::Tm): core::Tm {
+    if fuel == 0u32 {
+        head
+    } else {
+        if args is
+            core::Tm::TNil { head }
+            core::Tm::TCons(arg, rest) {
+                apply_type_var(fuel - 1u32, core::Tm::App(head, arg), rest)
+            }
+            core::Tm::Var(_) { head }
+            core::Tm::Const(_) { head }
+            core::Tm::Ty(_) { head }
+            core::Tm::PropTy { head }
+            core::Tm::Ind(_, _) { head }
+            core::Tm::Ctor(_, _, _) { head }
+            core::Tm::Pi(_, _, _) { head }
+            core::Tm::Lam(_, _, _) { head }
+            core::Tm::App(_, _) { head }
+            core::Tm::Match(_, _) { head }
+            core::Tm::TBrNil { head }
+            core::Tm::TBrCons(_, _, _, _) { head }
+            core::Tm::Eq(_, _) { head }
+            core::Tm::ReflTm(_) { head }
+            core::Tm::J(_, _, _, _, _, _) { head }
+            core::Tm::NatLit(_) { head }
     }
 }
 
