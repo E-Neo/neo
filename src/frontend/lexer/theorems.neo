@@ -112,3 +112,99 @@ fn hex_invalid(): hex_value(103u32) = 16u32 { Refl }
 fn space_32_transport(x: Bool, h: is_space(32u32) = x): x = Bool::True {
     logic::eq_sym(is_space(32u32), x, h)
 }
+
+// Exhaustive specification checks over the full byte domain 0..255.
+// Bytes.get produces byte values in this range, so matching these reference
+// specifications on every byte verifies the implemented classifiers for all
+// possible byte inputs.
+
+fn spec_space(n: U32): Bool {
+    if n == 9u32 { True } else if n == 13u32 { True } else { n == 32u32 }
+}
+
+fn spec_digit(n: U32): Bool { if n >= 48u32 { n <= 57u32 } else { False } }
+
+fn spec_upper(n: U32): Bool { if n >= 65u32 { n <= 90u32 } else { False } }
+
+fn spec_lower(n: U32): Bool { if n >= 97u32 { n <= 122u32 } else { False } }
+
+fn spec_start(n: U32): Bool {
+    if spec_upper(n) { True } else if spec_lower(n) { True } else { n == 95u32 }
+}
+
+fn spec_continue(n: U32): Bool {
+    if spec_start(n) { True } else if spec_digit(n) { True } else { n == 39u32 }
+}
+
+fn spec_hex(n: U32): U32 {
+    if spec_digit(n) {
+        n - 48u32
+    } else if n >= 65u32 {
+        if n <= 70u32 {
+            n - 65u32 + 10u32
+        } else if n >= 97u32 {
+            if n <= 102u32 { n - 97u32 + 10u32 } else { 16u32 }
+        } else {
+            16u32
+        }
+    } else if n >= 97u32 {
+        if n <= 102u32 { n - 97u32 + 10u32 } else { 16u32 }
+    } else {
+        16u32
+    }
+}
+
+fn eq_bool(a: Bool, b: Bool): Bool { if a { b } else if b { False } else { True } }
+
+fn eq_u32(a: U32, b: U32): Bool { if a == b { True } else { False } }
+
+fn check_byte_predicates(fuel: U32, n: U32): Bool {
+    if fuel == 0u32 {
+        True
+    } else {
+        let ok = (
+            if eq_bool(is_space(n), spec_space(n)) {
+                if eq_bool(is_digit(n), spec_digit(n)) {
+                    if eq_bool(is_upper(n), spec_upper(n)) {
+                        if eq_bool(is_lower(n), spec_lower(n)) {
+                            if eq_bool(is_ident_start(n), spec_start(n)) {
+                                eq_bool(is_ident_continue(n), spec_continue(n))
+                            } else {
+                                False
+                            }
+                        } else {
+                            False
+                        }
+                    } else {
+                        False
+                    }
+                } else {
+                    False
+                }
+            } else {
+                False
+            }
+        )
+        if ok { check_byte_predicates(fuel - 1u32, n + 1u32) } else { False }
+    }
+}
+
+fn check_hex_values(fuel: U32, n: U32): Bool {
+    if fuel == 0u32 {
+        True
+    } else if eq_u32(hex_value(n), spec_hex(n)) {
+        check_hex_values(fuel - 1u32, n + 1u32)
+    } else {
+        False
+    }
+}
+
+fn all_byte_predicates_ok(): Bool { check_byte_predicates(256u32, 0u32) }
+
+fn all_hex_values_ok(): Bool { check_hex_values(256u32, 0u32) }
+
+#[theorem]
+fn all_byte_classifiers_match_spec(): all_byte_predicates_ok() = Bool::True { Refl }
+
+#[theorem]
+fn all_hex_digits_match_spec(): all_hex_values_ok() = Bool::True { Refl }

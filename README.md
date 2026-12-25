@@ -135,7 +135,8 @@ number of theorem modules, theorems, proof helpers, and warnings.
 
 Shared verification lemmas live in `src/logic/mod.neo` and are loaded only in
 theorem configuration. The lexer's co-located `theorems.neo` uses that library
-to check ASCII character-class boundaries and equality transport.
+to check ASCII character-class boundaries, equality transport, and exhaustive
+specification agreement for all byte values 0..255.
 
 ## Formatting and linting
 
