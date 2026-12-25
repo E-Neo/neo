@@ -360,6 +360,16 @@ run_guest "$work/s2.wasm" verify "$cfg_work/main.neo" \
   fail "neo verify failed on a valid theorem module"
   sed 's/^/  /' "$cfg_work/verify.log" >&2
 }
+run_guest "$work/s2.wasm" verify --summary "$cfg_work/main.neo" \
+  >"$cfg_work/verify-summary.log" 2>&1 || {
+  fail "neo verify --summary failed on a valid theorem module"
+  sed 's/^/  /' "$cfg_work/verify-summary.log" >&2
+}
+if ! grep -q '^verify summary: 1 theorem module(s), 1 theorem(s), 1 proof helper(s), 0 warning(s)$' \
+  "$cfg_work/verify-summary.log"; then
+  fail "neo verify --summary reported wrong counts"
+  sed 's/^/  /' "$cfg_work/verify-summary.log" >&2
+fi
 run_guest "$work/s2.wasm" verify src/driver.neo \
   >"$cfg_work/verify-source.log" 2>&1 || {
   fail "neo verify failed on co-located compiler theorem modules"

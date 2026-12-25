@@ -7,7 +7,10 @@
 use list_reverse
 use super::scan
 use super::flatten
+use super::proof_canon
 use super::super::position::Span
+use super::super::surface
+use super::super::surface::Surf
 use kernel::core::show::show_u32
 
 pub enum Finding {
@@ -180,9 +183,6 @@ pub fn lint_source(bytes: Bytes): Result[List[Finding], String] {
                 }
         }
 }
-
-use super::super::surface
-use super::super::surface::Surf
 
 fn ref_append(fuel: U32, names: List[String], rest: List[String]): List[String] {
     if fuel == 0u32 { rest } else if names is
@@ -508,341 +508,6 @@ fn dead_proof_findings(
         }
 }
 
-fn bool_text(value: Bool): String { if value { "T" } else { "F" } }
-
-fn canon_enc(fuel: U32, tag: String, inner: String): String {
-    if fuel == 0u32 { tag } else { tag.concat("(").concat(inner).concat(")") }
-}
-
-fn canon_bound(fuel: U32, env: List[String], name: String, index: U32): String {
-    if fuel == 0u32 { "?" } else if env is
-        Nil { "f:".concat(name) }
-        Cons(bound, rest) {
-            if bound == name {
-                "@".concat(show_u32(20u32, index))
-            } else {
-                canon_bound(fuel - 1u32, rest, name, index + 1u32)
-            }
-        }
-}
-
-fn canon_bytes_text(bytes: Bytes): String {
-    if bytes.to_str() is
-        Ok(text) { text }
-        Err(_) { "bytes#" }
-}
-
-fn canon_params(fuel: U32, env: List[String], params: Surf): String {
-    if fuel == 0u32 { "?" } else if params is
-        Surf::SNil { "" }
-        Surf::SCons(param, rest) {
-            if param is
-                Surf::SParam(_, name, ty, implicit, mode) {
-                    let piece = canon_enc(
-                        fuel - 1u32,
-                        "sp",
-                        canon_surf(fuel - 1u32, env, ty)
-                            .concat(":")
-                            .concat(bool_text(implicit))
-                            .concat(":")
-                            .concat(show_u32(20u32, mode))
-                    )
-                    piece.concat(canon_params(fuel - 1u32, Cons(name, env), rest))
-                }
-            else {
-                (canon_surf(fuel - 1u32, env, param).concat(canon_params(fuel - 1u32, env, rest)))
-            }
-        }
-    else {
-        "?"
-    }
-}
-
-fn canon_param_env(fuel: U32, params: Surf, env: List[String]): List[String] {
-    if fuel == 0u32 { env } else if params is
-        Surf::SNil { env }
-        Surf::SCons(param, rest) {
-            if param is
-                Surf::SParam(_, name, _, _, _) {
-                    canon_param_env(fuel - 1u32, rest, Cons(name, env))
-                }
-            else {
-                canon_param_env(fuel - 1u32, rest, env)
-            }
-        }
-    else {
-        env
-    }
-}
-
-fn canon_binder_env(fuel: U32, binders: Surf, env: List[String]): List[String] {
-    if fuel == 0u32 { env } else if binders is
-        Surf::SNil { env }
-        Surf::SCons(binder, rest) {
-            if binder is
-                Surf::SBinder(_, name, _, _) {
-                    canon_binder_env(fuel - 1u32, rest, Cons(name, env))
-                }
-            else {
-                canon_binder_env(fuel - 1u32, rest, env)
-            }
-        }
-    else {
-        env
-    }
-}
-
-fn canon_binders(fuel: U32, env: List[String], binders: Surf): String {
-    if fuel == 0u32 { "?" } else if binders is
-        Surf::SNil { "" }
-        Surf::SCons(binder, rest) {
-            if binder is
-                Surf::SBinder(_, name, ty, implicit) {
-                    let piece = canon_enc(
-                        fuel - 1u32,
-                        "sb",
-                        canon_surf(fuel - 1u32, env, ty).concat(":").concat(bool_text(implicit))
-                    )
-                    piece.concat(canon_binders(fuel - 1u32, Cons(name, env), rest))
-                }
-            else {
-                (canon_surf(fuel - 1u32, env, binder).concat(canon_binders(fuel - 1u32, env, rest)))
-            }
-        }
-    else {
-        "?"
-    }
-}
-
-fn canon_surf(fuel: U32, env: List[String], sf: Surf): String {
-    if fuel == 0u32 { "?" } else if sf is
-        Surf::SNil { "n" }
-        Surf::SCons(head, tail) {
-            canon_enc(
-                fuel - 1u32,
-                "cons",
-                canon_surf(fuel - 1u32, env, head)
-                    .concat(",")
-                    .concat(canon_surf(fuel - 1u32, env, tail))
-            )
-        }
-        Surf::ONone { "o0" }
-        Surf::OSome(inner) { canon_enc(fuel - 1u32, "o1", canon_surf(fuel - 1u32, env, inner)) }
-        Surf::SProgram(inner) { canon_surf(fuel - 1u32, env, inner) }
-        Surf::SMod(_, name, is_pub, inner) {
-            canon_enc(
-                fuel - 1u32,
-                "mod",
-                name
-                    .concat(":")
-                    .concat(bool_text(is_pub))
-                    .concat(":")
-                    .concat(canon_surf(fuel - 1u32, env, inner))
-            )
-        }
-        Surf::SUse(_, _, _, _) { "use" }
-        Surf::SUseName(_, _, _) { "use" }
-        Surf::SUseGlob(_, _) { "use" }
-        Surf::SUseGroup(_, _, _) { "use" }
-        Surf::SEnum(_, _, _, _, _, _) { "enum" }
-        Surf::SCtor(_, _, _, _) { "ctor" }
-        Surf::SField(_, _, _) { "field" }
-        Surf::SFn(_, _, _, _, _, _, _, _) { "fn" }
-        Surf::SImpl(_, _, _, _) { "impl" }
-        Surf::SExtern(_, _, _, _, _, _, _) { "extern" }
-        Surf::SParam(_, _, ty, implicit, _) {
-            canon_enc(
-                fuel - 1u32,
-                "sp",
-                canon_surf(fuel - 1u32, env, ty).concat(":").concat(bool_text(implicit))
-            )
-        }
-        Surf::SBlock(_, bindings, tail) {
-            canon_enc(
-                fuel - 1u32,
-                "blk",
-                canon_surf(fuel - 1u32, env, bindings)
-                    .concat(";")
-                    .concat(canon_surf(fuel - 1u32, env, tail))
-            )
-        }
-        Surf::SBinding(_, name, mutable, ty, value) {
-            canon_enc(
-                fuel - 1u32,
-                "let",
-                canon_surf(fuel - 1u32, env, ty)
-                    .concat(":")
-                    .concat(bool_text(mutable))
-                    .concat("=")
-                    .concat(canon_surf(fuel - 1u32, Cons(name, env), value))
-            )
-        }
-        Surf::SBinder(_, _, ty, implicit) {
-            canon_enc(
-                fuel - 1u32,
-                "bnd",
-                canon_surf(fuel - 1u32, env, ty).concat(":").concat(bool_text(implicit))
-            )
-        }
-        Surf::SArm(_, pat, body) {
-            canon_enc(
-                fuel - 1u32,
-                "arm",
-                canon_surf(fuel - 1u32, env, pat)
-                    .concat("=>")
-                    .concat(canon_surf(fuel - 1u32, env, body))
-            )
-        }
-        Surf::SPatWild(_) { "pat_" }
-        Surf::SPatVar(_, name) {
-            canon_enc(fuel - 1u32, "patv", canon_bound(fuel - 1u32, env, name, 0u32))
-        }
-        Surf::SPatCtor(_, name, args) {
-            canon_enc(
-                fuel - 1u32,
-                "patc",
-                name.concat(",").concat(canon_surf(fuel - 1u32, env, args))
-            )
-        }
-        Surf::SVar(_, name) {
-            canon_enc(fuel - 1u32, "v", canon_bound(fuel - 1u32, env, name, 0u32))
-        }
-        Surf::SPath(_, name) { canon_enc(fuel - 1u32, "p", name) }
-        Surf::SNum(_, value) { canon_enc(fuel - 1u32, "num", show_u32(20u32, value)) }
-        Surf::SNumU32(_, value) { canon_enc(fuel - 1u32, "u32", show_u32(20u32, value)) }
-        Surf::SStr(_, bytes) { canon_enc(fuel - 1u32, "str", canon_bytes_text(bytes)) }
-        Surf::SBytes(_, bytes) { canon_enc(fuel - 1u32, "bytes", canon_bytes_text(bytes)) }
-        Surf::SType(_, level) { canon_enc(fuel - 1u32, "type", show_u32(20u32, level)) }
-        Surf::SProp(_) { "Prop" }
-        Surf::SFnType(_, binders, ret) {
-            let ret_env = canon_binder_env(1000u32, binders, env)
-            canon_enc(
-                fuel - 1u32,
-                "pi",
-                canon_binders(fuel - 1u32, env, binders)
-                    .concat("->")
-                    .concat(canon_surf(fuel - 1u32, ret_env, ret))
-            )
-        }
-        Surf::SFnLam(_, binders, body) {
-            let body_env = canon_binder_env(1000u32, binders, env)
-            canon_enc(
-                fuel - 1u32,
-                "lam",
-                canon_binders(fuel - 1u32, env, binders)
-                    .concat("=>")
-                    .concat(canon_surf(fuel - 1u32, body_env, body))
-            )
-        }
-        Surf::SApp(_, head, implicit, args) {
-            canon_enc(
-                fuel - 1u32,
-                "app",
-                canon_surf(fuel - 1u32, env, head)
-                    .concat(";")
-                    .concat(canon_surf(fuel - 1u32, env, implicit))
-                    .concat(";")
-                    .concat(canon_surf(fuel - 1u32, env, args))
-            )
-        }
-        Surf::SMethod(_, receiver, name, owner, implicit, args) {
-            canon_enc(
-                fuel - 1u32,
-                "meth",
-                canon_surf(fuel - 1u32, env, receiver)
-                    .concat(".")
-                    .concat(name)
-                    .concat(":")
-                    .concat(owner)
-                    .concat(";")
-                    .concat(canon_surf(fuel - 1u32, env, implicit))
-                    .concat(";")
-                    .concat(canon_surf(fuel - 1u32, env, args))
-            )
-        }
-        Surf::SBin(_, opcode, lhs, rhs) {
-            canon_enc(
-                fuel - 1u32,
-                "bin",
-                show_u32(20u32, opcode)
-                    .concat(":")
-                    .concat(canon_surf(fuel - 1u32, env, lhs))
-                    .concat(",")
-                    .concat(canon_surf(fuel - 1u32, env, rhs))
-            )
-        }
-        Surf::SMatch(_, scrut, branches) {
-            canon_enc(
-                fuel - 1u32,
-                "match",
-                canon_surf(fuel - 1u32, env, scrut)
-                    .concat(";")
-                    .concat(canon_surf(fuel - 1u32, env, branches))
-            )
-        }
-        Surf::SEq(_, lhs, rhs) {
-            canon_enc(
-                fuel - 1u32,
-                "eq",
-                canon_surf(fuel - 1u32, env, lhs)
-                    .concat("=")
-                    .concat(canon_surf(fuel - 1u32, env, rhs))
-            )
-        }
-        Surf::SRefl(_) { "refl" }
-        Surf::SAscribe(_, expr, ty) {
-            canon_enc(
-                fuel - 1u32,
-                "asc",
-                canon_surf(fuel - 1u32, env, expr)
-                    .concat(":")
-                    .concat(canon_surf(fuel - 1u32, env, ty))
-            )
-        }
-        Surf::SParen(_, inner) { canon_surf(fuel - 1u32, env, inner) }
-        Surf::SAssert(_, lhs, rhs) {
-            canon_enc(
-                fuel - 1u32,
-                "assert",
-                canon_surf(fuel - 1u32, env, lhs)
-                    .concat("=")
-                    .concat(canon_surf(fuel - 1u32, env, rhs))
-            )
-        }
-}
-
-fn theorem_statement_key(params: Surf, ret: Surf): String {
-    let env = canon_param_env(1000u32, params, Nil)
-    (canon_params(1000u32, Nil, params).concat("=>").concat(canon_surf(2000u32, env, ret)))
-}
-
-fn is_true_surf(fuel: U32, sf: Surf): Bool {
-    if fuel == 0u32 {
-        False
-    } else if sf is
-        Surf::SParen(_, inner) {
-            is_true_surf(fuel - 1u32, inner)
-        }
-        Surf::SVar(_, name) { name == "True" }
-        Surf::SPath(_, name) { name == "True" }
-    else { False }
-}
-
-fn is_reflexive_surf(fuel: U32, env: List[String], sf: Surf): Bool {
-    if fuel == 0u32 {
-        False
-    } else if sf is
-        Surf::SParen(_, inner) {
-            is_reflexive_surf(fuel - 1u32, env, inner)
-        }
-        Surf::SEq(_, lhs, rhs) {
-            canon_surf(1000u32, env, lhs) == canon_surf(1000u32, env, rhs)
-        }
-    else {
-        False
-    }
-}
-
 fn lookup_seen(fuel: U32, key: String, keys: List[String], names: List[String]): String {
     if fuel == 0u32 { "" } else if keys is
         Nil { "" }
@@ -877,7 +542,7 @@ fn theorem_stmt_findings(
             if item is
                 Surf::SFn(span, ns, _, name, _, params, ret, _) {
                     if ns == "#theorem" {
-                        let key = theorem_statement_key(params, ret)
+                        let key = proof_canon::theorem_statement_key(params, ret)
                         let dup = lookup_seen(5000u32, key, seen_keys, seen_names)
                         let with_dup = if dup == "" {
                             acc
@@ -890,14 +555,13 @@ fn theorem_stmt_findings(
                                 acc
                             )
                         }
-                        let env = canon_param_env(1000u32, params, Nil)
-                        let with_trivial = if is_true_surf(1000u32, ret) {
+                        let with_trivial = if proof_canon::is_true_theorem(ret) {
                             proof_finding(
                                 span,
                                 "trivial-theorem: theorem statement is `True`",
                                 with_dup
                             )
-                        } else if is_reflexive_surf(1000u32, env, ret) {
+                        } else if proof_canon::is_reflexive_theorem(params, ret) {
                             proof_finding(
                                 span,
                                 "trivial-theorem: theorem statement is reflexively true",
@@ -931,6 +595,93 @@ fn theorem_stmt_findings(
                 theorem_stmt_findings(fuel - 1u32, rest, seen_keys, seen_names, acc)
             }
         }
+}
+
+enum ProofCounts { PCN(List[String], U32, U32) }
+
+fn proof_add_module(module: String, modules: List[String]): List[String] {
+    if list_has_exact(10000u32, module, modules) { modules } else { Cons(module, modules) }
+}
+
+fn list_has_exact(fuel: U32, value: String, values: List[String]): Bool {
+    if fuel == 0u32 { False } else if values is
+        Nil { False }
+        Cons(head, rest) {
+            if head == value { True } else { list_has_exact(fuel - 1u32, value, rest) }
+        }
+}
+
+fn count_proofs(
+    fuel: U32,
+    items: List[Surf],
+    modules: List[String],
+    theorems: U32,
+    helpers: U32
+): ProofCounts {
+    if fuel == 0u32 {
+        ProofCounts::PCN(modules, theorems, helpers)
+    } else if items is
+        Nil {
+            ProofCounts::PCN(modules, theorems, helpers)
+        }
+        Cons(item, rest) {
+            if item is
+                Surf::SFn(_, ns, module, _, _, _, _, _) {
+                    if ns == "#theorem" {
+                        count_proofs(
+                            fuel - 1u32,
+                            rest,
+                            proof_add_module(module, modules),
+                            theorems + 1u32,
+                            helpers
+                        )
+                    } else if ns == "#proof" {
+                        count_proofs(
+                            fuel - 1u32,
+                            rest,
+                            proof_add_module(module, modules),
+                            theorems,
+                            helpers + 1u32
+                        )
+                    } else {
+                        count_proofs(fuel - 1u32, rest, modules, theorems, helpers)
+                    }
+                }
+            else {
+                count_proofs(fuel - 1u32, rest, modules, theorems, helpers)
+            }
+        }
+}
+
+fn string_list_len(fuel: U32, values: List[String]): U32 {
+    if fuel == 0u32 { 0u32 } else if values is
+        Nil { 0u32 }
+        Cons(_, rest) { 1u32 + string_list_len(fuel - 1u32, rest) }
+    else { 0u32 }
+}
+
+pub fn proof_summary(surf: Surf): String {
+    if count_proofs(
+        100000u32,
+        surface::program_items(surf),
+        Nil,
+        0u32,
+        0u32
+    ) is
+        ProofCounts::PCN(modules, theorems, helpers) {
+            (
+                "verify summary: "
+                    .concat(show_u32(20u32, string_list_len(1000u32, modules)))
+                    .concat(" theorem module(s), ")
+                    .concat(show_u32(20u32, theorems))
+                    .concat(" theorem(s), ")
+                    .concat(show_u32(20u32, helpers))
+                    .concat(" proof helper(s)")
+            )
+        }
+    else {
+        "verify summary: ?"
+    }
 }
 
 pub fn proof_lint_surf(surf: Surf): List[Finding] {

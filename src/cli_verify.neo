@@ -75,25 +75,72 @@ fn proof_findings_text(
         }
 }
 
+fn finding_count(fuel: U32, findings: List[frontend::fmt::lint::Finding]): U32 {
+    if fuel == 0u32 { 0u32 } else if findings is
+        Nil { 0u32 }
+        Cons(_, rest) { 1u32 + finding_count(fuel - 1u32, rest) }
+    else { 0u32 }
+}
+
+fn summary_text(surf: frontend::surface::Surf, warnings: U32): String {
+    (
+        frontend::fmt::lint::proof_summary(surf)
+            .concat(", ")
+            .concat(kernel::core::show::show_u32(20u32, warnings))
+            .concat(" warning(s)")
+    )
+}
+
+fn after_verify_summary(
+    surf: frontend::surface::Surf,
+    warning_count: U32,
+    status: U32
+): IO[Result[U32, IoError]] {
+    IO::bind(
+        stdout::write(summary_text(surf, warning_count).concat("\n")),
+        fn(_done: Result[Unit, IoError]) => IO::pure(Ok(status))
+    )
+}
+
+fn report_verify_findings(
+    bytes: Bytes,
+    files: List[String],
+    findings: List[frontend::fmt::lint::Finding]
+): IO[Result[U32, IoError]] {
+    IO::bind(
+        stderr::write(proof_findings_text(bytes, files, findings)),
+        fn(_done: Result[Unit, IoError]) => IO::pure(Ok(1u32))
+    )
+}
+
 fn after_verify_parsed(
     bytes: Bytes,
     surf: frontend::surface::Surf,
-    files: List[String]
+    files: List[String],
+    summary: Bool
 ): IO[Result[U32, IoError]] {
     let findings = frontend::fmt::lint::proof_lint_surf(surf)
+    let warnings = finding_count(100000u32, findings)
     if findings is
-        Nil { IO::pure(Ok(0u32)) }
+        Nil {
+            if summary { after_verify_summary(surf, warnings, 0u32) } else { IO::pure(Ok(0u32)) }
+        }
         Cons(_, _) {
-            IO::bind(
-                stderr::write(proof_findings_text(bytes, files, findings)),
-                fn(_done: Result[Unit, IoError]) => IO::pure(Ok(1u32))
-            )
+            if summary {
+                IO::bind(
+                    report_verify_findings(bytes, files, findings),
+                    fn(_status: Result[U32, IoError]) => after_verify_summary(surf, warnings, 1u32)
+                )
+            } else {
+                report_verify_findings(bytes, files, findings)
+            }
         }
 }
 
 fn after_verified(
     source: Bytes,
     loaded: Bytes,
+    summary: Bool,
     r: Result[elab::ProgramElab, elab::ElabError]
 ): IO[Result[U32, IoError]] {
     if r is
@@ -103,7 +150,7 @@ fn after_verified(
                     stop(elab::render_error(source, elab::ElabError::Parse(e)))
                 }
                 Ok(frontend::parser::Source::Src(surf, files)) {
-                    after_verify_parsed(loaded, surf, files)
+                    after_verify_parsed(loaded, surf, files, summary)
                 }
         }
         Err(e) { stop(elab::render_error(source, e)) }
@@ -111,14 +158,21 @@ fn after_verified(
 
 fn after_verify_loaded(
     source: Bytes,
+    summary: Bool,
     loaded: Result[Bytes, frontend::loader::LoadError]
 ): IO[Result[U32, IoError]] {
     if loaded is
         Err(e) { stop(load_report(e)) }
-        Ok(bytes) { after_verified(source, bytes, elab::elab_program_lowered_theorems(bytes)) }
+        Ok(bytes) {
+            after_verified(source, bytes, summary, elab::elab_program_lowered_theorems(bytes))
+        }
 }
 
-fn after_verify_read(source: String, r: Result[Bytes, IoError]): IO[Result[U32, IoError]] {
+fn after_verify_read(
+    source: String,
+    summary: Bool,
+    r: Result[Bytes, IoError]
+): IO[Result[U32, IoError]] {
     if r is
         Err(e) {
             fail(
@@ -133,18 +187,40 @@ fn after_verify_read(source: String, r: Result[Bytes, IoError]): IO[Result[U32, 
                 frontend::loader::load_program_cfg(frontend::parser::cfg_theorem(), source, bytes),
                 fn(loaded: Result[Bytes, frontend::loader::LoadError]) => after_verify_loaded(
                     bytes,
+                    summary,
                     loaded
                 )
             )
         }
 }
 
-fn verify_file(source: String): IO[Result[U32, IoError]] {
-    IO::bind(file::read(source), fn(r: Result[Bytes, IoError]) => after_verify_read(source, r))
+fn verify_file(source: String, summary: Bool): IO[Result[U32, IoError]] {
+    IO::bind(
+        file::read(source),
+        fn(r: Result[Bytes, IoError]) => after_verify_read(source, summary, r)
+    )
 }
 
 pub fn verify_args(rest: List[String]): IO[Result[U32, IoError]] {
     if rest is
-        Cons(source, Nil) { verify_file(source) }
-    else { stop("usage: neo verify <source>") }
+        Cons(first, tail) {
+            if first == "--summary" {
+                if tail is
+                    Cons(source, Nil) {
+                        verify_file(source, True)
+                    }
+                else {
+                    stop("usage: neo verify [--summary] <source>")
+                }
+            } else if tail is
+                Nil {
+                    verify_file(first, False)
+                }
+            else {
+                stop("usage: neo verify [--summary] <source>")
+            }
+        }
+    else {
+        stop("usage: neo verify [--summary] <source>")
+    }
 }
