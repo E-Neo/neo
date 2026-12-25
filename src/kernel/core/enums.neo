@@ -25,6 +25,43 @@ pub fn fits_universe(enum_sort: Sort, member_sort: Sort): Bool {
         }
 }
 
+fn value_type(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    ctx: List[Val],
+    value: Val
+): Result[Val, KernelError] {
+    if fuel == 0u32 {
+        Err(KernelError::OutOfFuel)
+    } else if value is
+        Val::VVar(level) {
+            kernel::core::apply::ctx_type_of(fuel - 1u32, ctx, level)
+        }
+        Val::VApp(f, a) {
+            if value_type(fuel - 1u32, globals, ctx, f) is
+                Err(e) { Err(e) }
+                Ok(ty) {
+                    if kernel::core::eval::whnf(
+                        fuel - 1u32,
+                        globals,
+                        ty
+                    ) is
+                        Val::VPi(_, _, cod, env) {
+                            kernel::core::eval::eval(
+                                fuel - 1u32,
+                                kernel::core::env::env_ext(env, a),
+                                cod
+                            )
+                        }
+                        Val::VError(e) { Err(e) }
+                    else { Err(KernelError::NotType) }
+                }
+        }
+    else {
+        Err(KernelError::NotType)
+    }
+}
+
 fn sort_of_value(
     fuel: U32,
     globals: fn(String) -> Option[EnumInfo],
@@ -97,12 +134,16 @@ fn sort_of_value(
                         }
                 }
         }
+        Val::VApp(_, _) {
+            if value_type(fuel - 1u32, globals, ctx, value) is
+                Err(e) { Err(e) }
+                Ok(ty) { sort_of_value(fuel - 1u32, globals, ctx, ty) }
+        }
         Val::VNil { Err(KernelError::NotType) }
         Val::VCons(_, _) { Err(KernelError::NotType) }
         Val::VConst(_) { Err(KernelError::NotType) }
         Val::VCtor(_, _, _) { Err(KernelError::NotType) }
         Val::VLam(_, _, _, _) { Err(KernelError::NotType) }
-        Val::VApp(_, _) { Err(KernelError::NotType) }
 }
 
 fn sort_of_type_tm(
@@ -159,6 +200,16 @@ fn sort_of_index_tm(
                                     Err(KernelError::NotType)
                                 }
                             }
+                        }
+                        Val::VVar(level) {
+                            if kernel::core::apply::ctx_type_of(fuel - 1u32, ctx, level) is
+                                Err(e) { Err(e) }
+                                Ok(ty) {
+                                    if sort_of_value(fuel - 1u32, globals, ctx, ty) is
+                                        Ok(sort) { Ok(sort) }
+                                        Err(KernelError::NotType) { Err(KernelError::NotType) }
+                                        Err(e) { Err(e) }
+                                }
                         }
                         Val::VError(e) { Err(e) }
                     else { Err(KernelError::NotType) }
