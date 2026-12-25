@@ -208,3 +208,153 @@ fn all_byte_classifiers_match_spec(): all_byte_predicates_ok() = Bool::True { Re
 
 #[theorem]
 fn all_hex_digits_match_spec(): all_hex_values_ok() = Bool::True { Refl }
+
+// Abstract stream model for scanner transition invariants. Each symbol is a
+// classified byte; these lemmas quantify over arbitrary remaining streams.
+
+enum ByteClass {
+    CByteSpace
+    CByteDigit
+    CByteStart
+    CByteContinue
+    CByteOther
+}
+
+enum Stream {
+    SEnd
+    SStep(ByteClass, Stream)
+}
+
+fn skip_space(xs: Stream): Stream {
+    if xs is
+        SEnd { SEnd }
+        SStep(cls, rest) {
+            if cls is
+                CByteSpace { skip_space(rest) }
+                CByteDigit { SStep(cls, rest) }
+                CByteStart { SStep(cls, rest) }
+                CByteContinue { SStep(cls, rest) }
+                CByteOther { SStep(cls, rest) }
+        }
+}
+
+fn ident_tail(xs: Stream): Stream {
+    if xs is
+        SEnd { SEnd }
+        SStep(cls, rest) {
+            if cls is
+                CByteSpace { SStep(cls, rest) }
+                CByteDigit { ident_tail(rest) }
+                CByteStart { ident_tail(rest) }
+                CByteContinue { ident_tail(rest) }
+                CByteOther { SStep(cls, rest) }
+        }
+}
+
+fn scan_ident(xs: Stream): Stream {
+    if xs is
+        SEnd { SEnd }
+        SStep(cls, rest) {
+            if cls is
+                CByteSpace { SStep(cls, rest) }
+                CByteDigit { SStep(cls, rest) }
+                CByteStart { ident_tail(rest) }
+                CByteContinue { SStep(cls, rest) }
+                CByteOther { SStep(cls, rest) }
+        }
+}
+
+#[theorem]
+fn skip_space_end(): skip_space(Stream::SEnd) = Stream::SEnd { Refl }
+
+#[theorem]
+fn skip_space_consumes_space(
+    rest: Stream
+): skip_space(Stream::SStep(ByteClass::CByteSpace, rest)) = skip_space(rest) { Refl }
+
+#[theorem]
+fn skip_space_stops_at_digit(
+    rest: Stream
+): skip_space(Stream::SStep(ByteClass::CByteDigit, rest)) = Stream::SStep(
+    ByteClass::CByteDigit,
+    rest
+) { Refl }
+
+#[theorem]
+fn skip_space_stops_at_start(
+    rest: Stream
+): skip_space(Stream::SStep(ByteClass::CByteStart, rest)) = Stream::SStep(
+    ByteClass::CByteStart,
+    rest
+) { Refl }
+
+#[theorem]
+fn skip_space_stops_at_continue(
+    rest: Stream
+): skip_space(Stream::SStep(ByteClass::CByteContinue, rest)) = Stream::SStep(
+    ByteClass::CByteContinue,
+    rest
+) { Refl }
+
+#[theorem]
+fn skip_space_stops_at_other(
+    rest: Stream
+): skip_space(Stream::SStep(ByteClass::CByteOther, rest)) = Stream::SStep(
+    ByteClass::CByteOther,
+    rest
+) { Refl }
+
+#[theorem]
+fn ident_tail_end(): ident_tail(Stream::SEnd) = Stream::SEnd { Refl }
+
+#[theorem]
+fn ident_tail_consumes_digit(
+    rest: Stream
+): ident_tail(Stream::SStep(ByteClass::CByteDigit, rest)) = ident_tail(rest) { Refl }
+
+#[theorem]
+fn ident_tail_consumes_start(
+    rest: Stream
+): ident_tail(Stream::SStep(ByteClass::CByteStart, rest)) = ident_tail(rest) { Refl }
+
+#[theorem]
+fn ident_tail_consumes_continue(
+    rest: Stream
+): ident_tail(Stream::SStep(ByteClass::CByteContinue, rest)) = ident_tail(rest) { Refl }
+
+#[theorem]
+fn ident_tail_stops_at_space(
+    rest: Stream
+): ident_tail(Stream::SStep(ByteClass::CByteSpace, rest)) = Stream::SStep(
+    ByteClass::CByteSpace,
+    rest
+) { Refl }
+
+#[theorem]
+fn ident_tail_stops_at_other(
+    rest: Stream
+): ident_tail(Stream::SStep(ByteClass::CByteOther, rest)) = Stream::SStep(
+    ByteClass::CByteOther,
+    rest
+) { Refl }
+
+#[theorem]
+fn scan_ident_starts(
+    rest: Stream
+): scan_ident(Stream::SStep(ByteClass::CByteStart, rest)) = ident_tail(rest) { Refl }
+
+#[theorem]
+fn scan_ident_rejects_space(
+    rest: Stream
+): scan_ident(Stream::SStep(ByteClass::CByteSpace, rest)) = Stream::SStep(
+    ByteClass::CByteSpace,
+    rest
+) { Refl }
+
+#[theorem]
+fn scan_ident_rejects_other(
+    rest: Stream
+): scan_ident(Stream::SStep(ByteClass::CByteOther, rest)) = Stream::SStep(
+    ByteClass::CByteOther,
+    rest
+) { Refl }
