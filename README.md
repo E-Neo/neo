@@ -144,9 +144,11 @@ modules. Shared verification lemmas live in `src/logic/mod.neo` and are loaded
 only in theorem configuration. The lexer's co-located `theorems.neo` checks ASCII
 character-class boundaries, equality transport, symbolic universal
 specification lemmas over all U32 values, concrete byte-literal suffix and
-marker-bound checks, and abstract scanner transition invariants over arbitrary
-symbol streams. The manifest target checks 63 theorems across the logic and
-lexer theorem modules without loading unrelated compiler modules.
+marker-bound checks, extended abstract scanner transition invariants over
+arbitrary symbol streams, and universal consumed-length invariants for
+whitespace and identifier scanning. The manifest target checks 66 theorems
+across the logic and lexer theorem modules without loading unrelated compiler
+modules.
 
 ## Formatting and linting
 

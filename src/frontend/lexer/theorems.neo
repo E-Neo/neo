@@ -376,3 +376,117 @@ fn scan_ident_rejects_other(
     ByteClass::CByteOther,
     rest
 ) { Refl }
+
+fn stream_plus(a: Nat, b: Nat): Nat {
+    if a is
+        Zero { b }
+        Succ(p) { Succ(stream_plus(p, b)) }
+}
+
+fn stream_len(xs: Stream): Nat {
+    if xs is
+        Stream::SEnd { Zero }
+        Stream::SStep(_, rest) { Succ(stream_len(rest)) }
+}
+
+fn count_space(xs: Stream): Nat {
+    if xs is
+        Stream::SEnd { Zero }
+        Stream::SStep(cls, rest) {
+            if cls is
+                ByteClass::CByteSpace { Succ(count_space(rest)) }
+                ByteClass::CByteDigit { Zero }
+                ByteClass::CByteStart { Zero }
+                ByteClass::CByteContinue { Zero }
+                ByteClass::CByteOther { Zero }
+        }
+}
+
+fn count_ident_tail(xs: Stream): Nat {
+    if xs is
+        Stream::SEnd { Zero }
+        Stream::SStep(cls, rest) {
+            if cls is
+                ByteClass::CByteSpace { Zero }
+                ByteClass::CByteDigit { Succ(count_ident_tail(rest)) }
+                ByteClass::CByteStart { Succ(count_ident_tail(rest)) }
+                ByteClass::CByteContinue { Succ(count_ident_tail(rest)) }
+                ByteClass::CByteOther { Zero }
+        }
+}
+
+fn count_scan_ident(xs: Stream): Nat {
+    if xs is
+        Stream::SEnd { Zero }
+        Stream::SStep(cls, rest) {
+            if cls is
+                ByteClass::CByteSpace { Zero }
+                ByteClass::CByteDigit { Zero }
+                ByteClass::CByteStart { Succ(count_ident_tail(rest)) }
+                ByteClass::CByteContinue { Zero }
+                ByteClass::CByteOther { Zero }
+        }
+}
+
+#[theorem]
+fn skip_space_length(
+    xs: Stream
+): stream_plus(count_space(xs), stream_len(skip_space(xs))) = stream_len(xs) {
+    if xs is
+        Stream::SEnd { Refl }
+        Stream::SStep(cls, rest) {
+            if cls is
+                ByteClass::CByteSpace {
+                    if skip_space_length(rest) is
+                        Refl { Refl }
+                }
+                ByteClass::CByteDigit { Refl }
+                ByteClass::CByteStart { Refl }
+                ByteClass::CByteContinue { Refl }
+                ByteClass::CByteOther { Refl }
+        }
+}
+
+#[theorem]
+fn ident_tail_length(
+    xs: Stream
+): stream_plus(count_ident_tail(xs), stream_len(ident_tail(xs))) = stream_len(xs) {
+    if xs is
+        Stream::SEnd { Refl }
+        Stream::SStep(cls, rest) {
+            if cls is
+                ByteClass::CByteSpace { Refl }
+                ByteClass::CByteDigit {
+                    if ident_tail_length(rest) is
+                        Refl { Refl }
+                }
+                ByteClass::CByteStart {
+                    if ident_tail_length(rest) is
+                        Refl { Refl }
+                }
+                ByteClass::CByteContinue {
+                    if ident_tail_length(rest) is
+                        Refl { Refl }
+                }
+                ByteClass::CByteOther { Refl }
+        }
+}
+
+#[theorem]
+fn scan_ident_length(
+    xs: Stream
+): stream_plus(count_scan_ident(xs), stream_len(scan_ident(xs))) = stream_len(xs) {
+    if xs is
+        Stream::SEnd { Refl }
+        Stream::SStep(cls, rest) {
+            if cls is
+                ByteClass::CByteSpace { Refl }
+                ByteClass::CByteDigit { Refl }
+                ByteClass::CByteStart {
+                    if ident_tail_length(rest) is
+                        Refl { Refl }
+                }
+                ByteClass::CByteContinue { Refl }
+                ByteClass::CByteOther { Refl }
+        }
+}

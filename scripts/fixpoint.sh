@@ -375,7 +375,7 @@ run_guest "$work/s2.wasm" verify --summary --manifest src/verify_targets.manifes
   fail "neo verify failed on the compiler verification target manifest"
   sed 's/^/  /' "$cfg_work/verify-source.log" >&2
 }
-if ! grep -q '^verify summary: 3 theorem module(s), 63 theorem(s), 25 proof helper(s)$' \
+if ! grep -q '^verify summary: 3 theorem module(s), 66 theorem(s), 30 proof helper(s)$' \
   "$cfg_work/verify-source.log"; then
   fail "compiler verification manifest reported unexpected summary"
   sed 's/^/  /' "$cfg_work/verify-source.log" >&2
