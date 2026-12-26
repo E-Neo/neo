@@ -17,6 +17,14 @@ pub enum Item {
     Extern(ExternDecl),
     Fn(FnDecl),
     Impl(ImplDecl),
+    Trait(TraitDecl),
+}
+
+#[derive(Clone, Debug)]
+pub struct TraitDecl {
+    pub name: String,
+    pub is_pub: bool,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug)]

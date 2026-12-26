@@ -140,6 +140,7 @@ impl Parser {
                 self.peek().span,
                 "`impl` blocks cannot be `pub`; declare individual methods `pub`",
             )),
+            Tok::Trait => Ok(Item::Trait(self.parse_trait(is_pub)?)),
             _ => Err(Error::at(
                 self.peek().span,
                 "expected `mod`, `use`, `enum`, `extern fn`, `fn`, or `impl`",
@@ -457,6 +458,40 @@ impl Parser {
             body,
             span,
         })
+    }
+
+    fn parse_trait(&mut self, is_pub: bool) -> Result<TraitDecl> {
+        let span = self.peek().span;
+        self.expect(&Tok::Trait, "expected `trait`")?;
+        let name = self.expect_ident("expected a trait name")?;
+        // Trait method signatures have no bodies in this release. Skip to the
+        // matching brace so the bootstrap stays independent of trait expansion.
+        loop {
+            if self.at(&Tok::Eof) {
+                return Err(Error::at(span, "unterminated trait declaration"));
+            }
+            if self.at(&Tok::LBrace) {
+                self.advance();
+                break;
+            }
+            self.advance();
+        }
+        let mut depth = 1usize;
+        while depth > 0 {
+            if self.at(&Tok::Eof) {
+                return Err(Error::at(span, "unterminated trait declaration"));
+            }
+            if self.at(&Tok::LBrace) {
+                depth += 1;
+            } else if self.at(&Tok::RBrace) {
+                depth -= 1;
+            }
+            self.advance();
+        }
+        if self.at(&Tok::Semicolon) {
+            self.advance();
+        }
+        Ok(TraitDecl { name, is_pub, span })
     }
 
     fn parse_impl(&mut self) -> Result<ImplDecl> {

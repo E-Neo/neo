@@ -60,7 +60,7 @@ fn elaborate_resolved(globals: &mut Globals, program: &Program) -> Result<()> {
                 signatures.insert(fn_global_name(decl), info);
             }
             Item::Enum(_) | Item::TypeAlias(_) => {}
-            Item::Mod(_) | Item::Use(_) | Item::Impl(_) => {
+            Item::Mod(_) | Item::Use(_) | Item::Impl(_) | Item::Trait(_) => {
                 return Err(Error::at(
                     item_span(item),
                     "internal: unresolved item reached the elaborator",
@@ -91,6 +91,7 @@ fn item_span(item: &Item) -> Span {
         Item::Extern(decl) => decl.span,
         Item::Fn(decl) => decl.span,
         Item::Impl(decl) => decl.span,
+        Item::Trait(decl) => decl.span,
     }
 }
 

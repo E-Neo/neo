@@ -122,6 +122,7 @@ struct Tree<'g> {
     vis: HashMap<String, ItemVisibility>,
     module_vis: HashMap<String, ItemVisibility>,
     known_modules: HashSet<String>,
+    traits: HashSet<String>,
     mode: Mode,
 }
 
@@ -162,6 +163,7 @@ pub fn resolve(globals: &Globals, program: &Program, mode: Mode) -> Result<Resol
         vis: HashMap::new(),
         module_vis: HashMap::new(),
         known_modules: globals.names.modules.clone(),
+        traits: HashSet::new(),
         mode,
     };
     tree.modules.push(ModuleInfo {
@@ -241,6 +243,7 @@ pub fn resolve_expression(globals: &Globals, expr: &Expr) -> Result<Expr> {
         vis: HashMap::new(),
         module_vis: HashMap::new(),
         known_modules: globals.names.modules.clone(),
+        traits: HashSet::new(),
         mode: Mode::Program,
     };
     let mut expr = expr.clone();
@@ -458,6 +461,31 @@ impl Tree<'_> {
                     );
                     self.record_item(module, &decl.name, NameTarget::Item(key), decl.is_pub);
                     self.modules[module].decls.push(DeclRef::Extern(decl));
+                }
+                Item::Trait(decl) => {
+                    let simple = decl.name.clone();
+                    let key = join_path(&self.modules[module].path, &simple);
+                    if self.modules[module].items.contains_key(&simple) {
+                        return Err(Error::at(
+                            decl.span,
+                            format!("`{}` is already defined in this module", simple),
+                        ));
+                    }
+                    if self.known_modules.contains(&key) {
+                        return Err(Error::at(
+                            decl.span,
+                            format!("`{}` is already defined as a module", key),
+                        ));
+                    }
+                    self.traits.insert(key.clone());
+                    self.vis.insert(
+                        key.clone(),
+                        ItemVisibility {
+                            module: self.modules[module].path.clone(),
+                            public: decl.is_pub,
+                        },
+                    );
+                    self.record_item(module, &simple, NameTarget::Item(key), decl.is_pub);
                 }
                 Item::Impl(decl) => {
                     self.modules[module].decls.push(DeclRef::Impl(decl.clone()));
@@ -876,6 +904,9 @@ impl Tree<'_> {
     }
 
     fn resolve_impl(&mut self, module: &str, decl: &ImplDecl, units: &mut Vec<Unit>) -> Result<()> {
+        if self.is_trait_target(module, &decl.target) {
+            return Ok(());
+        }
         let mut locals: HashSet<String> = HashSet::new();
         let mut impl_params = Vec::with_capacity(decl.params.len());
         let mut target_deps = Deps::default();
@@ -1004,6 +1035,22 @@ impl Tree<'_> {
             });
         }
         Ok(())
+    }
+
+    fn is_trait_target(&self, module: &str, target: &Expr) -> bool {
+        match target {
+            Expr::Var(name, _) => self
+                .lookup(module, name)
+                .into_iter()
+                .any(|target| matches!(target, NameTarget::Item(key) if self.traits.contains(&key))),
+            Expr::Path(segments, _) => matches!(
+                self.resolve_path_ref(module, segments),
+                Ok(NameTarget::Item(key)) if self.traits.contains(&key)
+            ),
+            Expr::App { f, .. } => self.is_trait_target(module, f),
+            Expr::Paren(inner, _) => self.is_trait_target(module, inner),
+            _ => false,
+        }
     }
 
     /// Resolve an `impl` target to its type key. Unlike ordinary expression
