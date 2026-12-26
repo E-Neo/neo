@@ -1,8 +1,24 @@
-// Symbolic laws for the runtime Boolean selector operations.
+// Symbolic laws for the runtime Boolean selector and Nat operations.
 
 use super::bool::select_bool
 use super::bool::and_bool
 use super::bool::or_bool
+use super::nat::plus
+
+fn eq_sym[T: Type](x: T, y: T, p: x = y): y = x {
+    if p is
+        Refl { Refl }
+}
+
+fn eq_trans[T: Type](x: T, y: T, z: T, p: x = y, q: y = z): x = z {
+    if q is
+        Refl { p }
+}
+
+fn succ_congr(x: Nat, y: Nat, p: x = y): Succ(x) = Succ(y) {
+    if p is
+        Refl { Refl }
+}
 
 #[theorem]
 fn select_true(x: Bool, y: Bool): select_bool(Bool::True, x, y) = x { Refl }
@@ -114,4 +130,49 @@ fn or_distributes_and(
     if a is
         True { Refl }
         False { Refl }
+}
+
+#[theorem]
+fn plus_zero_left(b: Nat): plus(Zero, b) = b { Refl }
+
+#[theorem]
+fn plus_zero_right(n: Nat): plus(n, Zero) = n {
+    if n is
+        Zero { Refl }
+        Succ(k) {
+            if eq_sym(plus(k, Zero), k, plus_zero_right(k)) is
+                Refl { Refl }
+        }
+}
+
+#[theorem]
+fn plus_succ_right(a: Nat, b: Nat): plus(a, Succ(b)) = Succ(plus(a, b)) {
+    if a is
+        Zero { Refl }
+        Succ(k) {
+            if eq_sym(plus(k, Succ(b)), Succ(plus(k, b)), plus_succ_right(k, b)) is
+                Refl { Refl }
+        }
+}
+
+#[theorem]
+fn plus_assoc(a: Nat, b: Nat, c: Nat): plus(plus(a, b), c) = plus(a, plus(b, c)) {
+    if a is
+        Zero { Refl }
+        Succ(k) { succ_congr(plus(plus(k, b), c), plus(k, plus(b, c)), plus_assoc(k, b, c)) }
+}
+
+#[theorem]
+fn plus_comm(a: Nat, b: Nat): plus(a, b) = plus(b, a) {
+    if a is
+        Zero { eq_sym(plus(b, Zero), b, plus_zero_right(b)) }
+        Succ(k) {
+            eq_trans(
+                Succ(plus(k, b)),
+                Succ(plus(b, k)),
+                plus(b, Succ(k)),
+                succ_congr(plus(k, b), plus(b, k), plus_comm(k, b)),
+                eq_sym(plus(b, Succ(k)), Succ(plus(b, k)), plus_succ_right(b, k))
+            )
+        }
 }
