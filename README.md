@@ -138,8 +138,10 @@ only elaboration and kernel proof terms; it does not run lint.
 proof helpers. For the compiler verification targets use
 `neo verify --summary --manifest src/verify_targets.manifest`.
 
-Shared verification lemmas live in `src/logic/mod.neo` and are loaded only in
-theorem configuration. The lexer's co-located `theorems.neo` checks ASCII
+Runtime standard-library helpers live under `src/std` and expose surface
+functions for Boolean selectors and U32 comparison wrappers used by compiler
+modules. Shared verification lemmas live in `src/logic/mod.neo` and are loaded
+only in theorem configuration. The lexer's co-located `theorems.neo` checks ASCII
 character-class boundaries, equality transport, symbolic universal
 specification lemmas over all U32 values, concrete byte-literal suffix and
 marker-bound checks, and abstract scanner transition invariants over arbitrary
