@@ -63,8 +63,11 @@ impl Parser {
                 return Ok(items);
             }
             if self.at(&Tok::Hash) {
-                self.skip_attributes()?;
-                self.parse_item()?;
+                let keep = self.parse_attributes()?;
+                let item = self.parse_item()?;
+                if keep {
+                    items.push(item);
+                }
                 continue;
             }
             items.push(self.parse_item()?);
@@ -83,30 +86,38 @@ impl Parser {
                 return Err(Error::at(open, "unterminated module"));
             }
             if self.at(&Tok::Hash) {
-                self.skip_attributes()?;
-                self.parse_item()?;
+                let keep = self.parse_attributes()?;
+                let item = self.parse_item()?;
+                if keep {
+                    items.push(item);
+                }
                 continue;
             }
             items.push(self.parse_item()?);
         }
     }
 
-    fn skip_attributes(&mut self) -> Result<()> {
+    fn parse_attributes(&mut self) -> Result<bool> {
+        let mut keep = false;
         while self.at(&Tok::Hash) {
             self.advance();
             self.expect(&Tok::LBracket, "expected `[` after `#`")?;
-            self.expect_ident("expected an attribute name")?;
+            let name = self.expect_ident("expected an attribute name")?;
+            let mut flag = String::new();
             if self.at(&Tok::LParen) {
                 self.advance();
-                self.expect_ident("expected a configuration flag")?;
+                flag = self.expect_ident("expected a configuration flag")?;
                 self.expect(&Tok::RParen, "expected `)` in attribute")?;
+            }
+            if name == "cfg" && flag == "build" {
+                keep = true;
             }
             self.expect(&Tok::RBracket, "expected `]` after attribute")?;
             if self.at(&Tok::Newline) {
                 self.skip_newlines();
             }
         }
-        Ok(())
+        Ok(keep)
     }
 
     fn parse_item(&mut self) -> Result<Item> {

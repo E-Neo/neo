@@ -16,7 +16,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
 stack="${NEO_STACK:-536870912}"
-memory="${NEO_MEMORY:-2147483648}"
+memory="${NEO_MEMORY:-4294967296}"
 work="target/fixpoint-$$"
 mkdir -p target
 rm -rf "$work"
@@ -453,6 +453,82 @@ if [[ "$lint_cfg_status" -ne 1 ]]; then
   fail "neo lint should parse cfg(theorem) modules"
   sed 's/^/  /' "$cfg_work/lint-bad.log" >&2
 fi
+
+echo "fixpoint: trait resolution"
+trait_work="$work/traits"
+mkdir -p "$trait_work"
+cat >"$trait_work/ok.neo" <<'NEO'
+trait Eq[T: Type] {
+    fn eq(a: T, b: T): Bool
+}
+
+impl Eq[U32] {
+    pub fn eq(a: U32, b: U32): Bool { a == b }
+}
+
+fn same[T: Eq](a: T, b: T): Bool { a.eq(b) }
+
+fn main(): IO[U32] {
+    if same(3u32, 3u32) { IO::pure(7u32) } else { IO::pure(0u32) }
+}
+NEO
+if ! run_guest "$work/s2.wasm" build "$trait_work/ok.neo" -o "$trait_work/ok.wasm" \
+  >"$trait_work/ok-build.log" 2>&1; then
+  fail "S2 failed to compile the trait fixture"
+  sed 's/^/  /' "$trait_work/ok-build.log" >&2
+else
+  trait_status=0
+  wasmtime "$trait_work/ok.wasm" >"$trait_work/ok-run.log" 2>&1 || trait_status=$?
+  if [[ "$trait_status" -ne 7 ]]; then
+    fail "trait fixture exited $trait_status, expected 7"
+    sed 's/^/  /' "$trait_work/ok-run.log" >&2
+  fi
+fi
+cat >"$trait_work/missing.neo" <<'NEO'
+trait Eq[T: Type] {
+    fn eq(a: T, b: T): Bool
+}
+
+fn same[T: Eq](a: T, b: T): Bool { a.eq(b) }
+
+fn main(): IO[U32] {
+    if same(3u32, 3u32) { IO::pure(7u32) } else { IO::pure(0u32) }
+}
+NEO
+trait_status=0
+run_guest "$work/s2.wasm" build "$trait_work/missing.neo" -o "$trait_work/missing.wasm" \
+  >"$trait_work/missing.log" 2>&1 || trait_status=$?
+if [[ "$trait_status" -ne 1 ]] \
+  || ! has_message 'no implementation of trait `Eq` for `U32`' "$trait_work/missing.log" \
+  || ! has_message "--> $trait_work/missing.neo:8:" "$trait_work/missing.log"; then
+  fail "S2 did not report a missing trait implementation"
+  sed 's/^/  /' "$trait_work/missing.log" >&2
+fi
+check_clean_log "S2 trait diagnostic" "$trait_work/missing.log"
+cat >"$trait_work/duplicate.neo" <<'NEO'
+trait Eq[T: Type] {
+    fn eq(a: T, b: T): Bool
+}
+
+impl Eq[U32] {
+    pub fn eq(a: U32, b: U32): Bool { a == b }
+}
+
+impl Eq[U32] {
+    pub fn eq(a: U32, b: U32): Bool { True }
+}
+
+fn main(): IO[U32] { IO::pure(0u32) }
+NEO
+trait_status=0
+run_guest "$work/s2.wasm" build "$trait_work/duplicate.neo" -o "$trait_work/duplicate.wasm" \
+  >"$trait_work/duplicate.log" 2>&1 || trait_status=$?
+if [[ "$trait_status" -ne 1 ]] \
+  || ! has_message 'duplicate implementation of trait `Eq` for `U32`' "$trait_work/duplicate.log"; then
+  fail "S2 did not report a duplicate trait implementation"
+  sed 's/^/  /' "$trait_work/duplicate.log" >&2
+fi
+check_clean_log "S2 duplicate trait diagnostic" "$trait_work/duplicate.log"
 
 echo "fixpoint: formatter and linter"
 fmt_root="$work/fmt-root"

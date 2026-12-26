@@ -754,6 +754,9 @@ pub fn elab_meta_arg(
             Surf::SImpl(_, _, _, _) {
                 elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
             }
+            Surf::STrait(_, _, _, _, _) {
+                elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
+            }
             Surf::SExtern(_, _, _, _, _, _, _) {
                 elab::app::elab_expr(fuel - 1u32, globals, ctx, names, own, arg)
             }
@@ -860,58 +863,48 @@ pub fn implicit_head(
                                                 }
                                                 Ok(None) { Ok(None) }
                                                 Ok(Some(solutions)) {
-                                                    if elab::implicit::resolve_params(
-                                                        1000,
-                                                        solutions,
-                                                        fresh,
-                                                        Nil
+                                                    if elab::trait_dict::resolve_imp_dicts(
+                                                        1000u32,
+                                                        globals,
+                                                        core::apply::ctx_len(ctx),
+                                                        fun_ty,
+                                                        count,
+                                                        solutions
                                                     ) is
-                                                        None {
-                                                            Ok(None)
+                                                        Err(e) {
+                                                            Err(e)
                                                         }
-                                                        Some(params) {
-                                                            if elab::implicit::quote_resolved(
+                                                        Ok(None) { Ok(None) }
+                                                        Ok(Some(param_tms)) {
+                                                            if elab::implicit::apply_type_args(
                                                                 1000,
-                                                                core::apply::ctx_len(ctx),
-                                                                params,
-                                                                Nil
+                                                                core::Tm::Const(name),
+                                                                param_tms
                                                             ) is
                                                                 Err(e) {
                                                                     Err(e)
                                                                 }
-                                                                Ok(param_tms) {
-                                                                    if elab::implicit::apply_type_args(
-                                                                        1000,
-                                                                        core::Tm::Const(name),
-                                                                        param_tms
+                                                                Ok(fun_tm) {
+                                                                    if core::infer::infer(
+                                                                        10000,
+                                                                        globals,
+                                                                        ctx,
+                                                                        fun_tm
                                                                     ) is
                                                                         Err(e) {
-                                                                            Err(e)
+                                                                            Err(
+                                                                                ElabError::Kernel(e)
+                                                                            )
                                                                         }
-                                                                        Ok(fun_tm) {
-                                                                            if core::infer::infer(
-                                                                                10000,
-                                                                                globals,
-                                                                                ctx,
-                                                                                fun_tm
-                                                                            ) is
-                                                                                Err(e) {
-                                                                                    Err(
-                                                                                        ElabError::Kernel(
-                                                                                            e
-                                                                                        )
+                                                                        Ok(fun_ty2) {
+                                                                            Ok(
+                                                                                Some(
+                                                                                    ImplicitApplied::IApplied(
+                                                                                        fun_tm,
+                                                                                        fun_ty2
                                                                                     )
-                                                                                }
-                                                                                Ok(fun_ty2) {
-                                                                                    Ok(
-                                                                                        Some(
-                                                                                            ImplicitApplied::IApplied(
-                                                                                                fun_tm,
-                                                                                                fun_ty2
-                                                                                            )
-                                                                                        )
-                                                                                    )
-                                                                                }
+                                                                                )
+                                                                            )
                                                                         }
                                                                 }
                                                         }

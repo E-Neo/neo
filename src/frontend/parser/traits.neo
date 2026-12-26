@@ -1,0 +1,274 @@
+use super::super::lexer
+use super::super::position
+use super::super::position::Span
+use super::super::surface
+use super::super::surface::Surf
+use list_reverse
+use super::ParseError
+use super::Parsed
+use super::Tag
+use super::expr::parse_type_expr
+use super::paths::parse_params
+use super::tokens::advance
+use super::tokens::at
+use super::tokens::expect
+use super::tokens::expect_ident
+use super::tokens::join_module
+use super::tokens::lexeme_span
+use super::tokens::peek
+use super::tokens::skip_newlines
+use super::tokens::surf_of_list
+
+pub fn parse_trait(
+    fuel: Nat,
+    tokens: List[lexer::Lexeme],
+    prefix: String,
+    is_pub: Bool
+): Result[Parsed[Surf], ParseError] {
+    let span = lexeme_span(peek(tokens))
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if expect(tokens, Tag::TTrait) is
+                Err(e) { Err(e) }
+                Ok(after_trait) {
+                    if expect_ident(after_trait) is
+                        Err(e) { Err(e) }
+                        Ok(Parsed::P(name, rest)) {
+                            parse_trait_params(
+                                k,
+                                rest,
+                                span,
+                                prefix,
+                                join_module(prefix, name),
+                                is_pub,
+                                Nil
+                            )
+                        }
+                }
+        }
+}
+
+pub fn parse_trait_params(
+    fuel: Nat,
+    tokens: List[lexer::Lexeme],
+    span: Span,
+    prefix: String,
+    name: String,
+    is_pub: Bool,
+    acc: List[Surf]
+): Result[Parsed[Surf], ParseError] {
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if at(tokens, Tag::TLBracket) {
+                if parse_params(k, tokens, Tag::TLBracket, Tag::TRBracket, True) is
+                    Err(e) { Err(e) }
+                    Ok(Parsed::P(params, rest)) {
+                        parse_trait_params(k, rest, span, prefix, name, is_pub, acc.append(params))
+                    }
+            } else {
+                parse_trait_body(k, tokens, span, prefix, name, is_pub, acc)
+            }
+        }
+}
+
+pub fn parse_trait_body(
+    fuel: Nat,
+    tokens: List[lexer::Lexeme],
+    span: Span,
+    prefix: String,
+    name: String,
+    is_pub: Bool,
+    params: List[Surf]
+): Result[Parsed[Surf], ParseError] {
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if skip_newlines(k, tokens) is
+                Err(e) { Err(e) }
+                Ok(after_newlines) {
+                    if expect(after_newlines, Tag::TLBrace) is
+                        Err(e) { Err(e) }
+                        Ok(after_brace) {
+                            parse_trait_methods(
+                                k,
+                                after_brace,
+                                span,
+                                prefix,
+                                name,
+                                is_pub,
+                                params,
+                                Nil
+                            )
+                        }
+                }
+        }
+}
+
+pub fn parse_trait_methods(
+    fuel: Nat,
+    tokens: List[lexer::Lexeme],
+    span: Span,
+    prefix: String,
+    name: String,
+    is_pub: Bool,
+    params: List[Surf],
+    acc: List[Surf]
+): Result[Parsed[Surf], ParseError] {
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if skip_newlines(k, tokens) is
+                Err(e) { Err(e) }
+                Ok(after_newlines) {
+                    if at(after_newlines, Tag::TRBrace) {
+                        let full_span = position::span_join(span, lexeme_span(peek(after_newlines)))
+                        Ok(
+                            Parsed::P(
+                                Surf::STrait(
+                                    full_span,
+                                    name,
+                                    is_pub,
+                                    surf_of_list(params),
+                                    surf_of_list(list_reverse[Surf](acc, Nil))
+                                ),
+                                advance(after_newlines)
+                            )
+                        )
+                    } else if at(after_newlines, Tag::TEof) {
+                        Err(ParseError::Unexpected)
+                    } else {
+                        if parse_trait_method(k, after_newlines, prefix) is
+                            Err(e) { Err(e) }
+                            Ok(Parsed::P(method, rest)) {
+                                parse_trait_methods(
+                                    k,
+                                    rest,
+                                    span,
+                                    prefix,
+                                    name,
+                                    is_pub,
+                                    params,
+                                    Cons(method, acc)
+                                )
+                            }
+                    }
+                }
+        }
+}
+
+pub fn parse_trait_method(
+    fuel: Nat,
+    tokens: List[lexer::Lexeme],
+    module: String
+): Result[Parsed[Surf], ParseError] {
+    let span = lexeme_span(peek(tokens))
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if expect(tokens, Tag::TFn) is
+                Err(e) { Err(e) }
+                Ok(after_fn) {
+                    if expect_ident(after_fn) is
+                        Err(e) { Err(e) }
+                        Ok(Parsed::P(name, rest)) {
+                            parse_trait_method_params(k, rest, span, module, name, Nil)
+                        }
+                }
+        }
+}
+
+pub fn parse_trait_method_params(
+    fuel: Nat,
+    tokens: List[lexer::Lexeme],
+    span: Span,
+    module: String,
+    name: String,
+    acc: List[Surf]
+): Result[Parsed[Surf], ParseError] {
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if at(tokens, Tag::TLBracket) {
+                if parse_params(k, tokens, Tag::TLBracket, Tag::TRBracket, True) is
+                    Err(e) { Err(e) }
+                    Ok(Parsed::P(params, rest)) {
+                        parse_trait_method_params(k, rest, span, module, name, acc.append(params))
+                    }
+            } else {
+                if parse_params(k, tokens, Tag::TLParen, Tag::TRParen, False) is
+                    Err(e) { Err(e) }
+                    Ok(Parsed::P(params, rest)) {
+                        parse_trait_method_ret(k, rest, span, module, name, acc.append(params))
+                    }
+            }
+        }
+}
+
+fn parse_trait_method_ret(
+    fuel: Nat,
+    tokens: List[lexer::Lexeme],
+    span: Span,
+    module: String,
+    name: String,
+    params: List[Surf]
+): Result[Parsed[Surf], ParseError] {
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if expect(tokens, Tag::TColon) is
+                Err(e) { Err(e) }
+                Ok(after_colon) {
+                    if skip_newlines(k, after_colon) is
+                        Err(e) { Err(e) }
+                        Ok(ret_tokens) {
+                            if parse_type_expr(k, ret_tokens) is
+                                Err(e) { Err(e) }
+                                Ok(Parsed::P(ret, after_ret)) {
+                                    finish_trait_method(
+                                        k,
+                                        after_ret,
+                                        span,
+                                        module,
+                                        name,
+                                        params,
+                                        ret
+                                    )
+                                }
+                        }
+                }
+        }
+}
+
+fn finish_trait_method(
+    fuel: Nat,
+    tokens: List[lexer::Lexeme],
+    span: Span,
+    module: String,
+    name: String,
+    params: List[Surf],
+    ret: Surf
+): Result[Parsed[Surf], ParseError] {
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            let rest = if at(tokens, Tag::TSemicolon) { advance(tokens) } else { tokens }
+            let full_span = position::span_join(span, surface::span_of(ret))
+            Ok(
+                Parsed::P(
+                    Surf::SFn(
+                        full_span,
+                        "",
+                        module,
+                        name,
+                        False,
+                        surf_of_list(params),
+                        ret,
+                        Surf::SNil
+                    ),
+                    rest
+                )
+            )
+        }
+}

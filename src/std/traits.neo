@@ -1,0 +1,95 @@
+// Core runtime traits and concrete instances for standard scalar types.
+// Proof laws for these instances live in the theorem-only logic layer.
+
+pub trait Eq[T: Type] {
+    fn eq(a: T, b: T): Bool
+    fn neq(a: T, b: T): Bool
+}
+
+pub trait Ord[T: Type] {
+    fn lte(a: T, b: T): Bool
+    fn compare(a: T, b: T): Ordering
+}
+
+impl Eq[U32] {
+    pub fn eq(a: U32, b: U32): Bool { a == b }
+    pub fn neq(a: U32, b: U32): Bool { if a == b { False } else { True } }
+}
+
+impl Ord[U32] {
+    pub fn lte(a: U32, b: U32): Bool { a <= b }
+    pub fn compare(a: U32, b: U32): Ordering {
+        if a < b { Less } else if a == b { Equal } else { Greater }
+    }
+}
+
+impl Eq[Bool] {
+    pub fn eq(a: Bool, b: Bool): Bool { if a { b } else if b { False } else { True } }
+    pub fn neq(a: Bool, b: Bool): Bool { if a { if b { False } else { True } } else { b } }
+}
+
+fn nat_eq(a: Nat, b: Nat): Bool {
+    if a is
+        Zero {
+            if b is
+                Zero { True }
+            else { False }
+        }
+        Succ(p) {
+            if b is
+                Zero { False }
+            else {
+                if b is
+                    Succ(q) { nat_eq(p, q) }
+                else { False }
+            }
+        }
+}
+
+fn nat_compare(a: Nat, b: Nat): Ordering {
+    if a is
+        Zero {
+            if b is
+                Zero { Equal }
+            else { Less }
+        }
+        Succ(p) {
+            if b is
+                Zero { Greater }
+            else {
+                if b is
+                    Succ(q) { nat_compare(p, q) }
+                else { Greater }
+            }
+        }
+}
+
+impl Eq[Nat] {
+    pub fn eq(a: Nat, b: Nat): Bool { nat_eq(a, b) }
+    pub fn neq(a: Nat, b: Nat): Bool { if nat_eq(a, b) { False } else { True } }
+}
+
+fn nat_lte(a: Nat, b: Nat): Bool {
+    if a is
+        Zero { True }
+        Succ(p) {
+            if b is
+                Zero { False }
+            else {
+                if b is
+                    Succ(q) { nat_lte(p, q) }
+                else { False }
+            }
+        }
+}
+
+impl Ord[Nat] {
+    pub fn lte(a: Nat, b: Nat): Bool { nat_lte(a, b) }
+    pub fn compare(a: Nat, b: Nat): Ordering { nat_compare(a, b) }
+}
+
+pub fn eq_generic[T: Eq](a: T, b: T): Bool { a.eq(b) }
+
+pub fn neq_generic[T: Eq](a: T, b: T): Bool { Eq::neq(a, b) }
+
+pub fn lte_generic[T: Ord](a: T, b: T): Bool { a.lte(b) }

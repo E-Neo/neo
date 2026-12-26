@@ -12,7 +12,7 @@ cd "$root"
 
 compiler="${COMPILER:-$root/target/neo-selfhosted.wasm}"
 stack="${NEO_STACK:-536870912}"
-memory="${NEO_MEMORY:-2147483648}"
+memory="${NEO_MEMORY:-4294967296}"
 
 if [[ ! -f "$compiler" ]]; then
   echo "compiler not found: $compiler" >&2

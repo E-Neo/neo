@@ -1,0 +1,516 @@
+// Surface recursive rewriting for trait dictionaries.
+
+use super::super::frontend::surface
+use super::super::frontend::surface::Surf
+use super::super::frontend::resolve
+use list_reverse
+use super::trait_calls
+use super::trait_support::BoundInfo
+use super::trait_support::FnSig
+use super::trait_support::TraitInfo
+use super::trait_support::VarInfo
+
+fn sf_list(values: List[Surf]): Surf {
+    if values is
+        Nil { Surf::SNil }
+        Cons(value, rest) { Surf::SCons(value, sf_list(rest)) }
+}
+
+fn rewrite_list(
+    fuel: U32,
+    module: String,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    sigs: List[FnSig],
+    vars: List[VarInfo],
+    bounds: List[BoundInfo],
+    values: List[Surf],
+    acc: List[Surf]
+): List[Surf] {
+    if fuel == 0u32 { acc } else if values is
+        Nil { acc }
+        Cons(value, rest) {
+            rewrite_list(
+                fuel - 1u32,
+                module,
+                traits,
+                aliases,
+                sigs,
+                vars,
+                bounds,
+                rest,
+                Cons(
+                    rewrite_surf(fuel - 1u32, module, traits, aliases, sigs, vars, bounds, value),
+                    acc
+                )
+            )
+        }
+}
+
+fn rewrite_list_natural(
+    fuel: U32,
+    module: String,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    sigs: List[FnSig],
+    vars: List[VarInfo],
+    bounds: List[BoundInfo],
+    values: List[Surf]
+): List[Surf] {
+    list_reverse[Surf](
+        rewrite_list(fuel, module, traits, aliases, sigs, vars, bounds, values, Nil),
+        Nil
+    )
+}
+
+fn rewrite_arms(
+    fuel: U32,
+    module: String,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    sigs: List[FnSig],
+    vars: List[VarInfo],
+    bounds: List[BoundInfo],
+    arms: List[Surf],
+    acc: List[Surf]
+): Surf {
+    if fuel == 0u32 {
+        sf_list(list_reverse[Surf](acc, Nil))
+    } else if arms is
+        Nil {
+            sf_list(list_reverse[Surf](acc, Nil))
+        }
+        Cons(arm, rest) {
+            if arm is
+                Surf::SArm(span, pat, body) {
+                    rewrite_arms(
+                        fuel - 1u32,
+                        module,
+                        traits,
+                        aliases,
+                        sigs,
+                        vars,
+                        bounds,
+                        rest,
+                        Cons(
+                            Surf::SArm(
+                                span,
+                                pat,
+                                rewrite_surf(
+                                    fuel - 1u32,
+                                    module,
+                                    traits,
+                                    aliases,
+                                    sigs,
+                                    vars,
+                                    bounds,
+                                    body
+                                )
+                            ),
+                            acc
+                        )
+                    )
+                }
+            else {
+                rewrite_arms(
+                    fuel - 1u32,
+                    module,
+                    traits,
+                    aliases,
+                    sigs,
+                    vars,
+                    bounds,
+                    rest,
+                    Cons(arm, acc)
+                )
+            }
+        }
+}
+
+fn rewrite_bindings(
+    fuel: U32,
+    module: String,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    sigs: List[FnSig],
+    vars: List[VarInfo],
+    bounds: List[BoundInfo],
+    bindings: List[Surf],
+    acc: List[Surf]
+): List[Surf] {
+    if fuel == 0u32 { acc } else if bindings is
+        Nil { acc }
+        Cons(binding, rest) {
+            if binding is
+                Surf::SBinding(span, name, mutable, ty, value) {
+                    rewrite_bindings(
+                        fuel - 1u32,
+                        module,
+                        traits,
+                        aliases,
+                        sigs,
+                        vars,
+                        bounds,
+                        rest,
+                        Cons(
+                            Surf::SBinding(
+                                span,
+                                name,
+                                mutable,
+                                ty,
+                                rewrite_surf(
+                                    fuel - 1u32,
+                                    module,
+                                    traits,
+                                    aliases,
+                                    sigs,
+                                    vars,
+                                    bounds,
+                                    value
+                                )
+                            ),
+                            acc
+                        )
+                    )
+                }
+            else {
+                rewrite_bindings(
+                    fuel - 1u32,
+                    module,
+                    traits,
+                    aliases,
+                    sigs,
+                    vars,
+                    bounds,
+                    rest,
+                    Cons(binding, acc)
+                )
+            }
+        }
+}
+
+pub fn rewrite_surf(
+    fuel: U32,
+    module: String,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    sigs: List[FnSig],
+    vars: List[VarInfo],
+    bounds: List[BoundInfo],
+    surf: Surf
+): Surf {
+    if fuel == 0u32 {
+        surf
+    } else if surf is
+        Surf::SMethod(span, receiver, method, site, implicit, args) {
+            let receiver2 = rewrite_surf(
+                fuel - 1u32,
+                module,
+                traits,
+                aliases,
+                sigs,
+                vars,
+                bounds,
+                receiver
+            )
+            let implicit2 = rewrite_list_natural(
+                fuel - 1u32,
+                module,
+                traits,
+                aliases,
+                sigs,
+                vars,
+                bounds,
+                surface::to_list(1000, implicit)
+            )
+            let args2 = rewrite_list_natural(
+                fuel - 1u32,
+                module,
+                traits,
+                aliases,
+                sigs,
+                vars,
+                bounds,
+                surface::to_list(1000, args)
+            )
+            if site == "" {
+                if trait_calls::method_sugar(
+                    span,
+                    receiver2,
+                    method,
+                    args2,
+                    vars,
+                    bounds
+                ) is
+                    Some(dict_call) {
+                        dict_call
+                    }
+                else {
+                    trait_calls::method_call(span, receiver2, method, site, implicit2, args2)
+                }
+            } else {
+                trait_calls::method_call(span, receiver2, method, site, implicit2, args2)
+            }
+        }
+        Surf::SApp(span, head, implicit, args) {
+            let head2 = rewrite_surf(fuel - 1u32, module, traits, aliases, sigs, vars, bounds, head)
+            let implicit_orig = surface::to_list(1000, implicit)
+            let implicit2 = rewrite_list_natural(
+                fuel - 1u32,
+                module,
+                traits,
+                aliases,
+                sigs,
+                vars,
+                bounds,
+                implicit_orig
+            )
+            let args_orig = surface::to_list(1000, args)
+            let args2 = rewrite_list_natural(
+                fuel - 1u32,
+                module,
+                traits,
+                aliases,
+                sigs,
+                vars,
+                bounds,
+                args_orig
+            )
+            trait_calls::app_call(
+                fuel - 1u32,
+                span,
+                module,
+                traits,
+                aliases,
+                sigs,
+                vars,
+                bounds,
+                head2,
+                implicit_orig,
+                implicit2,
+                args_orig,
+                args2
+            )
+        }
+        Surf::SBin(span, op, lhs, rhs) {
+            Surf::SBin(
+                span,
+                op,
+                rewrite_surf(fuel - 1u32, module, traits, aliases, sigs, vars, bounds, lhs),
+                rewrite_surf(fuel - 1u32, module, traits, aliases, sigs, vars, bounds, rhs)
+            )
+        }
+        Surf::SMatch(span, scrut, arms) {
+            Surf::SMatch(
+                span,
+                rewrite_surf(fuel - 1u32, module, traits, aliases, sigs, vars, bounds, scrut),
+                rewrite_arms(
+                    fuel - 1u32,
+                    module,
+                    traits,
+                    aliases,
+                    sigs,
+                    vars,
+                    bounds,
+                    surface::to_list(1000, arms),
+                    Nil
+                )
+            )
+        }
+        Surf::SBlock(span, bindings, tail) {
+            Surf::SBlock(
+                span,
+                sf_list(
+                    list_reverse[Surf](
+                        rewrite_bindings(
+                            fuel - 1u32,
+                            module,
+                            traits,
+                            aliases,
+                            sigs,
+                            vars,
+                            bounds,
+                            surface::to_list(1000, bindings),
+                            Nil
+                        ),
+                        Nil
+                    )
+                ),
+                rewrite_surf(fuel - 1u32, module, traits, aliases, sigs, vars, bounds, tail)
+            )
+        }
+        Surf::SBinding(span, name, mutable, ty, value) {
+            Surf::SBinding(
+                span,
+                name,
+                mutable,
+                ty,
+                rewrite_surf(fuel - 1u32, module, traits, aliases, sigs, vars, bounds, value)
+            )
+        }
+        Surf::SFnLam(span, binders, body) {
+            Surf::SFnLam(
+                span,
+                binders,
+                rewrite_surf(fuel - 1u32, module, traits, aliases, sigs, vars, bounds, body)
+            )
+        }
+        Surf::SEq(span, lhs, rhs) {
+            Surf::SEq(
+                span,
+                rewrite_surf(fuel - 1u32, module, traits, aliases, sigs, vars, bounds, lhs),
+                rewrite_surf(fuel - 1u32, module, traits, aliases, sigs, vars, bounds, rhs)
+            )
+        }
+        Surf::SAscribe(span, inner, ty) {
+            Surf::SAscribe(
+                span,
+                rewrite_surf(fuel - 1u32, module, traits, aliases, sigs, vars, bounds, inner),
+                ty
+            )
+        }
+        Surf::SParen(span, inner) {
+            Surf::SParen(
+                span,
+                rewrite_surf(fuel - 1u32, module, traits, aliases, sigs, vars, bounds, inner)
+            )
+        }
+        Surf::SAssert(span, lhs, rhs) {
+            Surf::SAssert(
+                span,
+                rewrite_surf(fuel - 1u32, module, traits, aliases, sigs, vars, bounds, lhs),
+                rewrite_surf(fuel - 1u32, module, traits, aliases, sigs, vars, bounds, rhs)
+            )
+        }
+        Surf::SField(span, name, value) {
+            Surf::SField(
+                span,
+                name,
+                rewrite_surf(fuel - 1u32, module, traits, aliases, sigs, vars, bounds, value)
+            )
+        }
+        Surf::SCtor(span, name, fields, result) {
+            Surf::SCtor(
+                span,
+                name,
+                sf_list(
+                    rewrite_list_natural(
+                        fuel - 1u32,
+                        module,
+                        traits,
+                        aliases,
+                        sigs,
+                        vars,
+                        bounds,
+                        surface::to_list(1000, fields)
+                    )
+                ),
+                result
+            )
+        }
+    else {
+        surf
+    }
+}
+
+fn list_has_trait_call(
+    fuel: U32,
+    module: String,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    values: Surf
+): Bool {
+    if fuel == 0u32 { False } else if values is
+        Surf::SNil { False }
+        Surf::SCons(value, rest) {
+            if has_trait_call(fuel - 1u32, module, traits, aliases, value) {
+                True
+            } else {
+                list_has_trait_call(fuel - 1u32, module, traits, aliases, rest)
+            }
+        }
+    else {
+        False
+    }
+}
+
+pub fn has_trait_call(
+    fuel: U32,
+    module: String,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    surf: Surf
+): Bool {
+    if fuel == 0u32 {
+        False
+    } else if surf is
+        Surf::SApp(_, head, implicit, args) {
+            if trait_calls::head_is_trait(module, traits, aliases, head) {
+                True
+            } else if has_trait_call(fuel - 1u32, module, traits, aliases, head) {
+                True
+            } else if list_has_trait_call(fuel - 1u32, module, traits, aliases, implicit) {
+                True
+            } else {
+                list_has_trait_call(fuel - 1u32, module, traits, aliases, args)
+            }
+        }
+        Surf::SMethod(_, receiver, _, _, implicit, args) {
+            if has_trait_call(fuel - 1u32, module, traits, aliases, receiver) {
+                True
+            } else if list_has_trait_call(fuel - 1u32, module, traits, aliases, implicit) {
+                True
+            } else {
+                list_has_trait_call(fuel - 1u32, module, traits, aliases, args)
+            }
+        }
+        Surf::SBin(_, _, lhs, rhs) {
+            if has_trait_call(fuel - 1u32, module, traits, aliases, lhs) {
+                True
+            } else {
+                has_trait_call(fuel - 1u32, module, traits, aliases, rhs)
+            }
+        }
+        Surf::SMatch(_, scrut, arms) {
+            if has_trait_call(fuel - 1u32, module, traits, aliases, scrut) {
+                True
+            } else {
+                list_has_trait_call(fuel - 1u32, module, traits, aliases, arms)
+            }
+        }
+        Surf::SArm(_, _, body) { has_trait_call(fuel - 1u32, module, traits, aliases, body) }
+        Surf::SBlock(_, bindings, tail) {
+            if list_has_trait_call(fuel - 1u32, module, traits, aliases, bindings) {
+                True
+            } else {
+                has_trait_call(fuel - 1u32, module, traits, aliases, tail)
+            }
+        }
+        Surf::SBinding(_, _, _, _, value) {
+            has_trait_call(fuel - 1u32, module, traits, aliases, value)
+        }
+        Surf::SFnLam(_, _, body) { has_trait_call(fuel - 1u32, module, traits, aliases, body) }
+        Surf::SEq(_, lhs, rhs) {
+            if has_trait_call(fuel - 1u32, module, traits, aliases, lhs) {
+                True
+            } else {
+                has_trait_call(fuel - 1u32, module, traits, aliases, rhs)
+            }
+        }
+        Surf::SAscribe(_, inner, _) { has_trait_call(fuel - 1u32, module, traits, aliases, inner) }
+        Surf::SParen(_, inner) { has_trait_call(fuel - 1u32, module, traits, aliases, inner) }
+        Surf::SAssert(_, lhs, rhs) {
+            if has_trait_call(fuel - 1u32, module, traits, aliases, lhs) {
+                True
+            } else {
+                has_trait_call(fuel - 1u32, module, traits, aliases, rhs)
+            }
+        }
+        Surf::SField(_, _, value) { has_trait_call(fuel - 1u32, module, traits, aliases, value) }
+        Surf::SCtor(_, _, fields, _) {
+            list_has_trait_call(fuel - 1u32, module, traits, aliases, fields)
+        }
+    else {
+        False
+    }
+}

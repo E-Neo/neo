@@ -1,0 +1,992 @@
+// Static trait expansion entry point.
+//
+// Trait declarations and impl blocks are lowered to ordinary surface forms
+// before name resolution. Bounded generic functions receive hidden dictionary
+// function parameters, which the implicit argument solver fills from the
+// concrete impl at each call site.
+
+use super::super::frontend::position::Span
+use super::super::frontend::position
+use super::super::frontend::surface
+use super::super::frontend::surface::Surf
+use super::super::frontend::resolve
+use list_reverse
+use super::ElabError
+use super::signature::is_builtin_type
+use super::trait_rewrite::has_trait_call
+use super::trait_rewrite::rewrite_surf
+use super::trait_support
+use super::trait_support::BoundInfo
+use super::trait_support::FnSig
+use super::trait_support::TraitInfo
+use super::trait_support::VarInfo
+
+pub enum TraitTarget { TargetEntry(Surf, Surf, List[Surf]) }
+
+pub enum MethodOut { MethodsEntry(List[Surf], List[String]) }
+
+pub enum ImplOut { ImplEntry(Surf, List[String], List[String]) }
+
+fn fail(span: Span, message: String): ElabError {
+    ElabError::Located(span, ElabError::Message(message))
+}
+
+fn path_join(prefix: String, name: String): String {
+    if prefix == "" { name } else { prefix.concat("::").concat(name) }
+}
+
+fn has_sep(fuel: U32, value: String, index: U32): Bool {
+    if fuel == 0u32 {
+        False
+    } else if index + 1u32 >= value.length() {
+        False
+    } else if value.slice(index, index + 2u32) == "::" {
+        True
+    } else {
+        has_sep(fuel - 1u32, value, index + 1u32)
+    }
+}
+
+fn sf_list(values: List[Surf]): Surf {
+    if values is
+        Nil { Surf::SNil }
+        Cons(value, rest) { Surf::SCons(value, sf_list(rest)) }
+}
+
+fn list_len(fuel: U32, values: List[Surf], acc: U32): U32 {
+    if fuel == 0u32 { acc } else if values is
+        Nil { acc }
+        Cons(_, rest) { list_len(fuel - 1u32, rest, acc + 1u32) }
+}
+
+fn type_guess(module: String, ty: Surf, aliases: List[resolve::Alias]): String {
+    let name = resolve::paths::target_name(ty)
+    if name == "" {
+        ""
+    } else {
+        if resolve::decls::find_alias(module, name, aliases) is
+            Some(target) { target }
+            None {
+                if is_builtin_type(name) {
+                    name
+                } else if has_sep(1000u32, name, 0u32) {
+                    name
+                } else {
+                    path_join(module, name)
+                }
+            }
+    }
+}
+
+fn filter_implicit(fuel: U32, params: List[Surf], acc: List[Surf]): List[Surf] {
+    if fuel == 0u32 { acc } else if params is
+        Nil { acc }
+        Cons(param, rest) {
+            if param is
+                Surf::SParam(_, _, _, implicit, _) {
+                    if implicit {
+                        filter_implicit(fuel - 1u32, rest, Cons(param, acc))
+                    } else {
+                        filter_implicit(fuel - 1u32, rest, acc)
+                    }
+                }
+            else {
+                filter_implicit(fuel - 1u32, rest, acc)
+            }
+        }
+}
+
+fn filter_explicit(fuel: U32, params: List[Surf], acc: List[Surf]): List[Surf] {
+    if fuel == 0u32 { acc } else if params is
+        Nil { acc }
+        Cons(param, rest) {
+            if param is
+                Surf::SParam(_, _, _, implicit, _) {
+                    if implicit {
+                        filter_explicit(fuel - 1u32, rest, acc)
+                    } else {
+                        filter_explicit(fuel - 1u32, rest, Cons(param, acc))
+                    }
+                }
+            else {
+                filter_explicit(fuel - 1u32, rest, acc)
+            }
+        }
+}
+
+fn params_have_bound(
+    module: String,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    params: Surf
+): Bool {
+    if params is
+        Surf::SNil { False }
+        Surf::SCons(param, rest) {
+            if param is
+                Surf::SParam(_, _, ty, implicit, _) {
+                    if implicit {
+                        if trait_support::type_ref_name(ty) is
+                            Some(ref_name) {
+                                if trait_support::find_trait_surf(
+                                    module,
+                                    ref_name,
+                                    traits,
+                                    aliases
+                                ) is
+                                    Some(_) {
+                                        True
+                                    }
+                                else {
+                                    params_have_bound(module, traits, aliases, rest)
+                                }
+                            }
+                        else {
+                            params_have_bound(module, traits, aliases, rest)
+                        }
+                    } else {
+                        params_have_bound(module, traits, aliases, rest)
+                    }
+                }
+            else {
+                params_have_bound(module, traits, aliases, rest)
+            }
+        }
+    else {
+        False
+    }
+}
+
+fn collect_fn_sigs(
+    fuel: U32,
+    items: List[Surf],
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    acc: List[FnSig]
+): List[FnSig] {
+    if fuel == 0u32 {
+        list_reverse[FnSig](acc, Nil)
+    } else if items is
+        Nil {
+            list_reverse[FnSig](acc, Nil)
+        }
+        Cons(item, rest) {
+            if item is
+                Surf::SFn(_, _, module, name, _, params, _, _) {
+                    if params_have_bound(module, traits, aliases, params) {
+                        let plist = surface::to_list(1000, params)
+                        let implicit = list_reverse[Surf](filter_implicit(1000u32, plist, Nil), Nil)
+                        let explicit = list_reverse[Surf](filter_explicit(1000u32, plist, Nil), Nil)
+                        collect_fn_sigs(
+                            fuel - 1u32,
+                            rest,
+                            traits,
+                            aliases,
+                            Cons(FnSig::FnSigEntry(name, implicit, explicit), acc)
+                        )
+                    } else {
+                        collect_fn_sigs(fuel - 1u32, rest, traits, aliases, acc)
+                    }
+                }
+            else {
+                collect_fn_sigs(fuel - 1u32, rest, traits, aliases, acc)
+            }
+        }
+}
+
+fn trait_target(
+    module: String,
+    target: Surf,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias]
+): Option[TraitTarget] {
+    if target is
+        Surf::SApp(_, head, implicit, _) {
+            let head_name = resolve::paths::target_name(head)
+            if trait_support::find_trait_surf(
+                module,
+                head_name,
+                traits,
+                aliases
+            ) is
+                Some(trait_surf) {
+                    let args = surface::to_list(1000, implicit)
+                    if args is
+                        Cons(target_ty, rest_args) {
+                            Some(
+                                TraitTarget::TargetEntry(
+                                    trait_surf,
+                                    target_ty,
+                                    Cons(target_ty, rest_args)
+                                )
+                            )
+                        }
+                    else {
+                        None
+                    }
+                }
+            else {
+                None
+            }
+        }
+    else {
+        None
+    }
+}
+
+fn impl_module(methods: List[Surf]): String {
+    if methods is
+        Nil { "" }
+        Cons(method, rest) {
+            if method is
+                Surf::SFn(_, _, module, _, _, _, _, _) { module }
+            else { impl_module(rest) }
+        }
+}
+
+fn collect_inherent_keys(
+    fuel: U32,
+    items: List[Surf],
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    acc: List[String]
+): List[String] {
+    if fuel == 0u32 {
+        list_reverse[String](acc, Nil)
+    } else if items is
+        Nil {
+            list_reverse[String](acc, Nil)
+        }
+        Cons(item, rest) {
+            if item is
+                Surf::SImpl(_, _, target, methods) {
+                    let methods_list = surface::to_list(1000, methods)
+                    let module = impl_module(methods_list)
+                    if trait_target(module, target, traits, aliases) is
+                        Some(_) {
+                            collect_inherent_keys(fuel - 1u32, rest, traits, aliases, acc)
+                        }
+                    else {
+                        let type_name = type_guess(module, target, aliases)
+                        collect_inherent_keys(
+                            fuel - 1u32,
+                            rest,
+                            traits,
+                            aliases,
+                            add_inherent_keys(1000u32, type_name, methods_list, acc)
+                        )
+                    }
+                }
+            else {
+                collect_inherent_keys(fuel - 1u32, rest, traits, aliases, acc)
+            }
+        }
+}
+
+fn add_inherent_keys(
+    fuel: U32,
+    type_name: String,
+    methods: List[Surf],
+    acc: List[String]
+): List[String] {
+    if fuel == 0u32 { acc } else if methods is
+        Nil { acc }
+        Cons(method, rest) {
+            if method is
+                Surf::SFn(_, _, _, name, _, _, _, _) {
+                    add_inherent_keys(
+                        fuel - 1u32,
+                        type_name,
+                        rest,
+                        Cons(type_name.concat("#").concat(name), acc)
+                    )
+                }
+            else {
+                add_inherent_keys(fuel - 1u32, type_name, rest, acc)
+            }
+        }
+}
+
+fn contains_string(name: String, values: List[String]): Bool {
+    if values is
+        Nil { False }
+        Cons(value, rest) { if value == name { True } else { contains_string(name, rest) } }
+}
+
+fn check_impl_methods_known(
+    span: Span,
+    trait_surf: Surf,
+    methods: List[Surf],
+    seen: List[String]
+): Result[List[String], ElabError] {
+    if methods is
+        Nil { Ok(seen) }
+        Cons(method, rest) {
+            if method is
+                Surf::SFn(ms, _, _, name, _, _, _, _) {
+                    if contains_string(name, seen) {
+                        Err(
+                            fail(
+                                ms,
+                                "trait method `"
+                                    .concat(name)
+                                    .concat("` is implemented twice in one impl")
+                            )
+                        )
+                    } else if trait_support::find_method(
+                        trait_support::trait_surf_methods(trait_surf),
+                        name
+                    ) is
+                        None {
+                            Err(
+                                fail(
+                                    ms,
+                                    "trait `"
+                                        .concat(trait_support::trait_surf_name(trait_surf))
+                                        .concat("` has no method `")
+                                        .concat(name)
+                                        .concat("`")
+                                )
+                            )
+                        }
+                    else {
+                        check_impl_methods_known(span, trait_surf, rest, Cons(name, seen))
+                    }
+                }
+            else {
+                Err(fail(span, "impl method must be a function"))
+            }
+        }
+}
+
+fn check_trait_complete(
+    span: Span,
+    impl_method_names: List[String],
+    trait_methods: List[Surf]
+): Result[Unit, ElabError] {
+    if trait_methods is
+        Nil { Ok(Unit) }
+        Cons(method, rest) {
+            if method is
+                Surf::SFn(ms, _, _, name, _, _, _, _) {
+                    if contains_string(name, impl_method_names) {
+                        check_trait_complete(span, impl_method_names, rest)
+                    } else {
+                        Err(
+                            fail(
+                                ms,
+                                "missing implementation of trait method `".concat(name).concat("`")
+                            )
+                        )
+                    }
+                }
+            else {
+                check_trait_complete(span, impl_method_names, rest)
+            }
+        }
+}
+
+fn rewrite_method_body(
+    method: Surf,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    sigs: List[FnSig]
+): Surf {
+    if method is
+        Surf::SFn(span, ns, module, name, is_pub, params, ret, body) {
+            if has_trait_call(5000u32, module, traits, aliases, body) {
+                Surf::SFn(
+                    span,
+                    ns,
+                    module,
+                    name,
+                    is_pub,
+                    params,
+                    ret,
+                    rewrite_surf(5000u32, module, traits, aliases, sigs, Nil, Nil, body)
+                )
+            } else {
+                method
+            }
+        }
+    else {
+        method
+    }
+}
+
+fn append_surf(left: List[Surf], right: List[Surf]): List[Surf] {
+    if left is
+        Nil { right }
+        Cons(head, rest) { Cons(head, append_surf(rest, right)) }
+}
+
+fn first_explicit(fuel: U32, params: List[Surf], implicit_acc: List[Surf]): List[Surf] {
+    if fuel == 0u32 { implicit_acc } else if params is
+        Nil { implicit_acc }
+        Cons(param, rest) {
+            if param is
+                Surf::SParam(_, _, _, implicit, _) {
+                    if implicit {
+                        first_explicit(
+                            fuel - 1u32,
+                            rest,
+                            append_surf(implicit_acc, Cons(param, Nil))
+                        )
+                    } else {
+                        append_surf(implicit_acc, Cons(param, Nil))
+                    }
+                }
+            else {
+                first_explicit(fuel - 1u32, rest, append_surf(implicit_acc, Cons(param, Nil)))
+            }
+        }
+}
+
+fn rest_explicit(fuel: U32, params: List[Surf], seen_first: Bool, acc: List[Surf]): List[Surf] {
+    if fuel == 0u32 {
+        list_reverse[Surf](acc, Nil)
+    } else if params is
+        Nil {
+            list_reverse[Surf](acc, Nil)
+        }
+        Cons(param, rest) {
+            if param is
+                Surf::SParam(_, _, _, implicit, _) {
+                    if implicit {
+                        rest_explicit(fuel - 1u32, rest, seen_first, acc)
+                    } else if seen_first {
+                        rest_explicit(fuel - 1u32, rest, True, Cons(param, acc))
+                    } else {
+                        rest_explicit(fuel - 1u32, rest, True, acc)
+                    }
+                }
+            else {
+                rest_explicit(fuel - 1u32, rest, seen_first, acc)
+            }
+        }
+}
+
+fn binders_of(fuel: U32, params: List[Surf], acc: List[Surf]): List[Surf] {
+    if fuel == 0u32 {
+        list_reverse[Surf](acc, Nil)
+    } else if params is
+        Nil {
+            list_reverse[Surf](acc, Nil)
+        }
+        Cons(param, rest) {
+            if param is
+                Surf::SParam(s, name, ty, _, _) {
+                    binders_of(fuel - 1u32, rest, Cons(Surf::SBinder(s, name, ty, False), acc))
+                }
+            else {
+                binders_of(fuel - 1u32, rest, acc)
+            }
+        }
+}
+
+fn curried_method(
+    span: Span,
+    ns: String,
+    module: String,
+    name: String,
+    is_pub: Bool,
+    params_surf: Surf,
+    ret: Surf,
+    body: Surf
+): Surf {
+    let params = surface::to_list(1000, params_surf)
+    let rest = rest_explicit(1000u32, params, False, Nil)
+    if rest is
+        Nil { Surf::SFn(span, ns, module, name, is_pub, params_surf, ret, body) }
+        Cons(_, _) {
+            let first = first_explicit(1000u32, params, Nil)
+            let binders = binders_of(1000u32, rest, Nil)
+            Surf::SFn(
+                span,
+                ns,
+                module,
+                name,
+                is_pub,
+                sf_list(first),
+                Surf::SFnType(span, sf_list(binders), ret),
+                Surf::SFnLam(span, sf_list(binders), body)
+            )
+        }
+}
+
+fn build_trait_methods(
+    fuel: U32,
+    span: Span,
+    module: String,
+    trait_name: String,
+    trait_surf: Surf,
+    target_ty: Surf,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    inherent_keys: List[String],
+    sigs: List[FnSig],
+    methods: List[Surf],
+    alias_keys: List[String],
+    acc: List[Surf]
+): Result[MethodOut, ElabError] {
+    if fuel == 0u32 {
+        Err(fail(span, "trait expansion ran out of fuel"))
+    } else if methods is
+        Nil {
+            Ok(MethodOut::MethodsEntry(list_reverse[Surf](acc, Nil), alias_keys))
+        }
+        Cons(method, rest) {
+            if method is
+                Surf::SFn(ms, ns, mm, name, is_pub, params, ret, body) {
+                    let body2 = if has_trait_call(5000u32, mm, traits, aliases, body) {
+                        rewrite_surf(5000u32, mm, traits, aliases, sigs, Nil, Nil, body)
+                    } else {
+                        body
+                    }
+                    let specific = curried_method(
+                        ms,
+                        ns,
+                        mm,
+                        trait_support::trait_method_symbol(trait_name, name),
+                        is_pub,
+                        params,
+                        ret,
+                        body2
+                    )
+                    let type_name = type_guess(module, target_ty, aliases)
+                    let alias_key = type_name.concat("#").concat(name)
+                    let alias_ok: Bool = if contains_string(alias_key, inherent_keys) {
+                        False
+                    } else if contains_string(alias_key, alias_keys) {
+                        False
+                    } else {
+                        True
+                    }
+
+                    let acc1: List[Surf] = Cons(specific, acc)
+                    let alias_keys1: List[String] = Cons(alias_key, alias_keys)
+                    if alias_ok {
+                        let alias = curried_method(ms, ns, mm, name, is_pub, params, ret, body2)
+                        build_trait_methods(
+                            fuel - 1u32,
+                            span,
+                            module,
+                            trait_name,
+                            trait_surf,
+                            target_ty,
+                            traits,
+                            aliases,
+                            inherent_keys,
+                            sigs,
+                            rest,
+                            alias_keys1,
+                            Cons(alias, acc1)
+                        )
+                    } else {
+                        build_trait_methods(
+                            fuel - 1u32,
+                            span,
+                            module,
+                            trait_name,
+                            trait_surf,
+                            target_ty,
+                            traits,
+                            aliases,
+                            inherent_keys,
+                            sigs,
+                            rest,
+                            alias_keys1,
+                            acc1
+                        )
+                    }
+                }
+            else {
+                Err(fail(span, "trait impl method must be a function"))
+            }
+        }
+}
+
+fn transform_impl(
+    fuel: U32,
+    span: Span,
+    item: Surf,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    sigs: List[FnSig],
+    inherent_keys: List[String],
+    trait_impl_keys: List[String],
+    alias_keys: List[String]
+): Result[ImplOut, ElabError] {
+    if item is
+        Surf::SImpl(ispan, params, target, methods_surf) {
+            let methods = surface::to_list(1000, methods_surf)
+            let module = impl_module(methods)
+            if trait_target(
+                module,
+                target,
+                traits,
+                aliases
+            ) is
+                Some(TraitTarget::TargetEntry(trait_surf, target_ty, target_args)) {
+                    let trait_params = trait_support::trait_surf_params(trait_surf)
+                    if list_len(1000u32, trait_params, 0u32) != 1u32 {
+                        Err(
+                            fail(
+                                ispan,
+                                "only single-parameter traits are supported in this release"
+                            )
+                        )
+                    } else if list_len(1000u32, target_args, 0u32) != 1u32 {
+                        Err(fail(ispan, "trait impl must supply exactly one type argument"))
+                    } else {
+                        let trait_name = trait_support::trait_surf_name(trait_surf)
+                        let guessed_type = type_guess(module, target_ty, aliases)
+                        let key = trait_name.concat("@").concat(guessed_type)
+                        if contains_string(key, trait_impl_keys) {
+                            Err(
+                                fail(
+                                    ispan,
+                                    "duplicate implementation of trait `"
+                                        .concat(trait_name)
+                                        .concat("` for `")
+                                        .concat(guessed_type)
+                                        .concat("`")
+                                )
+                            )
+                        } else if check_impl_methods_known(
+                            ispan,
+                            trait_surf,
+                            methods,
+                            Nil
+                        ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(names) {
+                                if check_trait_complete(
+                                    ispan,
+                                    names,
+                                    trait_support::trait_surf_methods(trait_surf)
+                                ) is
+                                    Err(e) {
+                                        Err(e)
+                                    }
+                                    Ok(Unit) {
+                                        if build_trait_methods(
+                                            1000u32,
+                                            ispan,
+                                            module,
+                                            trait_name,
+                                            trait_surf,
+                                            target_ty,
+                                            traits,
+                                            aliases,
+                                            inherent_keys,
+                                            sigs,
+                                            methods,
+                                            alias_keys,
+                                            Nil
+                                        ) is
+                                            Err(e) {
+                                                Err(e)
+                                            }
+                                            Ok(MethodOut::MethodsEntry(out_methods, alias_keys2)) {
+                                                Ok(
+                                                    ImplOut::ImplEntry(
+                                                        Surf::SImpl(
+                                                            ispan,
+                                                            params,
+                                                            target_ty,
+                                                            sf_list(out_methods)
+                                                        ),
+                                                        Cons(key, trait_impl_keys),
+                                                        alias_keys2
+                                                    )
+                                                )
+                                            }
+                                    }
+                            }
+                    }
+                }
+            else {
+                if methods_need_rewrite(1000u32, traits, aliases, methods) {
+                    let rewritten = rewrite_impl_methods(
+                        1000u32,
+                        traits,
+                        aliases,
+                        sigs,
+                        methods,
+                        Nil
+                    )
+                    Ok(
+                        ImplOut::ImplEntry(
+                            Surf::SImpl(ispan, params, target, sf_list(rewritten)),
+                            trait_impl_keys,
+                            alias_keys
+                        )
+                    )
+                } else {
+                    Ok(ImplOut::ImplEntry(item, trait_impl_keys, alias_keys))
+                }
+            }
+        }
+    else {
+        Err(fail(span, "expected an impl block"))
+    }
+}
+
+fn methods_need_rewrite(
+    fuel: U32,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    methods: List[Surf]
+): Bool {
+    if fuel == 0u32 { False } else if methods is
+        Nil { False }
+        Cons(method, rest) {
+            if method is
+                Surf::SFn(_, _, module, _, _, _, _, body) {
+                    if has_trait_call(5000u32, module, traits, aliases, body) {
+                        True
+                    } else {
+                        methods_need_rewrite(fuel - 1u32, traits, aliases, rest)
+                    }
+                }
+            else {
+                methods_need_rewrite(fuel - 1u32, traits, aliases, rest)
+            }
+        }
+    else {
+        False
+    }
+}
+
+fn rewrite_impl_methods(
+    fuel: U32,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    sigs: List[FnSig],
+    methods: List[Surf],
+    acc: List[Surf]
+): List[Surf] {
+    if fuel == 0u32 { acc } else if methods is
+        Nil { acc }
+        Cons(method, rest) {
+            rewrite_impl_methods(
+                fuel - 1u32,
+                traits,
+                aliases,
+                sigs,
+                rest,
+                Cons(rewrite_method_body(method, traits, aliases, sigs), acc)
+            )
+        }
+}
+
+fn transform_fn(
+    fuel: U32,
+    item: Surf,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    sigs: List[FnSig]
+): Result[Surf, ElabError] {
+    if fuel == 0u32 {
+        Err(ElabError::Message("trait expansion ran out of fuel"))
+    } else if item is
+        Surf::SFn(span, ns, module, name, is_pub, params_surf, ret, body) {
+            if params_have_bound(module, traits, aliases, params_surf) {
+                let params = surface::to_list(1000, params_surf)
+                let bounds = trait_support::collect_bounds(
+                    1000u32,
+                    module,
+                    traits,
+                    aliases,
+                    params,
+                    Nil
+                )
+                let params2 = trait_support::transform_params(
+                    1000u32,
+                    span,
+                    module,
+                    traits,
+                    aliases,
+                    params,
+                    Nil
+                )
+                let vars = trait_support::collect_var_infos(1000u32, bounds, params, Nil)
+                let body2 = rewrite_surf(5000u32, module, traits, aliases, sigs, vars, bounds, body)
+                Ok(Surf::SFn(span, ns, module, name, is_pub, sf_list(params2), ret, body2))
+            } else if has_trait_call(5000u32, module, traits, aliases, body) {
+                Ok(
+                    Surf::SFn(
+                        span,
+                        ns,
+                        module,
+                        name,
+                        is_pub,
+                        params_surf,
+                        ret,
+                        rewrite_surf(5000u32, module, traits, aliases, sigs, Nil, Nil, body)
+                    )
+                )
+            } else {
+                Ok(item)
+            }
+        }
+    else {
+        Ok(item)
+    }
+}
+
+pub enum ItemStep { StepNone(List[String], List[String]) }
+
+pub enum ItemResult { StepItem(Surf, List[String], List[String]) }
+
+fn step_item(
+    fuel: U32,
+    item: Surf,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    sigs: List[FnSig],
+    inherent_keys: List[String],
+    trait_impl_keys: List[String],
+    alias_keys: List[String]
+): Result[ItemResult, ElabError] {
+    if item is
+        Surf::SImpl(span, _, _, _) {
+            if transform_impl(
+                fuel - 1u32,
+                span,
+                item,
+                traits,
+                aliases,
+                sigs,
+                inherent_keys,
+                trait_impl_keys,
+                alias_keys
+            ) is
+                Err(e) {
+                    Err(e)
+                }
+                Ok(ImplOut::ImplEntry(item2, trait_keys2, alias2)) {
+                    Ok(ItemResult::StepItem(item2, trait_keys2, alias2))
+                }
+        }
+        Surf::SFn(_, _, _, _, _, _, _, _) {
+            if transform_fn(fuel - 1u32, item, traits, aliases, sigs) is
+                Err(e) { Err(e) }
+                Ok(item2) { Ok(ItemResult::StepItem(item2, trait_impl_keys, alias_keys)) }
+        }
+    else {
+        Ok(ItemResult::StepItem(item, trait_impl_keys, alias_keys))
+    }
+}
+
+fn transform_items(
+    fuel: U32,
+    items: List[Surf],
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    sigs: List[FnSig],
+    inherent_keys: List[String],
+    trait_impl_keys: List[String],
+    alias_keys: List[String],
+    acc: List[Surf]
+): Result[List[Surf], ElabError] {
+    if fuel == 0u32 {
+        Err(ElabError::Message("trait expansion ran out of fuel"))
+    } else if items is
+        Nil {
+            Ok(list_reverse[Surf](acc, Nil))
+        }
+        Cons(item, rest) {
+            if item is
+                Surf::STrait(_, _, _, _, _) {
+                    transform_items(
+                        fuel - 1u32,
+                        rest,
+                        traits,
+                        aliases,
+                        sigs,
+                        inherent_keys,
+                        trait_impl_keys,
+                        alias_keys,
+                        acc
+                    )
+                }
+            else {
+                if step_item(
+                    fuel - 1u32,
+                    item,
+                    traits,
+                    aliases,
+                    sigs,
+                    inherent_keys,
+                    trait_impl_keys,
+                    alias_keys
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(ItemResult::StepItem(item2, trait_keys2, alias2)) {
+                        transform_items(
+                            fuel - 1u32,
+                            rest,
+                            traits,
+                            aliases,
+                            sigs,
+                            inherent_keys,
+                            trait_keys2,
+                            alias2,
+                            Cons(item2, acc)
+                        )
+                    }
+            }
+        }
+}
+
+pub fn expand_program(surf: Surf): Result[Surf, ElabError] {
+    if surf is
+        Surf::SProgram(inner) {
+            let items = surface::to_list(4000, inner)
+            if any_trait(1000000u32, items) { expand_traits(items) } else { Ok(surf) }
+        }
+    else {
+        Ok(surf)
+    }
+}
+
+fn any_trait(fuel: U32, items: List[Surf]): Bool {
+    if fuel == 0u32 { False } else if items is
+        Nil { False }
+        Cons(item, rest) {
+            if item is
+                Surf::STrait(_, _, _, _, _) { True }
+            else { any_trait(fuel - 1u32, rest) }
+        }
+    else {
+        False
+    }
+}
+
+fn expand_traits(items: List[Surf]): Result[Surf, ElabError] {
+    let traits = trait_support::collect_traits(1000000u32, items, Nil)
+    let aliases = resolve::decls::use_aliases(items, Nil)
+    let sigs = collect_fn_sigs(1000000u32, items, traits, aliases, Nil)
+    let inherent_keys = collect_inherent_keys(1000000u32, items, traits, aliases, Nil)
+    if transform_items(
+        1000000u32,
+        items,
+        traits,
+        aliases,
+        sigs,
+        inherent_keys,
+        Nil,
+        Nil,
+        Nil
+    ) is
+        Err(e) {
+            Err(e)
+        }
+        Ok(out) { Ok(Surf::SProgram(sf_list(out))) }
+}

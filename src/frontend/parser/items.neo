@@ -10,6 +10,7 @@ use super::enums::parse_enum
 use super::fns::parse_extern
 use super::fns::parse_fn
 use super::fns::parse_impl
+use super::traits::parse_trait
 use super::modules::parse_mod
 use super::modules::parse_use
 use super::structs::parse_struct
@@ -122,6 +123,19 @@ pub fn parse_cfg_attr(
                                             "cfg(theorem)"
                                         )
                                     }
+                            } else if flag == "build" {
+                                if expect(rest, Tag::TRParen) is
+                                    Err(e) { Err(e) }
+                                    Ok(after_cfg) {
+                                        parse_attr_end(
+                                            k,
+                                            after_cfg,
+                                            prefix,
+                                            cfg,
+                                            mark,
+                                            "cfg(build)"
+                                        )
+                                    }
                             } else {
                                 Err(ParseError::Unexpected)
                             }
@@ -167,6 +181,12 @@ pub fn parse_attr_end(
                                 if super::cfg_has_theorem(cfg) {
                                     let next_mark = if mark == 1u32 { 1u32 } else { 3u32 }
                                     parse_item(k, cfg, next_mark, rest, prefix)
+                                } else {
+                                    drop_item(k, rest, prefix)
+                                }
+                            } else if name == "cfg(build)" {
+                                if super::cfg_has_build(cfg) {
+                                    parse_item(k, cfg, mark, rest, prefix)
                                 } else {
                                     drop_item(k, rest, prefix)
                                 }
@@ -232,6 +252,8 @@ pub fn parse_item_at(
                 } else {
                     parse_impl(k, tokens, prefix, cfg)
                 }
+            } else if code == 61u32 {
+                parse_trait(k, tokens, prefix, is_pub)
             } else if code == 54u32 {
                 parse_type_alias(k, tokens, prefix, is_pub)
             } else if code == 50u32 {
@@ -259,6 +281,7 @@ pub fn program_contents(item: Surf): Option[Surf] {
         Surf::SField(_, _, _) { None }
         Surf::SFn(_, _, _, _, _, _, _, _) { None }
         Surf::SImpl(_, _, _, _) { None }
+        Surf::STrait(_, _, _, _, _) { None }
         Surf::SExtern(_, _, _, _, _, _, _) { None }
         Surf::SParam(_, _, _, _, _) { None }
         Surf::SBlock(_, _, _) { None }

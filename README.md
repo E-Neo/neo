@@ -127,7 +127,10 @@ themselves. Normal `neo build` skips disabled test/theorem modules before
 loading their files. `neo lint` parses every cfg-enabled item so test and proof
 modules are checked for syntax and lint findings too. Standalone files
 named `theorems.neo` are parsed in proof-module context by `neo lint`, so
-their private proof helpers are analyzed directly.
+their private proof helpers are analyzed directly. The internal
+`#[cfg(build)]` gate keeps the trait-expansion engine in the native compiler
+build while excluding it from the generated test program's self-compile
+footprint.
 
 `neo lint` analyzes proof declarations and reports unreachable private proof
 helpers (`unused-proof`), duplicate theorem statements
@@ -137,6 +140,18 @@ only elaboration and kernel proof terms; it does not run lint.
 `neo verify --summary` prints the number of theorem modules, theorems, and
 proof helpers. For the compiler verification targets use
 `neo verify --summary --manifest src/verify_targets.manifest`.
+
+Static traits are expanded before ordinary name resolution. Trait
+declarations list method signatures, `impl Trait[Type]` blocks provide static
+implementations, and bounded generic parameters such as `[T: Eq]` receive
+implicit dictionary parameters filled from the concrete type argument at each
+call site. Inherent methods take precedence over trait aliases, duplicate
+impls and missing impls are rejected, and trait-qualified calls can select an
+implementation explicitly. Trait declarations are not runtime values, and no
+trait objects or associated types are part of this layer. The runtime std
+trait module in `src/std/traits.neo` defines `Eq` and `Ord` plus concrete
+instances for `U32`, `Bool`, and `Nat`, with bounded generic helpers exercised
+by the co-located std tests.
 
 Runtime standard-library helpers live under `src/std` and expose surface
 modules for Boolean selectors, U32 comparison wrappers, Nat, List, Option,

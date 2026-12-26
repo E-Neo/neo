@@ -1,0 +1,711 @@
+// Static trait expansion.
+//
+// Traits and their impls are lowered before ordinary resolution:
+//   * trait declarations are recorded and removed;
+//   * impl Trait[Ty] blocks become inherent impls with trait-qualified method
+//     names, plus an unqualified alias when no inherent method shadows it;
+//   * bounded generic parameters get implicit dictionary function parameters;
+//   * calls on bounded type variables go through those dictionaries.
+//
+// The lowered program uses only existing surface forms, so the kernel and
+// code generator need no trait-specific cases.
+
+use super::super::frontend::entry
+use super::super::frontend::position
+use super::super::frontend::position::Span
+use super::super::frontend::surface
+use super::super::frontend::surface::Surf
+use super::super::frontend::resolve
+use list_reverse
+use super::ElabError
+
+pub enum TraitInfo { TraitEntry(String, Surf) }
+
+pub enum FnSig { FnSigEntry(String, List[Surf], List[Surf]) }
+
+pub enum BoundInfo { BoundEntry(String, String, Surf) }
+
+pub enum VarInfo { VarEntry(String, String) }
+
+pub fn path_join(prefix: String, name: String): String {
+    if prefix == "" { name } else { prefix.concat("::").concat(name) }
+}
+
+pub fn sanitize(value: String): String { sanitize_go(1000u32, value, 0u32, "") }
+
+pub fn sanitize_go(fuel: U32, value: String, index: U32, acc: String): String {
+    if fuel == 0u32 {
+        acc
+    } else if index >= value.length() {
+        acc
+    } else if index + 1u32 < value.length() {
+        if value.slice(index, index + 2u32) == "::" {
+            sanitize_go(fuel - 1u32, value, index + 2u32, acc.concat("__"))
+        } else {
+            sanitize_go(
+                fuel - 1u32,
+                value,
+                index + 1u32,
+                acc.concat(value.slice(index, index + 1u32))
+            )
+        }
+    } else {
+        sanitize_go(fuel - 1u32, value, index + 1u32, acc.concat(value.slice(index, index + 1u32)))
+    }
+}
+
+pub fn trait_method_symbol(trait_name: String, method: String): String {
+    "__trait_".concat(sanitize(trait_name)).concat("_").concat(method)
+}
+
+pub fn dict_param_name(trait_name: String, method: String, tyvar: String): String {
+    ("__dict$".concat(sanitize(trait_name)).concat("$").concat(method).concat("$").concat(tyvar))
+}
+
+pub fn has_sep(fuel: U32, value: String, index: U32): Bool {
+    if fuel == 0u32 {
+        False
+    } else if index + 1u32 >= value.length() {
+        False
+    } else if value.slice(index, index + 2u32) == "::" {
+        True
+    } else {
+        has_sep(fuel - 1u32, value, index + 1u32)
+    }
+}
+
+pub fn resolve_trait_path(
+    module: String,
+    ref_name: String,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias]
+): Option[String] {
+    let candidates: List[String] = if has_sep(1000u32, ref_name, 0u32) {
+        Cons(ref_name, Cons(path_join(module, ref_name), Nil))
+    } else {
+        if resolve::decls::find_alias(module, ref_name, aliases) is
+            Some(target) {
+                Cons(target, Cons(path_join(module, ref_name), Nil))
+            }
+            None { Cons(path_join(module, ref_name), Cons(ref_name, Nil)) }
+    }
+    find_trait_candidate(candidates, traits)
+}
+
+pub fn find_trait_candidate(candidates: List[String], traits: List[TraitInfo]): Option[String] {
+    if candidates is
+        Nil { None }
+        Cons(candidate, rest) {
+            if find_trait_by_name(candidate, traits) is
+                Some(_) { Some(candidate) }
+                None { find_trait_candidate(rest, traits) }
+        }
+}
+
+pub fn find_trait_by_name(name: String, traits: List[TraitInfo]): Option[Surf] {
+    if traits is
+        Nil { None }
+        Cons(info, rest) {
+            if info is
+                TraitInfo::TraitEntry(other, surf) {
+                    if other == name { Some(surf) } else { find_trait_by_name(name, rest) }
+                }
+        }
+}
+
+pub fn find_trait_surf(
+    module: String,
+    ref_name: String,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias]
+): Option[Surf] {
+    if resolve_trait_path(module, ref_name, traits, aliases) is
+        Some(full) {
+            find_trait_by_name(full, traits)
+        }
+        None { None }
+}
+
+pub fn trait_surf_name(surf: Surf): String {
+    if surf is
+        Surf::STrait(_, name, _, _, _) { name }
+        Surf::SNil { "" }
+        Surf::SCons(_, _) { "" }
+        Surf::ONone { "" }
+        Surf::OSome(_) { "" }
+        Surf::SProgram(_) { "" }
+        Surf::SMod(_, _, _, _) { "" }
+        Surf::SUse(_, _, _, _) { "" }
+        Surf::SUseName(_, _, _) { "" }
+        Surf::SUseGlob(_, _) { "" }
+        Surf::SUseGroup(_, _, _) { "" }
+        Surf::SEnum(_, _, _, _, _, _) { "" }
+        Surf::SCtor(_, _, _, _) { "" }
+        Surf::SField(_, _, _) { "" }
+        Surf::SFn(_, _, _, _, _, _, _, _) { "" }
+        Surf::SImpl(_, _, _, _) { "" }
+        Surf::SExtern(_, _, _, _, _, _, _) { "" }
+        Surf::SParam(_, _, _, _, _) { "" }
+        Surf::SBlock(_, _, _) { "" }
+        Surf::SBinding(_, _, _, _, _) { "" }
+        Surf::SBinder(_, _, _, _) { "" }
+        Surf::SArm(_, _, _) { "" }
+        Surf::SPatWild(_) { "" }
+        Surf::SPatVar(_, _) { "" }
+        Surf::SPatCtor(_, _, _) { "" }
+        Surf::SVar(_, _) { "" }
+        Surf::SPath(_, _) { "" }
+        Surf::SNum(_, _) { "" }
+        Surf::SNumU32(_, _) { "" }
+        Surf::SStr(_, _) { "" }
+        Surf::SBytes(_, _) { "" }
+        Surf::SType(_, _) { "" }
+        Surf::SProp(_) { "" }
+        Surf::SFnType(_, _, _) { "" }
+        Surf::SFnLam(_, _, _) { "" }
+        Surf::SApp(_, _, _, _) { "" }
+        Surf::SMethod(_, _, _, _, _, _) { "" }
+        Surf::SBin(_, _, _, _) { "" }
+        Surf::SMatch(_, _, _) { "" }
+        Surf::SEq(_, _, _) { "" }
+        Surf::SRefl(_) { "" }
+        Surf::SAscribe(_, _, _) { "" }
+        Surf::SParen(_, _) { "" }
+        Surf::SAssert(_, _, _) { "" }
+}
+
+pub fn trait_surf_params(surf: Surf): List[Surf] {
+    if surf is
+        Surf::STrait(_, _, _, params, _) { surface::to_list(1000, params) }
+        Surf::SNil { Nil }
+        Surf::SCons(_, _) { Nil }
+        Surf::ONone { Nil }
+        Surf::OSome(_) { Nil }
+        Surf::SProgram(_) { Nil }
+        Surf::SMod(_, _, _, _) { Nil }
+        Surf::SUse(_, _, _, _) { Nil }
+        Surf::SUseName(_, _, _) { Nil }
+        Surf::SUseGlob(_, _) { Nil }
+        Surf::SUseGroup(_, _, _) { Nil }
+        Surf::SEnum(_, _, _, _, _, _) { Nil }
+        Surf::SCtor(_, _, _, _) { Nil }
+        Surf::SField(_, _, _) { Nil }
+        Surf::SFn(_, _, _, _, _, _, _, _) { Nil }
+        Surf::SImpl(_, _, _, _) { Nil }
+        Surf::SExtern(_, _, _, _, _, _, _) { Nil }
+        Surf::SParam(_, _, _, _, _) { Nil }
+        Surf::SBlock(_, _, _) { Nil }
+        Surf::SBinding(_, _, _, _, _) { Nil }
+        Surf::SBinder(_, _, _, _) { Nil }
+        Surf::SArm(_, _, _) { Nil }
+        Surf::SPatWild(_) { Nil }
+        Surf::SPatVar(_, _) { Nil }
+        Surf::SPatCtor(_, _, _) { Nil }
+        Surf::SVar(_, _) { Nil }
+        Surf::SPath(_, _) { Nil }
+        Surf::SNum(_, _) { Nil }
+        Surf::SNumU32(_, _) { Nil }
+        Surf::SStr(_, _) { Nil }
+        Surf::SBytes(_, _) { Nil }
+        Surf::SType(_, _) { Nil }
+        Surf::SProp(_) { Nil }
+        Surf::SFnType(_, _, _) { Nil }
+        Surf::SFnLam(_, _, _) { Nil }
+        Surf::SApp(_, _, _, _) { Nil }
+        Surf::SMethod(_, _, _, _, _, _) { Nil }
+        Surf::SBin(_, _, _, _) { Nil }
+        Surf::SMatch(_, _, _) { Nil }
+        Surf::SEq(_, _, _) { Nil }
+        Surf::SRefl(_) { Nil }
+        Surf::SAscribe(_, _, _) { Nil }
+        Surf::SParen(_, _) { Nil }
+        Surf::SAssert(_, _, _) { Nil }
+}
+
+pub fn trait_surf_methods(surf: Surf): List[Surf] {
+    if surf is
+        Surf::STrait(_, _, _, _, methods) { surface::to_list(1000, methods) }
+        Surf::SNil { Nil }
+        Surf::SCons(_, _) { Nil }
+        Surf::ONone { Nil }
+        Surf::OSome(_) { Nil }
+        Surf::SProgram(_) { Nil }
+        Surf::SMod(_, _, _, _) { Nil }
+        Surf::SUse(_, _, _, _) { Nil }
+        Surf::SUseName(_, _, _) { Nil }
+        Surf::SUseGlob(_, _) { Nil }
+        Surf::SUseGroup(_, _, _) { Nil }
+        Surf::SEnum(_, _, _, _, _, _) { Nil }
+        Surf::SCtor(_, _, _, _) { Nil }
+        Surf::SField(_, _, _) { Nil }
+        Surf::SFn(_, _, _, _, _, _, _, _) { Nil }
+        Surf::SImpl(_, _, _, _) { Nil }
+        Surf::SExtern(_, _, _, _, _, _, _) { Nil }
+        Surf::SParam(_, _, _, _, _) { Nil }
+        Surf::SBlock(_, _, _) { Nil }
+        Surf::SBinding(_, _, _, _, _) { Nil }
+        Surf::SBinder(_, _, _, _) { Nil }
+        Surf::SArm(_, _, _) { Nil }
+        Surf::SPatWild(_) { Nil }
+        Surf::SPatVar(_, _) { Nil }
+        Surf::SPatCtor(_, _, _) { Nil }
+        Surf::SVar(_, _) { Nil }
+        Surf::SPath(_, _) { Nil }
+        Surf::SNum(_, _) { Nil }
+        Surf::SNumU32(_, _) { Nil }
+        Surf::SStr(_, _) { Nil }
+        Surf::SBytes(_, _) { Nil }
+        Surf::SType(_, _) { Nil }
+        Surf::SProp(_) { Nil }
+        Surf::SFnType(_, _, _) { Nil }
+        Surf::SFnLam(_, _, _) { Nil }
+        Surf::SApp(_, _, _, _) { Nil }
+        Surf::SMethod(_, _, _, _, _, _) { Nil }
+        Surf::SBin(_, _, _, _) { Nil }
+        Surf::SMatch(_, _, _) { Nil }
+        Surf::SEq(_, _, _) { Nil }
+        Surf::SRefl(_) { Nil }
+        Surf::SAscribe(_, _, _) { Nil }
+        Surf::SParen(_, _) { Nil }
+        Surf::SAssert(_, _, _) { Nil }
+}
+
+pub fn find_method(methods: List[Surf], name: String): Option[Surf] {
+    if methods is
+        Nil { None }
+        Cons(method, rest) {
+            if method is
+                Surf::SFn(_, _, _, other, _, _, _, _) {
+                    if other == name { Some(method) } else { find_method(rest, name) }
+                }
+            else {
+                find_method(rest, name)
+            }
+        }
+}
+
+pub fn sf_list(values: List[Surf]): Surf {
+    if values is
+        Nil { Surf::SNil }
+        Cons(value, rest) { Surf::SCons(value, sf_list(rest)) }
+}
+
+pub fn collect_traits(fuel: U32, items: List[Surf], acc: List[TraitInfo]): List[TraitInfo] {
+    if fuel == 0u32 {
+        list_reverse[TraitInfo](acc, Nil)
+    } else if items is
+        Nil {
+            list_reverse[TraitInfo](acc, Nil)
+        }
+        Cons(item, rest) {
+            if item is
+                Surf::STrait(_, name, _, _, _) {
+                    collect_traits(fuel - 1u32, rest, Cons(TraitInfo::TraitEntry(name, item), acc))
+                }
+                Surf::SProgram(inner) {
+                    collect_traits(
+                        fuel - 1u32,
+                        rest,
+                        collect_traits(fuel - 1u32, surface::to_list(4000, inner), acc)
+                    )
+                }
+            else {
+                collect_traits(fuel - 1u32, rest, acc)
+            }
+        }
+}
+
+pub fn type_ref_name(ty: Surf): Option[String] {
+    if ty is
+        Surf::SVar(_, name) { Some(name) }
+        Surf::SPath(_, name) { Some(name) }
+        Surf::SParen(_, inner) { type_ref_name(inner) }
+    else { None }
+}
+
+pub fn subst_type(fuel: U32, span: Span, ty: Surf, from: String, to: Surf): Surf {
+    if fuel == 0u32 { ty } else if ty is
+        Surf::SVar(_, name) { if name == from { to } else { ty } }
+        Surf::SApp(s, head, implicit, args) {
+            Surf::SApp(
+                s,
+                subst_type(fuel - 1u32, span, head, from, to),
+                sf_list(
+                    subst_type_list(fuel - 1u32, surface::to_list(1000, implicit), from, to, Nil)
+                ),
+                sf_list(subst_type_list(fuel - 1u32, surface::to_list(1000, args), from, to, Nil))
+            )
+        }
+        Surf::SParen(s, inner) {
+            Surf::SParen(s, subst_type(fuel - 1u32, span, inner, from, to))
+        }
+    else {
+        ty
+    }
+}
+
+pub fn subst_type_list(
+    fuel: U32,
+    values: List[Surf],
+    from: String,
+    to: Surf,
+    acc: List[Surf]
+): List[Surf] {
+    if fuel == 0u32 {
+        list_reverse[Surf](acc, Nil)
+    } else if values is
+        Nil {
+            list_reverse[Surf](acc, Nil)
+        }
+        Cons(value, rest) {
+            subst_type_list(
+                fuel - 1u32,
+                rest,
+                from,
+                to,
+                Cons(subst_type(fuel - 1u32, Span::SNone, value, from, to), acc)
+            )
+        }
+}
+
+pub fn first_trait_param(surf: Surf): Option[String] {
+    let params = trait_surf_params(surf)
+    if params is
+        Nil { None }
+        Cons(param, _) {
+            if param is
+                Surf::SParam(_, name, _, _, _) { Some(name) }
+            else { None }
+        }
+}
+
+pub fn dict_method_type(span: Span, trait_surf: Surf, method_surf: Surf, tyvar: String): Surf {
+    if first_trait_param(trait_surf) is
+        Some(trait_param) {
+            let target = Surf::SVar(span, tyvar)
+            if method_surf is
+                Surf::SFn(s, _, _, _, _, params, ret, _) {
+                    let binders = method_binders(
+                        1000,
+                        surface::to_list(1000, params),
+                        trait_param,
+                        target,
+                        Nil
+                    )
+                    Surf::SFnType(
+                        span,
+                        sf_list(binders),
+                        subst_type(1000u32, span, ret, trait_param, target)
+                    )
+                }
+            else {
+                Surf::SFnType(span, Surf::SNil, Surf::SVar(span, "Unit"))
+            }
+        }
+    else {
+        Surf::SFnType(span, Surf::SNil, Surf::SVar(span, "Bool"))
+    }
+}
+
+pub fn method_binders(
+    fuel: U32,
+    params: List[Surf],
+    trait_param: String,
+    target: Surf,
+    acc: List[Surf]
+): List[Surf] {
+    if fuel == 0u32 {
+        list_reverse[Surf](acc, Nil)
+    } else if params is
+        Nil {
+            list_reverse[Surf](acc, Nil)
+        }
+        Cons(param, rest) {
+            if param is
+                Surf::SParam(s, name, ty, _, _) {
+                    method_binders(
+                        fuel - 1u32,
+                        rest,
+                        trait_param,
+                        target,
+                        Cons(
+                            Surf::SBinder(
+                                s,
+                                name,
+                                subst_type(1000u32, s, ty, trait_param, target),
+                                False
+                            ),
+                            acc
+                        )
+                    )
+                }
+            else {
+                method_binders(fuel - 1u32, rest, trait_param, target, acc)
+            }
+        }
+}
+
+pub fn collect_bounds(
+    fuel: U32,
+    module: String,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    params: List[Surf],
+    acc: List[BoundInfo]
+): List[BoundInfo] {
+    if fuel == 0u32 {
+        list_reverse[BoundInfo](acc, Nil)
+    } else if params is
+        Nil {
+            list_reverse[BoundInfo](acc, Nil)
+        }
+        Cons(param, rest) {
+            if param is
+                Surf::SParam(_, name, ty, implicit, _) {
+                    if implicit {
+                        if type_ref_name(ty) is
+                            Some(ref_name) {
+                                if find_trait_surf(
+                                    module,
+                                    ref_name,
+                                    traits,
+                                    aliases
+                                ) is
+                                    Some(trait_surf) {
+                                        collect_bounds(
+                                            fuel - 1u32,
+                                            module,
+                                            traits,
+                                            aliases,
+                                            rest,
+                                            Cons(
+                                                BoundInfo::BoundEntry(
+                                                    name,
+                                                    trait_surf_name(trait_surf),
+                                                    trait_surf
+                                                ),
+                                                acc
+                                            )
+                                        )
+                                    }
+                                else {
+                                    collect_bounds(fuel - 1u32, module, traits, aliases, rest, acc)
+                                }
+                            }
+                        else {
+                            collect_bounds(fuel - 1u32, module, traits, aliases, rest, acc)
+                        }
+                    } else {
+                        collect_bounds(fuel - 1u32, module, traits, aliases, rest, acc)
+                    }
+                }
+            else {
+                collect_bounds(fuel - 1u32, module, traits, aliases, rest, acc)
+            }
+        }
+}
+
+pub fn transform_params(
+    fuel: U32,
+    span: Span,
+    module: String,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    params: List[Surf],
+    acc: List[Surf]
+): List[Surf] {
+    if fuel == 0u32 {
+        list_reverse[Surf](acc, Nil)
+    } else if params is
+        Nil {
+            list_reverse[Surf](acc, Nil)
+        }
+        Cons(param, rest) {
+            if param is
+                Surf::SParam(s, name, ty, implicit, mode) {
+                    if implicit {
+                        if type_ref_name(ty) is
+                            Some(ref_name) {
+                                if find_trait_surf(
+                                    module,
+                                    ref_name,
+                                    traits,
+                                    aliases
+                                ) is
+                                    Some(trait_surf) {
+                                        let ty_param: Surf = Surf::SParam(
+                                            s,
+                                            name,
+                                            Surf::SType(s, 0u32),
+                                            True,
+                                            mode
+                                        )
+                                        let dicts: List[Surf] = dict_params(
+                                            1000,
+                                            s,
+                                            trait_surf,
+                                            name,
+                                            Nil
+                                        )
+                                        let acc2: List[Surf] = Cons(ty_param, acc)
+                                        transform_params(
+                                            fuel - 1u32,
+                                            span,
+                                            module,
+                                            traits,
+                                            aliases,
+                                            rest,
+                                            dicts.append(acc2)
+                                        )
+                                    }
+                                else {
+                                    transform_params(
+                                        fuel - 1u32,
+                                        span,
+                                        module,
+                                        traits,
+                                        aliases,
+                                        rest,
+                                        Cons(param, acc)
+                                    )
+                                }
+                            }
+                        else {
+                            transform_params(
+                                fuel - 1u32,
+                                span,
+                                module,
+                                traits,
+                                aliases,
+                                rest,
+                                Cons(param, acc)
+                            )
+                        }
+                    } else {
+                        transform_params(
+                            fuel - 1u32,
+                            span,
+                            module,
+                            traits,
+                            aliases,
+                            rest,
+                            Cons(param, acc)
+                        )
+                    }
+                }
+            else {
+                transform_params(fuel - 1u32, span, module, traits, aliases, rest, Cons(param, acc))
+            }
+        }
+}
+
+pub fn dict_params(
+    fuel: U32,
+    span: Span,
+    trait_surf: Surf,
+    tyvar: String,
+    acc: List[Surf]
+): List[Surf] {
+    if fuel == 0u32 {
+        acc
+    } else {
+        let methods = trait_surf_methods(trait_surf)
+        dict_params_methods(
+            fuel - 1u32,
+            span,
+            trait_surf,
+            trait_surf_name(trait_surf),
+            tyvar,
+            methods,
+            acc
+        )
+    }
+}
+
+pub fn dict_params_methods(
+    fuel: U32,
+    span: Span,
+    trait_surf: Surf,
+    trait_name: String,
+    tyvar: String,
+    methods: List[Surf],
+    acc: List[Surf]
+): List[Surf] {
+    if fuel == 0u32 { acc } else if methods is
+        Nil { acc }
+        Cons(method, rest) {
+            if method is
+                Surf::SFn(ms, _, _, mname, _, _, _, _) {
+                    let dict = Surf::SParam(
+                        ms,
+                        dict_param_name(trait_name, mname, tyvar),
+                        dict_method_type(ms, trait_surf, method, tyvar),
+                        True,
+                        0u32
+                    )
+                    dict_params_methods(
+                        fuel - 1u32,
+                        span,
+                        trait_surf,
+                        trait_name,
+                        tyvar,
+                        rest,
+                        Cons(dict, acc)
+                    )
+                }
+            else {
+                dict_params_methods(fuel - 1u32, span, trait_surf, trait_name, tyvar, rest, acc)
+            }
+        }
+}
+
+pub fn collect_var_infos(
+    fuel: U32,
+    bounds: List[BoundInfo],
+    params: List[Surf],
+    acc: List[VarInfo]
+): List[VarInfo] {
+    if fuel == 0u32 {
+        list_reverse[VarInfo](acc, Nil)
+    } else if params is
+        Nil {
+            list_reverse[VarInfo](acc, Nil)
+        }
+        Cons(param, rest) {
+            if param is
+                Surf::SParam(_, name, ty, implicit, _) {
+                    if implicit {
+                        collect_var_infos(fuel - 1u32, bounds, rest, acc)
+                    } else if type_ref_name(ty) is
+                        Some(tv) {
+                            if bound_has_tyvar(tv, bounds) {
+                                collect_var_infos(
+                                    fuel - 1u32,
+                                    bounds,
+                                    rest,
+                                    Cons(VarInfo::VarEntry(name, tv), acc)
+                                )
+                            } else {
+                                collect_var_infos(fuel - 1u32, bounds, rest, acc)
+                            }
+                        }
+                    else {
+                        collect_var_infos(fuel - 1u32, bounds, rest, acc)
+                    }
+                }
+            else {
+                collect_var_infos(fuel - 1u32, bounds, rest, acc)
+            }
+        }
+}
+
+pub fn bound_has_tyvar(tyvar: String, bounds: List[BoundInfo]): Bool {
+    if bounds is
+        Nil { False }
+        Cons(info, rest) {
+            if info is
+                BoundInfo::BoundEntry(tv, _, _) {
+                    if tv == tyvar { True } else { bound_has_tyvar(tyvar, rest) }
+                }
+        }
+}

@@ -1,0 +1,1000 @@
+// Trait dictionary lookup and call-site rewriting helpers.
+
+use super::super::frontend::position::Span
+use super::super::frontend::surface
+use super::super::frontend::surface::Surf
+use super::super::frontend::resolve
+use list_reverse
+use super::ElabError
+use super::trait_support
+use super::trait_support::BoundInfo
+use super::trait_support::FnSig
+use super::trait_support::TraitInfo
+use super::trait_support::VarInfo
+
+pub enum SplitPath { SplitEntry(String, String) }
+
+fn path_join(prefix: String, name: String): String {
+    if prefix == "" { name } else { prefix.concat("::").concat(name) }
+}
+
+fn parent_path(value: String): String {
+    if resolve::paths::last_sep(value) is
+        None { "" }
+        Some(index) { value.slice(0u32, index) }
+    else { "" }
+}
+
+fn sf_list(values: List[Surf]): Surf {
+    if values is
+        Nil { Surf::SNil }
+        Cons(value, rest) { Surf::SCons(value, sf_list(rest)) }
+}
+
+pub fn split_qualified(value: String): Option[SplitPath] {
+    if resolve::paths::last_sep(value) is
+        Some(index) {
+            Some(
+                SplitPath::SplitEntry(
+                    value.slice(0u32, index),
+                    value.slice(index + 2u32, value.length())
+                )
+            )
+        }
+        None { None }
+}
+
+pub fn find_var_info(name: String, vars: List[VarInfo]): Option[String] {
+    if vars is
+        Nil { None }
+        Cons(info, rest) {
+            if info is
+                VarInfo::VarEntry(other, tv) {
+                    if other == name { Some(tv) } else { find_var_info(name, rest) }
+                }
+        }
+}
+
+fn find_bound(tyvar: String, trait_name: String, bounds: List[BoundInfo]): Option[BoundInfo] {
+    if bounds is
+        Nil { None }
+        Cons(info, rest) {
+            if info is
+                BoundInfo::BoundEntry(tv, tn, _) {
+                    if tv == tyvar {
+                        if tn == trait_name {
+                            Some(info)
+                        } else {
+                            find_bound(tyvar, trait_name, rest)
+                        }
+                    } else {
+                        find_bound(tyvar, trait_name, rest)
+                    }
+                }
+        }
+}
+
+pub fn dict_for_method(tyvar: String, method: String, bounds: List[BoundInfo]): Option[String] {
+    if bounds is
+        Nil { None }
+        Cons(info, rest) {
+            if info is
+                BoundInfo::BoundEntry(tv, trait_name, trait_surf) {
+                    if tv == tyvar {
+                        if trait_support::find_method(
+                            trait_support::trait_surf_methods(trait_surf),
+                            method
+                        ) is
+                            Some(_) {
+                                Some(trait_support::dict_param_name(trait_name, method, tyvar))
+                            }
+                        else {
+                            dict_for_method(tyvar, method, rest)
+                        }
+                    } else {
+                        dict_for_method(tyvar, method, rest)
+                    }
+                }
+        }
+}
+
+fn dict_for_method_named(
+    tyvar: String,
+    trait_name: String,
+    method: String,
+    bounds: List[BoundInfo]
+): Option[String] {
+    if find_bound(tyvar, trait_name, bounds) is
+        Some(info) {
+            if info is
+                BoundInfo::BoundEntry(_, _, trait_surf) {
+                    if trait_support::find_method(
+                        trait_support::trait_surf_methods(trait_surf),
+                        method
+                    ) is
+                        Some(_) {
+                            Some(trait_support::dict_param_name(trait_name, method, tyvar))
+                        }
+                    else {
+                        None
+                    }
+                }
+        }
+    else {
+        None
+    }
+}
+
+fn find_sig_candidate(name: String, sigs: List[FnSig]): Option[FnSig] {
+    if sigs is
+        Nil { None }
+        Cons(sig, rest) {
+            if sig is
+                FnSig::FnSigEntry(other, _, _) {
+                    if other == name { Some(sig) } else { find_sig_candidate(name, rest) }
+                }
+        }
+}
+
+fn find_callee_plain(module: String, name: String, sigs: List[FnSig]): Option[FnSig] {
+    if find_sig_candidate(path_join(module, name), sigs) is
+        Some(sig) { Some(sig) }
+        None { find_sig_candidate(name, sigs) }
+}
+
+pub fn find_callee(
+    module: String,
+    name: String,
+    aliases: List[resolve::Alias],
+    sigs: List[FnSig]
+): Option[FnSig] {
+    if resolve::decls::find_alias(module, name, aliases) is
+        Some(target) {
+            if find_sig_candidate(target, sigs) is
+                Some(sig) {
+                    Some(sig)
+                }
+            else {
+                find_callee_plain(module, name, sigs)
+            }
+        }
+    else {
+        find_callee_plain(module, name, sigs)
+    }
+}
+
+fn arg_at(fuel: U32, args: List[Surf], index: U32): Option[Surf] {
+    if fuel == 0u32 { None } else if args is
+        Nil { None }
+        Cons(arg, rest) {
+            if index == 0u32 { Some(arg) } else { arg_at(fuel - 1u32, rest, index - 1u32) }
+        }
+}
+
+fn param_index_of_tyvar(fuel: U32, params: List[Surf], tyvar: String, index: U32): Option[U32] {
+    if fuel == 0u32 { None } else if params is
+        Nil { None }
+        Cons(param, rest) {
+            if param is
+                Surf::SParam(_, _, ty, implicit, _) {
+                    if implicit {
+                        param_index_of_tyvar(fuel - 1u32, rest, tyvar, index)
+                    } else if trait_support::type_ref_name(ty) is
+                        Some(tv) {
+                            if tv == tyvar {
+                                Some(index)
+                            } else {
+                                param_index_of_tyvar(fuel - 1u32, rest, tyvar, index + 1u32)
+                            }
+                        }
+                    else {
+                        param_index_of_tyvar(fuel - 1u32, rest, tyvar, index + 1u32)
+                    }
+                }
+            else {
+                param_index_of_tyvar(fuel - 1u32, rest, tyvar, index)
+            }
+        }
+}
+
+fn expr_var_name(value: Surf): Option[String] {
+    if value is
+        Surf::SVar(_, name) { Some(name) }
+        Surf::SParen(_, inner) { expr_var_name(inner) }
+    else { None }
+}
+
+fn bound_dict_args(
+    fuel: U32,
+    span: Span,
+    trait_name: String,
+    trait_surf: Surf,
+    tyvar: String,
+    acc: List[Surf]
+): List[Surf] {
+    if fuel == 0u32 {
+        acc
+    } else {
+        bound_dict_args_go(
+            fuel - 1u32,
+            span,
+            trait_name,
+            tyvar,
+            trait_support::trait_surf_methods(trait_surf),
+            acc
+        )
+    }
+}
+
+fn bound_dict_args_go(
+    fuel: U32,
+    span: Span,
+    trait_name: String,
+    tyvar: String,
+    methods: List[Surf],
+    acc: List[Surf]
+): List[Surf] {
+    if fuel == 0u32 { acc } else if methods is
+        Nil { acc }
+        Cons(method, rest) {
+            if method is
+                Surf::SFn(_, _, _, mname, _, _, _, _) {
+                    bound_dict_args_go(
+                        fuel - 1u32,
+                        span,
+                        trait_name,
+                        tyvar,
+                        rest,
+                        acc
+                            .append(
+                            Cons(
+                                Surf::SVar(
+                                    span,
+                                    trait_support::dict_param_name(trait_name, mname, tyvar)
+                                ),
+                                Nil
+                            )
+                        )
+                    )
+                }
+            else {
+                bound_dict_args_go(fuel - 1u32, span, trait_name, tyvar, rest, acc)
+            }
+        }
+}
+
+fn make_call_implicits_go(
+    fuel: U32,
+    span: Span,
+    callee_module: String,
+    module: String,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    implicit_params: List[Surf],
+    explicit_params: List[Surf],
+    args: List[Surf],
+    vars: List[VarInfo],
+    bounds: List[BoundInfo],
+    acc: List[Surf]
+): Result[Option[List[Surf]], ElabError] {
+    if fuel == 0u32 { Ok(None) } else if implicit_params is
+        Nil { Ok(Some(acc)) }
+        Cons(param, rest) {
+            if param is
+                Surf::SParam(_, tv, ty, implicit, _) {
+                    if implicit {
+                        if trait_support::type_ref_name(ty) is
+                            Some(ref_name) {
+                                if trait_support::find_trait_surf(
+                                    callee_module,
+                                    ref_name,
+                                    traits,
+                                    aliases
+                                ) is
+                                    Some(trait_surf) {
+                                        let trait_name = trait_support::trait_surf_name(trait_surf)
+                                        if param_index_of_tyvar(
+                                            1000u32,
+                                            explicit_params,
+                                            tv,
+                                            0u32
+                                        ) is
+                                            Some(index) {
+                                                if arg_at(1000u32, args, index) is
+                                                    Some(arg) {
+                                                        if expr_var_name(arg) is
+                                                            Some(arg_name) {
+                                                                if find_var_info(
+                                                                    arg_name,
+                                                                    vars
+                                                                ) is
+                                                                    Some(caller_tv) {
+                                                                        if find_bound(
+                                                                            caller_tv,
+                                                                            trait_name,
+                                                                            bounds
+                                                                        ) is
+                                                                            Some(_) {
+                                                                                let fresh_acc = (
+                                                                                    acc
+                                                                                        .append(
+                                                                                        Cons(
+                                                                                            Surf::SVar(
+                                                                                                span,
+                                                                                                caller_tv
+                                                                                            ),
+                                                                                            bound_dict_args(
+                                                                                                1000u32,
+                                                                                                span,
+                                                                                                trait_name,
+                                                                                                trait_surf,
+                                                                                                caller_tv,
+                                                                                                Nil
+                                                                                            )
+                                                                                        )
+                                                                                    )
+                                                                                )
+                                                                                make_call_implicits_go(
+                                                                                    fuel - 1u32,
+                                                                                    span,
+                                                                                    callee_module,
+                                                                                    module,
+                                                                                    traits,
+                                                                                    aliases,
+                                                                                    rest,
+                                                                                    explicit_params,
+                                                                                    args,
+                                                                                    vars,
+                                                                                    bounds,
+                                                                                    fresh_acc
+                                                                                )
+                                                                            }
+                                                                        else {
+                                                                            Ok(None)
+                                                                        }
+                                                                    }
+                                                                else {
+                                                                    Ok(None)
+                                                                }
+                                                            }
+                                                        else {
+                                                            Ok(None)
+                                                        }
+                                                    }
+                                                else {
+                                                    Ok(None)
+                                                }
+                                            }
+                                        else {
+                                            Ok(None)
+                                        }
+                                    }
+                                else {
+                                    Ok(None)
+                                }
+                            }
+                        else {
+                            Ok(None)
+                        }
+                    } else {
+                        Ok(None)
+                    }
+                }
+            else {
+                Ok(None)
+            }
+        }
+}
+
+pub fn make_call_implicits(
+    fuel: U32,
+    span: Span,
+    module: String,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    sig: FnSig,
+    args: List[Surf],
+    vars: List[VarInfo],
+    bounds: List[BoundInfo]
+): Result[Option[List[Surf]], ElabError] {
+    if sig is
+        FnSig::FnSigEntry(callee, implicit_params, explicit_params) {
+            if implicit_params is
+                Nil { Ok(None) }
+                Cons(_, _) {
+                    make_call_implicits_go(
+                        fuel,
+                        span,
+                        parent_path(callee),
+                        module,
+                        traits,
+                        aliases,
+                        implicit_params,
+                        explicit_params,
+                        args,
+                        vars,
+                        bounds,
+                        Nil
+                    )
+                }
+        }
+}
+
+pub fn method_sugar(
+    span: Span,
+    receiver: Surf,
+    method: String,
+    args: List[Surf],
+    vars: List[VarInfo],
+    bounds: List[BoundInfo]
+): Option[Surf] {
+    if expr_var_name(receiver) is
+        Some(vname) {
+            if find_var_info(vname, vars) is
+                Some(tyvar) {
+                    if dict_for_method(tyvar, method, bounds) is
+                        Some(dict_name) {
+                            Some(
+                                Surf::SApp(
+                                    span,
+                                    Surf::SVar(span, dict_name),
+                                    Surf::SNil,
+                                    sf_list(Cons(receiver, args))
+                                )
+                            )
+                        }
+                    else {
+                        None
+                    }
+                }
+            else {
+                None
+            }
+        }
+    else {
+        None
+    }
+}
+
+pub fn method_call(
+    span: Span,
+    receiver: Surf,
+    method: String,
+    site: String,
+    implicit: List[Surf],
+    args: List[Surf]
+): Surf { Surf::SMethod(span, receiver, method, site, sf_list(implicit), sf_list(args)) }
+
+fn app_normal_head(
+    fuel: U32,
+    span: Span,
+    module: String,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    sigs: List[FnSig],
+    vars: List[VarInfo],
+    bounds: List[BoundInfo],
+    head: Surf,
+    name: String,
+    args_re: List[Surf]
+): Surf {
+    if find_callee(module, name, aliases, sigs) is
+        Some(sig) {
+            if make_call_implicits(
+                fuel - 1u32,
+                span,
+                module,
+                traits,
+                aliases,
+                sig,
+                args_re,
+                vars,
+                bounds
+            ) is
+                Ok(Some(filled)) {
+                    Surf::SApp(span, head, sf_list(filled), sf_list(args_re))
+                }
+            else {
+                Surf::SApp(span, head, Surf::SNil, sf_list(args_re))
+            }
+        }
+    else {
+        Surf::SApp(span, head, Surf::SNil, sf_list(args_re))
+    }
+}
+
+fn app_normal_nonvar(
+    fuel: U32,
+    span: Span,
+    module: String,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    sigs: List[FnSig],
+    vars: List[VarInfo],
+    bounds: List[BoundInfo],
+    head: Surf,
+    args_re: List[Surf]
+): Surf {
+    if head is
+        Surf::SPath(_, name) {
+            app_normal_head(
+                fuel,
+                span,
+                module,
+                traits,
+                aliases,
+                sigs,
+                vars,
+                bounds,
+                head,
+                name,
+                args_re
+            )
+        }
+    else {
+        Surf::SApp(span, head, Surf::SNil, sf_list(args_re))
+    }
+}
+
+pub fn app_normal(
+    fuel: U32,
+    span: Span,
+    module: String,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    sigs: List[FnSig],
+    vars: List[VarInfo],
+    bounds: List[BoundInfo],
+    head: Surf,
+    implicit_orig: List[Surf],
+    implicit_re: List[Surf],
+    args_orig: List[Surf],
+    args_re: List[Surf]
+): Surf {
+    if implicit_orig is
+        Nil {
+            if head is
+                Surf::SVar(_, name) {
+                    app_normal_head(
+                        fuel,
+                        span,
+                        module,
+                        traits,
+                        aliases,
+                        sigs,
+                        vars,
+                        bounds,
+                        head,
+                        name,
+                        args_re
+                    )
+                }
+            else {
+                app_normal_nonvar(
+                    fuel,
+                    span,
+                    module,
+                    traits,
+                    aliases,
+                    sigs,
+                    vars,
+                    bounds,
+                    head,
+                    args_re
+                )
+            }
+        }
+    else {
+        Surf::SApp(span, head, sf_list(implicit_re), sf_list(args_re))
+    }
+}
+
+pub fn head_is_trait(
+    module: String,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    head: Surf
+): Bool {
+    if head is
+        Surf::SPath(_, path) {
+            if split_qualified(path) is
+                Some(SplitPath::SplitEntry(trait_ref, _)) {
+                    if trait_support::find_trait_surf(
+                        module,
+                        trait_ref,
+                        traits,
+                        aliases
+                    ) is
+                        Some(_) {
+                            True
+                        }
+                    else {
+                        False
+                    }
+                }
+            else {
+                False
+            }
+        }
+    else {
+        False
+    }
+}
+
+fn dict_or_method(
+    span: Span,
+    trait_name: String,
+    method_name: String,
+    first_orig: Surf,
+    first_re: Surf,
+    rest_re: List[Surf],
+    args_re: List[Surf],
+    vars: List[VarInfo],
+    bounds: List[BoundInfo]
+): Surf {
+    if expr_var_name(first_orig) is
+        Some(vname) {
+            if find_var_info(vname, vars) is
+                Some(tyvar) {
+                    if dict_for_method_named(
+                        tyvar,
+                        trait_name,
+                        method_name,
+                        bounds
+                    ) is
+                        Some(dict_name) {
+                            Surf::SApp(
+                                span,
+                                Surf::SVar(span, dict_name),
+                                Surf::SNil,
+                                sf_list(args_re)
+                            )
+                        }
+                    else {
+                        method_call(
+                            span,
+                            first_re,
+                            trait_support::trait_method_symbol(trait_name, method_name),
+                            "",
+                            Nil,
+                            rest_re
+                        )
+                    }
+                }
+            else {
+                method_call(
+                    span,
+                    first_re,
+                    trait_support::trait_method_symbol(trait_name, method_name),
+                    "",
+                    Nil,
+                    rest_re
+                )
+            }
+        }
+    else {
+        method_call(
+            span,
+            first_re,
+            trait_support::trait_method_symbol(trait_name, method_name),
+            "",
+            Nil,
+            rest_re
+        )
+    }
+}
+
+fn app_qualified_known(
+    fuel: U32,
+    span: Span,
+    module: String,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    sigs: List[FnSig],
+    vars: List[VarInfo],
+    bounds: List[BoundInfo],
+    trait_surf: Surf,
+    method_name: String,
+    head: Surf,
+    implicit_orig: List[Surf],
+    implicit_re: List[Surf],
+    args_orig: List[Surf],
+    args_re: List[Surf]
+): Surf {
+    if trait_support::find_method(
+        trait_support::trait_surf_methods(trait_surf),
+        method_name
+    ) is
+        None {
+            app_normal(
+                fuel - 1u32,
+                span,
+                module,
+                traits,
+                aliases,
+                sigs,
+                vars,
+                bounds,
+                head,
+                implicit_orig,
+                implicit_re,
+                args_orig,
+                args_re
+            )
+        }
+    else {
+        app_qualified_args(
+            fuel,
+            span,
+            module,
+            traits,
+            aliases,
+            sigs,
+            vars,
+            bounds,
+            trait_surf,
+            method_name,
+            head,
+            implicit_orig,
+            implicit_re,
+            args_orig,
+            args_re
+        )
+    }
+}
+
+fn app_qualified_args(
+    fuel: U32,
+    span: Span,
+    module: String,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    sigs: List[FnSig],
+    vars: List[VarInfo],
+    bounds: List[BoundInfo],
+    trait_surf: Surf,
+    method_name: String,
+    head: Surf,
+    implicit_orig: List[Surf],
+    implicit_re: List[Surf],
+    args_orig: List[Surf],
+    args_re: List[Surf]
+): Surf {
+    if args_orig is
+        Cons(first_orig, rest_orig) {
+            if args_re is
+                Cons(first_re, rest_re) {
+                    let trait_name = trait_support::trait_surf_name(trait_surf)
+                    dict_or_method(
+                        span,
+                        trait_name,
+                        method_name,
+                        first_orig,
+                        first_re,
+                        rest_re,
+                        args_re,
+                        vars,
+                        bounds
+                    )
+                }
+            else {
+                app_normal(
+                    fuel - 1u32,
+                    span,
+                    module,
+                    traits,
+                    aliases,
+                    sigs,
+                    vars,
+                    bounds,
+                    head,
+                    implicit_orig,
+                    implicit_re,
+                    args_orig,
+                    args_re
+                )
+            }
+        }
+    else {
+        app_normal(
+            fuel - 1u32,
+            span,
+            module,
+            traits,
+            aliases,
+            sigs,
+            vars,
+            bounds,
+            head,
+            implicit_orig,
+            implicit_re,
+            args_orig,
+            args_re
+        )
+    }
+}
+
+fn app_qualified_path(
+    fuel: U32,
+    span: Span,
+    module: String,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    sigs: List[FnSig],
+    vars: List[VarInfo],
+    bounds: List[BoundInfo],
+    head: Surf,
+    path: String,
+    implicit_orig: List[Surf],
+    implicit_re: List[Surf],
+    args_orig: List[Surf],
+    args_re: List[Surf]
+): Surf {
+    if split_qualified(path) is
+        Some(SplitPath::SplitEntry(trait_ref, method_name)) {
+            if trait_support::find_trait_surf(
+                module,
+                trait_ref,
+                traits,
+                aliases
+            ) is
+                Some(trait_surf) {
+                    app_qualified_known(
+                        fuel,
+                        span,
+                        module,
+                        traits,
+                        aliases,
+                        sigs,
+                        vars,
+                        bounds,
+                        trait_surf,
+                        method_name,
+                        head,
+                        implicit_orig,
+                        implicit_re,
+                        args_orig,
+                        args_re
+                    )
+                }
+            else {
+                app_normal(
+                    fuel - 1u32,
+                    span,
+                    module,
+                    traits,
+                    aliases,
+                    sigs,
+                    vars,
+                    bounds,
+                    head,
+                    implicit_orig,
+                    implicit_re,
+                    args_orig,
+                    args_re
+                )
+            }
+        }
+    else {
+        app_normal(
+            fuel - 1u32,
+            span,
+            module,
+            traits,
+            aliases,
+            sigs,
+            vars,
+            bounds,
+            head,
+            implicit_orig,
+            implicit_re,
+            args_orig,
+            args_re
+        )
+    }
+}
+
+fn app_implicit_nil(
+    fuel: U32,
+    span: Span,
+    module: String,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    sigs: List[FnSig],
+    vars: List[VarInfo],
+    bounds: List[BoundInfo],
+    head: Surf,
+    implicit_orig: List[Surf],
+    implicit_re: List[Surf],
+    args_orig: List[Surf],
+    args_re: List[Surf]
+): Surf {
+    if head is
+        Surf::SPath(_, path) {
+            app_qualified_path(
+                fuel,
+                span,
+                module,
+                traits,
+                aliases,
+                sigs,
+                vars,
+                bounds,
+                head,
+                path,
+                implicit_orig,
+                implicit_re,
+                args_orig,
+                args_re
+            )
+        }
+    else {
+        app_normal(
+            fuel - 1u32,
+            span,
+            module,
+            traits,
+            aliases,
+            sigs,
+            vars,
+            bounds,
+            head,
+            implicit_orig,
+            implicit_re,
+            args_orig,
+            args_re
+        )
+    }
+}
+
+pub fn app_call(
+    fuel: U32,
+    span: Span,
+    module: String,
+    traits: List[TraitInfo],
+    aliases: List[resolve::Alias],
+    sigs: List[FnSig],
+    vars: List[VarInfo],
+    bounds: List[BoundInfo],
+    head: Surf,
+    implicit_orig: List[Surf],
+    implicit_re: List[Surf],
+    args_orig: List[Surf],
+    args_re: List[Surf]
+): Surf {
+    if implicit_orig is
+        Nil {
+            app_implicit_nil(
+                fuel,
+                span,
+                module,
+                traits,
+                aliases,
+                sigs,
+                vars,
+                bounds,
+                head,
+                implicit_orig,
+                implicit_re,
+                args_orig,
+                args_re
+            )
+        }
+        Cons(_, _) {
+            app_normal(
+                fuel - 1u32,
+                span,
+                module,
+                traits,
+                aliases,
+                sigs,
+                vars,
+                bounds,
+                head,
+                implicit_orig,
+                implicit_re,
+                args_orig,
+                args_re
+            )
+        }
+}
