@@ -7,34 +7,82 @@ use super::Step
 use super::FileMark
 use super::Token
 
+pub fn eq_u32(a: U32, b: U32): Bool { a == b }
+
+pub fn le_u32(a: U32, b: U32): Bool { a <= b }
+
+pub fn ge_u32(a: U32, b: U32): Bool { a >= b }
+
+pub fn select_bool(cond: Bool, yes: Bool, no: Bool): Bool { if cond { yes } else { no } }
+
+pub fn and_bool(cond: Bool, x: Bool): Bool { select_bool(cond, x, Bool::False) }
+
+pub fn or_bool(cond: Bool, x: Bool): Bool { select_bool(cond, Bool::True, x) }
+
+pub fn select_u32(cond: Bool, yes: U32, no: U32): U32 { if cond { yes } else { no } }
+
 pub fn is_space(byte: U32): Bool {
-    if byte == 32u32 { True } else if byte == 9u32 { True } else { byte == 13u32 }
+    select_bool(
+        eq_u32(byte, 32u32),
+        Bool::True,
+        select_bool(
+            eq_u32(byte, 9u32),
+            Bool::True,
+            select_bool(eq_u32(byte, 13u32), Bool::True, Bool::False)
+        )
+    )
 }
 
-pub fn is_digit(byte: U32): Bool { if byte >= 48u32 { byte <= 57u32 } else { False } }
+pub fn is_digit(byte: U32): Bool {
+    select_bool(ge_u32(byte, 48u32), le_u32(byte, 57u32), Bool::False)
+}
 
-pub fn is_upper(byte: U32): Bool { if byte >= 65u32 { byte <= 90u32 } else { False } }
+pub fn is_upper(byte: U32): Bool {
+    select_bool(ge_u32(byte, 65u32), le_u32(byte, 90u32), Bool::False)
+}
 
-pub fn is_lower(byte: U32): Bool { if byte >= 97u32 { byte <= 122u32 } else { False } }
+pub fn is_lower(byte: U32): Bool {
+    select_bool(ge_u32(byte, 97u32), le_u32(byte, 122u32), Bool::False)
+}
 
 pub fn is_ident_start(byte: U32): Bool {
-    if is_upper(byte) { True } else if is_lower(byte) { True } else { byte == 95u32 }
+    select_bool(
+        is_upper(byte),
+        Bool::True,
+        select_bool(
+            is_lower(byte),
+            Bool::True,
+            select_bool(eq_u32(byte, 95u32), Bool::True, Bool::False)
+        )
+    )
 }
 
 pub fn is_ident_continue(byte: U32): Bool {
-    if is_ident_start(byte) { True } else if is_digit(byte) { True } else { byte == 39u32 }
+    select_bool(
+        is_ident_start(byte),
+        Bool::True,
+        select_bool(
+            is_digit(byte),
+            Bool::True,
+            select_bool(eq_u32(byte, 39u32), Bool::True, Bool::False)
+        )
+    )
 }
 
 pub fn hex_value(byte: U32): U32 {
-    if is_digit(byte) {
-        byte - 48u32
-    } else if byte >= 97u32 {
-        if byte <= 102u32 { byte - 97u32 + 10u32 } else { 16u32 }
-    } else if byte >= 65u32 {
-        if byte <= 70u32 { byte - 65u32 + 10u32 } else { 16u32 }
-    } else {
-        16u32
-    }
+    select_u32(
+        is_digit(byte),
+        byte - 48u32,
+        select_u32(
+            ge_u32(byte, 97u32),
+            select_u32(le_u32(byte, 102u32), byte - 97u32 + 10u32, 16u32),
+            select_u32(
+                ge_u32(byte, 65u32),
+                select_u32(le_u32(byte, 70u32), byte - 65u32 + 10u32, 16u32),
+                16u32
+            )
+        )
+    )
 }
 
 pub fn dec(value: U32): U32 { if value == 0u32 { 0u32 } else { value - 1u32 } }

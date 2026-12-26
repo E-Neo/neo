@@ -1,5 +1,15 @@
 // Verification-mode CLI helpers.
 
+use list_reverse
+
+use frontend::surface::Surf
+use frontend::loader::LoadError
+
+enum ManifestLine {
+    MLSkip
+    MLTarget(Bool, String, String)
+}
+
 fn load_report(e: frontend::loader::LoadError): String {
     if e is
         frontend::loader::LoadError::LCycle(_, path, line, col, line_bytes) {
@@ -43,99 +53,14 @@ fn stop(message: String): IO[Result[U32, IoError]] {
 
 fn fail(message: String): IO[Result[U32, IoError]] { stop("error: ".concat(message)) }
 
-fn proof_finding_text(bytes: Bytes, files: List[String], f: frontend::fmt::lint::Finding): String {
-    if f is
-        frontend::fmt::lint::Finding::FndSpan(span, message) {
-            (
-                frontend::diagnostic::render_diagnostic(
-                    bytes,
-                    files,
-                    frontend::diagnostic::Diagnostic::Diag(
-                        message,
-                        Cons(frontend::diagnostic::Label::Lab(span, "", True), Nil),
-                        Nil
-                    ),
-                    frontend::diagnostic::Severity::SWarning
-                ).concat("\n")
-            )
-        }
-        frontend::fmt::lint::Finding::Fnd(_, _, message) { message.concat("\n") }
-    else { "" }
-}
-
-fn proof_findings_text(
-    bytes: Bytes,
-    files: List[String],
-    findings: List[frontend::fmt::lint::Finding]
-): String {
-    if findings is
-        Nil { "" }
-        Cons(f, rest) {
-            (proof_finding_text(bytes, files, f).concat(proof_findings_text(bytes, files, rest)))
-        }
-}
-
-fn finding_count(fuel: U32, findings: List[frontend::fmt::lint::Finding]): U32 {
-    if fuel == 0u32 { 0u32 } else if findings is
-        Nil { 0u32 }
-        Cons(_, rest) { 1u32 + finding_count(fuel - 1u32, rest) }
-    else { 0u32 }
-}
-
-fn summary_text(surf: frontend::surface::Surf, warnings: U32): String {
-    (
-        frontend::fmt::lint::proof_summary(surf)
-            .concat(", ")
-            .concat(kernel::core::show::show_u32(20u32, warnings))
-            .concat(" warning(s)")
-    )
-}
-
-fn after_verify_summary(
-    surf: frontend::surface::Surf,
-    warning_count: U32,
-    status: U32
-): IO[Result[U32, IoError]] {
+fn after_verify_summary(surf: Surf): IO[Result[U32, IoError]] {
     IO::bind(
-        stdout::write(summary_text(surf, warning_count).concat("\n")),
-        fn(_done: Result[Unit, IoError]) => IO::pure(Ok(status))
+        stdout::write(frontend::fmt::proof_stats::proof_summary(surf).concat("\n")),
+        fn(_done: Result[Unit, IoError]) => IO::pure(Ok(0u32))
     )
 }
 
-fn report_verify_findings(
-    bytes: Bytes,
-    files: List[String],
-    findings: List[frontend::fmt::lint::Finding]
-): IO[Result[U32, IoError]] {
-    IO::bind(
-        stderr::write(proof_findings_text(bytes, files, findings)),
-        fn(_done: Result[Unit, IoError]) => IO::pure(Ok(1u32))
-    )
-}
-
-fn after_verify_parsed(
-    bytes: Bytes,
-    surf: frontend::surface::Surf,
-    files: List[String],
-    summary: Bool
-): IO[Result[U32, IoError]] {
-    let findings = frontend::fmt::lint::proof_lint_surf(surf)
-    let warnings = finding_count(100000u32, findings)
-    if findings is
-        Nil {
-            if summary { after_verify_summary(surf, warnings, 0u32) } else { IO::pure(Ok(0u32)) }
-        }
-        Cons(_, _) {
-            if summary {
-                IO::bind(
-                    report_verify_findings(bytes, files, findings),
-                    fn(_status: Result[U32, IoError]) => after_verify_summary(surf, warnings, 1u32)
-                )
-            } else {
-                report_verify_findings(bytes, files, findings)
-            }
-        }
-}
+fn after_verify_parsed(surf: Surf): IO[Result[U32, IoError]] { after_verify_summary(surf) }
 
 fn after_verified(
     source: Bytes,
@@ -145,13 +70,15 @@ fn after_verified(
 ): IO[Result[U32, IoError]] {
     if r is
         Ok(_) {
-            if frontend::entry::parse_source_theorem(loaded) is
-                Err(e) {
-                    stop(elab::render_error(source, elab::ElabError::Parse(e)))
-                }
-                Ok(frontend::parser::Source::Src(surf, files)) {
-                    after_verify_parsed(loaded, surf, files, summary)
-                }
+            if summary {
+                if frontend::entry::parse_source_theorem(loaded) is
+                    Err(e) {
+                        stop(elab::render_error(source, elab::ElabError::Parse(e)))
+                    }
+                    Ok(frontend::parser::Source::Src(surf, _)) { after_verify_parsed(surf) }
+            } else {
+                IO::pure(Ok(0u32))
+            }
         }
         Err(e) { stop(elab::render_error(source, e)) }
 }
@@ -194,6 +121,284 @@ fn after_verify_read(
         }
 }
 
+fn manifest_skip_spaces(fuel: U32, text: String, index: U32): U32 {
+    if fuel == 0u32 {
+        index
+    } else if index >= text.length() {
+        index
+    } else {
+        let byte = text.to_bytes().get(index)
+        if byte == 32u32 {
+            manifest_skip_spaces(fuel - 1u32, text, index + 1u32)
+        } else if byte == 9u32 {
+            manifest_skip_spaces(fuel - 1u32, text, index + 1u32)
+        } else if byte == 13u32 {
+            manifest_skip_spaces(fuel - 1u32, text, index + 1u32)
+        } else {
+            index
+        }
+    }
+}
+
+fn manifest_trim_end(fuel: U32, text: String, start: U32, end: U32): String {
+    if fuel == 0u32 {
+        text.slice(start, end)
+    } else if end <= start {
+        ""
+    } else {
+        let byte = text.to_bytes().get(end - 1u32)
+        if byte == 32u32 {
+            manifest_trim_end(fuel - 1u32, text, start, end - 1u32)
+        } else if byte == 9u32 {
+            manifest_trim_end(fuel - 1u32, text, start, end - 1u32)
+        } else if byte == 13u32 {
+            manifest_trim_end(fuel - 1u32, text, start, end - 1u32)
+        } else {
+            text.slice(start, end)
+        }
+    }
+}
+
+fn manifest_find_space(fuel: U32, text: String, index: U32): U32 {
+    if fuel == 0u32 {
+        text.length()
+    } else if index >= text.length() {
+        text.length()
+    } else {
+        let byte = text.to_bytes().get(index)
+        if byte == 32u32 {
+            index
+        } else if byte == 9u32 {
+            index
+        } else {
+            manifest_find_space(fuel - 1u32, text, index + 1u32)
+        }
+    }
+}
+
+fn manifest_next_word(fuel: U32, text: String, index: U32): String {
+    if fuel == 0u32 {
+        ""
+    } else {
+        let start = manifest_skip_spaces(fuel - 1u32, text, index)
+        let split = manifest_find_space(fuel - 1u32, text, start)
+        manifest_trim_end(fuel - 1u32, text, start, split)
+    }
+}
+
+fn manifest_after_word_index(fuel: U32, text: String, index: U32): U32 {
+    if fuel == 0u32 {
+        text.length()
+    } else {
+        let start = manifest_skip_spaces(fuel - 1u32, text, index)
+        manifest_find_space(fuel - 1u32, text, start)
+    }
+}
+
+fn parse_manifest_line(line: String): ManifestLine {
+    let n = line.length()
+    let start = manifest_skip_spaces(1000u32, line, 0u32)
+    if start >= n {
+        ManifestLine::MLSkip
+    } else if line.to_bytes().get(start) == 35u32 {
+        ManifestLine::MLSkip
+    } else {
+        let kind_end = manifest_find_space(1000u32, line, start)
+        let kind = line.slice(start, kind_end)
+        let module = manifest_next_word(1000u32, line, kind_end)
+        let module_end = manifest_after_word_index(1000u32, line, kind_end)
+        let path = manifest_trim_end(
+            1000u32,
+            line,
+            manifest_skip_spaces(1000u32, line, module_end),
+            n
+        )
+        if module == "" {
+            ManifestLine::MLSkip
+        } else if path == "" {
+            ManifestLine::MLSkip
+        } else if kind == "theorem" {
+            ManifestLine::MLTarget(True, module, path)
+        } else if kind == "module" {
+            ManifestLine::MLTarget(False, module, path)
+        } else {
+            ManifestLine::MLSkip
+        }
+    }
+}
+
+fn manifest_targets(fuel: U32, lines: List[String], acc: List[ManifestLine]): List[ManifestLine] {
+    if fuel == 0u32 {
+        list_reverse[ManifestLine](acc, Nil)
+    } else if lines is
+        Nil {
+            list_reverse[ManifestLine](acc, Nil)
+        }
+        Cons(line, rest) {
+            let parsed = parse_manifest_line(line)
+            if parsed is
+                ManifestLine::MLTarget(theorem, module, path) {
+                    manifest_targets(
+                        fuel - 1u32,
+                        rest,
+                        Cons(ManifestLine::MLTarget(theorem, module, path), acc)
+                    )
+                }
+                ManifestLine::MLSkip { manifest_targets(fuel - 1u32, rest, acc) }
+        }
+}
+
+fn split_manifest_lines(fuel: U32, bytes: Bytes, start: U32, acc: List[String]): List[String] {
+    if fuel == 0u32 {
+        list_reverse[String](acc, Nil)
+    } else if start >= bytes.length() {
+        list_reverse[String](acc, Nil)
+    } else {
+        let end = manifest_line_end(100000u32, bytes, start)
+        let next = if end < bytes.length() { end + 1u32 } else { end }
+        let line = bytes.slice(start, end).to_str()
+        if line is
+            Ok(text) { split_manifest_lines(fuel - 1u32, bytes, next, Cons(text, acc)) }
+            Err(_) { split_manifest_lines(fuel - 1u32, bytes, next, acc) }
+    }
+}
+
+fn manifest_line_end(fuel: U32, bytes: Bytes, index: U32): U32 {
+    if fuel == 0u32 {
+        bytes.length()
+    } else if index >= bytes.length() {
+        bytes.length()
+    } else if bytes.get(index) == 10u32 {
+        index
+    } else {
+        manifest_line_end(fuel - 1u32, bytes, index + 1u32)
+    }
+}
+
+fn wrap_target_bytes(fuel: U32, targets: List[Bytes], acc: Bytes): Bytes {
+    if fuel == 0u32 { acc } else if targets is
+        Nil { acc }
+        Cons(chunk, rest) { acc.concat(chunk).concat(wrap_target_bytes(fuel - 1u32, rest, b"")) }
+}
+
+fn after_manifest_target(
+    fuel: U32,
+    rest: List[ManifestLine],
+    theorem: Bool,
+    module: String,
+    acc: Bytes,
+    r: Result[Bytes, frontend::loader::LoadError]
+): IO[Result[Bytes, frontend::loader::LoadError]] {
+    if r is
+        Err(e) { IO::pure(Err(e)) }
+        Ok(body) {
+            let prefix = if theorem { b"#[cfg(theorem)]\n" } else { b"" }
+            let wrapped = (
+                prefix
+                    .concat(b"mod ")
+                    .concat(module.to_bytes())
+                    .concat(b" {\n")
+                    .concat(body)
+                    .concat(b"\n}\n")
+            )
+            load_manifest_targets(fuel, rest, acc.concat(wrapped))
+        }
+}
+
+fn after_target_file_read(
+    fuel: U32,
+    rest: List[ManifestLine],
+    theorem: Bool,
+    module: String,
+    path: String,
+    acc: Bytes,
+    r: Result[Bytes, IoError]
+): IO[Result[Bytes, frontend::loader::LoadError]] {
+    if r is
+        Err(e) { IO::pure(Err(frontend::loader::LoadError::LIo(path, e))) }
+        Ok(bytes) {
+            IO::bind(
+                frontend::loader::load_program_cfg(frontend::parser::cfg_theorem(), path, bytes),
+                fn(loaded: Result[Bytes, frontend::loader::LoadError]) => after_manifest_target(
+                    fuel,
+                    rest,
+                    theorem,
+                    module,
+                    acc,
+                    loaded
+                )
+            )
+        }
+}
+
+fn load_manifest_targets(
+    fuel: U32,
+    targets: List[ManifestLine],
+    acc: Bytes
+): IO[Result[Bytes, frontend::loader::LoadError]] {
+    if fuel == 0u32 {
+        IO::pure(Err(frontend::loader::LoadError::LParse))
+    } else if targets is
+        Nil {
+            IO::pure(Ok(acc))
+        }
+        Cons(target, rest) {
+            if target is
+                ManifestLine::MLTarget(theorem, module, path) {
+                    IO::bind(
+                        file::read(path),
+                        fn(read_result: Result[Bytes, IoError]) => after_target_file_read(
+                            fuel - 1u32,
+                            rest,
+                            theorem,
+                            module,
+                            path,
+                            acc,
+                            read_result
+                        )
+                    )
+                }
+                ManifestLine::MLSkip { load_manifest_targets(fuel - 1u32, rest, acc) }
+        }
+}
+
+fn after_manifest_loaded(
+    summary: Bool,
+    r: Result[Bytes, frontend::loader::LoadError]
+): IO[Result[U32, IoError]] {
+    if r is
+        Err(e) { stop(load_report(e)) }
+        Ok(bytes) {
+            after_verified(bytes, bytes, summary, elab::elab_program_lowered_theorems(bytes))
+        }
+}
+
+fn after_manifest_read(summary: Bool, r: Result[Bytes, IoError]): IO[Result[U32, IoError]] {
+    if r is
+        Err(e) {
+            fail(
+                "could not read the verification manifest: ".concat(frontend::loader::io_message(e))
+            )
+        }
+        Ok(bytes) {
+            if bytes.to_str() is
+                Err(_) { fail("verification manifest is not valid UTF-8") }
+                Ok(text) {
+                    let lines = split_manifest_lines(100000u32, bytes, 0u32, Nil)
+                    let targets = manifest_targets(100000u32, lines, Nil)
+                    IO::bind(
+                        load_manifest_targets(1000000u32, targets, b""),
+                        fn(loaded: Result[Bytes, frontend::loader::LoadError]) =>
+                            after_manifest_loaded(summary, loaded)
+                    )
+                }
+        }
+}
+
+fn verify_manifest(path: String, summary: Bool): IO[Result[U32, IoError]] {
+    IO::bind(file::read(path), fn(r: Result[Bytes, IoError]) => after_manifest_read(summary, r))
+}
+
 fn verify_file(source: String, summary: Bool): IO[Result[U32, IoError]] {
     IO::bind(
         file::read(source),
@@ -201,26 +406,45 @@ fn verify_file(source: String, summary: Bool): IO[Result[U32, IoError]] {
     )
 }
 
-pub fn verify_args(rest: List[String]): IO[Result[U32, IoError]] {
-    if rest is
-        Cons(first, tail) {
-            if first == "--summary" {
-                if tail is
-                    Cons(source, Nil) {
-                        verify_file(source, True)
-                    }
-                else {
-                    stop("usage: neo verify [--summary] <source>")
+fn verify_args_loop(
+    args: List[String],
+    summary: Bool,
+    manifest: String,
+    source: String
+): IO[Result[U32, IoError]] {
+    if args is
+        Nil {
+            if manifest != "" {
+                if source == "" {
+                    verify_manifest(manifest, summary)
+                } else {
+                    stop("usage: neo verify [--summary] [--manifest <path>] [<source>]")
                 }
-            } else if tail is
-                Nil {
-                    verify_file(first, False)
-                }
-            else {
-                stop("usage: neo verify [--summary] <source>")
+            } else if source != "" {
+                verify_file(source, summary)
+            } else {
+                stop("usage: neo verify [--summary] [--manifest <path>] [<source>]")
             }
         }
-    else {
-        stop("usage: neo verify [--summary] <source>")
-    }
+        Cons(arg, tail) {
+            if arg == "--summary" {
+                verify_args_loop(tail, True, manifest, source)
+            } else if arg == "--manifest" {
+                if tail is
+                    Cons(path, rest) {
+                        verify_args_loop(rest, summary, path, source)
+                    }
+                else {
+                    stop("usage: neo verify [--summary] [--manifest <path>] [<source>]")
+                }
+            } else if source == "" {
+                verify_args_loop(tail, summary, manifest, arg)
+            } else {
+                stop("usage: neo verify [--summary] [--manifest <path>] [<source>]")
+            }
+        }
+}
+
+pub fn verify_args(rest: List[String]): IO[Result[U32, IoError]] {
+    verify_args_loop(rest, False, "", "")
 }

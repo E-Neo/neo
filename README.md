@@ -117,8 +117,11 @@ mod theorems;
 ```
 
 `#[cfg(test)]` items are loaded for `neo test`; `#[cfg(theorem)]` modules are
-loaded and checked by `neo verify <source>`, which runs elaboration and kernel
-checking without producing a runtime component. `#[test]` marks test entries
+loaded and checked by `neo verify`, which runs elaboration and kernel
+checking without producing a runtime component. A verification manifest can
+mount only the module dependency closure needed for a verification target,
+for example `neo verify --summary --manifest src/verify_targets.manifest` for
+the compiler's logic and lexer theorems. `#[test]` marks test entries
 and `#[theorem]` marks intentional theorem goals, without acting as cfg gates
 themselves. Normal `neo build` skips disabled test/theorem modules before
 loading their files. `neo lint` parses every cfg-enabled item so test and proof
@@ -126,19 +129,22 @@ modules are checked for syntax and lint findings too. Standalone files
 named `theorems.neo` are parsed in proof-module context by `neo lint`, so
 their private proof helpers are analyzed directly.
 
-Both `neo lint` and `neo verify` analyze proof declarations. They report
-unreachable private proof helpers (`unused-proof`), duplicate theorem
-statements (`duplicate-theorem`), trivial theorem statements
-(`trivial-theorem`), and unused theorem parameters
-(`unused-theorem-parameter`). `neo verify --summary <source>` also prints the
-number of theorem modules, theorems, proof helpers, and warnings.
+`neo lint` analyzes proof declarations and reports unreachable private proof
+helpers (`unused-proof`), duplicate theorem statements
+(`duplicate-theorem`), trivial theorem statements (`trivial-theorem`), and
+unused theorem parameters (`unused-theorem-parameter`). `neo verify` checks
+only elaboration and kernel proof terms; it does not run lint.
+`neo verify --summary` prints the number of theorem modules, theorems, and
+proof helpers. For the compiler verification targets use
+`neo verify --summary --manifest src/verify_targets.manifest`.
 
 Shared verification lemmas live in `src/logic/mod.neo` and are loaded only in
 theorem configuration. The lexer's co-located `theorems.neo` checks ASCII
-character-class boundaries, equality transport, exhaustive specification
-agreement for all byte values 0..255, and abstract scanner transition
-invariants over arbitrary symbol streams. `neo verify src/driver.neo` now
-checks 51 theorems across the logic and lexer theorem modules.
+character-class boundaries, equality transport, symbolic universal
+specification lemmas over all U32 values, and abstract scanner transition
+invariants over arbitrary symbol streams. The manifest target checks 58
+theorems across the logic and lexer theorem modules without loading
+unrelated compiler modules.
 
 ## Formatting and linting
 
@@ -157,8 +163,7 @@ files in place. `neo lint` never writes files; it reports findings and parse
 errors on stderr. Proof-aware findings use the same source diagnostics as
 other lint warnings. Diagnostics and findings go to stderr, and a nonzero
 status is returned when a file needs formatting under `--check`, when lint
-reports a finding or parse error, when verification reports proof findings,
-or when an input cannot be processed.
+reports a finding or parse error, or when an input cannot be processed.
 
 Compiler diagnostics include source locations and span labels; type mismatch
 diagnostics include expected and found type names where available, and code

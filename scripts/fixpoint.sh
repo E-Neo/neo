@@ -365,16 +365,21 @@ run_guest "$work/s2.wasm" verify --summary "$cfg_work/main.neo" \
   fail "neo verify --summary failed on a valid theorem module"
   sed 's/^/  /' "$cfg_work/verify-summary.log" >&2
 }
-if ! grep -q '^verify summary: 1 theorem module(s), 1 theorem(s), 1 proof helper(s), 0 warning(s)$' \
+if ! grep -q '^verify summary: 1 theorem module(s), 1 theorem(s), 1 proof helper(s)$' \
   "$cfg_work/verify-summary.log"; then
   fail "neo verify --summary reported wrong counts"
   sed 's/^/  /' "$cfg_work/verify-summary.log" >&2
 fi
-run_guest "$work/s2.wasm" verify src/driver.neo \
+run_guest "$work/s2.wasm" verify --summary --manifest src/verify_targets.manifest \
   >"$cfg_work/verify-source.log" 2>&1 || {
-  fail "neo verify failed on co-located compiler theorem modules"
+  fail "neo verify failed on the compiler verification target manifest"
   sed 's/^/  /' "$cfg_work/verify-source.log" >&2
 }
+if ! grep -q '^verify summary: 3 theorem module(s), 58 theorem(s), 20 proof helper(s)$' \
+  "$cfg_work/verify-source.log"; then
+  fail "compiler verification manifest reported unexpected summary"
+  sed 's/^/  /' "$cfg_work/verify-source.log" >&2
+fi
 rm -f "$cfg_work/proof.neo"
 run_guest "$work/s2.wasm" build "$cfg_work/main.neo" -o "$cfg_work/out.wasm" \
   >"$cfg_work/build-missing.log" 2>&1 || {
@@ -419,10 +424,9 @@ verify_lint_status=0
 run_guest "$work/s2.wasm" verify "$cfg_work/proof-lint.neo" \
   >"$cfg_work/verify-proof-lint.out" 2>"$cfg_work/verify-proof-lint.err" \
   || verify_lint_status=$?
-if [[ "$verify_lint_status" -ne 1 ]] \
-  || ! has_message 'warning: duplicate-theorem:' "$cfg_work/verify-proof-lint.err" \
-  || ! has_message 'warning: trivial-theorem:' "$cfg_work/verify-proof-lint.err"; then
-  fail "neo verify did not report proof lint findings after elaboration"
+if [[ "$verify_lint_status" -ne 0 ]] \
+  || grep -q 'warning:' "$cfg_work/verify-proof-lint.err"; then
+  fail "neo verify should check proofs without running proof lint"
   sed 's/^/  /' "$cfg_work/verify-proof-lint.err" >&2
 fi
 mkdir -p "$cfg_work/standalone"
