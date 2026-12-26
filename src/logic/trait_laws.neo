@@ -2,16 +2,192 @@
 // These proofs are kept in the theorem-only logic layer, separate from the
 // runtime implementations in std/traits.neo.
 
+use super::eq_rewrite
 use std::traits::eq_bool
 use std::traits::nat_compare
 use std::traits::nat_eq
 use std::traits::nat_lte
+
+fn imp_cond(x: Bool, y: Bool, z: Bool): Bool {
+    if x {
+        if y { z } else { Bool::True }
+    } else {
+        Bool::True
+    }
+}
+
+fn cond_imp_elim(
+    x: Bool,
+    y: Bool,
+    z: Bool,
+    r: Bool,
+    h1: x = r,
+    h2: y = r,
+    hf: imp_cond(x, y, z) = r
+): imp_cond(r, r, z) = r {
+    let q1 = eq_rewrite[Bool, fn(u: Bool) => imp_cond(u, y, z) = r](
+        x,
+        r,
+        h1,
+        hf
+    )
+    eq_rewrite[Bool, fn(v: Bool) => imp_cond(r, v, z) = r](
+        y,
+        r,
+        h2,
+        q1
+    )
+}
+
+fn cond_self(x: Bool): imp_cond(Bool::True, x, x) = Bool::True {
+    if x is
+        True { Refl }
+        False { Refl }
+}
+
+fn cond_rhs_true(x: Bool): imp_cond(Bool::True, x, Bool::True) = Bool::True {
+    if x is
+        True { Refl }
+        False { Refl }
+}
+
+fn cond_mid_false(x: Bool): imp_cond(x, Bool::False, Bool::False) = Bool::True {
+    if x is
+        True { Refl }
+        False { Refl }
+}
+
+fn bool_eq_trans_formula(a: Bool, b: Bool, c: Bool): imp_cond(
+    eq_bool(a, b),
+    eq_bool(b, c),
+    eq_bool(a, c)
+) = Bool::True {
+    if a is
+        True {
+            if b is
+                True {
+                    if c is
+                        True { Refl }
+                        False { Refl }
+                }
+                False {
+                    if c is
+                        True { Refl }
+                        False { Refl }
+                }
+        }
+        False {
+            if b is
+                True {
+                    if c is
+                        True { Refl }
+                        False { Refl }
+                }
+                False {
+                    if c is
+                        True { Refl }
+                        False { Refl }
+                }
+        }
+}
+
+fn nat_eq_trans_formula(n: Nat, m: Nat, k: Nat): imp_cond(
+    nat_eq(n, m),
+    nat_eq(m, k),
+    nat_eq(n, k)
+) = Bool::True {
+    if n is
+        Zero {
+            if m is
+                Zero { cond_self(nat_eq(Zero, k)) }
+                Succ(q) { Refl }
+        }
+        Succ(p) {
+            if m is
+                Zero { Refl }
+                Succ(q) {
+                    if k is
+                        Zero { cond_mid_false(nat_eq(p, q)) }
+                        Succ(r) { nat_eq_trans_formula(p, q, r) }
+                }
+        }
+}
+
+fn nat_lte_trans_formula(n: Nat, m: Nat, k: Nat): imp_cond(
+    nat_lte(n, m),
+    nat_lte(m, k),
+    nat_lte(n, k)
+) = Bool::True {
+    if n is
+        Zero { cond_rhs_true(nat_lte(m, k)) }
+        Succ(p) {
+            if m is
+                Zero { Refl }
+                Succ(q) {
+                    if k is
+                        Zero { cond_mid_false(nat_lte(p, q)) }
+                        Succ(r) { nat_lte_trans_formula(p, q, r) }
+                }
+        }
+}
+
+fn nat_lte_antisym_formula(n: Nat, m: Nat): imp_cond(
+    nat_lte(n, m),
+    nat_lte(m, n),
+    nat_eq(n, m)
+) = Bool::True {
+    if n is
+        Zero {
+            if m is
+                Zero { Refl }
+                Succ(q) { Refl }
+        }
+        Succ(p) {
+            if m is
+                Zero { Refl }
+                Succ(q) { nat_lte_antisym_formula(p, q) }
+        }
+}
 
 #[theorem]
 fn bool_eq_refl(b: Bool): eq_bool(b, b) = Bool::True {
     if b is
         True { Refl }
         False { Refl }
+}
+
+#[theorem]
+fn bool_eq_sym(a: Bool, b: Bool): eq_bool(a, b) = eq_bool(b, a) {
+    if a is
+        True {
+            if b is
+                True { Refl }
+                False { Refl }
+        }
+        False {
+            if b is
+                True { Refl }
+                False { Refl }
+        }
+}
+
+#[theorem]
+fn bool_eq_trans(
+    a: Bool,
+    b: Bool,
+    c: Bool,
+    h1: eq_bool(a, b) = Bool::True,
+    h2: eq_bool(b, c) = Bool::True
+): eq_bool(a, c) = Bool::True {
+    cond_imp_elim(
+        eq_bool(a, b),
+        eq_bool(b, c),
+        eq_bool(a, c),
+        Bool::True,
+        h1,
+        h2,
+        bool_eq_trans_formula(a, b, c)
+    )
 }
 
 #[theorem]
@@ -25,6 +201,40 @@ fn nat_eq_refl(n: Nat): nat_eq(n, n) = Bool::True {
 }
 
 #[theorem]
+fn nat_eq_sym(n: Nat, m: Nat): nat_eq(n, m) = nat_eq(m, n) {
+    if n is
+        Zero {
+            if m is
+                Zero { Refl }
+                Succ(q) { Refl }
+        }
+        Succ(p) {
+            if m is
+                Zero { Refl }
+                Succ(q) { nat_eq_sym(p, q) }
+        }
+}
+
+#[theorem]
+fn nat_eq_trans(
+    n: Nat,
+    m: Nat,
+    k: Nat,
+    h1: nat_eq(n, m) = Bool::True,
+    h2: nat_eq(m, k) = Bool::True
+): nat_eq(n, k) = Bool::True {
+    cond_imp_elim(
+        nat_eq(n, m),
+        nat_eq(m, k),
+        nat_eq(n, k),
+        Bool::True,
+        h1,
+        h2,
+        nat_eq_trans_formula(n, m, k)
+    )
+}
+
+#[theorem]
 fn nat_lte_refl(n: Nat): nat_lte(n, n) = Bool::True {
     if n is
         Zero { Refl }
@@ -32,6 +242,43 @@ fn nat_lte_refl(n: Nat): nat_lte(n, n) = Bool::True {
             if nat_lte_refl(k) is
                 Refl { Refl }
         }
+}
+
+#[theorem]
+fn nat_lte_trans(
+    n: Nat,
+    m: Nat,
+    k: Nat,
+    h1: nat_lte(n, m) = Bool::True,
+    h2: nat_lte(m, k) = Bool::True
+): nat_lte(n, k) = Bool::True {
+    cond_imp_elim(
+        nat_lte(n, m),
+        nat_lte(m, k),
+        nat_lte(n, k),
+        Bool::True,
+        h1,
+        h2,
+        nat_lte_trans_formula(n, m, k)
+    )
+}
+
+#[theorem]
+fn nat_lte_antisym(
+    n: Nat,
+    m: Nat,
+    h1: nat_lte(n, m) = Bool::True,
+    h2: nat_lte(m, n) = Bool::True
+): nat_eq(n, m) = Bool::True {
+    cond_imp_elim(
+        nat_lte(n, m),
+        nat_lte(m, n),
+        nat_eq(n, m),
+        Bool::True,
+        h1,
+        h2,
+        nat_lte_antisym_formula(n, m)
+    )
 }
 
 #[theorem]

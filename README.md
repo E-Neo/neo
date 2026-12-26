@@ -161,11 +161,12 @@ character-class boundaries, equality transport, symbolic universal
 specification lemmas over all U32 values, concrete byte-literal suffix and
 marker-bound checks, extended abstract scanner transition invariants over
 arbitrary symbol streams, and universal consumed-length invariants for
-whitespace and identifier scanning. The manifest target checks 70 theorems
+whitespace and identifier scanning. The manifest target checks 76 theorems
 across the logic and lexer theorem modules without loading unrelated compiler
 modules. Theorem-only standard-library trait laws in `src/logic/trait_laws.neo`
-prove reflexivity of the Bool and Nat equality instances and Nat ordering
-instances without coupling proof obligations to runtime modules.
+prove reflexivity, symmetry, and transitivity of the Bool and Nat equality
+instances, plus reflexivity, transitivity, and antisymmetry of Nat ordering,
+without coupling proof obligations to runtime modules.
 
 ## Formatting and linting
 
