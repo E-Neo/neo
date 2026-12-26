@@ -163,13 +163,15 @@ specification lemmas over all U32 values, concrete byte-literal suffix and
 marker-bound checks, extended abstract scanner transition invariants over
 arbitrary symbol streams, universal consumed-length invariants for
 whitespace and identifier scanning, scanner start-symbol rejection, and
-skip-space and identifier-tail idempotence. The manifest target checks 110 theorems
+skip-space and identifier-tail idempotence. The manifest target checks 116 theorems
 across the std, logic, and lexer theorem modules without loading unrelated
 compiler modules. Theorem-only standard-library trait laws in
 `src/logic/trait_laws.neo` prove reflexivity, symmetry, and transitivity of the
 Bool and Nat equality instances, plus reflexivity, transitivity, and
 antisymmetry of Nat ordering, without coupling proof obligations to runtime
-modules. The std theorem module in `src/std/theorems.neo` proves symbolic
+modules. The logic theorem module in `src/logic/theorems.neo` proves
+commutativity, associativity, and distributivity laws for conjunction and
+disjunction. The std theorem module in `src/std/theorems.neo` proves symbolic
 Boolean selector identities and Boolean algebra laws, Nat addition
 identities, associativity, and commutativity, Nat multiplication zero and
 one laws, and concrete Bytes length, indexing, slicing, and concatenation
