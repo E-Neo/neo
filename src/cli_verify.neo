@@ -8,6 +8,7 @@ use frontend::loader::LoadError
 enum ManifestLine {
     MLSkip
     MLTarget(Bool, String, String)
+    MLError(String)
 }
 
 fn load_report(e: frontend::loader::LoadError): String {
@@ -207,44 +208,105 @@ fn parse_manifest_line(line: String): ManifestLine {
         let kind = line.slice(start, kind_end)
         let module = manifest_next_word(1000u32, line, kind_end)
         let module_end = manifest_after_word_index(1000u32, line, kind_end)
-        let path = manifest_trim_end(
-            1000u32,
-            line,
-            manifest_skip_spaces(1000u32, line, module_end),
-            n
-        )
-        if module == "" {
-            ManifestLine::MLSkip
-        } else if path == "" {
-            ManifestLine::MLSkip
+        let path_start = manifest_skip_spaces(1000u32, line, module_end)
+        if kind == "module" {
+            manifest_target_after_kind(n, line, module, path_start, False)
         } else if kind == "theorem" {
-            ManifestLine::MLTarget(True, module, path)
-        } else if kind == "module" {
-            ManifestLine::MLTarget(False, module, path)
+            manifest_target_after_kind(n, line, module, path_start, True)
         } else {
-            ManifestLine::MLSkip
+            ManifestLine::MLError("expected `module` or `theorem` target")
         }
     }
 }
 
-fn manifest_targets(fuel: U32, lines: List[String], acc: List[ManifestLine]): List[ManifestLine] {
+fn manifest_target_after_kind(
+    n: U32,
+    line: String,
+    module: String,
+    path_start: U32,
+    theorem: Bool
+): ManifestLine {
+    if module == "" {
+        ManifestLine::MLError("missing module name")
+    } else if path_start >= n {
+        ManifestLine::MLError("missing source path")
+    } else {
+        let path = manifest_trim_end(1000u32, line, path_start, n)
+        ManifestLine::MLTarget(theorem, module, path)
+    }
+}
+
+fn manifest_contains(fuel: U32, value: String, values: List[String]): Bool {
+    if fuel == 0u32 { False } else if values is
+        Nil { False }
+        Cons(other, rest) {
+            if other == value { True } else { manifest_contains(fuel - 1u32, value, rest) }
+        }
+}
+
+fn manifest_targets(
+    fuel: U32,
+    lines: List[String],
+    acc: List[ManifestLine],
+    line_no: U32,
+    seen_modules: List[String],
+    seen_paths: List[String]
+): Result[List[ManifestLine], String] {
     if fuel == 0u32 {
-        list_reverse[ManifestLine](acc, Nil)
+        Ok(list_reverse[ManifestLine](acc, Nil))
     } else if lines is
         Nil {
-            list_reverse[ManifestLine](acc, Nil)
+            Ok(list_reverse[ManifestLine](acc, Nil))
         }
         Cons(line, rest) {
             let parsed = parse_manifest_line(line)
             if parsed is
                 ManifestLine::MLTarget(theorem, module, path) {
+                    if manifest_contains(1000u32, module, seen_modules) {
+                        Err(
+                            "line "
+                                .concat(kernel::core::show::show_u32(100u32, line_no))
+                                .concat(": duplicate module target `")
+                                .concat(module)
+                                .concat("`")
+                        )
+                    } else if manifest_contains(1000u32, path, seen_paths) {
+                        Err(
+                            "line "
+                                .concat(kernel::core::show::show_u32(100u32, line_no))
+                                .concat(": duplicate source path `")
+                                .concat(path)
+                                .concat("`")
+                        )
+                    } else {
+                        manifest_targets(
+                            fuel - 1u32,
+                            rest,
+                            Cons(ManifestLine::MLTarget(theorem, module, path), acc),
+                            line_no + 1u32,
+                            Cons(module, seen_modules),
+                            Cons(path, seen_paths)
+                        )
+                    }
+                }
+                ManifestLine::MLSkip {
                     manifest_targets(
                         fuel - 1u32,
                         rest,
-                        Cons(ManifestLine::MLTarget(theorem, module, path), acc)
+                        acc,
+                        line_no + 1u32,
+                        seen_modules,
+                        seen_paths
                     )
                 }
-                ManifestLine::MLSkip { manifest_targets(fuel - 1u32, rest, acc) }
+                ManifestLine::MLError(message) {
+                    Err(
+                        "line "
+                            .concat(kernel::core::show::show_u32(100u32, line_no))
+                            .concat(": ")
+                            .concat(message)
+                    )
+                }
         }
 }
 
@@ -359,6 +421,7 @@ fn load_manifest_targets(
                     )
                 }
                 ManifestLine::MLSkip { load_manifest_targets(fuel - 1u32, rest, acc) }
+                ManifestLine::MLError(_) { load_manifest_targets(fuel - 1u32, rest, acc) }
         }
 }
 
@@ -385,12 +448,23 @@ fn after_manifest_read(summary: Bool, r: Result[Bytes, IoError]): IO[Result[U32,
                 Err(_) { fail("verification manifest is not valid UTF-8") }
                 Ok(text) {
                     let lines = split_manifest_lines(100000u32, bytes, 0u32, Nil)
-                    let targets = manifest_targets(100000u32, lines, Nil)
-                    IO::bind(
-                        load_manifest_targets(1000000u32, targets, b""),
-                        fn(loaded: Result[Bytes, frontend::loader::LoadError]) =>
-                            after_manifest_loaded(summary, loaded)
-                    )
+                    if manifest_targets(100000u32, lines, Nil, 1u32, Nil, Nil) is
+                        Err(message) {
+                            fail("invalid verification manifest: ".concat(message))
+                        }
+                        Ok(targets) {
+                            if targets is
+                                Nil {
+                                    fail("verification manifest has no targets")
+                                }
+                            else {
+                                IO::bind(
+                                    load_manifest_targets(1000000u32, targets, b""),
+                                    fn(loaded: Result[Bytes, frontend::loader::LoadError]) =>
+                                        after_manifest_loaded(summary, loaded)
+                                )
+                            }
+                        }
                 }
         }
 }

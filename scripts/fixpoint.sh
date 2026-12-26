@@ -380,6 +380,38 @@ if ! grep -q '^verify summary: 4 theorem module(s), 76 theorem(s), 39 proof help
   fail "compiler verification manifest reported unexpected summary"
   sed 's/^/  /' "$cfg_work/verify-source.log" >&2
 fi
+printf 'bogus logic src/logic/mod.neo\n' >"$cfg_work/bad-manifest.manifest"
+status=0
+run_guest "$work/s2.wasm" verify --manifest "$cfg_work/bad-manifest.manifest" \
+  >"$cfg_work/bad-manifest.log" 2>&1 || status=$?
+if [[ "$status" -ne 1 ]] \
+  || ! has_message 'invalid verification manifest: line 1: expected `module` or `theorem` target' \
+    "$cfg_work/bad-manifest.log"; then
+  fail "neo verify should reject a malformed manifest line"
+  sed 's/^/  /' "$cfg_work/bad-manifest.log" >&2
+fi
+check_clean_log "malformed manifest diagnostic" "$cfg_work/bad-manifest.log"
+printf 'module a one.neo\nmodule a two.neo\n' >"$cfg_work/dup-manifest.manifest"
+status=0
+run_guest "$work/s2.wasm" verify --manifest "$cfg_work/dup-manifest.manifest" \
+  >"$cfg_work/dup-manifest.log" 2>&1 || status=$?
+if [[ "$status" -ne 1 ]] \
+  || ! has_message 'invalid verification manifest: line 2: duplicate module target `a`' \
+    "$cfg_work/dup-manifest.log"; then
+  fail "neo verify should reject duplicate manifest module targets"
+  sed 's/^/  /' "$cfg_work/dup-manifest.log" >&2
+fi
+check_clean_log "duplicate manifest diagnostic" "$cfg_work/dup-manifest.log"
+printf '# no targets\n' >"$cfg_work/empty-manifest.manifest"
+status=0
+run_guest "$work/s2.wasm" verify --manifest "$cfg_work/empty-manifest.manifest" \
+  >"$cfg_work/empty-manifest.log" 2>&1 || status=$?
+if [[ "$status" -ne 1 ]] \
+  || ! has_message 'verification manifest has no targets' "$cfg_work/empty-manifest.log"; then
+  fail "neo verify should reject an empty verification manifest"
+  sed 's/^/  /' "$cfg_work/empty-manifest.log" >&2
+fi
+check_clean_log "empty manifest diagnostic" "$cfg_work/empty-manifest.log"
 rm -f "$cfg_work/proof.neo"
 run_guest "$work/s2.wasm" build "$cfg_work/main.neo" -o "$cfg_work/out.wasm" \
   >"$cfg_work/build-missing.log" 2>&1 || {

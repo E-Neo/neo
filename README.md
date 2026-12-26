@@ -121,7 +121,8 @@ loaded and checked by `neo verify`, which runs elaboration and kernel
 checking without producing a runtime component. A verification manifest can
 mount only the module dependency closure needed for a verification target,
 for example `neo verify --summary --manifest src/verify_targets.manifest` for
-the compiler's logic and lexer theorems. `#[test]` marks test entries
+the compiler's logic and lexer theorems. Malformed target lines, duplicate
+module or source paths, and manifests without targets are rejected. `#[test]` marks test entries
 and `#[theorem]` marks intentional theorem goals, without acting as cfg gates
 themselves. Normal `neo build` skips disabled test/theorem modules before
 loading their files. `neo lint` parses every cfg-enabled item so test and proof
