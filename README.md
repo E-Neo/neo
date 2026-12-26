@@ -161,16 +161,18 @@ only in theorem configuration. The lexer's co-located `theorems.neo` checks ASCI
 character-class boundaries, equality transport, symbolic universal
 specification lemmas over all U32 values, concrete byte-literal suffix and
 marker-bound checks, extended abstract scanner transition invariants over
-arbitrary symbol streams, and universal consumed-length invariants for
-whitespace and identifier scanning. The manifest target checks 97 theorems
+arbitrary symbol streams, universal consumed-length invariants for
+whitespace and identifier scanning, scanner start-symbol rejection, and
+skip-space and identifier-tail idempotence. The manifest target checks 106 theorems
 across the std, logic, and lexer theorem modules without loading unrelated
 compiler modules. Theorem-only standard-library trait laws in
 `src/logic/trait_laws.neo` prove reflexivity, symmetry, and transitivity of the
 Bool and Nat equality instances, plus reflexivity, transitivity, and
 antisymmetry of Nat ordering, without coupling proof obligations to runtime
 modules. The std theorem module in `src/std/theorems.neo` proves symbolic
-Boolean selector identities and Boolean algebra laws, plus Nat addition
-identities, associativity, and commutativity.
+Boolean selector identities and Boolean algebra laws, Nat addition
+identities, associativity, and commutativity, and concrete Bytes length,
+indexing, slicing, and concatenation refinements.
 
 ## Formatting and linting
 
