@@ -16,32 +16,48 @@ pub fn resolve_drop_prefix(value: String, prefix: String): String {
     value.slice(prefix.length(), value.length())
 }
 
-pub fn find_sep_from(fuel: Nat, value: String, index: U32): Option[U32] {
+fn find_sep_bytes(fuel: Nat, bytes: Bytes, index: U32): Option[U32] {
     if fuel is
         Zero { None }
         Succ(k) {
-            if index + 1u32 >= value.length() {
+            if index + 1u32 >= bytes.length() {
                 None
-            } else if value.slice(index, index + 2u32) == "::" {
-                Some(index)
+            } else if bytes.get(index) == 58u32 {
+                if bytes.get(index + 1u32) == 58u32 {
+                    Some(index)
+                } else {
+                    find_sep_bytes(k, bytes, index + 1u32)
+                }
             } else {
-                find_sep_from(k, value, index + 1u32)
+                find_sep_bytes(k, bytes, index + 1u32)
+            }
+        }
+}
+
+pub fn find_sep_from(fuel: Nat, value: String, index: U32): Option[U32] {
+    find_sep_bytes(fuel, value.to_bytes(), index)
+}
+
+fn last_sep_bytes(fuel: Nat, bytes: Bytes, index: U32, last: Option[U32]): Option[U32] {
+    if fuel is
+        Zero { last }
+        Succ(k) {
+            if index + 1u32 >= bytes.length() {
+                last
+            } else if bytes.get(index) == 58u32 {
+                if bytes.get(index + 1u32) == 58u32 {
+                    last_sep_bytes(k, bytes, index + 2u32, Some(index))
+                } else {
+                    last_sep_bytes(k, bytes, index + 1u32, last)
+                }
+            } else {
+                last_sep_bytes(k, bytes, index + 1u32, last)
             }
         }
 }
 
 pub fn last_sep_from(fuel: Nat, value: String, start: U32): Option[U32] {
-    if fuel is
-        Zero { None }
-        Succ(k) {
-            if find_sep_from(k, value, start) is
-                None { None }
-                Some(index) {
-                    if find_sep_from(k, value, index + 2u32) is
-                        None { Some(index) }
-                        Some(next) { last_sep_from(k, value, next) }
-                }
-        }
+    last_sep_bytes(fuel, value.to_bytes(), start, None)
 }
 
 pub fn last_sep(value: String): Option[U32] { last_sep_from(1000, value, 0u32) }

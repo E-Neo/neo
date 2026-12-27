@@ -1,8 +1,8 @@
 use super::super::surface
 use super::super::surface::Surf
 use list_reverse
-use super::Alias
-use super::CtorKey
+use super::AliasTable
+use super::CtorTable
 use super::DeclTable
 use super::ImplMethods
 use super::RContext
@@ -11,6 +11,8 @@ use super::ResolvedProgram
 use super::body::resolve_fields
 use super::body::resolve_surf
 use super::decls::ctor_keys
+use super::decls::ctor_table
+use super::decls::alias_table
 use super::decls::decl_table
 use super::decls::extern_aliases
 use super::decls::type_aliases
@@ -28,8 +30,8 @@ pub fn resolve_item(
     fuel: Nat,
     module: String,
     decls: DeclTable,
-    keys: List[CtorKey],
-    aliases: List[Alias],
+    keys: CtorTable,
+    aliases: AliasTable,
     item: Surf,
     headers_only: Bool
 ): Result[Surf, Unit] {
@@ -251,8 +253,8 @@ pub fn resolve_ctors(
     module: String,
     bound: List[String],
     decls: DeclTable,
-    keys: List[CtorKey],
-    aliases: List[Alias],
+    keys: CtorTable,
+    aliases: AliasTable,
     ctors: List[Surf],
     acc: List[Surf]
 ): Result[Surf, Unit] {
@@ -439,8 +441,8 @@ pub fn resolve_ctors(
 
 pub fn resolve_program(items: List[Surf]): List[Surf] {
     let decls = decl_table(items)
-    let keys = ctor_keys(items, Nil)
-    let aliases = extern_aliases(items, use_aliases(items, Nil))
+    let keys = ctor_table(ctor_keys(items, Nil))
+    let aliases = alias_table(extern_aliases(items, use_aliases(items, Nil)))
     if resolve_items(decls, keys, aliases, items, Nil, False) is
         Err(_) { items }
         Ok(resolved) { resolved }
@@ -450,8 +452,8 @@ pub fn resolve_program_headers(items: List[Surf]): ResolvedProgram {
     let structs = collect_structs(resolve_surf_list(1000, items))
     let all = items.append(struct_accessors(structs, Nil))
     let decls = decl_table(all)
-    let keys = ctor_keys(all, Nil)
-    let aliases = extern_aliases(all, use_aliases(all, Nil))
+    let keys = ctor_table(ctor_keys(all, Nil))
+    let aliases = alias_table(extern_aliases(all, use_aliases(all, Nil)))
     if resolve_items(decls, keys, aliases, all, Nil, True) is
         Err(_) {
             ResolvedProgram::RProg(
@@ -544,8 +546,8 @@ fn impl_module(methods: Surf): String {
 
 pub fn resolve_items(
     decls: DeclTable,
-    keys: List[CtorKey],
-    aliases: List[Alias],
+    keys: CtorTable,
+    aliases: AliasTable,
     items: List[Surf],
     acc: List[Surf],
     headers_only: Bool
@@ -735,8 +737,8 @@ pub fn resolve_items(
 
 pub fn resolve_plain_item(
     decls: DeclTable,
-    keys: List[CtorKey],
-    aliases: List[Alias],
+    keys: CtorTable,
+    aliases: AliasTable,
     rest: List[Surf],
     item: Surf,
     acc: List[Surf],

@@ -2,7 +2,9 @@ use super::super::surface
 use super::super::surface::Surf
 use list_reverse
 use super::Alias
+use super::AliasTable
 use super::CtorKey
+use super::CtorTable
 use super::DeclTable
 use super::impls::join_path
 use super::impls::resolve_member
@@ -101,19 +103,86 @@ pub fn alias_in_scope(owner: String, module: String): Bool {
     if owner == module { True } else { owner == "::" }
 }
 
-pub fn find_alias(module: String, name: String, aliases: List[Alias]): Option[String] {
+fn empty_alias_buckets(): Vec[List[Alias]] {
+    let empty: List[List[Alias]] = Nil
+    empty.to_vec()
+}
+
+fn alias_bucket_list(fuel: U32, count: U32, acc: Vec[List[Alias]]): Vec[List[Alias]] {
+    if fuel == 0u32 {
+        acc
+    } else if count == 0u32 {
+        acc
+    } else {
+        let mut table = acc
+        table.push(Nil)
+        alias_bucket_list(fuel - 1u32, count - 1u32, table)
+    }
+}
+
+fn alias_bucket_add(table: Vec[List[Alias]], alias: Alias): Vec[List[Alias]] {
+    if alias is
+        Alias::AliasEntry(_, name, _) {
+            let index = decl_hash(name)
+            if index < table.length() {
+                let mut out = table
+                out.set(index, Cons(alias, out.get(index)))
+                out
+            } else {
+                table
+            }
+        }
+}
+
+fn alias_bucket_fill(fuel: U32, aliases: List[Alias], table: Vec[List[Alias]]): Vec[List[Alias]] {
+    if fuel == 0u32 { table } else if aliases is
+        Nil { table }
+        Cons(alias, rest) { alias_bucket_fill(fuel - 1u32, rest, alias_bucket_add(table, alias)) }
+}
+
+pub fn alias_table(aliases: List[Alias]): AliasTable {
+    let reversed = list_reverse[Alias](aliases, Nil)
+    AliasTable::ATab(
+        alias_bucket_fill(
+            10000u32,
+            reversed,
+            alias_bucket_list(256u32, 256u32, empty_alias_buckets())
+        )
+    )
+}
+
+fn find_alias_bucket(module: String, name: String, aliases: List[Alias]): Option[String] {
     if aliases is
         Nil { None }
         Cons(alias, rest) {
             if alias is
                 Alias::AliasEntry(owner, other, target) {
-                    if alias_in_scope(owner, module) {
-                        if other == name { Some(target) } else { find_alias(module, name, rest) }
+                    if other == name {
+                        if alias_in_scope(owner, module) {
+                            Some(target)
+                        } else {
+                            find_alias_bucket(module, name, rest)
+                        }
                     } else {
-                        find_alias(module, name, rest)
+                        find_alias_bucket(module, name, rest)
                     }
                 }
         }
+}
+
+pub fn find_alias(module: String, name: String, aliases: AliasTable): Option[String] {
+    if aliases is
+        AliasTable::ATab(buckets) {
+            let index = decl_hash(name)
+            if index < buckets.length() {
+                find_alias_bucket(module, name, buckets.get(index))
+            } else {
+                None
+            }
+        }
+    else {
+        None
+    }
 }
 
 pub fn key_ends_with(key: String, path: String): Bool {
@@ -162,8 +231,63 @@ fn ctor_scan_bare(path: String, keys: List[CtorKey], found: CtorCandidates): Cto
 /// Unqualified paths match the bare constructor name. This is equivalent to
 /// checking the `enum::ctor` suffix, but avoids allocating the concatenated
 /// path once per key for every lookup.
-pub fn find_ctor_bare(path: String, keys: List[CtorKey]): Option[String] {
-    if ctor_scan_bare(path, keys, CtorNone) is
+fn empty_ctor_buckets(): Vec[List[CtorKey]] {
+    let empty: List[List[CtorKey]] = Nil
+    empty.to_vec()
+}
+
+fn ctor_bucket_list(fuel: U32, count: U32, acc: Vec[List[CtorKey]]): Vec[List[CtorKey]] {
+    if fuel == 0u32 {
+        acc
+    } else if count == 0u32 {
+        acc
+    } else {
+        let mut table = acc
+        table.push(Nil)
+        ctor_bucket_list(fuel - 1u32, count - 1u32, table)
+    }
+}
+
+fn ctor_bucket_add(table: Vec[List[CtorKey]], key: CtorKey): Vec[List[CtorKey]] {
+    if key is
+        CtorKey::CtorEntry(_, ctor, _) {
+            let index = decl_hash(ctor)
+            if index < table.length() {
+                let mut out = table
+                out.set(index, Cons(key, out.get(index)))
+                out
+            } else {
+                table
+            }
+        }
+}
+
+fn ctor_bucket_fill(fuel: U32, keys: List[CtorKey], table: Vec[List[CtorKey]]): Vec[List[CtorKey]] {
+    if fuel == 0u32 { table } else if keys is
+        Nil { table }
+        Cons(key, rest) { ctor_bucket_fill(fuel - 1u32, rest, ctor_bucket_add(table, key)) }
+}
+
+pub fn ctor_table(keys: List[CtorKey]): CtorTable {
+    let reversed = list_reverse[CtorKey](keys, Nil)
+    CtorTable::CTab(
+        ctor_bucket_fill(10000u32, reversed, ctor_bucket_list(256u32, 256u32, empty_ctor_buckets()))
+    )
+}
+
+fn ctor_table_bucket(keys: CtorTable, short: String): List[CtorKey] {
+    if keys is
+        CtorTable::CTab(buckets) {
+            let index = decl_hash(short)
+            if index < buckets.length() { buckets.get(index) } else { Nil }
+        }
+    else {
+        Nil
+    }
+}
+
+pub fn find_ctor_bare(path: String, keys: CtorTable): Option[String] {
+    if ctor_scan_bare(path, ctor_table_bucket(keys, path), CtorNone) is
         CtorNone { None }
         CtorOne(full) { Some(full) }
         CtorMany { None }
@@ -188,14 +312,16 @@ fn ctor_scan_suffix(path: String, keys: List[CtorKey], found: CtorCandidates): C
         }
 }
 
-pub fn find_ctor_suffix(path: String, keys: List[CtorKey]): Option[String] {
-    if ctor_scan_suffix(path, keys, CtorNone) is
-        CtorNone { None }
+pub fn find_ctor_suffix(path: String, keys: CtorTable): Option[String] {
+    if ctor_scan_suffix(path, ctor_table_bucket(keys, short_name(path)), CtorNone) is
+        CtorNone {
+            None
+        }
         CtorOne(full) { Some(full) }
         CtorMany { None }
 }
 
-pub fn find_ctor_path(path: String, keys: List[CtorKey]): Option[String] {
+pub fn find_ctor_path(path: String, keys: CtorTable): Option[String] {
     if find_sep_from(1000, path, 0u32) is
         None { find_ctor_bare(path, keys) }
         Some(_) { find_ctor_suffix(path, keys) }
@@ -225,14 +351,14 @@ fn ctor_scan_local(
         }
 }
 
-pub fn find_local_ctor(module: String, name: String, keys: List[CtorKey]): Option[String] {
-    if ctor_scan_local(module, name, keys, CtorNone) is
+pub fn find_local_ctor(module: String, name: String, keys: CtorTable): Option[String] {
+    if ctor_scan_local(module, name, ctor_table_bucket(keys, name), CtorNone) is
         CtorNone { None }
         CtorOne(full) { Some(full) }
         CtorMany { None }
 }
 
-pub fn find_ctor_full(fuel: Nat, full: String, keys: List[CtorKey]): Option[String] {
+fn ctor_scan_full(fuel: Nat, full: String, keys: List[CtorKey]): Option[String] {
     if fuel is
         Zero { None }
         Succ(k) {
@@ -244,11 +370,15 @@ pub fn find_ctor_full(fuel: Nat, full: String, keys: List[CtorKey]): Option[Stri
                             if key_full == full {
                                 Some(full)
                             } else {
-                                find_ctor_full(k, full, rest)
+                                ctor_scan_full(k, full, rest)
                             }
                         }
                 }
         }
+}
+
+pub fn find_ctor_full(fuel: Nat, full: String, keys: CtorTable): Option[String] {
+    ctor_scan_full(fuel, full, ctor_table_bucket(keys, short_name(full)))
 }
 
 pub fn type_aliases(items: List[Surf], acc: List[Surf]): List[Surf] {

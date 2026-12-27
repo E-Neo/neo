@@ -59,7 +59,7 @@ fn list_len(fuel: U32, values: List[Surf], acc: U32): U32 {
         Cons(_, rest) { list_len(fuel - 1u32, rest, acc + 1u32) }
 }
 
-fn type_guess(module: String, ty: Surf, aliases: List[resolve::Alias]): String {
+fn type_guess(module: String, ty: Surf, aliases: resolve::AliasTable): String {
     let name = resolve::paths::target_name(ty)
     if name == "" {
         ""
@@ -117,7 +117,7 @@ fn filter_explicit(fuel: U32, params: List[Surf], acc: List[Surf]): List[Surf] {
 fn params_have_bound(
     module: String,
     traits: List[TraitInfo],
-    aliases: List[resolve::Alias],
+    aliases: resolve::AliasTable,
     params: Surf
 ): Bool {
     if params is
@@ -161,7 +161,7 @@ fn collect_fn_sigs(
     fuel: U32,
     items: List[Surf],
     traits: List[TraitInfo],
-    aliases: List[resolve::Alias],
+    aliases: resolve::AliasTable,
     acc: List[FnSig]
 ): List[FnSig] {
     if fuel == 0u32 {
@@ -198,7 +198,7 @@ fn trait_target(
     module: String,
     target: Surf,
     traits: List[TraitInfo],
-    aliases: List[resolve::Alias]
+    aliases: resolve::AliasTable
 ): Option[TraitTarget] {
     if target is
         Surf::SApp(_, head, implicit, _) {
@@ -248,7 +248,7 @@ fn collect_inherent_keys(
     fuel: U32,
     items: List[Surf],
     traits: List[TraitInfo],
-    aliases: List[resolve::Alias],
+    aliases: resolve::AliasTable,
     acc: List[String]
 ): List[String] {
     if fuel == 0u32 {
@@ -389,7 +389,7 @@ fn check_trait_complete(
 fn rewrite_method_body(
     method: Surf,
     traits: List[TraitInfo],
-    aliases: List[resolve::Alias],
+    aliases: resolve::AliasTable,
     sigs: List[FnSig]
 ): Surf {
     if method is
@@ -522,7 +522,7 @@ fn build_trait_methods(
     trait_surf: Surf,
     target_ty: Surf,
     traits: List[TraitInfo],
-    aliases: List[resolve::Alias],
+    aliases: resolve::AliasTable,
     inherent_keys: List[String],
     sigs: List[FnSig],
     methods: List[Surf],
@@ -611,7 +611,7 @@ fn transform_impl(
     span: Span,
     item: Surf,
     traits: List[TraitInfo],
-    aliases: List[resolve::Alias],
+    aliases: resolve::AliasTable,
     sigs: List[FnSig],
     inherent_keys: List[String],
     trait_impl_keys: List[String],
@@ -738,7 +738,7 @@ fn transform_impl(
 fn methods_need_rewrite(
     fuel: U32,
     traits: List[TraitInfo],
-    aliases: List[resolve::Alias],
+    aliases: resolve::AliasTable,
     methods: List[Surf]
 ): Bool {
     if fuel == 0u32 { False } else if methods is
@@ -764,7 +764,7 @@ fn methods_need_rewrite(
 fn rewrite_impl_methods(
     fuel: U32,
     traits: List[TraitInfo],
-    aliases: List[resolve::Alias],
+    aliases: resolve::AliasTable,
     sigs: List[FnSig],
     methods: List[Surf],
     acc: List[Surf]
@@ -787,7 +787,7 @@ fn transform_fn(
     fuel: U32,
     item: Surf,
     traits: List[TraitInfo],
-    aliases: List[resolve::Alias],
+    aliases: resolve::AliasTable,
     sigs: List[FnSig]
 ): Result[Surf, ElabError] {
     if fuel == 0u32 {
@@ -846,7 +846,7 @@ fn step_item(
     fuel: U32,
     item: Surf,
     traits: List[TraitInfo],
-    aliases: List[resolve::Alias],
+    aliases: resolve::AliasTable,
     sigs: List[FnSig],
     inherent_keys: List[String],
     trait_impl_keys: List[String],
@@ -886,7 +886,7 @@ fn transform_items(
     fuel: U32,
     items: List[Surf],
     traits: List[TraitInfo],
-    aliases: List[resolve::Alias],
+    aliases: resolve::AliasTable,
     sigs: List[FnSig],
     inherent_keys: List[String],
     trait_impl_keys: List[String],
@@ -971,7 +971,7 @@ fn any_trait(fuel: U32, items: List[Surf]): Bool {
 
 fn expand_traits(items: List[Surf]): Result[Surf, ElabError] {
     let traits = trait_support::collect_traits(1000000u32, items, Nil)
-    let aliases = resolve::decls::use_aliases(items, Nil)
+    let aliases = resolve::decls::alias_table(resolve::decls::use_aliases(items, Nil))
     let sigs = collect_fn_sigs(1000000u32, items, traits, aliases, Nil)
     let inherent_keys = collect_inherent_keys(1000000u32, items, traits, aliases, Nil)
     if transform_items(
