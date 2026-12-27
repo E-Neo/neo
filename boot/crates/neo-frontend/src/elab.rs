@@ -1961,7 +1961,13 @@ fn elab_arg_with_metas(
         && ctx.lookup_index(name).is_none()
         && globals.is_constructor(name)
     {
-        return elab_ctor_check_metas(globals, ctx, name, args, dom, meta, span);
+        let expected_matches = match (globals.get_ctor(name), &*force(globals, dom.clone())) {
+            (Some(ci), Val::Ind(en, _)) => *en == ci.enum_name,
+            _ => false,
+        };
+        if expected_matches {
+            return elab_ctor_check_metas(globals, ctx, name, args, dom, meta, span);
+        }
     }
     if !value_mentions_any(globals, ctx.level(), dom, meta.levels) {
         return elab_check(globals, ctx, arg, dom);

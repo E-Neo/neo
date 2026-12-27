@@ -1,8 +1,13 @@
+use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::env::Globals;
 use crate::eval::{eval_closure, force, vapp};
 use crate::value::*;
+
+thread_local! {
+    static MATCH_CONV_DEPTH: Cell<usize> = const { Cell::new(0) };
+}
 
 pub fn conv(globals: &Globals, level: usize, a: &V, b: &V) -> bool {
     let a = force(globals, a.clone());
@@ -237,9 +242,32 @@ fn conv_neutral(globals: &Globals, level: usize, a: &Neutral, b: &Neutral) -> bo
                 if x.ctor != y.ctor || x.binders != y.binders || x.impossible != y.impossible {
                     return false;
                 }
-                let na = crate::quote::quote_open_binders(globals, norm, ea, x.binders, &x.body);
-                let nb = crate::quote::quote_open_binders(globals, norm, eb, y.binders, &y.body);
-                if !crate::core::same_tm(&na, &nb) {
+                if x.impossible {
+                    continue;
+                }
+                let depth = MATCH_CONV_DEPTH.with(|d| d.get());
+                let matched = if depth < 32 {
+                    MATCH_CONV_DEPTH.with(|d| d.set(depth + 1));
+                    let mut ea2 = ea.clone();
+                    let mut eb2 = eb.clone();
+                    for k in 0..x.binders {
+                        let fresh = vvar(level + k);
+                        ea2.push(fresh.clone());
+                        eb2.push(fresh);
+                    }
+                    let va = crate::eval::eval(globals, &ea2, &x.body);
+                    let vb = crate::eval::eval(globals, &eb2, &y.body);
+                    let result = conv(globals, level + x.binders, &va, &vb);
+                    MATCH_CONV_DEPTH.with(|d| d.set(depth));
+                    result
+                } else {
+                    let na =
+                        crate::quote::quote_open_binders(globals, norm, ea, x.binders, &x.body);
+                    let nb =
+                        crate::quote::quote_open_binders(globals, norm, eb, y.binders, &y.body);
+                    crate::core::same_tm(&na, &nb)
+                };
+                if !matched {
                     return false;
                 }
             }

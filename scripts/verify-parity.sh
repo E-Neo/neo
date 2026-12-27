@@ -44,5 +44,8 @@ check_case() {
 
 check_case tests/proofs/reflexivity.neo 0
 check_case tests/proofs/prop_box.neo 0
+check_case tests/proofs/bool_distributivity.neo 0
+check_case tests/proofs/succ_refl.neo 0
+check_case src/std/mod.neo 0
 check_case tests/proofs/bad_refl.neo 1
 echo "verify parity: $passed fixtures passed"
