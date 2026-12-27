@@ -680,36 +680,49 @@ pub fn ends_with(value: String, suffix: String): Bool {
 
 pub fn string_byte(value: String, index: U32): U32 { value.to_bytes().get(index) }
 
-pub fn last_path_sep(fuel: U32, value: String, index: U32, last: U32): U32 {
+fn last_path_sep_rev(fuel: U32, bytes: Bytes, pos: U32, start: U32, last: U32): U32 {
     if fuel == 0u32 {
         last
-    } else if index + 1u32 >= value.length() {
+    } else if pos < start {
         last
-    } else if string_byte(value, index) == 58u32 {
-        if string_byte(value, index + 1u32) == 58u32 {
-            last_path_sep(fuel - 1u32, value, index + 1u32, index)
+    } else if bytes.get(pos) == 58u32 {
+        if bytes.get(pos + 1u32) == 58u32 {
+            pos
+        } else if pos == 0u32 {
+            last
         } else {
-            last_path_sep(fuel - 1u32, value, index + 1u32, last)
+            last_path_sep_rev(fuel - 1u32, bytes, pos - 1u32, start, last)
         }
+    } else if pos == 0u32 {
+        last
     } else {
-        last_path_sep(fuel - 1u32, value, index + 1u32, last)
+        last_path_sep_rev(fuel - 1u32, bytes, pos - 1u32, start, last)
     }
+}
+
+fn last_path_sep_bytes(fuel: U32, bytes: Bytes, start: U32, last: U32): U32 {
+    let len = bytes.length()
+    if len < 2u32 {
+        last
+    } else if start > len - 2u32 {
+        last
+    } else {
+        last_path_sep_rev(fuel, bytes, len - 2u32, start, last)
+    }
+}
+
+pub fn last_path_sep(fuel: U32, value: String, index: U32, last: U32): U32 {
+    last_path_sep_bytes(fuel, value.to_bytes(), index, last)
 }
 
 pub fn short_path_name(value: String): String {
-    if last_path_sep(1000, value, 0u32, 0u32) == 0u32 {
-        value
-    } else {
-        value.slice(last_path_sep(1000, value, 0u32, 0u32) + 2u32, value.length())
-    }
+    let sep = last_path_sep(1000, value, 0u32, 0u32)
+    if sep == 0u32 { value } else { value.slice(sep + 2u32, value.length()) }
 }
 
 pub fn path_parent(value: String): String {
-    if last_path_sep(1000, value, 0u32, 0u32) == 0u32 {
-        ""
-    } else {
-        value.slice(0u32, last_path_sep(1000, value, 0u32, 0u32))
-    }
+    let sep = last_path_sep(1000, value, 0u32, 0u32)
+    if sep == 0u32 { "" } else { value.slice(0u32, sep) }
 }
 
 pub fn path_short(value: String): String { short_path_name(value) }
@@ -748,12 +761,14 @@ pub fn ctor_name_matches(query: String, key: String): Bool {
     if query == key {
         True
     } else if path_short(query) == path_short(key) {
-        if path_parent(query) == "" {
+        let query_parent = path_parent(query)
+        let key_parent = path_parent(key)
+        if query_parent == "" {
             True
-        } else if path_parent(key) == "" {
+        } else if key_parent == "" {
             True
         } else {
-            parent_compatible(path_parent(query), path_parent(key))
+            parent_compatible(query_parent, key_parent)
         }
     } else {
         False

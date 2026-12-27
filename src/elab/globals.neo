@@ -215,22 +215,85 @@ pub fn table_lookup(table: Vec[List[GlobalRow]], name: String): Option[core::Enu
     lookup_bucket(bucket_at(table, name_hash(name)), name)
 }
 
-pub fn globals_suffix(
-    name: String,
-    sigs: List[GlobalSig],
-    ctors: List[CtorSig]
-): Option[core::EnumInfo] {
-    if elab::enums::find_ctor_sig(name, ctors) is
-        Some(CtorSig::CSig(_, _, _, _, _, ty)) {
-            Some(single_info(name, ty))
+pub enum CtorSuffixTable { CST(Vec[List[CtorSig]]) }
+
+fn empty_suffix_buckets(): Vec[List[CtorSig]] {
+    let empty: List[List[CtorSig]] = Nil
+    empty.to_vec()
+}
+
+fn suffix_bucket_list(fuel: U32, count: U32, acc: Vec[List[CtorSig]]): Vec[List[CtorSig]] {
+    if fuel == 0u32 {
+        acc
+    } else if count == 0u32 {
+        acc
+    } else {
+        let mut table = acc
+        table.push(Nil)
+        suffix_bucket_list(fuel - 1u32, count - 1u32, table)
+    }
+}
+
+fn suffix_bucket_add(table: Vec[List[CtorSig]], sig: CtorSig): Vec[List[CtorSig]] {
+    if sig is
+        CtorSig::CSig(other, _, _, _, _, _) {
+            let index = name_hash(elab::enums::path_short(other))
+            if index < table.length() {
+                let mut out = table
+                out.set(index, Cons(sig, out.get(index)))
+                out
+            } else {
+                table
+            }
         }
-        None {
-            if elab::lower::find_sig(name, sigs) is
-                Some(GlobalSig::GSig(_, ty, _, _, _)) {
-                    Some(single_info(name, ty))
+}
+
+fn suffix_bucket_fill(
+    fuel: U32,
+    ctors: List[CtorSig],
+    table: Vec[List[CtorSig]]
+): Vec[List[CtorSig]] {
+    if fuel == 0u32 { table } else if ctors is
+        Nil { table }
+        Cons(sig, rest) { suffix_bucket_fill(fuel - 1u32, rest, suffix_bucket_add(table, sig)) }
+}
+
+pub fn ctor_suffix_table(ctors: List[CtorSig]): CtorSuffixTable {
+    let reversed = list_reverse[CtorSig](ctors, Nil)
+    let buckets = suffix_bucket_fill(
+        10000u32,
+        reversed,
+        suffix_bucket_list(64u32, 64u32, empty_suffix_buckets())
+    )
+    CtorSuffixTable::CST(buckets)
+}
+
+fn suffix_scan(name: String, bucket: List[CtorSig]): Option[core::EnumInfo] {
+    if bucket is
+        Nil { None }
+        Cons(sig, rest) {
+            if sig is
+                CtorSig::CSig(other, _, _, _, _, ty) {
+                    if elab::enums::ctor_name_matches(name, other) {
+                        Some(single_info(name, ty))
+                    } else {
+                        suffix_scan(name, rest)
+                    }
                 }
-                None { None }
         }
+}
+
+fn ctor_suffix_lookup(table: CtorSuffixTable, name: String): Option[core::EnumInfo] {
+    if elab::enums::is_literal_const(name) {
+        None
+    } else if table is
+        CtorSuffixTable::CST(buckets) {
+            let index = name_hash(elab::enums::path_short(name))
+            if index < buckets.length() { suffix_scan(name, buckets.get(index)) } else { None }
+        }
+    else {
+        None
+    }
 }
 
 pub fn program_globals2(
@@ -244,6 +307,7 @@ pub fn program_globals2(
         globals_add_suffix_ctors(bucket_list(64u32, 64u32, empty_buckets()), ctors),
         sigs
     )
+    let suffix_ctors = ctor_suffix_table(ctors)
     fn(name: String) => if elab::prelude::prelude_globals(name) is
         Some(info) { Some(info) }
         None {
@@ -273,10 +337,9 @@ pub fn program_globals2(
                                                             ) is
                                                                 Some(info) { Some(info) }
                                                                 None {
-                                                                    globals_suffix(
-                                                                        name,
-                                                                        sigs,
-                                                                        ctors
+                                                                    ctor_suffix_lookup(
+                                                                        suffix_ctors,
+                                                                        name
                                                                     )
                                                                 }
                                                         }
