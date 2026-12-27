@@ -112,8 +112,8 @@ bash scripts/fuzz.sh [cases] [seed]
 ```
 
 The fuzzer generates deterministic programs from a seed, requires Stage 0 and
-S2 to agree on accept/reject verdicts, and compares the exit status of accepted
-programs. It uses the Stage 0 binary and self-hosted component produced by
+S2 to agree on accept/reject verdicts, and compares both the exit status and
+combined stdout/stderr bytes of accepted programs. It uses the Stage 0 binary and self-hosted component produced by
 `scripts/fixpoint.sh`. Run a multi-seed sweep with:
 
 ```sh

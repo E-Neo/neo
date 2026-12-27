@@ -213,6 +213,12 @@ gen_proof_program() {
   printf 'fn preserve(x: Nat, y: Nat, p: x = y): y = x {\n    if p is\n        Refl { Refl }\n}\n\nfn main(): IO[U32] { IO::pure(0u32) }\n'
 }
 
+gen_stderr_program() {
+  next_rand 100
+  local n="$RVAL"
+  printf 'mod log {\n    pub extern fn write(s: String): IO[Result[Unit, IoError]] = "wasi:cli/stderr@0.2.9#write"\n}\n\nfn done(r: Result[Unit, IoError]): IO[U32] {\n    if r is\n        Ok(_) { IO::pure(0u32) }\n        Err(_) { IO::pure(1u32) }\n}\n\nfn main(): IO[U32] {\n    IO::bind(log::write("fuzz %du32\\n"), done)\n}\n' "$n"
+}
+
 gen_io_program() {
   local a b
   next_rand 9
@@ -353,7 +359,7 @@ accepted=0
 rejected=0
 case_index=0
 while (( case_index < cases )); do
-  next_rand 22
+  next_rand 23
   kind="$RVAL"
   program="$work/case.neo"
   rm -rf "$work/m" "$work/m.neo"
@@ -419,6 +425,9 @@ while (( case_index < cases )); do
     18|19|20|21)
       gen_reject_program >"$program"
       ;;
+    22)
+      gen_stderr_program >"$program"
+      ;;
   esac
 
   rm -f "$work/s0.wasm" "$work/s2.wasm"
@@ -461,6 +470,12 @@ while (( case_index < cases )); do
     run_wasm "$work/s2.wasm" "$work/s2.run.log" || s2_run=$?
     if [[ "$s0_run" -ne "$s2_run" ]]; then
       echo "fuzz: case $case_index (seed $seed): runtime mismatch: Stage 0=$s0_run S2=$s2_run" >&2
+      echo "  program: $work/case.neo (preserved)" >&2
+      keep=1
+      exit 1
+    fi
+    if ! cmp -s "$work/s0.run.log" "$work/s2.run.log"; then
+      echo "fuzz: case $case_index (seed $seed): runtime output mismatch" >&2
       echo "  program: $work/case.neo (preserved)" >&2
       keep=1
       exit 1
