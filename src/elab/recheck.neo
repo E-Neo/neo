@@ -1,0 +1,87 @@
+use super::super::kernel::core
+use super::ElabError
+use super::EnumSig
+use super::GlobalDef
+use super::GlobalSig
+use super::ParamCtx
+use super::ProgramElab
+
+fn check_sigs(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    sigs: List[GlobalSig]
+): Result[Unit, ElabError] {
+    if fuel == 0u32 { Err(ElabError::Trace("recheck_sigs")) } else if sigs is
+        Nil { Ok(Unit) }
+        Cons(GlobalSig::GSig(_, ty, _, _, _), rest) {
+            if core::infer::infer(10000u32, globals, Nil, ty) is
+                Err(e) { Err(ElabError::Kernel(e)) }
+                Ok(_) { check_sigs(fuel - 1u32, globals, rest) }
+        }
+}
+
+fn check_defs(
+    fuel: U32,
+    base_globals: fn(String) -> Option[core::EnumInfo],
+    defs_table: Vec[List[GlobalDef]],
+    sigs: List[GlobalSig],
+    defs: List[GlobalDef]
+): Result[Unit, ElabError] {
+    if fuel == 0u32 { Err(ElabError::Trace("recheck_defs")) } else if defs is
+        Nil { Ok(Unit) }
+        Cons(GlobalDef::GDef(name, ty, body, modes), rest) {
+            if super::lower::find_sig(
+                name,
+                sigs
+            ) is
+                Some(GlobalSig::GSig(_, _, ParamCtx::PParams(ctx, _, _), ret_tm, _)) {
+                    if core::eval::eval(10000u32, core::apply::ctx_env(ctx), ret_tm) is
+                        Err(e) {
+                            Err(ElabError::Kernel(e))
+                        }
+                        Ok(ret_val) {
+                            let globals = fn(n: String) => super::defs::defs_globals(
+                                base_globals,
+                                defs_table,
+                                n
+                            )
+                            if core::check::check(10000u32, globals, ctx, body, ret_val) is
+                                Err(e) {
+                                    Err(ElabError::Kernel(e))
+                                }
+                                Ok(Unit) {
+                                    let next = super::delta::def_table_insert(
+                                        defs_table,
+                                        GlobalDef::GDef(name, ty, body, modes)
+                                    )
+                                    check_defs(fuel - 1u32, base_globals, next, sigs, rest)
+                                }
+                        }
+                }
+                None { Err(ElabError::Trace("recheck missing signature")) }
+        }
+}
+
+/// Re-check all elaborated signatures and lowered definition bodies from a
+/// fresh globals and definition table. This verification pass does not reuse
+/// the elaborator's incremental definition state.
+pub fn recheck(program: ProgramElab): Result[Unit, ElabError] {
+    if program is
+        ProgramElab::PElab(sigs, _, lowered, ctors, enums) {
+            let begun = region_begin()
+            let globals = super::globals::program_globals2(sigs, enums, ctors)
+            if check_sigs(100000u32, globals, sigs) is
+                Err(e) { Err(e) }
+                Ok(Unit) {
+                    let empty = super::delta::def_bucket_list(
+                        256u32,
+                        256u32,
+                        super::delta::def_empty_buckets()
+                    )
+                    check_defs(200000u32, globals, empty, sigs, lowered)
+                }
+        }
+    else {
+        Err(ElabError::Unsupported)
+    }
+}

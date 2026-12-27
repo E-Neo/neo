@@ -70,16 +70,20 @@ fn after_verified(
     r: Result[elab::ProgramElab, elab::ElabError]
 ): IO[Result[U32, IoError]] {
     if r is
-        Ok(_) {
-            if summary {
-                if frontend::entry::parse_source_theorem(loaded) is
-                    Err(e) {
-                        stop(elab::render_error(source, elab::ElabError::Parse(e)))
+        Ok(program) {
+            if elab::recheck::recheck(program) is
+                Err(e) { stop(elab::render_error(source, e)) }
+                Ok(Unit) {
+                    if summary {
+                        if frontend::entry::parse_source_theorem(loaded) is
+                            Err(e) {
+                                stop(elab::render_error(source, elab::ElabError::Parse(e)))
+                            }
+                            Ok(frontend::parser::Source::Src(surf, _)) { after_verify_parsed(surf) }
+                    } else {
+                        IO::pure(Ok(0u32))
                     }
-                    Ok(frontend::parser::Source::Src(surf, _)) { after_verify_parsed(surf) }
-            } else {
-                IO::pure(Ok(0u32))
-            }
+                }
         }
         Err(e) { stop(elab::render_error(source, e)) }
 }

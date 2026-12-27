@@ -172,7 +172,8 @@ instances for `U32`, `Bool`, and `Nat`, with bounded generic helpers exercised
 by the co-located std tests.
 
 Runtime standard-library helpers live under `src/std` and expose surface
-modules for Boolean selectors, U32 comparison wrappers, Nat, List, Option,
+modules for Boolean selectors, U32 comparison wrappers (U64 is not currently a
+primitive type), Nat, List, Option,
 Result, Bytes, and String operations used by compiler modules and tests. Shared verification lemmas live in `src/logic/mod.neo` and are loaded
 only in theorem configuration. The lexer's co-located `theorems.neo` checks ASCII
 character-class boundaries, equality transport, symbolic universal
