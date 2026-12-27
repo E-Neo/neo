@@ -64,3 +64,19 @@ pub fn demo_theorem_requires_prop(): U32 {
     else { 0u32 }
     if bad_ok == 1u32 { if good_ok == 1u32 { 1u32 } else { 0u32 } } else { 0u32 }
 }
+
+pub fn demo_theorem_codegen_erasure(): U32 {
+    let base = b"fn main(): IO[U32] { IO::pure(7u32) }\n"
+    let with_proofs = (
+        b"#[theorem]\nfn proof(x: U32): x = x { Refl }\n\n#[theorem]\nfn eq_sym_test(x: U32, y: U32, p: x = y): y = x {\n    if p is Refl { Refl }\n}\n\nfn main(): IO[U32] { IO::pure(7u32) }\n"
+    )
+    if codegen::compile_source(100000u32, base) is
+        Ok(base_wasm) {
+            if codegen::compile_source(100000u32, with_proofs) is
+                Ok(proof_wasm) {
+                    if base_wasm == proof_wasm { 1u32 } else { 0u32 }
+                }
+                Err(_) { 0u32 }
+        }
+        Err(_) { 0u32 }
+}

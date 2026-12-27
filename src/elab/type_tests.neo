@@ -21,3 +21,36 @@ fn check_exists_predicate_enum(): Result[Unit, TestFailure] {
     else { 0u32 }
     assert_eq(ok, 1u32)
 }
+
+#[test]
+fn check_parameterized_prop_enum_elimination(): Result[Unit, TestFailure] {
+    let source = (
+        b"enum PairProp[P: Prop, Q: Prop]: Prop {\n    PPair(p: P, q: Q)\n}\n\nfn swap[P: Prop, Q: Prop](h: PairProp[P, Q]): PairProp[Q, P] {\n    if h is\n        PPair(p, q) { PPair(q, p) }\n}\n"
+    )
+    let ok: U32 = if elab_program(source) is
+        Ok(_) { 1u32 }
+    else { 0u32 }
+    assert_eq(ok, 1u32)
+}
+
+#[test]
+fn check_nested_constructor_field_match(): Result[Unit, TestFailure] {
+    let source = (
+        b"enum Inner {\n    I(x: U32, y: U32)\n}\n\nenum Outer {\n    O(inner: Inner)\n}\n\nfn first(o: Outer): U32 {\n    if o is\n        O(inner) {\n            if inner is\n                I(x, y) { x }\n        }\n}\n"
+    )
+    let ok: U32 = if elab_program(source) is
+        Ok(_) { 1u32 }
+    else { 0u32 }
+    assert_eq(ok, 1u32)
+}
+
+#[test]
+fn check_dependent_match_expected_type_normalization(): Result[Unit, TestFailure] {
+    let source = (
+        b"enum IxVec[T: Type, n: Nat] {\n    Vnil: IxVec[T, Zero]\n    Vcons(m: Nat, x: T, xs: IxVec[T, m]): IxVec[T, Succ(m)]\n}\n\nfn wrap_tail[T: Type, n: Nat](v: IxVec[T, Succ(n)]): IxVec[T, n] {\n    if v is\n        Vcons(m, x, xs) {\n            if m is\n                Zero { xs }\n                Succ(k) { xs }\n        }\n}\n"
+    )
+    let ok: U32 = if elab_program(source) is
+        Ok(_) { 1u32 }
+    else { 0u32 }
+    assert_eq(ok, 1u32)
+}
