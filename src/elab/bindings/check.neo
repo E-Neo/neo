@@ -4,6 +4,7 @@ use super::super::super::frontend::surface
 use super::super::super::frontend::surface::Surf
 use super::super::super::frontend::resolve
 use super::super::super::kernel::core
+use super::super::super::kernel::core::EnumInfo
 use list_reverse
 use super::super::CtorSig
 use super::super::ElabError
@@ -15,6 +16,68 @@ use super::elab_check
 use super::elab_check_fallback
 use super::expected_is_nat
 use super::expected_is_u32
+
+fn expected_enum_type_tm(
+    globals: fn(String) -> Option[EnumInfo],
+    name: String,
+    expected: core::Val
+): Option[core::Tm] {
+    if expected is
+        core::Val::VType(_) {
+            if globals(name) is
+                Some(core::EnumInfo::EnumData(stored_name, _, _, _, ctors)) {
+                    if stored_name == name {
+                        if kernel::core::enums::synthetic_entry_type(
+                            name,
+                            stored_name,
+                            ctors
+                        ) is
+                            None {
+                                Some(core::Tm::Ind(name, core::Tm::TNil))
+                            }
+                        else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                }
+                Some(core::EnumInfo::FnData(_, _, _)) { None }
+                None { None }
+        }
+        core::Val::VProp {
+            if globals(name) is
+                Some(core::EnumInfo::EnumData(stored_name, _, _, _, ctors)) {
+                    if stored_name == name {
+                        if kernel::core::enums::synthetic_entry_type(
+                            name,
+                            stored_name,
+                            ctors
+                        ) is
+                            None {
+                                Some(core::Tm::Ind(name, core::Tm::TNil))
+                            }
+                        else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                }
+                Some(core::EnumInfo::FnData(_, _, _)) { None }
+                None { None }
+        }
+        core::Val::VError(_) { None }
+        core::Val::VNil { None }
+        core::Val::VCons(_, _) { None }
+        core::Val::VVar(_) { None }
+        core::Val::VConst(_) { None }
+        core::Val::VInd(_, _) { None }
+        core::Val::VCtor(_, _, _) { None }
+        core::Val::VPi(_, _, _, _) { None }
+        core::Val::VLam(_, _, _, _) { None }
+        core::Val::VApp(_, _) { None }
+}
 
 pub fn elab_check_inner(
     fuel: U32,
@@ -76,6 +139,83 @@ pub fn elab_check_inner(
                                 )
                             }
                             None {
+                                if expected_enum_type_tm(globals, name, expected) is
+                                    Some(type_tm) {
+                                        if elab::check_term(
+                                            span,
+                                            globals,
+                                            ctx,
+                                            names,
+                                            type_tm,
+                                            expected
+                                        ) is
+                                            Err(e) {
+                                                Err(e)
+                                            }
+                                            Ok(Unit) { Ok(type_tm) }
+                                    }
+                                    None {
+                                        if elab::app::elab_expr(
+                                            fuel - 1u32,
+                                            globals,
+                                            ctx,
+                                            names,
+                                            own,
+                                            surf
+                                        ) is
+                                            Err(e) {
+                                                Err(e)
+                                            }
+                                            Ok(tm) {
+                                                if elab::check_term(
+                                                    span,
+                                                    globals,
+                                                    ctx,
+                                                    names,
+                                                    tm,
+                                                    expected
+                                                ) is
+                                                    Err(e) {
+                                                        Err(e)
+                                                    }
+                                                    Ok(Unit) { Ok(tm) }
+                                            }
+                                    }
+                            }
+                    }
+            }
+            Surf::SPath(_, name) {
+                if elab::enums::find_ctor_sig(name, ctors) is
+                    Some(_) {
+                        elab::cfun::elab_ctor_check(
+                            fuel - 1u32,
+                            globals,
+                            ctors,
+                            ctx,
+                            names,
+                            own,
+                            name,
+                            Nil,
+                            expected
+                        )
+                    }
+                    None {
+                        if expected_enum_type_tm(globals, name, expected) is
+                            Some(type_tm) {
+                                if elab::check_term(
+                                    span,
+                                    globals,
+                                    ctx,
+                                    names,
+                                    type_tm,
+                                    expected
+                                ) is
+                                    Err(e) {
+                                        Err(e)
+                                    }
+                                    Ok(Unit) { Ok(type_tm) }
+                            }
+                            None {
                                 if elab::app::elab_expr(
                                     fuel - 1u32,
                                     globals,
@@ -101,49 +241,6 @@ pub fn elab_check_inner(
                                             }
                                             Ok(Unit) { Ok(tm) }
                                     }
-                            }
-                    }
-            }
-            Surf::SPath(_, name) {
-                if elab::enums::find_ctor_sig(name, ctors) is
-                    Some(_) {
-                        elab::cfun::elab_ctor_check(
-                            fuel - 1u32,
-                            globals,
-                            ctors,
-                            ctx,
-                            names,
-                            own,
-                            name,
-                            Nil,
-                            expected
-                        )
-                    }
-                    None {
-                        if elab::app::elab_expr(
-                            fuel - 1u32,
-                            globals,
-                            ctx,
-                            names,
-                            own,
-                            surf
-                        ) is
-                            Err(e) {
-                                Err(e)
-                            }
-                            Ok(tm) {
-                                if elab::check_term(
-                                    span,
-                                    globals,
-                                    ctx,
-                                    names,
-                                    tm,
-                                    expected
-                                ) is
-                                    Err(e) {
-                                        Err(e)
-                                    }
-                                    Ok(Unit) { Ok(tm) }
                             }
                     }
             }

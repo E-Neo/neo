@@ -1,0 +1,52 @@
+use super::EnumInfo
+use super::Sort
+use super::Tm
+
+fn tm_result_sort(fuel: U32, globals: fn(String) -> Option[EnumInfo], tm: Tm): Option[Sort] {
+    if fuel == 0u32 {
+        None
+    } else if tm is
+        Tm::Pi(_, _, cod) {
+            tm_result_sort(fuel - 1u32, globals, cod)
+        }
+        Tm::Ty(level) { Some(Sort::SType(level)) }
+        Tm::PropTy { Some(Sort::SProp) }
+        Tm::Ind(name, _) { function_result_sort(fuel - 1u32, globals, name) }
+        Tm::TNil { None }
+        Tm::TCons(_, _) { None }
+        Tm::Var(_) { None }
+        Tm::Const(_) { None }
+        Tm::Ctor(_, _, _) { None }
+        Tm::Lam(_, _, _) { None }
+        Tm::App(_, _) { None }
+        Tm::Match(_, _) { None }
+        Tm::TBrNil { None }
+        Tm::TBrCons(_, _, _, _) { None }
+        Tm::Eq(_, _) { None }
+        Tm::ReflTm(_) { None }
+        Tm::J(_, _, _, _, _, _) { None }
+        Tm::NatLit(_) { None }
+}
+
+/// Return the sort of a global function that returns a type or proposition.
+/// Non-type-valued functions return `None`.
+pub fn function_result_sort(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    name: String
+): Option[Sort] {
+    if fuel == 0u32 {
+        None
+    } else if globals(name) is
+        Some(EnumInfo::EnumData(stored_name, _, _, _, ctors)) {
+            if kernel::core::enums::synthetic_entry_type(name, stored_name, ctors) is
+                Some(ty) {
+                    tm_result_sort(fuel - 1u32, globals, ty)
+                }
+            else {
+                None
+            }
+        }
+        Some(EnumInfo::FnData(ty, _, _)) { tm_result_sort(fuel - 1u32, globals, ty) }
+        None { None }
+}

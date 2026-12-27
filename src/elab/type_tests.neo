@@ -87,3 +87,36 @@ fn check_type_family_prop_predicate(): Result[Unit, TestFailure] {
     else { 0u32 }
     assert_eq(ok, 1u32)
 }
+
+#[test]
+fn check_type_family_multi_branch_enums(): Result[Unit, TestFailure] {
+    let source = (
+        b"enum A {\n    A0\n}\n\nenum B {\n    B1\n}\n\nenum Ty {\n    TA\n    TB\n}\n\nfn F(t: Ty): Type 0 {\n    if t is\n        TA { A }\n        TB { B }\n}\n\nfn f(t: Ty): F(t) {\n    if t is\n        TA { A0 }\n        TB { B1 }\n}\n"
+    )
+    let ok: U32 = if elab_program(source) is
+        Ok(_) { 1u32 }
+    else { 0u32 }
+    assert_eq(ok, 1u32)
+}
+
+#[test]
+fn check_type_family_enum_field(): Result[Unit, TestFailure] {
+    let source = (
+        b"enum Ty {\n    TU\n}\n\nfn El(t: Ty): Type 0 {\n    if t is\n        TU { U32 }\n}\n\nenum Wrap {\n    W(x: El(TU))\n}\n\nfn unwrap(w: Wrap): U32 {\n    if w is\n        W(x) { x }\n}\n"
+    )
+    let ok: U32 = if elab_program(source) is
+        Ok(_) { 1u32 }
+    else { 0u32 }
+    assert_eq(ok, 1u32)
+}
+
+#[test]
+fn check_type_family_nested_and_recursive(): Result[Unit, TestFailure] {
+    let source = (
+        b"enum Ty {\n    TU\n}\n\nfn El(t: Ty): Type 0 {\n    if t is\n        TU { U32 }\n}\n\nfn Box(t: Ty): Type 0 {\n    if t is\n        TU { El(t) }\n}\n\nfn unwrap(x: Box(TU)): U32 {\n    x\n}\n\nfn Level(n: Nat): Type 0 {\n    if n is\n        Zero { U32 }\n        Succ(k) { Level(k) }\n}\n\nfn make(): Level(Succ(Zero)) {\n    7u32\n}\n"
+    )
+    let ok: U32 = if elab_program(source) is
+        Ok(_) { 1u32 }
+    else { 0u32 }
+    assert_eq(ok, 1u32)
+}
