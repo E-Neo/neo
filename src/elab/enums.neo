@@ -757,6 +757,56 @@ pub fn parent_compatible(query_parent: String, key_parent: String): Bool {
     }
 }
 
+fn bytes_equal_loop(
+    fuel: U32,
+    left: Bytes,
+    left_index: U32,
+    right: Bytes,
+    right_index: U32,
+    len: U32,
+    index: U32
+): Bool {
+    if fuel == 0u32 {
+        True
+    } else if index >= len {
+        True
+    } else if left.get(left_index + index) == right.get(right_index + index) {
+        bytes_equal_loop(fuel - 1u32, left, left_index, right, right_index, len, index + 1u32)
+    } else {
+        False
+    }
+}
+
+fn key_short_matches(key: String, short: String): Bool {
+    let key_len = key.length()
+    let short_len = short.length()
+    if key_len == short_len {
+        key == short
+    } else if key_len > short_len + 2u32 {
+        let start = key_len - short_len
+        let key_bytes = key.to_bytes()
+        if key_bytes.get(start - 2u32) == 58u32 {
+            if key_bytes.get(start - 1u32) == 58u32 {
+                bytes_equal_loop(
+                    short_len,
+                    key_bytes,
+                    start,
+                    short.to_bytes(),
+                    0u32,
+                    short_len,
+                    0u32
+                )
+            } else {
+                False
+            }
+        } else {
+            False
+        }
+    } else {
+        False
+    }
+}
+
 pub fn ctor_name_matches_prepared(
     query: String,
     query_short: String,
@@ -765,8 +815,12 @@ pub fn ctor_name_matches_prepared(
 ): Bool {
     if query == key {
         True
-    } else if query_short == path_short(key) {
-        let key_parent = path_parent(key)
+    } else if key_short_matches(key, query_short) {
+        let key_parent: String = if key.length() == query_short.length() {
+            ""
+        } else {
+            key.slice(0u32, key.length() - query_short.length() - 2u32)
+        }
         if query_parent == "" {
             True
         } else if key_parent == "" {

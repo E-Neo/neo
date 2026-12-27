@@ -8,6 +8,8 @@ pub enum GraphNode { Node(String, U32, Tm, List[String]) }
 
 pub enum DfsState { DS(List[String], List[String]) }
 
+enum NameSet { NSet(Vec[List[String]]) }
+
 fn name_in(name: String, names: List[String]): Bool {
     if names is
         Nil { False }
@@ -18,6 +20,63 @@ fn name_add(name: String, names: List[String]): List[String] {
     if name_in(name, names) { names } else { Cons(name, names) }
 }
 
+fn set_bucket_list(fuel: U32, count: U32, acc: Vec[List[String]]): Vec[List[String]] {
+    if fuel == 0u32 {
+        acc
+    } else if count == 0u32 {
+        acc
+    } else {
+        let mut table = acc
+        table.push(Nil)
+        set_bucket_list(fuel - 1u32, count - 1u32, table)
+    }
+}
+
+fn set_hash_bytes(fuel: U32, bytes: Bytes, index: U32, acc: U32): U32 {
+    if fuel == 0u32 {
+        acc
+    } else if index >= bytes.length() {
+        acc
+    } else {
+        set_hash_bytes(fuel - 1u32, bytes, index + 1u32, acc * 31u32 + bytes.get(index))
+    }
+}
+
+fn set_hash(name: String): U32 { set_hash_bytes(1000u32, name.to_bytes(), 0u32, 0u32) % 256u32 }
+
+fn set_bucket_add(table: Vec[List[String]], name: String): Vec[List[String]] {
+    let index = set_hash(name)
+    if index < table.length() {
+        let mut out = table
+        out.set(index, Cons(name, out.get(index)))
+        out
+    } else {
+        table
+    }
+}
+
+fn set_fill(fuel: U32, names: List[String], table: Vec[List[String]]): Vec[List[String]] {
+    if fuel == 0u32 { table } else if names is
+        Nil { table }
+        Cons(name, rest) { set_fill(fuel - 1u32, rest, set_bucket_add(table, name)) }
+}
+
+fn name_set(names: List[String]): NameSet {
+    let empty: List[List[String]] = Nil
+    NameSet::NSet(set_fill(100000u32, names, set_bucket_list(256u32, 256u32, empty.to_vec())))
+}
+
+fn name_set_member(set: NameSet, name: String): Bool {
+    if set is
+        NameSet::NSet(buckets) {
+            let index = set_hash(name)
+            if index < buckets.length() { name_in(name, buckets.get(index)) } else { False }
+        }
+    else {
+        False
+    }
+}
+
 fn fn_name_list(fuel: U32, fns: FnList, acc: List[String]): List[String] {
     if fuel == 0u32 { acc } else if fns is
         FnList::FnNil { acc }
@@ -26,12 +85,12 @@ fn fn_name_list(fuel: U32, fns: FnList, acc: List[String]): List[String] {
         }
 }
 
-fn direct_callees(fuel: U32, tm: Tm, names: List[String], acc: List[String]): List[String] {
+fn direct_callees(fuel: U32, tm: Tm, names: NameSet, acc: List[String]): List[String] {
     if fuel == 0u32 {
         acc
     } else if tm is
         Tm::Const(name) {
-            if name_in(name, names) { name_add(name, acc) } else { acc }
+            if name_set_member(names, name) { name_add(name, acc) } else { acc }
         }
         Tm::Var(_) { acc }
         Tm::Ty(_) { acc }
@@ -80,7 +139,7 @@ fn direct_callees(fuel: U32, tm: Tm, names: List[String], acc: List[String]): Li
         }
 }
 
-fn build_nodes(fuel: U32, fns: FnList, names: List[String], acc: List[GraphNode]): List[GraphNode] {
+fn build_nodes(fuel: U32, fns: FnList, names: NameSet, acc: List[GraphNode]): List[GraphNode] {
     if fuel == 0u32 { acc } else if fns is
         FnList::FnNil { acc }
         FnList::FnCons(FnInfo::FnData(name, arity, body), rest) {
@@ -260,7 +319,7 @@ fn collect_sccs(
 /// functions outside the program are ignored.
 pub fn sccs(fns: FnList): Result[List[List[String]], TerminationError] {
     let names = fn_name_list(10000000u32, fns, Nil)
-    let nodes = build_nodes(10000000u32, fns, names, Nil)
+    let nodes = build_nodes(10000000u32, fns, name_set(names), Nil)
     if dfs1_all(10000000u32, names, nodes, Nil, Nil) is
         DfsState::DS(_, order) {
             collect_sccs(10000000u32, order, nodes, Nil, Nil)

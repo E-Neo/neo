@@ -59,18 +59,24 @@ pub fn bucket_update(
     }
 }
 
-pub fn name_hash_bytes(fuel: U32, bytes: Bytes, index: U32, acc: U32): U32 {
+pub fn name_hash_bytes(fuel: U32, bytes: Bytes, index: U32, end: U32, acc: U32): U32 {
     if fuel == 0u32 {
         acc
-    } else if index >= bytes.length() {
+    } else if index >= end {
         acc
     } else {
-        name_hash_bytes(fuel - 1u32, bytes, index + 1u32, acc * 31u32 + bytes.get(index))
+        name_hash_bytes(fuel - 1u32, bytes, index + 1u32, end, acc * 31u32 + bytes.get(index))
     }
 }
 
 pub fn name_hash(name: String): U32 {
-    name_hash_bytes(1000u32, name.to_bytes(), 0u32, 0u32) % 256u32
+    let bytes = name.to_bytes()
+    let len = bytes.length()
+    let prefix_end: U32 = if len > 4u32 { 4u32 } else { len }
+    let h0 = len * 31u32
+    let h1 = name_hash_bytes(4u32, bytes, 0u32, prefix_end, h0)
+    let h2: U32 = if len > 8u32 { name_hash_bytes(8u32, bytes, len - 8u32, len, h1) } else { h1 }
+    h2 % 256u32
 }
 
 pub fn table_insert(
