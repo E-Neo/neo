@@ -216,35 +216,51 @@ fn next_space(fuel: U32, bytes: Bytes, index: U32, end: U32): U32 {
     }
 }
 
+fn prefix_bytes_at(fuel: U32, bytes: Bytes, start: U32, word: Bytes, index: U32): Bool {
+    if fuel == 0u32 {
+        True
+    } else if index >= word.length() {
+        True
+    } else if bytes.get(start + index) == word.get(index) {
+        prefix_bytes_at(fuel - 1u32, bytes, start, word, index + 1u32)
+    } else {
+        False
+    }
+}
+
+fn marker_prefix(bytes: Bytes, start: U32, word: Bytes): Bool {
+    if start + word.length() <= bytes.length() {
+        prefix_bytes_at(word.length(), bytes, start, word, 0u32)
+    } else {
+        False
+    }
+}
+
 pub fn file_marker(bytes: Bytes, pos: U32): Option[FileMark] {
     if pos + 8u32 <= bytes.length() {
-        if bytes.slice(pos + 2u32, pos + 8u32).to_str() is
-            Err(_) { None }
-            Ok(text) {
-                if text == "@file " {
-                    if marker_path(bytes, pos + 8u32) is
-                        Some(path) { Some(FileMark::MFile(path)) }
-                        None { None }
-                } else if text == "@line " {
-                    let end = marker_end(10000, bytes, pos + 2u32)
-                    let space = next_space(10000, bytes, pos + 8u32, end)
-                    if space < end {
-                        if digits_to_u32(20u32, bytes, pos + 8u32, space, 0u32) is
-                            Some(line) {
-                                if bytes.slice(space + 1u32, end).to_str() is
-                                    Ok(path) {
-                                        Some(FileMark::MLine(line, path))
-                                    }
-                                    Err(_) { None }
+        if marker_prefix(bytes, pos + 2u32, b"@file ") {
+            if marker_path(bytes, pos + 8u32) is
+                Some(path) { Some(FileMark::MFile(path)) }
+                None { None }
+        } else if marker_prefix(bytes, pos + 2u32, b"@line ") {
+            let end = marker_end(10000, bytes, pos + 2u32)
+            let space = next_space(10000, bytes, pos + 8u32, end)
+            if space < end {
+                if digits_to_u32(20u32, bytes, pos + 8u32, space, 0u32) is
+                    Some(line) {
+                        if bytes.slice(space + 1u32, end).to_str() is
+                            Ok(path) {
+                                Some(FileMark::MLine(line, path))
                             }
-                            None { None }
-                    } else {
-                        None
+                            Err(_) { None }
                     }
-                } else {
-                    None
-                }
+                    None { None }
+            } else {
+                None
             }
+        } else {
+            None
+        }
     } else {
         None
     }

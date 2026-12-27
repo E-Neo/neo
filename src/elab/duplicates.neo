@@ -9,17 +9,59 @@ pub enum ItemName { INName(String, Span) }
 
 /// Reject two definitions with the same fully-qualified name. Impl methods are
 /// flattened to ordinary functions before this check runs.
-pub fn check(items: List[Surf]): Result[Unit, ElabError] { check_items(100000u32, items, Nil) }
+fn empty_seen_buckets(): Vec[List[ItemName]] {
+    let empty: List[List[ItemName]] = Nil
+    empty.to_vec()
+}
 
-fn find_seen(fuel: U32, name: String, seen: List[ItemName]): Option[Span] {
-    if fuel == 0u32 { None } else if seen is
-        Nil { None }
-        Cons(ItemName::INName(other, span), rest) {
-            if other == name { Some(span) } else { find_seen(fuel - 1u32, name, rest) }
+fn seen_bucket_list(fuel: U32, count: U32, acc: Vec[List[ItemName]]): Vec[List[ItemName]] {
+    if fuel == 0u32 {
+        acc
+    } else if count == 0u32 {
+        acc
+    } else {
+        let mut table = acc
+        table.push(Nil)
+        seen_bucket_list(fuel - 1u32, count - 1u32, table)
+    }
+}
+
+fn seen_add(seen: Vec[List[ItemName]], item: ItemName): Vec[List[ItemName]] {
+    if item is
+        ItemName::INName(name, _) {
+            let index = elab::globals::name_hash(name)
+            if index < seen.length() {
+                let mut out = seen
+                out.set(index, Cons(item, out.get(index)))
+                out
+            } else {
+                seen
+            }
         }
 }
 
-fn check_items(fuel: U32, items: List[Surf], seen: List[ItemName]): Result[Unit, ElabError] {
+fn seen_scan(fuel: U32, name: String, bucket: List[ItemName]): Option[Span] {
+    if fuel == 0u32 { None } else if bucket is
+        Nil { None }
+        Cons(ItemName::INName(other, span), rest) {
+            if other == name { Some(span) } else { seen_scan(fuel - 1u32, name, rest) }
+        }
+}
+
+fn find_seen(fuel: U32, name: String, seen: Vec[List[ItemName]]): Option[Span] {
+    if fuel == 0u32 {
+        None
+    } else {
+        let index = elab::globals::name_hash(name)
+        if index < seen.length() { seen_scan(fuel - 1u32, name, seen.get(index)) } else { None }
+    }
+}
+
+pub fn check(items: List[Surf]): Result[Unit, ElabError] {
+    check_items(100000u32, items, seen_bucket_list(256u32, 256u32, empty_seen_buckets()))
+}
+
+fn check_items(fuel: U32, items: List[Surf], seen: Vec[List[ItemName]]): Result[Unit, ElabError] {
     if fuel == 0u32 {
         Ok(Unit)
     } else {
@@ -57,7 +99,7 @@ fn check_items(fuel: U32, items: List[Surf], seen: List[ItemName]): Result[Unit,
                                 check_items(
                                     fuel - 1u32,
                                     rest,
-                                    Cons(ItemName::INName(name, span), seen)
+                                    seen_add(seen, ItemName::INName(name, span))
                                 )
                             }
                     }

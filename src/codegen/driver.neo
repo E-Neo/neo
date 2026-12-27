@@ -260,19 +260,24 @@ pub fn compile_defs(
 ): Result[Bytes, LowerError] {
     let defs = codegen::reach::reachable_defs(fuel, all_defs)
     let ctor_table = codegen::ops::ctor_table(ctors)
-    let entries0 = codegen::build::build_entries(defs, codegen::emit::user_base(), sigs)
+    let sig_table = codegen::shapes::sig_table(sigs)
+    let entries0 = codegen::build::build_entries(defs, codegen::emit::user_base(), sig_table)
     let static_count = codegen::build::count_static(entries0)
     let next_slot = static_count
     let next_fn = codegen::emit::user_base() + codegen::build::count_defs(defs) + static_count
     if codegen::rewrite::rewrite_defs(
         fuel,
         defs,
-        sigs,
+        sig_table,
         next_slot,
         next_fn
     ) is
         RwDefs::RD(defs2, lifts, _, _) {
-            let entries0b = codegen::build::build_entries(defs2, codegen::emit::user_base(), sigs)
+            let entries0b = codegen::build::build_entries(
+                defs2,
+                codegen::emit::user_base(),
+                sig_table
+            )
             let io_type_base = codegen::emit::user_type_base() + codegen::build::count_defs(defs2)
             let read_ty = io_type_base
             let write_ty = io_type_base + 1u32
@@ -284,7 +289,7 @@ pub fn compile_defs(
             let run_ty = imp_base + 3u32
             let user_sigs: List[wasm::FnSig] = Cons(
                 codegen::build::alloc_sig(),
-                codegen::build::runtime_sigs(codegen::build::build_sigs(defs2, sigs))
+                codegen::build::runtime_sigs(codegen::build::build_sigs(defs2, sig_table))
             )
             let io_sig_list: List[wasm::FnSig] = codegen::reach::io_sigs()
             let wasm_sigs: List[wasm::FnSig] = (
@@ -303,7 +308,7 @@ pub fn compile_defs(
                 static_count + count_lifts(lifts)
             let main_entry = codegen::shapes::find_fn(
                 codegen::shapes::fn_table(
-                    codegen::build::build_entries(defs2, codegen::emit::user_base(), sigs)
+                    codegen::build::build_entries(defs2, codegen::emit::user_base(), sig_table)
                 ),
                 "main"
             )
@@ -380,7 +385,7 @@ pub fn compile_defs(
                         defs2,
                         codegen::emit::user_base(),
                         codegen::emit::user_type_base(),
-                        sigs,
+                        sig_table,
                         ctor_table,
                         entry_table,
                         lit_table,

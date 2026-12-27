@@ -4,6 +4,7 @@ use super::AppSpine
 use super::FnEntry
 use super::wasm
 use super::FnTable
+use list_reverse
 
 pub fn pi_doms(fuel: U32, ty: core::Tm): List[core::Tm] {
     if fuel == 0u32 {
@@ -43,15 +44,80 @@ pub fn count_infos(infos: List[elab::ParamInfo]): U32 {
         Cons(_, rest) { 1u32 + count_infos(rest) }
 }
 
-pub fn sig_params(sigs: List[elab::GlobalSig], name: String): Option[U32] {
-    if sigs is
-        Nil { None }
-        Cons(sig, rest) {
-            if sig is
-                elab::GlobalSig::GSig(other, _, elab::ParamCtx::PParams(_, _, infos), _, _) {
-                    if other == name { Some(count_infos(infos)) } else { sig_params(rest, name) }
-                }
+pub enum SigParam { SPEntry(String, U32) }
+
+pub enum SigTable { STab(Vec[List[SigParam]]) }
+
+fn empty_sig_buckets(): Vec[List[SigParam]] {
+    let empty: List[List[SigParam]] = Nil
+    empty.to_vec()
+}
+
+fn sig_bucket_list(fuel: U32, count: U32, acc: Vec[List[SigParam]]): Vec[List[SigParam]] {
+    if fuel == 0u32 {
+        acc
+    } else if count == 0u32 {
+        acc
+    } else {
+        let mut table = acc
+        table.push(Nil)
+        sig_bucket_list(fuel - 1u32, count - 1u32, table)
+    }
+}
+
+fn sig_bucket_add(table: Vec[List[SigParam]], sig: elab::GlobalSig): Vec[List[SigParam]] {
+    if sig is
+        elab::GlobalSig::GSig(name, _, elab::ParamCtx::PParams(_, _, infos), _, _) {
+            let entry = SigParam::SPEntry(name, count_infos(infos))
+            let index = elab::globals::name_hash(name)
+            if index < table.length() {
+                let mut out = table
+                out.set(index, Cons(entry, out.get(index)))
+                out
+            } else {
+                table
+            }
         }
+}
+
+fn sig_bucket_fill(
+    fuel: U32,
+    sigs: List[elab::GlobalSig],
+    table: Vec[List[SigParam]]
+): Vec[List[SigParam]] {
+    if fuel == 0u32 { table } else if sigs is
+        Nil { table }
+        Cons(sig, rest) { sig_bucket_fill(fuel - 1u32, rest, sig_bucket_add(table, sig)) }
+}
+
+pub fn sig_table(sigs: List[elab::GlobalSig]): SigTable {
+    let reversed = list_reverse[elab::GlobalSig](sigs, Nil)
+    SigTable::STab(
+        sig_bucket_fill(10000u32, reversed, sig_bucket_list(256u32, 256u32, empty_sig_buckets()))
+    )
+}
+
+fn sig_param_scan(fuel: U32, name: String, bucket: List[SigParam]): Option[U32] {
+    if fuel == 0u32 { None } else if bucket is
+        Nil { None }
+        Cons(SigParam::SPEntry(other, count), rest) {
+            if other == name { Some(count) } else { sig_param_scan(fuel - 1u32, name, rest) }
+        }
+}
+
+pub fn sig_params(sigs: SigTable, name: String): Option[U32] {
+    if sigs is
+        SigTable::STab(buckets) {
+            let index = elab::globals::name_hash(name)
+            if index < buckets.length() {
+                sig_param_scan(1000u32, name, buckets.get(index))
+            } else {
+                None
+            }
+        }
+    else {
+        None
+    }
 }
 
 pub fn take_doms(count: U32, doms: List[core::Tm]): List[core::Tm] {
@@ -66,7 +132,7 @@ pub fn take_doms(count: U32, doms: List[core::Tm]): List[core::Tm] {
 
 /// Runtime parameter domains: all declared parameters minus the implicit type
 /// parameters. Result function types are not parameters.
-pub fn def_runtime_doms(sigs: List[elab::GlobalSig], name: String, ty: core::Tm): List[core::Tm] {
+pub fn def_runtime_doms(sigs: SigTable, name: String, ty: core::Tm): List[core::Tm] {
     let num_types = count_type_params(1000u32, ty)
     if sig_params(sigs, name) is
         None { drop_doms(num_types, pi_doms(1000u32, ty)) }
