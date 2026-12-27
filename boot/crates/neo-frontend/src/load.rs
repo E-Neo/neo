@@ -12,37 +12,12 @@ use neo_common::error::{Error, Result};
 
 /// Read and parse a source file, recursively expanding `mod name;`.
 pub fn parse_file(path: impl AsRef<Path>) -> Result<Program> {
-    parse_file_mode(path, false)
-}
-
-/// Read and parse a verification target, retaining `#[theorem]` functions and
-/// `#[cfg(theorem)]` modules for independent kernel checking.
-pub fn parse_file_theorems(path: impl AsRef<Path>) -> Result<Program> {
-    parse_file_mode(path, true)
-}
-
-fn parse_file_mode(path: impl AsRef<Path>, theorems: bool) -> Result<Program> {
     let path = path.as_ref();
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let mut stack = Vec::new();
     let mut files = Vec::new();
-    let items = load_file(path, dir, &mut stack, &mut files, theorems)?;
+    let items = load_file(path, dir, &mut stack, &mut files)?;
     Ok(Program { items, files })
-}
-
-fn strip_theorem_attributes(source: &str) -> String {
-    let mut out = String::with_capacity(source.len());
-    for line in source.split_inclusive('\n') {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("#[theorem]") || trimmed.starts_with("#[cfg(theorem)]") {
-            if line.ends_with('\n') {
-                out.push('\n');
-            }
-            continue;
-        }
-        out.push_str(line);
-    }
-    out
 }
 
 fn load_file(
@@ -50,7 +25,6 @@ fn load_file(
     module_dir: &Path,
     stack: &mut Vec<PathBuf>,
     files: &mut Vec<String>,
-    theorems: bool,
 ) -> Result<Vec<Item>> {
     let identity = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     if stack.contains(&identity) {
@@ -65,15 +39,10 @@ fn load_file(
     stack.push(identity);
     let source = std::fs::read_to_string(path)
         .map_err(|e| Error::new(format!("cannot read `{}`: {}", path.display(), e)))?;
-    let source = if theorems {
-        strip_theorem_attributes(&source)
-    } else {
-        source
-    };
     let file = files.len() as u32;
     files.push(path.display().to_string());
     let program = parse_source_in_file(&source, file).map_err(|e| in_file(path, e))?;
-    let items = expand_items(program.items, module_dir, stack, files, theorems)?;
+    let items = expand_items(program.items, module_dir, stack, files)?;
     stack.pop();
     Ok(items)
 }
@@ -83,12 +52,11 @@ fn expand_items(
     module_dir: &Path,
     stack: &mut Vec<PathBuf>,
     files: &mut Vec<String>,
-    theorems: bool,
 ) -> Result<Vec<Item>> {
     items
         .into_iter()
         .map(|item| match item {
-            Item::Mod(decl) => expand_module(decl, module_dir, stack, files, theorems),
+            Item::Mod(decl) => expand_module(decl, module_dir, stack, files),
             other => Ok(other),
         })
         .collect()
@@ -99,7 +67,6 @@ fn expand_module(
     module_dir: &Path,
     stack: &mut Vec<PathBuf>,
     files: &mut Vec<String>,
-    theorems: bool,
 ) -> Result<Item> {
     let ModDecl {
         name,
@@ -109,10 +76,10 @@ fn expand_module(
     } = decl;
     let child_dir = module_dir.join(&name);
     let items = match items {
-        Some(items) => expand_items(items, &child_dir, stack, files, theorems)?,
+        Some(items) => expand_items(items, &child_dir, stack, files)?,
         None => {
             let file = module_file(module_dir, &name, span)?;
-            load_file(&file, &child_dir, stack, files, theorems)?
+            load_file(&file, &child_dir, stack, files)?
         }
     };
     Ok(Item::Mod(ModDecl {

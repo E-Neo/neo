@@ -159,13 +159,6 @@ only elaboration and kernel proof terms; it does not run lint.
 proof helpers. For the compiler verification targets use
 `neo verify --summary --manifest src/verify_targets.manifest`.
 
-Tiny proof fixtures are also checked against both the Stage 0 Rust checker and
-the self-hosted checker for matching accept/reject verdicts:
-
-```sh
-bash scripts/verify-parity.sh
-```
-
 Static traits are expanded before ordinary name resolution. Trait
 declarations list method signatures, `impl Trait[Type]` blocks provide static
 implementations, and bounded generic parameters such as `[T: Eq]` receive
