@@ -757,11 +757,15 @@ pub fn parent_compatible(query_parent: String, key_parent: String): Bool {
     }
 }
 
-pub fn ctor_name_matches(query: String, key: String): Bool {
+pub fn ctor_name_matches_prepared(
+    query: String,
+    query_short: String,
+    query_parent: String,
+    key: String
+): Bool {
     if query == key {
         True
-    } else if path_short(query) == path_short(key) {
-        let query_parent = path_parent(query)
+    } else if query_short == path_short(key) {
         let key_parent = path_parent(key)
         if query_parent == "" {
             True
@@ -775,8 +779,14 @@ pub fn ctor_name_matches(query: String, key: String): Bool {
     }
 }
 
-pub fn find_ctor_scan(
+pub fn ctor_name_matches(query: String, key: String): Bool {
+    ctor_name_matches_prepared(query, path_short(query), path_parent(query), key)
+}
+
+fn find_ctor_scan_prepared(
     name: String,
+    query_short: String,
+    query_parent: String,
     ctors: List[CtorSig],
     suffix: Option[CtorSig]
 ): Option[CtorSig] {
@@ -789,12 +799,37 @@ pub fn find_ctor_scan(
                         Some(sig)
                     } else {
                         if suffix is
-                            Some(_) { find_ctor_scan(name, rest, suffix) }
+                            Some(_) {
+                                find_ctor_scan_prepared(
+                                    name,
+                                    query_short,
+                                    query_parent,
+                                    rest,
+                                    suffix
+                                )
+                            }
                             None {
-                                if ctor_name_matches(name, other) {
-                                    find_ctor_scan(name, rest, Some(sig))
+                                if ctor_name_matches_prepared(
+                                    name,
+                                    query_short,
+                                    query_parent,
+                                    other
+                                ) {
+                                    find_ctor_scan_prepared(
+                                        name,
+                                        query_short,
+                                        query_parent,
+                                        rest,
+                                        Some(sig)
+                                    )
                                 } else {
-                                    find_ctor_scan(name, rest, None)
+                                    find_ctor_scan_prepared(
+                                        name,
+                                        query_short,
+                                        query_parent,
+                                        rest,
+                                        None
+                                    )
                                 }
                             }
                     }
@@ -807,7 +842,13 @@ pub fn is_literal_const(name: String): Bool {
 }
 
 pub fn find_ctor_sig(name: String, ctors: List[CtorSig]): Option[CtorSig] {
-    if is_literal_const(name) { None } else { find_ctor_scan(name, ctors, None) }
+    if is_literal_const(name) {
+        None
+    } else {
+        let short = path_short(name)
+        let parent = path_parent(name)
+        find_ctor_scan_prepared(name, short, parent, ctors, None)
+    }
 }
 
 pub fn find_ctor_sig_in_exact(
@@ -833,9 +874,11 @@ pub fn find_ctor_sig_in_exact(
         }
 }
 
-pub fn find_ctor_sig_in_suffix(
+fn find_ctor_sig_in_suffix_prepared(
     enum_name: String,
     name: String,
+    query_short: String,
+    query_parent: String,
     ctors: List[CtorSig]
 ): Option[CtorSig] {
     if ctors is
@@ -844,16 +887,36 @@ pub fn find_ctor_sig_in_suffix(
             if sig is
                 CtorSig::CSig(other, owner, _, _, _, _) {
                     if owner == enum_name {
-                        if ctor_name_matches(name, other) {
+                        if ctor_name_matches_prepared(name, query_short, query_parent, other) {
                             Some(sig)
                         } else {
-                            find_ctor_sig_in_suffix(enum_name, name, rest)
+                            find_ctor_sig_in_suffix_prepared(
+                                enum_name,
+                                name,
+                                query_short,
+                                query_parent,
+                                rest
+                            )
                         }
                     } else {
-                        find_ctor_sig_in_suffix(enum_name, name, rest)
+                        find_ctor_sig_in_suffix_prepared(
+                            enum_name,
+                            name,
+                            query_short,
+                            query_parent,
+                            rest
+                        )
                     }
                 }
         }
+}
+
+pub fn find_ctor_sig_in_suffix(
+    enum_name: String,
+    name: String,
+    ctors: List[CtorSig]
+): Option[CtorSig] {
+    find_ctor_sig_in_suffix_prepared(enum_name, name, path_short(name), path_parent(name), ctors)
 }
 
 pub fn find_ctor_sig_in(enum_name: String, name: String, ctors: List[CtorSig]): Option[CtorSig] {
