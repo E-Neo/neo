@@ -10,7 +10,8 @@ The repository has two compilers:
 - `src/` — Stage 1, the self-hosted compiler written in Neo. Stage 1 compiles
   itself to Stage 2, and Stage 2 reproduces itself byte-for-byte as Stage 3.
 
-All language and compiler tests live in `src/tests/` and run through the
+Language and compiler tests live under `src/tests/`, `src/kernel_checks/`,
+and the top-level `src/test_*_wrappers.neo` modules, and run through the
 self-hosted `neo test` harness. The cross-compiler fixpoint and the corpus
 differential are checked by `scripts/fixpoint.sh`.
 
@@ -26,8 +27,12 @@ src/                      Stage 1 Neo compiler
   frontend/               lexer, parser, resolver, module loader
   elab/                   elaborator and prelude tables
   codegen/                WebAssembly component emitter
-  tests/                  Neo test suite and corpus
-  tests_main.neo          `neo test` entry point
+  tests/                  diagnostics, cfg, runtime, trait tests and corpus
+  kernel_checks/          kernel boundary/eval/check/fuzz test helpers
+  test_*_wrappers.neo     subsystem test wrappers
+  tests_main.neo          full `neo test` entry point
+  tests_{std,frontend,elab,kernel,codegen}.neo
+                          targeted unit-test roots
 scripts/                  bootstrap, fixpoint, test, style, and runtime helpers
 ```
 
@@ -73,7 +78,8 @@ bash scripts/fixpoint.sh
 This builds Stage 0 and Stage 1, requires S2 and S3 to be byte-identical, runs
 the whole corpus through Stage 0, S2, and S3, requires all three to agree on
 the expected verdict, checks Stage 0's rejection message, validates accepted
-output, exercises `neo fmt` and `neo lint` over the whole compiler source and
+output, executes accepted corpus programs under default wasmtime limits,
+exercises `neo fmt` and `neo lint` over the whole compiler source and
 directory fixtures, recompiles and runs the formatted test suite, and enforces
 the 1000-line limit on every Neo source file. The corpus manifest is
 `path<TAB>verdict` or `path<TAB>reject<TAB>message`.
@@ -86,7 +92,14 @@ bash scripts/test.sh
 
 The script compiles `src/tests_main.neo` with the self-hosted compiler under
 an explicit stack and memory envelope, then runs the generated test component
-under wasmtime's defaults.
+under wasmtime's defaults. For faster iteration, pass a targeted entry:
+
+```sh
+bash scripts/test.sh src/tests_kernel.neo
+```
+
+The targeted roots compile only the subsystem dependency prefix needed for
+their tests, while the default suite remains the full integration gate.
 
 `assert_eq` reports the failing test and source location, and every test still
 runs. A `U32` or `Ok(U32)` result from `main` becomes the process exit status;
@@ -101,7 +114,11 @@ bash scripts/fuzz.sh [cases] [seed]
 The fuzzer generates deterministic programs from a seed, requires Stage 0 and
 S2 to agree on accept/reject verdicts, and compares the exit status of accepted
 programs. It uses the Stage 0 binary and self-hosted component produced by
-`scripts/fixpoint.sh`.
+`scripts/fixpoint.sh`. Run a multi-seed sweep with:
+
+```sh
+bash scripts/fuzz-sweep.sh [cases-per-seed] [seed ...]
+```
 
 ## Testing and verification configuration
 
