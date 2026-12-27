@@ -127,12 +127,172 @@ pub fn filter_defs(defs: List[elab::GlobalDef], reach: List[String]): List[elab:
         }
 }
 
+enum DefIndex { DIdx(Vec[List[elab::GlobalDef]]) }
+
+enum ReachSet { RSet(Vec[List[String]]) }
+
+fn reach_bucket_list(fuel: U32, count: U32, acc: Vec[List[String]]): Vec[List[String]] {
+    if fuel == 0u32 {
+        acc
+    } else if count == 0u32 {
+        acc
+    } else {
+        let mut table = acc
+        table.push(Nil)
+        reach_bucket_list(fuel - 1u32, count - 1u32, table)
+    }
+}
+
+fn reach_empty_set(): ReachSet {
+    let empty: List[List[String]] = Nil
+    ReachSet::RSet(reach_bucket_list(256u32, 256u32, empty.to_vec()))
+}
+
+fn reach_member(set: ReachSet, name: String): Bool {
+    if set is
+        ReachSet::RSet(buckets) {
+            let index = elab::globals::name_hash(name)
+            if index < buckets.length() { name_in(buckets.get(index), name) } else { False }
+        }
+    else {
+        False
+    }
+}
+
+fn reach_add(set: ReachSet, name: String): ReachSet {
+    if set is
+        ReachSet::RSet(buckets) {
+            let index = elab::globals::name_hash(name)
+            if index < buckets.length() {
+                let mut out = buckets
+                out.set(index, Cons(name, out.get(index)))
+                ReachSet::RSet(out)
+            } else {
+                set
+            }
+        }
+    else {
+        set
+    }
+}
+
+fn def_bucket_add(
+    table: Vec[List[elab::GlobalDef]],
+    def: elab::GlobalDef
+): Vec[List[elab::GlobalDef]] {
+    if def is
+        elab::GlobalDef::GDef(name, _, _, _) {
+            let index = elab::globals::name_hash(name)
+            if index < table.length() {
+                let mut out = table
+                out.set(index, Cons(def, out.get(index)))
+                out
+            } else {
+                table
+            }
+        }
+}
+
+fn def_index_fill(
+    fuel: U32,
+    defs: List[elab::GlobalDef],
+    table: Vec[List[elab::GlobalDef]]
+): Vec[List[elab::GlobalDef]] {
+    if fuel == 0u32 { table } else if defs is
+        Nil { table }
+        Cons(def, rest) { def_index_fill(fuel - 1u32, rest, def_bucket_add(table, def)) }
+}
+
+fn def_bucket_list(
+    fuel: U32,
+    count: U32,
+    acc: Vec[List[elab::GlobalDef]]
+): Vec[List[elab::GlobalDef]] {
+    if fuel == 0u32 {
+        acc
+    } else if count == 0u32 {
+        acc
+    } else {
+        let mut table = acc
+        table.push(Nil)
+        def_bucket_list(fuel - 1u32, count - 1u32, table)
+    }
+}
+
+fn def_index(defs: List[elab::GlobalDef]): DefIndex {
+    let empty: List[List[elab::GlobalDef]] = Nil
+    DefIndex::DIdx(def_index_fill(10000u32, defs, def_bucket_list(256u32, 256u32, empty.to_vec())))
+}
+
+fn def_index_lookup(index: DefIndex, name: String): Option[core::Tm] {
+    if index is
+        DefIndex::DIdx(buckets) {
+            let bucket_index = elab::globals::name_hash(name)
+            if bucket_index < buckets.length() {
+                find_def_body(buckets.get(bucket_index), name)
+            } else {
+                None
+            }
+        }
+    else {
+        None
+    }
+}
+
+fn reach_names_indexed(
+    fuel: U32,
+    index: DefIndex,
+    work: List[String],
+    reached: ReachSet
+): ReachSet {
+    if fuel == 0u32 {
+        reached
+    } else {
+        if work is
+            Nil { reached }
+            Cons(name, rest) {
+                if reach_member(reached, name) {
+                    reach_names_indexed(fuel - 1u32, index, rest, reached)
+                } else {
+                    if def_index_lookup(index, name) is
+                        None {
+                            reach_names_indexed(fuel - 1u32, index, rest, reached)
+                        }
+                        Some(body) {
+                            reach_names_indexed(
+                                fuel - 1u32,
+                                index,
+                                collect_consts_tm(fuel - 1u32, body, rest),
+                                reach_add(reached, name)
+                            )
+                        }
+                }
+            }
+    }
+}
+
+fn filter_defs_indexed(defs: List[elab::GlobalDef], reached: ReachSet): List[elab::GlobalDef] {
+    if defs is
+        Nil { Nil }
+        Cons(def, rest) {
+            if def is
+                elab::GlobalDef::GDef(name, _, _, _) {
+                    if reach_member(reached, name) {
+                        Cons(def, filter_defs_indexed(rest, reached))
+                    } else {
+                        filter_defs_indexed(rest, reached)
+                    }
+                }
+        }
+}
+
 pub fn reachable_defs(fuel: U32, defs: List[elab::GlobalDef]): List[elab::GlobalDef] {
     if find_def_body(defs, "main") is
         None { defs }
         Some(_) {
-            let reach = reach_names(fuel, defs, Cons("main", Nil), Nil)
-            filter_defs(defs, reach)
+            let index = def_index(defs)
+            let reached = reach_names_indexed(fuel, index, Cons("main", Nil), reach_empty_set())
+            filter_defs_indexed(defs, reached)
         }
 }
 
