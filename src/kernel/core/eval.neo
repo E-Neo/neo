@@ -527,6 +527,22 @@ pub fn apply_rest(
     }
 }
 
+fn val_chain_list(fuel: U32, value: Val): List[Val] {
+    if fuel == 0u32 { Nil } else if value is
+        Val::VNil { Nil }
+        Val::VCons(head, tail) { Cons(head, val_chain_list(fuel - 1u32, tail)) }
+        Val::VVar(_) { Nil }
+        Val::VConst(_) { Nil }
+        Val::VType(_) { Nil }
+        Val::VProp { Nil }
+        Val::VInd(_, _) { Nil }
+        Val::VCtor(_, _, _) { Nil }
+        Val::VPi(_, _, _, _) { Nil }
+        Val::VLam(_, _, _, _) { Nil }
+        Val::VApp(_, _) { Nil }
+        Val::VError(_) { Nil }
+}
+
 /// Reduces a value whose head is a known top-level function by unfolding its
 /// checked body. Applications that cannot step (neutral arguments, missing
 /// arguments) stay opaque, so this is definitional unfolding without losing
@@ -599,7 +615,40 @@ pub fn whnf(fuel: U32, globals: fn(String) -> Option[EnumInfo], value: Val): Val
             Val::VVar(_) { value }
             Val::VType(_) { value }
             Val::VProp { value }
-            Val::VInd(_, _) { value }
+            Val::VInd(name, args) {
+                if globals(name) is
+                    Some(EnumInfo::FnData(ty, body, _)) {
+                        let arity = tm_pi_arity(1000u32, ty)
+                        let arg_list = val_chain_list(1000u32, args)
+                        if kernel::core::refine::val_list_len(arg_list) >= arity {
+                            let used_rev = val_take(1000u32, arg_list, arity, Nil)
+                            let used = val_reverse(1000u32, used_rev, Nil)
+                            let rest = val_drop(1000u32, arg_list, arity)
+                            if eval_global::eval_global(
+                                10000u32,
+                                globals,
+                                kernel::core::apply::env_extend_list(
+                                    10000,
+                                    Val::VNil,
+                                    kernel::core::refine::val_list_chain(10000, used)
+                                ),
+                                body
+                            ) is
+                                Ok(next) {
+                                    whnf(
+                                        fuel - 1u32,
+                                        globals,
+                                        apply_rest(fuel - 1u32, globals, next, rest)
+                                    )
+                                }
+                                Err(_) { value }
+                        } else {
+                            value
+                        }
+                    }
+                    Some(EnumInfo::EnumData(_, _, _, _, _)) { value }
+                    None { value }
+            }
             Val::VCtor(_, _, _) { value }
             Val::VPi(_, _, _, _) { value }
             Val::VLam(_, _, _, _) { value }

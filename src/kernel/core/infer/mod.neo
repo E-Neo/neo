@@ -473,6 +473,32 @@ pub fn infer_array_type(
         Tm::NatLit(_) { Err(KernelError::TypeMismatch) }
 }
 
+fn fn_type_ends_in_sort(fuel: U32, ty: Tm): Bool {
+    if fuel == 0u32 {
+        False
+    } else if ty is
+        Tm::Pi(_, _, cod) {
+            fn_type_ends_in_sort(fuel - 1u32, cod)
+        }
+        Tm::Ty(_) { True }
+        Tm::PropTy { True }
+        Tm::TNil { False }
+        Tm::TCons(_, _) { False }
+        Tm::Var(_) { False }
+        Tm::Const(_) { False }
+        Tm::Ind(_, _) { False }
+        Tm::Ctor(_, _, _) { False }
+        Tm::Lam(_, _, _) { False }
+        Tm::App(_, _) { False }
+        Tm::Match(_, _) { False }
+        Tm::TBrNil { False }
+        Tm::TBrCons(_, _, _, _) { False }
+        Tm::Eq(_, _) { False }
+        Tm::ReflTm(_) { False }
+        Tm::J(_, _, _, _, _, _) { False }
+        Tm::NatLit(_) { False }
+}
+
 pub fn infer(
     fuel: U32,
     globals: fn(String) -> Option[EnumInfo],
@@ -700,15 +726,47 @@ pub fn infer(
                         Err(KernelError::TypeMismatch)
                     }
                 } else {
-                    if globals(name) is
-                        Some(EnumInfo::EnumData(_, num_params, sort, _, ctors)) {
+                    if globals(
+                        name
+                    ) is
+                        Some(EnumInfo::EnumData(stored_name, num_params, sort, _, ctors)) {
                             if kernel::core::enums::check_enum(
                                 fuel - 1u32,
                                 globals,
                                 name
                             ) is
                                 Err(e) {
-                                    Err(e)
+                                    if kernel::core::enums::synthetic_entry_type(
+                                        name,
+                                        stored_name,
+                                        ctors
+                                    ) is
+                                        Some(ty) {
+                                            if fn_type_ends_in_sort(1000u32, ty) {
+                                                if kernel::core::eval::eval(
+                                                    fuel - 1u32,
+                                                    Val::VNil,
+                                                    ty
+                                                ) is
+                                                    Err(e) {
+                                                        Err(e)
+                                                    }
+                                                    Ok(fnty) {
+                                                        infer_ctor_apply(
+                                                            fuel - 1u32,
+                                                            globals,
+                                                            ctx,
+                                                            fnty,
+                                                            args
+                                                        )
+                                                    }
+                                            } else {
+                                                Err(e)
+                                            }
+                                        }
+                                    else {
+                                        Err(e)
+                                    }
                                 }
                                 Ok(_) {
                                     infer_ind_apply(
@@ -723,7 +781,17 @@ pub fn infer(
                                     )
                                 }
                         }
-                        Some(EnumInfo::FnData(_, _, _)) { Err(KernelError::UnknownEnum) }
+                        Some(EnumInfo::FnData(ty, _, _)) {
+                            if fn_type_ends_in_sort(1000u32, ty) {
+                                if kernel::core::eval::eval(fuel - 1u32, Val::VNil, ty) is
+                                    Err(e) { Err(e) }
+                                    Ok(fnty) {
+                                        infer_ctor_apply(fuel - 1u32, globals, ctx, fnty, args)
+                                    }
+                            } else {
+                                Err(KernelError::UnknownEnum)
+                            }
+                        }
                         None { Err(KernelError::UnknownEnum) }
                 }
             }
