@@ -24,36 +24,39 @@ pub fn single_info(name: String, ty: core::Tm): core::EnumInfo {
     )
 }
 
-pub fn bucket_list(fuel: U32, count: U32, acc: List[List[GlobalRow]]): List[List[GlobalRow]] {
+fn empty_buckets(): Vec[List[GlobalRow]] {
+    let empty: List[List[GlobalRow]] = Nil
+    empty.to_vec()
+}
+
+pub fn bucket_list(fuel: U32, count: U32, acc: Vec[List[GlobalRow]]): Vec[List[GlobalRow]] {
     if fuel == 0u32 {
         acc
     } else if count == 0u32 {
         acc
     } else {
-        bucket_list(fuel - 1u32, count - 1u32, Cons(Nil, acc))
+        let mut table = acc
+        table.push(Nil)
+        bucket_list(fuel - 1u32, count - 1u32, table)
     }
 }
 
-pub fn bucket_at(table: List[List[GlobalRow]], index: U32): List[GlobalRow] {
-    if table is
-        Nil { Nil }
-        Cons(bucket, rest) { if index == 0u32 { bucket } else { bucket_at(rest, index - 1u32) } }
+pub fn bucket_at(table: Vec[List[GlobalRow]], index: U32): List[GlobalRow] {
+    if index < table.length() { table.get(index) } else { Nil }
 }
 
 pub fn bucket_update(
-    table: List[List[GlobalRow]],
+    table: Vec[List[GlobalRow]],
     index: U32,
     row: GlobalRow
-): List[List[GlobalRow]] {
-    if table is
-        Nil { Nil }
-        Cons(bucket, rest) {
-            if index == 0u32 {
-                Cons(Cons(row, bucket), rest)
-            } else {
-                Cons(bucket, bucket_update(rest, index - 1u32, row))
-            }
-        }
+): Vec[List[GlobalRow]] {
+    if index < table.length() {
+        let mut out = table
+        out.set(index, Cons(row, out.get(index)))
+        out
+    } else {
+        table
+    }
 }
 
 pub fn name_hash_bytes(fuel: U32, bytes: Bytes, index: U32, acc: U32): U32 {
@@ -71,12 +74,10 @@ pub fn name_hash(name: String): U32 {
 }
 
 pub fn table_insert(
-    table: List[List[GlobalRow]],
+    table: Vec[List[GlobalRow]],
     name: String,
     info: core::EnumInfo
-): List[List[GlobalRow]] {
-    bucket_update(table, name_hash(name), GlobalRow::GlobalSlot(name, info))
-}
+): Vec[List[GlobalRow]] { bucket_update(table, name_hash(name), GlobalRow::GlobalSlot(name, info)) }
 
 pub fn implicit_count_key(name: String): String { "@impl:".concat(name) }
 
@@ -103,10 +104,7 @@ pub fn leading_implicit_count(fuel: U32, infos: List[ParamInfo], count: U32): U3
     }
 }
 
-pub fn globals_add_sigs(
-    table: List[List[GlobalRow]],
-    sigs: List[GlobalSig]
-): List[List[GlobalRow]] {
+pub fn globals_add_sigs(table: Vec[List[GlobalRow]], sigs: List[GlobalSig]): Vec[List[GlobalRow]] {
     if sigs is
         Nil { table }
         Cons(sig, rest) {
@@ -128,10 +126,7 @@ pub fn globals_add_sigs(
         }
 }
 
-pub fn globals_add_ctors(
-    table: List[List[GlobalRow]],
-    ctors: List[CtorSig]
-): List[List[GlobalRow]] {
+pub fn globals_add_ctors(table: Vec[List[GlobalRow]], ctors: List[CtorSig]): Vec[List[GlobalRow]] {
     if ctors is
         Nil { table }
         Cons(sig, rest) {
@@ -143,9 +138,9 @@ pub fn globals_add_ctors(
 }
 
 pub fn globals_add_suffix_ctors(
-    table: List[List[GlobalRow]],
+    table: Vec[List[GlobalRow]],
     ctors: List[CtorSig]
-): List[List[GlobalRow]] {
+): Vec[List[GlobalRow]] {
     if ctors is
         Nil { table }
         Cons(sig, rest) {
@@ -165,9 +160,9 @@ pub fn globals_add_suffix_ctors(
 }
 
 pub fn globals_add_suffix_sigs(
-    table: List[List[GlobalRow]],
+    table: Vec[List[GlobalRow]],
     sigs: List[GlobalSig]
-): List[List[GlobalRow]] {
+): Vec[List[GlobalRow]] {
     if sigs is
         Nil { table }
         Cons(sig, rest) {
@@ -194,10 +189,7 @@ pub fn globals_add_suffix_sigs(
         }
 }
 
-pub fn globals_add_enums(
-    table: List[List[GlobalRow]],
-    enums: List[EnumSig]
-): List[List[GlobalRow]] {
+pub fn globals_add_enums(table: Vec[List[GlobalRow]], enums: List[EnumSig]): Vec[List[GlobalRow]] {
     if enums is
         Nil { table }
         Cons(sig, rest) {
@@ -219,7 +211,7 @@ pub fn lookup_bucket(bucket: List[GlobalRow], name: String): Option[core::EnumIn
         }
 }
 
-pub fn table_lookup(table: List[List[GlobalRow]], name: String): Option[core::EnumInfo] {
+pub fn table_lookup(table: Vec[List[GlobalRow]], name: String): Option[core::EnumInfo] {
     lookup_bucket(bucket_at(table, name_hash(name)), name)
 }
 
@@ -246,10 +238,10 @@ pub fn program_globals2(
     enums: List[EnumSig],
     ctors: List[CtorSig]
 ): fn(String) -> Option[core::EnumInfo] {
-    let empty: List[List[GlobalRow]] = bucket_list(64u32, 64u32, Nil)
+    let empty = bucket_list(64u32, 64u32, empty_buckets())
     let table = globals_add_enums(globals_add_ctors(globals_add_sigs(empty, sigs), ctors), enums)
-    let suffix: List[List[GlobalRow]] = globals_add_suffix_sigs(
-        globals_add_suffix_ctors(bucket_list(64u32, 64u32, Nil), ctors),
+    let suffix = globals_add_suffix_sigs(
+        globals_add_suffix_ctors(bucket_list(64u32, 64u32, empty_buckets()), ctors),
         sigs
     )
     fn(name: String) => if elab::prelude::prelude_globals(name) is

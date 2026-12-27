@@ -10,11 +10,12 @@ use super::decls::find_ctor_full
 use super::decls::find_ctor_path
 use super::impls::first_segment
 use super::impls::join_path
-use super::impls::resolve_member
+use super::decls::decl_contains
 use super::impls::rest_path
 use super::paths::parent_path
 use super::paths::resolve_drop_prefix
 use super::paths::resolve_starts_with
+use super::DeclTable
 
 /// Resolve a `super::` or `self::` path against a flattened module prefix.
 /// Returns `None` when the path is already relative to the current module.
@@ -43,8 +44,8 @@ fn relative_path(fuel: Nat, module: String, path: String): Option[String] {
         }
 }
 
-fn resolve_absolute_path(path: String, decls: List[String], keys: List[CtorKey]): String {
-    if resolve_member(path, decls) {
+fn resolve_absolute_path(path: String, decls: DeclTable, keys: List[CtorKey]): String {
+    if decl_contains(decls, path) {
         path
     } else {
         if find_ctor_path(path, keys) is
@@ -60,7 +61,7 @@ fn resolve_absolute_path(path: String, decls: List[String], keys: List[CtorKey])
 pub fn resolve_path(
     module: String,
     path: String,
-    decls: List[String],
+    decls: DeclTable,
     keys: List[CtorKey],
     aliases: List[Alias]
 ): String {
@@ -84,7 +85,7 @@ pub fn resolve_path(
 fn resolve_plain_path(
     module: String,
     path: String,
-    decls: List[String],
+    decls: DeclTable,
     keys: List[CtorKey],
     aliases: List[Alias]
 ): String {
@@ -98,11 +99,11 @@ fn resolve_plain_path(
                     if rest == "" { target } else { target.concat("::").concat(rest) }
                 }
                 None {
-                    if resolve_member(path, decls) {
+                    if decl_contains(decls, path) {
                         path
                     } else {
                         let joined = join_path(module, path)
-                        if resolve_member(joined, decls) {
+                        if decl_contains(decls, joined) {
                             joined
                         } else {
                             if find_ctor_full(1000, joined, keys) is
@@ -122,7 +123,7 @@ pub fn resolve_binders(
     fuel: Nat,
     module: String,
     bound: List[String],
-    decls: List[String],
+    decls: DeclTable,
     keys: List[CtorKey],
     aliases: List[Alias],
     binders: List[Surf],
@@ -227,7 +228,7 @@ pub fn resolve_pattern(
     fuel: Nat,
     module: String,
     bound: List[String],
-    decls: List[String],
+    decls: DeclTable,
     keys: List[CtorKey],
     aliases: List[Alias],
     pat: Surf
@@ -318,7 +319,7 @@ pub fn resolve_patterns(
     fuel: Nat,
     module: String,
     bound: List[String],
-    decls: List[String],
+    decls: DeclTable,
     keys: List[CtorKey],
     aliases: List[Alias],
     pats: List[Surf],
@@ -377,7 +378,7 @@ pub fn resolve_list(
     fuel: Nat,
     module: String,
     bound: List[String],
-    decls: List[String],
+    decls: DeclTable,
     keys: List[CtorKey],
     aliases: List[Alias],
     items: List[Surf],

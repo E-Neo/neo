@@ -1,6 +1,9 @@
 use super::super::elab
 use super::super::kernel::core
 use super::CtorEntry
+use super::CtorTable
+use super::FnTable
+use super::LitTable
 use super::FnEntry
 use super::Layout
 use super::Lift
@@ -178,7 +181,7 @@ pub fn run_func(
     type_index: U32,
     main_index: U32,
     shape: U32,
-    ctors: List[CtorEntry],
+    ctors: CtorTable,
     tag_base: U32
 ): Result[wasm::FuncDef, LowerError] {
     let run = (
@@ -256,6 +259,7 @@ pub fn compile_defs(
     sigs: List[elab::GlobalSig]
 ): Result[Bytes, LowerError] {
     let defs = codegen::reach::reachable_defs(fuel, all_defs)
+    let ctor_table = codegen::ops::ctor_table(ctors)
     let entries0 = codegen::build::build_entries(defs, codegen::emit::user_base(), sigs)
     let static_count = codegen::build::count_static(entries0)
     let next_slot = static_count
@@ -298,14 +302,20 @@ pub fn compile_defs(
             let run_index = codegen::emit::user_base() + codegen::build::count_defs(defs2) +
                 static_count + count_lifts(lifts)
             let main_entry = codegen::shapes::find_fn(
-                codegen::build::build_entries(defs2, codegen::emit::user_base(), sigs),
+                codegen::shapes::fn_table(
+                    codegen::build::build_entries(defs2, codegen::emit::user_base(), sigs)
+                ),
                 "main"
             )
             let exports = codegen::build::build_exports(defs2, codegen::emit::user_base())
             let info = codegen::literals::collect_lits_lifts(
                 fuel,
                 lifts,
-                codegen::literals::collect_lits_defs(fuel, defs2, Nil)
+                codegen::literals::collect_lits_defs(
+                    fuel,
+                    defs2,
+                    codegen::literals::lit_info_empty()
+                )
             )
             if codegen::literals::layout_lits(
                 fuel,
@@ -314,7 +324,8 @@ pub fn compile_defs(
                 Nil,
                 b""
             ) is
-                Layout::Lay(lits, blob, end) {
+                Layout::Lay(lits_raw, blob, end) {
+                    let lit_table = codegen::literals::lit_table(lits_raw)
                     let tag_base = codegen::ops::align_up(end, 4u32)
                     let tags = codegen::ops::tag_blob(
                         codegen::ops::ctor_max_index(ctors) + 1u32,
@@ -324,6 +335,7 @@ pub fn compile_defs(
                     let after_tags = tag_base + tags.length()
                     let closure_base = codegen::ops::align_up(after_tags, 8u32)
                     let entries = codegen::build::assign_closures(entries0b, closure_base, 0u32)
+                    let entry_table = codegen::shapes::fn_table(entries)
                     let wrappers = codegen::build::build_wrappers(entries)
                     let wrapper_base = codegen::emit::user_base() +
                         codegen::build::count_defs(defs2)
@@ -369,9 +381,9 @@ pub fn compile_defs(
                         codegen::emit::user_base(),
                         codegen::emit::user_type_base(),
                         sigs,
-                        ctors,
-                        entries,
-                        lits,
+                        ctor_table,
+                        entry_table,
+                        lit_table,
                         tag_base
                     ) is
                         Err(e) {
@@ -381,9 +393,9 @@ pub fn compile_defs(
                             if codegen::gen_list::compile_lifts(
                                 fuel,
                                 lifts,
-                                ctors,
-                                entries,
-                                lits,
+                                ctor_table,
+                                entry_table,
+                                lit_table,
                                 tag_base
                             ) is
                                 Err(e) {
@@ -400,7 +412,7 @@ pub fn compile_defs(
                                                         run_ty,
                                                         main_index,
                                                         main_shape(defs2),
-                                                        ctors,
+                                                        ctor_table,
                                                         tag_base
                                                     ) is
                                                         Err(e) {

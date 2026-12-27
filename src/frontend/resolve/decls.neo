@@ -3,15 +3,95 @@ use super::super::surface::Surf
 use list_reverse
 use super::Alias
 use super::CtorKey
+use super::DeclTable
 use super::impls::join_path
 use super::impls::resolve_member
 use super::impls::short_name
 use super::paths::find_sep_from
 use super::paths::parent_path
 
-pub fn find_decl(module: String, name: String, decls: List[String]): Option[String] {
+fn empty_decl_buckets(): Vec[List[String]] {
+    let empty: List[List[String]] = Nil
+    empty.to_vec()
+}
+
+fn decl_bucket_list(fuel: U32, count: U32, acc: Vec[List[String]]): Vec[List[String]] {
+    if fuel == 0u32 {
+        acc
+    } else if count == 0u32 {
+        acc
+    } else {
+        let mut table = acc
+        table.push(Nil)
+        decl_bucket_list(fuel - 1u32, count - 1u32, table)
+    }
+}
+
+fn decl_hash_bytes(fuel: U32, bytes: Bytes, index: U32, acc: U32): U32 {
+    if fuel == 0u32 {
+        acc
+    } else if index >= bytes.length() {
+        acc
+    } else {
+        decl_hash_bytes(fuel - 1u32, bytes, index + 1u32, acc * 31u32 + bytes.get(index))
+    }
+}
+
+fn decl_hash(name: String): U32 { decl_hash_bytes(1000u32, name.to_bytes(), 0u32, 0u32) % 64u32 }
+
+fn decl_bucket_add(table: Vec[List[String]], name: String): Vec[List[String]] {
+    let index = decl_hash(name)
+    if index < table.length() {
+        let mut out = table
+        out.set(index, Cons(name, out.get(index)))
+        out
+    } else {
+        table
+    }
+}
+
+fn decl_bucket_fill(fuel: U32, decls: List[String], table: Vec[List[String]]): Vec[List[String]] {
+    if fuel == 0u32 { table } else if decls is
+        Nil { table }
+        Cons(name, rest) { decl_bucket_fill(fuel - 1u32, rest, decl_bucket_add(table, name)) }
+}
+
+fn string_member(fuel: U32, name: String, values: List[String]): Bool {
+    if fuel == 0u32 { False } else if values is
+        Nil { False }
+        Cons(other, rest) {
+            if other == name { True } else { string_member(fuel - 1u32, name, rest) }
+        }
+}
+
+pub fn decl_table(items: List[Surf]): DeclTable {
+    let names = decl_names(items, Nil)
+    let buckets = decl_bucket_fill(
+        10000u32,
+        names,
+        decl_bucket_list(64u32, 64u32, empty_decl_buckets())
+    )
+    DeclTable::DeclsTable(names, buckets)
+}
+
+pub fn decl_contains(decls: DeclTable, name: String): Bool {
+    if decls is
+        DeclTable::DeclsTable(_, buckets) {
+            let index = decl_hash(name)
+            if index < buckets.length() {
+                string_member(1000u32, name, buckets.get(index))
+            } else {
+                False
+            }
+        }
+    else {
+        False
+    }
+}
+
+pub fn find_decl(module: String, name: String, decls: DeclTable): Option[String] {
     let full = join_path(module, name)
-    if resolve_member(full, decls) { Some(full) } else { None }
+    if decl_contains(decls, full) { Some(full) } else { None }
 }
 
 /// An alias is visible either in its declaring module or, when its owner is

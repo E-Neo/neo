@@ -3,6 +3,7 @@ use super::super::kernel::core
 use super::CtorEntry
 use super::runtime
 use super::wasm
+use super::CtorTable
 
 pub fn i32_load(offset: U32): Bytes { b"\x28\x02".concat(wasm::uleb_bytes(offset)) }
 
@@ -12,19 +13,111 @@ pub fn unreachable_(): Bytes { b"\x00" }
 
 pub fn align_up(value: U32, align: U32): U32 { ((value + align - 1u32) / align) * align }
 
-pub fn ctor_by_name(ctors: List[CtorEntry], name: String): Option[CtorEntry] {
+pub fn entry_hash(name: String): U32 { elab::globals::name_hash(name) }
+
+fn empty_ctor_buckets(): Vec[List[CtorEntry]] {
+    let empty: List[List[CtorEntry]] = Nil
+    empty.to_vec()
+}
+
+fn ctor_bucket_list(fuel: U32, count: U32, acc: Vec[List[CtorEntry]]): Vec[List[CtorEntry]] {
+    if fuel == 0u32 {
+        acc
+    } else if count == 0u32 {
+        acc
+    } else {
+        let mut table = acc
+        table.push(Nil)
+        ctor_bucket_list(fuel - 1u32, count - 1u32, table)
+    }
+}
+
+fn ctor_bucket_add(table: Vec[List[CtorEntry]], entry: CtorEntry): Vec[List[CtorEntry]] {
+    if entry is
+        CtorEntry::CEntry(other, _, _, _, _) {
+            let index = entry_hash(other)
+            if index < table.length() {
+                let mut out = table
+                out.set(index, Cons(entry, out.get(index)))
+                out
+            } else {
+                table
+            }
+        }
+}
+
+fn ctor_enum_bucket_add(table: Vec[List[CtorEntry]], entry: CtorEntry): Vec[List[CtorEntry]] {
+    if entry is
+        CtorEntry::CEntry(_, enum_name, _, _, _) {
+            let index = entry_hash(enum_name)
+            if index < table.length() {
+                let mut out = table
+                out.set(index, Cons(entry, out.get(index)))
+                out
+            } else {
+                table
+            }
+        }
+}
+
+fn ctor_fill_go(
+    fuel: U32,
+    ctors: List[CtorEntry],
+    name_table: Vec[List[CtorEntry]],
+    enum_table: Vec[List[CtorEntry]]
+): CtorTable {
+    if fuel == 0u32 {
+        CtorTable::CTab(ctors, name_table, enum_table)
+    } else if ctors is
+        Nil {
+            CtorTable::CTab(ctors, name_table, enum_table)
+        }
+        Cons(entry, rest) {
+            ctor_fill_go(
+                fuel - 1u32,
+                rest,
+                ctor_bucket_add(name_table, entry),
+                ctor_enum_bucket_add(enum_table, entry)
+            )
+        }
+}
+
+pub fn ctor_table(ctors: List[CtorEntry]): CtorTable {
+    ctor_fill_go(
+        10000u32,
+        ctors,
+        ctor_bucket_list(64u32, 64u32, empty_ctor_buckets()),
+        ctor_bucket_list(64u32, 64u32, empty_ctor_buckets())
+    )
+}
+
+fn ctor_bucket_at(ctors: CtorTable, index: U32): List[CtorEntry] {
     if ctors is
+        CtorTable::CTab(_, buckets, _) {
+            if index < buckets.length() { buckets.get(index) } else { Nil }
+        }
+    else {
+        Nil
+    }
+}
+
+fn ctor_scan_bucket(entries: List[CtorEntry], name: String): Option[CtorEntry] {
+    if entries is
         Nil { None }
         Cons(entry, rest) {
             if entry is
                 CtorEntry::CEntry(other, _, _, _, _) {
-                    if other == name { Some(entry) } else { ctor_by_name(rest, name) }
+                    if other == name { Some(entry) } else { ctor_scan_bucket(rest, name) }
                 }
         }
 }
 
-pub fn ctor_by_index(ctors: List[CtorEntry], enum_name: String, index: U32): Option[CtorEntry] {
-    if ctors is
+pub fn ctor_by_name(ctors: CtorTable, name: String): Option[CtorEntry] {
+    ctor_scan_bucket(ctor_bucket_at(ctors, entry_hash(name)), name)
+}
+
+fn ctor_scan_index(entries: List[CtorEntry], enum_name: String, index: U32): Option[CtorEntry] {
+    if entries is
         Nil { None }
         Cons(entry, rest) {
             if entry is
@@ -33,13 +126,28 @@ pub fn ctor_by_index(ctors: List[CtorEntry], enum_name: String, index: U32): Opt
                         if other_index == index {
                             Some(entry)
                         } else {
-                            ctor_by_index(rest, enum_name, index)
+                            ctor_scan_index(rest, enum_name, index)
                         }
                     } else {
-                        ctor_by_index(rest, enum_name, index)
+                        ctor_scan_index(rest, enum_name, index)
                     }
                 }
         }
+}
+
+pub fn ctor_by_index(ctors: CtorTable, enum_name: String, index: U32): Option[CtorEntry] {
+    if ctors is
+        CtorTable::CTab(_, _, enum_buckets) {
+            let bucket_index = entry_hash(enum_name)
+            if bucket_index < enum_buckets.length() {
+                ctor_scan_index(enum_buckets.get(bucket_index), enum_name, index)
+            } else {
+                None
+            }
+        }
+    else {
+        None
+    }
 }
 
 pub fn ctor_max_index(ctors: List[CtorEntry]): U32 {

@@ -5,6 +5,7 @@ use super::Layout
 use super::Lift
 use super::LitEntry
 use super::LitInfo
+use super::LitTable
 
 /// Wrap a byte fragment as a code rope.
 pub fn code_chunk(bytes: Bytes): Code { Code::CChunk(bytes) }
@@ -101,28 +102,68 @@ pub fn literal_bytes(name: String): Option[Bytes] {
     }
 }
 
-pub fn lit_known(lits: List[LitInfo], name: String): Bool {
+pub enum LitInfoTable { LITab(List[LitInfo], Vec[List[LitInfo]]) }
+
+fn empty_lit_info_buckets(): Vec[List[LitInfo]] {
+    let empty: List[List[LitInfo]] = Nil
+    empty.to_vec()
+}
+
+fn lit_info_bucket_list(fuel: U32, count: U32, acc: Vec[List[LitInfo]]): Vec[List[LitInfo]] {
+    if fuel == 0u32 {
+        acc
+    } else if count == 0u32 {
+        acc
+    } else {
+        let mut table = acc
+        table.push(Nil)
+        lit_info_bucket_list(fuel - 1u32, count - 1u32, table)
+    }
+}
+
+pub fn lit_info_empty(): LitInfoTable {
+    LitInfoTable::LITab(Nil, lit_info_bucket_list(64u32, 64u32, empty_lit_info_buckets()))
+}
+
+fn lit_known_bucket(lits: List[LitInfo], name: String): Bool {
     if lits is
         Nil { False }
         Cons(info, rest) {
             if info is
                 LitInfo::LInfo(other, _) {
-                    if other == name { True } else { lit_known(rest, name) }
+                    if other == name { True } else { lit_known_bucket(rest, name) }
                 }
         }
 }
 
-pub fn add_lit(lits: List[LitInfo], name: String): List[LitInfo] {
-    if lit_known(lits, name) {
-        lits
-    } else {
-        if literal_bytes(name) is
-            None { lits }
-            Some(bytes) { Cons(LitInfo::LInfo(name, bytes), lits) }
+pub fn add_lit(table: LitInfoTable, name: String): LitInfoTable {
+    if table is
+        LitInfoTable::LITab(items, buckets) {
+            let index = codegen::ops::entry_hash(name)
+            if index < buckets.length() {
+                let bucket = buckets.get(index)
+                if lit_known_bucket(bucket, name) {
+                    table
+                } else {
+                    if literal_bytes(name) is
+                        None { table }
+                        Some(bytes) {
+                            let info = LitInfo::LInfo(name, bytes)
+                            let mut out_buckets = buckets
+                            out_buckets.set(index, Cons(info, bucket))
+                            LitInfoTable::LITab(Cons(info, items), out_buckets)
+                        }
+                }
+            } else {
+                table
+            }
+        }
+    else {
+        table
     }
 }
 
-pub fn collect_lits_tm(fuel: U32, tm: core::Tm, acc: List[LitInfo]): List[LitInfo] {
+pub fn collect_lits_tm(fuel: U32, tm: core::Tm, acc: LitInfoTable): LitInfoTable {
     if fuel == 0u32 {
         acc
     } else {
@@ -184,11 +225,7 @@ pub fn collect_lits_tm(fuel: U32, tm: core::Tm, acc: List[LitInfo]): List[LitInf
     }
 }
 
-pub fn collect_lits_defs(
-    fuel: U32,
-    defs: List[elab::GlobalDef],
-    acc: List[LitInfo]
-): List[LitInfo] {
+pub fn collect_lits_defs(fuel: U32, defs: List[elab::GlobalDef], acc: LitInfoTable): LitInfoTable {
     if fuel == 0u32 {
         acc
     } else {
@@ -207,7 +244,7 @@ pub fn collect_lits_defs(
     }
 }
 
-pub fn collect_lits_lifts(fuel: U32, lifts: List[Lift], acc: List[LitInfo]): List[LitInfo] {
+pub fn collect_lits_lifts(fuel: U32, lifts: List[Lift], acc: LitInfoTable): LitInfoTable {
     if fuel == 0u32 {
         acc
     } else {
@@ -238,6 +275,22 @@ pub fn le32_bytes(value: U32): Bytes {
 /// `[data_ptr, 0, length]`, matching the Stage 0 runtime layout.
 pub fn layout_lits(
     fuel: U32,
+    lits: LitInfoTable,
+    offset: U32,
+    entries: List[LitEntry],
+    blob: Bytes
+): Layout {
+    if lits is
+        LitInfoTable::LITab(items, _) {
+            layout_lits_list(fuel, items, offset, entries, blob)
+        }
+    else {
+        Layout::Lay(entries, blob, offset)
+    }
+}
+
+fn layout_lits_list(
+    fuel: U32,
     lits: List[LitInfo],
     offset: U32,
     entries: List[LitEntry],
@@ -256,7 +309,7 @@ pub fn layout_lits(
                         let d1 = le32_bytes(0u32)
                         let d2 = le32_bytes(bytes.length())
                         let desc = d0.concat(d1).concat(d2)
-                        layout_lits(
+                        layout_lits_list(
                             fuel - 1u32,
                             rest,
                             desc_ptr + 12u32,
@@ -268,13 +321,77 @@ pub fn layout_lits(
     }
 }
 
-pub fn lit_ptr(lits: List[LitEntry], name: String): Option[U32] {
+fn empty_lit_buckets(): Vec[List[LitEntry]] {
+    let empty: List[List[LitEntry]] = Nil
+    empty.to_vec()
+}
+
+fn lit_bucket_list(fuel: U32, count: U32, acc: Vec[List[LitEntry]]): Vec[List[LitEntry]] {
+    if fuel == 0u32 {
+        acc
+    } else if count == 0u32 {
+        acc
+    } else {
+        let mut table = acc
+        table.push(Nil)
+        lit_bucket_list(fuel - 1u32, count - 1u32, table)
+    }
+}
+
+fn lit_bucket_add(table: Vec[List[LitEntry]], entry: LitEntry): Vec[List[LitEntry]] {
+    if entry is
+        LitEntry::LEntry(other, _) {
+            let index = codegen::ops::entry_hash(other)
+            if index < table.length() {
+                let mut out = table
+                out.set(index, Cons(entry, out.get(index)))
+                out
+            } else {
+                table
+            }
+        }
+}
+
+fn lit_bucket_fill(
+    fuel: U32,
+    lits: List[LitEntry],
+    table: Vec[List[LitEntry]]
+): Vec[List[LitEntry]] {
+    if fuel == 0u32 { table } else if lits is
+        Nil { table }
+        Cons(entry, rest) { lit_bucket_fill(fuel - 1u32, rest, lit_bucket_add(table, entry)) }
+}
+
+pub fn lit_table(lits: List[LitEntry]): LitTable {
+    let buckets = lit_bucket_fill(
+        10000u32,
+        lits,
+        lit_bucket_list(64u32, 64u32, empty_lit_buckets())
+    )
+    LitTable::LTab(lits, buckets)
+}
+
+fn lit_bucket_at(lits: LitTable, index: U32): List[LitEntry] {
     if lits is
+        LitTable::LTab(_, buckets) {
+            if index < buckets.length() { buckets.get(index) } else { Nil }
+        }
+    else {
+        Nil
+    }
+}
+
+fn lit_scan_bucket(entries: List[LitEntry], name: String): Option[U32] {
+    if entries is
         Nil { None }
         Cons(entry, rest) {
             if entry is
                 LitEntry::LEntry(other, ptr) {
-                    if other == name { Some(ptr) } else { lit_ptr(rest, name) }
+                    if other == name { Some(ptr) } else { lit_scan_bucket(rest, name) }
                 }
         }
+}
+
+pub fn lit_ptr(lits: LitTable, name: String): Option[U32] {
+    lit_scan_bucket(lit_bucket_at(lits, codegen::ops::entry_hash(name)), name)
 }

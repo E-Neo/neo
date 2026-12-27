@@ -3,6 +3,7 @@ use super::super::kernel::core
 use super::AppSpine
 use super::FnEntry
 use super::wasm
+use super::FnTable
 
 pub fn pi_doms(fuel: U32, ty: core::Tm): List[core::Tm] {
     if fuel == 0u32 {
@@ -185,15 +186,79 @@ pub fn app_spine(fuel: U32, head: core::Tm, acc: List[core::Tm]): AppSpine {
     }
 }
 
-pub fn find_fn(entries: List[FnEntry], name: String): Option[FnEntry] {
+fn empty_fn_buckets(): Vec[List[FnEntry]] {
+    let empty: List[List[FnEntry]] = Nil
+    empty.to_vec()
+}
+
+fn fn_bucket_list(fuel: U32, count: U32, acc: Vec[List[FnEntry]]): Vec[List[FnEntry]] {
+    if fuel == 0u32 {
+        acc
+    } else if count == 0u32 {
+        acc
+    } else {
+        let mut table = acc
+        table.push(Nil)
+        fn_bucket_list(fuel - 1u32, count - 1u32, table)
+    }
+}
+
+fn fn_bucket_add(table: Vec[List[FnEntry]], entry: FnEntry): Vec[List[FnEntry]] {
+    if entry is
+        FnEntry::FEntry(other, _, _, _, _, _) {
+            let index = codegen::ops::entry_hash(other)
+            if index < table.length() {
+                let mut out = table
+                out.set(index, Cons(entry, out.get(index)))
+                out
+            } else {
+                table
+            }
+        }
+}
+
+fn fn_bucket_fill(
+    fuel: U32,
+    entries: List[FnEntry],
+    table: Vec[List[FnEntry]]
+): Vec[List[FnEntry]] {
+    if fuel == 0u32 { table } else if entries is
+        Nil { table }
+        Cons(entry, rest) { fn_bucket_fill(fuel - 1u32, rest, fn_bucket_add(table, entry)) }
+}
+
+pub fn fn_table(entries: List[FnEntry]): FnTable {
+    let buckets = fn_bucket_fill(
+        10000u32,
+        entries,
+        fn_bucket_list(64u32, 64u32, empty_fn_buckets())
+    )
+    FnTable::FTab(entries, buckets)
+}
+
+fn fn_bucket_at(entries: FnTable, index: U32): List[FnEntry] {
+    if entries is
+        FnTable::FTab(_, buckets) {
+            if index < buckets.length() { buckets.get(index) } else { Nil }
+        }
+    else {
+        Nil
+    }
+}
+
+fn scan_fn_bucket(entries: List[FnEntry], name: String): Option[FnEntry] {
     if entries is
         Nil { None }
         Cons(entry, rest) {
             if entry is
                 FnEntry::FEntry(current, _, _, _, _, _) {
-                    if current == name { Some(entry) } else { find_fn(rest, name) }
+                    if current == name { Some(entry) } else { scan_fn_bucket(rest, name) }
                 }
         }
+}
+
+pub fn find_fn(entries: FnTable, name: String): Option[FnEntry] {
+    scan_fn_bucket(fn_bucket_at(entries, codegen::ops::entry_hash(name)), name)
 }
 
 pub fn repeat_i32(fuel: U32, count: U32): List[U32] {

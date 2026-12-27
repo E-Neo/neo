@@ -9,48 +9,49 @@ use super::ElabError
 use super::GlobalDef
 use super::SpineResult
 
-pub fn def_bucket_list(fuel: U32, count: U32, acc: List[List[GlobalDef]]): List[List[GlobalDef]] {
+pub fn def_empty_buckets(): Vec[List[GlobalDef]] {
+    let empty: List[List[GlobalDef]] = Nil
+    empty.to_vec()
+}
+
+pub fn def_bucket_list(fuel: U32, count: U32, acc: Vec[List[GlobalDef]]): Vec[List[GlobalDef]] {
     if fuel == 0u32 {
         acc
     } else if count == 0u32 {
         acc
     } else {
-        def_bucket_list(fuel - 1u32, count - 1u32, Cons(Nil, acc))
+        let mut table = acc
+        table.push(Nil)
+        def_bucket_list(fuel - 1u32, count - 1u32, table)
     }
 }
 
-pub fn def_bucket_at(table: List[List[GlobalDef]], index: U32): List[GlobalDef] {
-    if table is
-        Nil { Nil }
-        Cons(bucket, rest) {
-            if index == 0u32 { bucket } else { def_bucket_at(rest, index - 1u32) }
-        }
+pub fn def_bucket_at(table: Vec[List[GlobalDef]], index: U32): List[GlobalDef] {
+    if index < table.length() { table.get(index) } else { Nil }
 }
 
 pub fn def_bucket_update(
-    table: List[List[GlobalDef]],
+    table: Vec[List[GlobalDef]],
     index: U32,
     def: GlobalDef
-): List[List[GlobalDef]] {
-    if table is
-        Nil { Nil }
-        Cons(bucket, rest) {
-            if index == 0u32 {
-                Cons(Cons(def, bucket), rest)
-            } else {
-                Cons(bucket, def_bucket_update(rest, index - 1u32, def))
-            }
-        }
+): Vec[List[GlobalDef]] {
+    if index < table.length() {
+        let mut out = table
+        out.set(index, Cons(def, out.get(index)))
+        out
+    } else {
+        table
+    }
 }
 
-pub fn def_table_insert(table: List[List[GlobalDef]], def: GlobalDef): List[List[GlobalDef]] {
+pub fn def_table_insert(table: Vec[List[GlobalDef]], def: GlobalDef): Vec[List[GlobalDef]] {
     if def is
         GlobalDef::GDef(name, _, _, _) {
             def_bucket_update(table, elab::globals::name_hash(name), def)
         }
 }
 
-pub fn def_table_lookup(table: List[List[GlobalDef]], name: String): Option[GlobalDef] {
+pub fn def_table_lookup(table: Vec[List[GlobalDef]], name: String): Option[GlobalDef] {
     if def_bucket_at(table, elab::globals::name_hash(name)) is
         Nil { None }
         Cons(def, rest) {
@@ -73,7 +74,7 @@ pub fn def_scan(defs: List[GlobalDef], name: String): Option[GlobalDef] {
 }
 
 pub fn delta_at(
-    defs_table: List[List[GlobalDef]],
+    defs_table: Vec[List[GlobalDef]],
     name: String,
     args: List[core::Tm],
     fallback: core::Tm
@@ -91,7 +92,7 @@ pub fn delta_at(
         }
 }
 
-pub fn delta_reduce(fuel: U32, defs_table: List[List[GlobalDef]], tm: core::Tm): core::Tm {
+pub fn delta_reduce(fuel: U32, defs_table: Vec[List[GlobalDef]], tm: core::Tm): core::Tm {
     if fuel == 0u32 {
         tm
     } else {
