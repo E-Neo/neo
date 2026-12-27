@@ -800,6 +800,15 @@ while IFS=$'\t' read -r path verdict message _; do
         fail "$path: S2 output is not a valid component"
       fi
     fi
+    corpus_run_status=0
+    timeout 10 wasmtime "$work/corpus.s2.wasm" \
+      >"$work/corpus.run.out" 2>"$work/corpus.run.err" || corpus_run_status=$?
+    if [[ "$corpus_run_status" -eq 124 || "$corpus_run_status" -eq 137 ]]; then
+      fail "$path: S2 output timed out under default wasmtime limits"
+    elif grep -Eiq 'wasm trap|out of bounds memory access|unreachable' "$work/corpus.run.err"; then
+      fail "$path: S2 output trapped under default wasmtime limits"
+      sed 's/^/  /' "$work/corpus.run.err" >&2
+    fi
   fi
 done < src/tests/corpus.txt
 
