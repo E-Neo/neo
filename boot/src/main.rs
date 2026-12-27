@@ -52,6 +52,7 @@ fn run(args: &[String]) -> Result<u8> {
             Ok(0)
         }
         Some("build") => build_command(&args[1..]).map(|()| 0),
+        Some("verify") => verify_command(&args[1..]).map(|()| 0),
         Some("run") | Some("check") => Err(Error::new(format!(
             "`neo {}` is not a subcommand; use `neo <file.neo>` or `neo build <file.neo>`",
             args[0]
@@ -120,6 +121,29 @@ fn build_command(args: &[String]) -> Result<()> {
     neo::codegen::build_component(&globals, &output)
         .map_err(|e| Error::new(format!("code generation failed: {}", e)))?;
     println!("wrote {}", output.display());
+    Ok(())
+}
+
+fn verify_command(args: &[String]) -> Result<()> {
+    let mut input: Option<String> = None;
+    for arg in args {
+        match arg.as_str() {
+            "--summary" | "-q" => {}
+            flag if flag.starts_with('-') => {
+                return Err(Error::new(format!("unknown option `{}`", flag)));
+            }
+            file => {
+                if input.is_some() {
+                    return Err(Error::new("`neo verify` takes one input file"));
+                }
+                input = Some(file.to_string());
+            }
+        }
+    }
+    let input = input.ok_or_else(|| Error::new("`neo verify` needs an input file"))?;
+    let program = neo::load::parse_file_theorems(&input)?;
+    let mut globals = new_globals()?;
+    elaborate_program(&mut globals, &program).map_err(|e| with_file(&program, e))?;
     Ok(())
 }
 
