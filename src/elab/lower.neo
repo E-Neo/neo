@@ -557,18 +557,42 @@ pub fn lower_ctors(fuel: U32, ctors: List[CtorSig], tm: core::Tm): core::Tm {
                                     name,
                                     ctors
                                 ) is
-                                    Some(CtorSig::CSig(_, enum_name, index, num_params, _, _)) {
-                                        if num_params == 0u32 {
+                                    Some(
+                                        CtorSig::CSig(
+                                            _,
+                                            enum_name,
+                                            index,
+                                            num_params,
+                                            num_fields,
+                                            _
+                                        )
+                                    ) {
+                                        let lowered_args = lower_args(
+                                            fuel - 1u32,
+                                            ctors,
+                                            args,
+                                            Nil
+                                        )
+                                        let arg_count = elab::enums::tm_list_len(
+                                            1000u32,
+                                            lowered_args
+                                        )
+                                        let full = if num_params == 0u32 {
+                                            Bool::True
+                                        } else {
+                                            arg_count == num_params + num_fields
+                                        }
+                                        if full {
                                             core::Tm::Ctor(
                                                 enum_name,
                                                 index,
-                                                tm_list(lower_args(fuel - 1u32, ctors, args, Nil))
+                                                tm_list(lowered_args)
                                             )
                                         } else {
                                             elab::tmutil::apply_args(
                                                 1000,
                                                 head,
-                                                lower_args(fuel - 1u32, ctors, args, Nil)
+                                                lowered_args
                                             )
                                         }
                                     }
