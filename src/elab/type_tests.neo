@@ -35,6 +35,21 @@ fn family_globals(name: String): Option[core::EnumInfo] {
                 Nil
             )
         )
+    } else if name == "G" {
+        Some(
+            core::EnumInfo::FnData(
+                core::Tm::Pi(
+                    "b",
+                    core::Tm::Ind("Bool", core::Tm::TNil),
+                    core::Tm::Ind(
+                        "F",
+                        core::Tm::TCons(core::Tm::Var(0u32), core::Tm::TNil)
+                    )
+                ),
+                core::Tm::Const("G"),
+                Nil
+            )
+        )
     } else {
         None
     }
@@ -364,6 +379,23 @@ fn check_type_family_nested_conversion_unfolds(): Result[Unit, TestFailure] {
         Ok(_) { 1u32 }
     else { 0u32 }
     assert_eq(ok, 1u32)
+}
+
+#[test]
+fn check_value_function_with_type_family_codomain_not_type_valued(): Result[Unit, TestFailure] {
+    let type_family = if core::type_sort::function_result_sort(
+        1000u32,
+        family_globals,
+        "F"
+    ) is
+        Some(_) { 1u32 } else { 0u32 }
+    let value_function = if core::type_sort::function_result_sort(
+        1000u32,
+        family_globals,
+        "G"
+    ) is
+        None { 1u32 } else { 0u32 }
+    assert_eq(type_family + value_function * 10u32, 11u32)
 }
 
 #[test]
@@ -776,6 +808,59 @@ fn check_u32_distinct_cmp_rejects(): Result[Unit, TestFailure] {
     let rejected: U32 = if elab_program_lowered_theorems(source) is
         Err(_) { 1u32 }
     else { 0u32 }
+    assert_eq(rejected, 1u32)
+}
+
+#[test]
+fn check_recheck_theorem_root_accepts(): Result[Unit, TestFailure] {
+    let source = b"#[theorem]\nfn goal(x: U32): x = x {\n    Refl\n}\n"
+    let ok: U32 = if elab_program_lowered_theorems(source) is
+        Ok(program) {
+            if super::recheck::recheck_with_theorems(
+                program,
+                Cons("goal", Nil)
+            ) is
+                Ok(_) { 1u32 } else { 0u32 }
+        }
+    else {
+        0u32
+    }
+    assert_eq(ok, 1u32)
+}
+
+#[test]
+fn check_recheck_missing_theorem_root_rejects(): Result[Unit, TestFailure] {
+    let source = b"#[theorem]\nfn goal(x: U32): x = x {\n    Refl\n}\n"
+    let rejected: U32 = if elab_program_lowered_theorems(source) is
+        Ok(program) {
+            if super::recheck::recheck_with_theorems(
+                program,
+                Cons("missing", Nil)
+            ) is
+                Err(_) { 1u32 } else { 0u32 }
+        }
+    else {
+        0u32
+    }
+    assert_eq(rejected, 1u32)
+}
+
+#[test]
+fn check_recheck_non_prop_theorem_root_rejects(): Result[Unit, TestFailure] {
+    let source = (
+        b"fn helper(x: U32): U32 {\n    x\n}\n\n#[theorem]\nfn goal(x: U32): x = x {\n    Refl\n}\n"
+    )
+    let rejected: U32 = if elab_program_lowered_theorems(source) is
+        Ok(program) {
+            if super::recheck::recheck_with_theorems(
+                program,
+                Cons("helper", Nil)
+            ) is
+                Err(_) { 1u32 } else { 0u32 }
+        }
+    else {
+        0u32
+    }
     assert_eq(rejected, 1u32)
 }
 

@@ -71,18 +71,21 @@ fn after_verified(
 ): IO[Result[U32, IoError]] {
     if r is
         Ok(program) {
-            if elab::recheck::recheck(program) is
-                Err(e) { stop(elab::render_error(source, e)) }
-                Ok(Unit) {
-                    if summary {
-                        if frontend::entry::parse_source_theorem(loaded) is
-                            Err(e) {
-                                stop(elab::render_error(source, elab::ElabError::Parse(e)))
+            if frontend::entry::parse_source_theorem(loaded) is
+                Err(e) {
+                    stop(elab::render_error(source, elab::ElabError::Parse(e)))
+                }
+                Ok(frontend::parser::Source::Src(surf, _)) {
+                    let roots = frontend::fmt::proof_stats::theorem_names(surf)
+                    if elab::recheck::recheck_with_theorems(program, roots) is
+                        Err(e) { stop(elab::render_error(source, e)) }
+                        Ok(Unit) {
+                            if summary {
+                                after_verify_parsed(surf)
+                            } else {
+                                IO::pure(Ok(0u32))
                             }
-                            Ok(frontend::parser::Source::Src(surf, _)) { after_verify_parsed(surf) }
-                    } else {
-                        IO::pure(Ok(0u32))
-                    }
+                        }
                 }
         }
         Err(e) { stop(elab::render_error(source, e)) }
