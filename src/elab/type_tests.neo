@@ -7,6 +7,114 @@ use super::CtorSig
 use super::EnumSig
 use super::ProgramElab
 
+fn hidden_negative_field(): core::Tm {
+    core::Tm::Ind(
+        "Neg",
+        core::Tm::TCons(
+            core::Tm::Ctor("Bool", 1u32, core::Tm::TNil),
+            core::Tm::TNil
+        )
+    )
+}
+
+fn corrupt_bad_enum_ctors(fuel: U32, ctors: core::CtorList): core::CtorList {
+    if fuel == 0u32 {
+        ctors
+    } else if ctors is
+        core::CtorList::CNil { core::CtorList::CNil }
+        core::CtorList::CCons(
+            core::CtorInfo::CtorData(name, owner, index, params, fields, ty),
+            rest
+        ) {
+            if owner == "Bad" {
+                core::CtorList::CCons(
+                    core::CtorInfo::CtorData(
+                        name,
+                        owner,
+                        index,
+                        params,
+                        fields,
+                        core::Tm::Pi(
+                            "f",
+                            hidden_negative_field(),
+                            core::Tm::Ind("Bad", core::Tm::TNil)
+                        )
+                    ),
+                    rest
+                )
+            } else {
+                core::CtorList::CCons(
+                    core::CtorInfo::CtorData(name, owner, index, params, fields, ty),
+                    corrupt_bad_enum_ctors(fuel - 1u32, rest)
+                )
+            }
+        }
+}
+
+fn corrupt_bad_enums(fuel: U32, enums: List[EnumSig]): List[EnumSig] {
+    if fuel == 0u32 {
+        enums
+    } else if enums is
+        Nil { Nil }
+        Cons(EnumSig::ESig(name, info), rest) {
+            if name == "Bad" {
+                if info is
+                    core::EnumInfo::EnumData(stored, params, sort, elim, ctors) {
+                        Cons(
+                            EnumSig::ESig(
+                                name,
+                                core::EnumInfo::EnumData(
+                                    stored,
+                                    params,
+                                    sort,
+                                    elim,
+                                    corrupt_bad_enum_ctors(1000u32, ctors)
+                                )
+                            ),
+                            rest
+                        )
+                    }
+                    else { enums }
+            } else {
+                Cons(
+                    EnumSig::ESig(name, info),
+                    corrupt_bad_enums(fuel - 1u32, rest)
+                )
+            }
+        }
+}
+
+fn corrupt_bad_ctor_sigs(fuel: U32, ctors: List[CtorSig]): List[CtorSig] {
+    if fuel == 0u32 {
+        ctors
+    } else if ctors is
+        Nil { Nil }
+        Cons(CtorSig::CSig(name, owner, index, params, fields, ty), rest) {
+            if owner == "Bad" {
+                Cons(
+                    CtorSig::CSig(
+                        name,
+                        owner,
+                        index,
+                        params,
+                        fields,
+                        core::Tm::Pi(
+                            "f",
+                            hidden_negative_field(),
+                            core::Tm::Ind("Bad", core::Tm::TNil)
+                        )
+                    ),
+                    rest
+                )
+            } else {
+                Cons(
+                    CtorSig::CSig(name, owner, index, params, fields, ty),
+                    corrupt_bad_ctor_sigs(fuel - 1u32, rest)
+                )
+            }
+        }
+}
+
 fn remove_enum_ctors(fuel: U32, ctors: List[CtorSig]): List[CtorSig] {
     if fuel == 0u32 {
         ctors
@@ -167,6 +275,89 @@ fn check_type_family_nested_and_recursive(): Result[Unit, TestFailure] {
     let ok: U32 = if elab_program(source) is
         Ok(_) { 1u32 }
     else { 0u32 }
+    assert_eq(ok, 1u32)
+}
+
+#[test]
+fn check_type_family_hidden_negative_rejects(): Result[Unit, TestFailure] {
+    let source = (
+        b"enum Bad {\n    Mk(f: Neg(True))\n}\n\nfn Neg(b: Bool): Type 0 {\n    if b is\n        True { fn(x: Bad) -> U32 }\n        False { U32 }\n}\n"
+    )
+    let rejected: U32 = if elab_program(source) is
+        Err(_) { 1u32 }
+    else { 0u32 }
+    assert_eq(rejected, 1u32)
+}
+
+#[test]
+fn check_type_family_stuck_positivity_rejects(): Result[Unit, TestFailure] {
+    let source = (
+        b"enum E {\n    A\n    B\n}\n\nfn Pick(e: E): Type 0 {\n    if e is\n        A { U32 }\n        B { fn(x: Bad[A]) -> U32 }\n}\n\nenum Bad[e: E] {\n    Mk(f: Pick(e))\n}\n"
+    )
+    let rejected: U32 = if elab_program(source) is
+        Err(_) { 1u32 }
+    else { 0u32 }
+    assert_eq(rejected, 1u32)
+}
+
+#[test]
+fn check_type_family_positive_positivity_unfolds(): Result[Unit, TestFailure] {
+    let source = (
+        b"enum Good {\n    Mk(f: Safe(True))\n}\n\nfn Safe(b: Bool): Type 0 {\n    if b is\n        True { U32 }\n        False { U32 }\n}\n"
+    )
+    let ok: U32 = if elab_program(source) is
+        Ok(_) { 1u32 }
+    else { 0u32 }
+    assert_eq(ok, 1u32)
+}
+
+#[test]
+fn check_recheck_hidden_negative_enum_rejects(): Result[Unit, TestFailure] {
+    let source = (
+        b"enum Bad {\n    Mk(f: U32)\n}\n\nfn Neg(b: Bool): Type 0 {\n    if b is\n        True { fn(x: Bad) -> U32 }\n        False { U32 }\n}\n\n#[theorem]\nfn goal(x: U32): x = x {\n    Refl\n}\n"
+    )
+    let rejected: U32 = if elab_program_lowered_theorems(
+        source
+    ) is
+        Ok(ProgramElab::PElab(sigs, reduced, defs, ctors, enums)) {
+            let bad_ctors = corrupt_bad_ctor_sigs(10000u32, ctors)
+            let bad_enums = corrupt_bad_enums(10000u32, enums)
+            if super::recheck::recheck(
+                ProgramElab::PElab(sigs, reduced, defs, bad_ctors, bad_enums)
+            ) is
+                Err(_) { 1u32 } else { 0u32 }
+        }
+    else {
+        0u32
+    }
+    assert_eq(rejected, 1u32)
+}
+
+#[test]
+fn check_theorem_type_family_stuck_rejects(): Result[Unit, TestFailure] {
+    let source = (
+        b"enum Ty {\n    A\n    B\n}\n\nfn P(t: Ty): Prop {\n    if t is\n        A { True = True }\n        B { False = True }\n}\n\n#[theorem]\nfn bad(t: Ty): P(t) {\n    Refl\n}\n"
+    )
+    let rejected: U32 = if elab_program(source) is
+        Err(_) { 1u32 }
+    else { 0u32 }
+    assert_eq(rejected, 1u32)
+}
+
+#[test]
+fn check_theorem_type_family_concrete_refl_rechecks(): Result[Unit, TestFailure] {
+    let source = (
+        b"enum Ty {\n    A\n    B\n}\n\nfn P(t: Ty): Prop {\n    if t is\n        A { True = True }\n        B { False = True }\n}\n\n#[theorem]\nfn good(): P(A) {\n    Refl\n}\n"
+    )
+    let ok: U32 = if elab_program_lowered_theorems(source) is
+        Ok(program) {
+            if super::recheck::recheck(program) is
+                Ok(_) { 1u32 }
+            else { 0u32 }
+        }
+    else {
+        0u32
+    }
     assert_eq(ok, 1u32)
 }
 

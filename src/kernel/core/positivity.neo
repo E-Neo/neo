@@ -1,8 +1,10 @@
 use super::CtorInfo
 use super::CtorList
 use super::EnumInfo
+use super::KernelError
 use super::PositivityError
 use super::Tm
+use super::Val
 
 pub fn contains_enum(name: String, tm: Tm): Bool {
     if tm is
@@ -112,6 +114,190 @@ pub fn check_field_domain(name: String, dom: Tm): Result[Unit, PositivityError] 
         }
         Tm::J(_, _, _, _, _, _) {
             if contains_enum(name, dom) { Err(PositivityError::Nested) } else { Ok(Unit) }
+        }
+}
+
+pub fn check_normalized_field_domain(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    enum_name: String,
+    ctx: List[Val],
+    value: Val
+): Result[Unit, KernelError] {
+    let normalized = kernel::core::eval::whnf(fuel, globals, value)
+    if kernel::core::eval::quote(
+        fuel,
+        kernel::core::apply::ctx_len(ctx),
+        normalized
+    ) is
+        Err(e) { Err(e) }
+        Ok(tm) {
+            if check_field_domain(enum_name, tm) is
+                Err(_) { Err(KernelError::BadEnum) }
+                Ok(Unit) {
+                    if has_unresolved_type_family(fuel, globals, tm) {
+                        Err(KernelError::BadEnum)
+                    } else {
+                        Ok(Unit)
+                    }
+                }
+        }
+}
+
+pub fn check_normalized_index(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    enum_name: String,
+    ctx: List[Val],
+    index: Tm
+): Result[Unit, KernelError] {
+    if kernel::core::eval::eval(
+        fuel,
+        kernel::core::apply::ctx_env(ctx),
+        index
+    ) is
+        Err(e) { Err(e) }
+        Ok(value) {
+            let normalized = kernel::core::eval::whnf(fuel, globals, value)
+            if kernel::core::eval::quote(
+                fuel,
+                kernel::core::apply::ctx_len(ctx),
+                normalized
+            ) is
+                Err(e) { Err(e) }
+                Ok(tm) {
+                    if check_index(enum_name, tm) is
+                        Err(_) { Err(KernelError::BadEnum) }
+                        Ok(Unit) {
+                            if has_unresolved_type_family(fuel, globals, tm) {
+                                Err(KernelError::BadEnum)
+                            } else {
+                                Ok(Unit)
+                            }
+                        }
+                }
+        }
+}
+
+/// Whether a normalized field type still contains an application of a
+/// type-valued global function. Such an application could not be unfolded
+/// with the available globals, so its positivity cannot be established.
+pub fn has_unresolved_type_family(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    tm: Tm
+): Bool {
+    if fuel == 0u32 {
+        True
+    } else if tm is
+        Tm::Var(_) { False }
+        Tm::Const(name) {
+            if globals(name) is
+                Some(EnumInfo::FnData(_, _, _)) {
+                    if kernel::core::type_sort::function_result_sort(
+                        1000u32,
+                        globals,
+                        name
+                    ) is
+                        Some(_) { True } else { False }
+                }
+                else {
+                    False
+                }
+        }
+        Tm::Ty(_) { False }
+        Tm::PropTy { False }
+        Tm::NatLit(_) { False }
+        Tm::TNil { False }
+        Tm::TBrNil { False }
+        Tm::TCons(head, tail) {
+            if has_unresolved_type_family(fuel - 1u32, globals, head) {
+                True
+            } else {
+                has_unresolved_type_family(fuel - 1u32, globals, tail)
+            }
+        }
+        Tm::Ind(name, args) {
+            if globals(name) is
+                Some(EnumInfo::FnData(_, _, _)) {
+                    if kernel::core::type_sort::function_result_sort(
+                        1000u32,
+                        globals,
+                        name
+                    ) is
+                        Some(_) {
+                            True
+                        }
+                        else {
+                            has_unresolved_type_family(fuel - 1u32, globals, args)
+                        }
+                }
+                else {
+                    has_unresolved_type_family(fuel - 1u32, globals, args)
+                }
+        }
+        Tm::Ctor(_, _, args) {
+            has_unresolved_type_family(fuel - 1u32, globals, args)
+        }
+        Tm::Pi(_, dom, cod) {
+            if has_unresolved_type_family(fuel - 1u32, globals, dom) {
+                True
+            } else {
+                has_unresolved_type_family(fuel - 1u32, globals, cod)
+            }
+        }
+        Tm::Lam(_, dom, body) {
+            if has_unresolved_type_family(fuel - 1u32, globals, dom) {
+                True
+            } else {
+                has_unresolved_type_family(fuel - 1u32, globals, body)
+            }
+        }
+        Tm::App(f, a) {
+            if has_unresolved_type_family(fuel - 1u32, globals, f) {
+                True
+            } else {
+                has_unresolved_type_family(fuel - 1u32, globals, a)
+            }
+        }
+        Tm::Match(scrut, branches) {
+            if has_unresolved_type_family(fuel - 1u32, globals, scrut) {
+                True
+            } else {
+                has_unresolved_type_family(fuel - 1u32, globals, branches)
+            }
+        }
+        Tm::TBrCons(_, _, body, rest) {
+            if has_unresolved_type_family(fuel - 1u32, globals, body) {
+                True
+            } else {
+                has_unresolved_type_family(fuel - 1u32, globals, rest)
+            }
+        }
+        Tm::Eq(lhs, rhs) {
+            if has_unresolved_type_family(fuel - 1u32, globals, lhs) {
+                True
+            } else {
+                has_unresolved_type_family(fuel - 1u32, globals, rhs)
+            }
+        }
+        Tm::ReflTm(value) {
+            has_unresolved_type_family(fuel - 1u32, globals, value)
+        }
+        Tm::J(a, b, c, d, e, f) {
+            if has_unresolved_type_family(fuel - 1u32, globals, a) {
+                True
+            } else if has_unresolved_type_family(fuel - 1u32, globals, b) {
+                True
+            } else if has_unresolved_type_family(fuel - 1u32, globals, c) {
+                True
+            } else if has_unresolved_type_family(fuel - 1u32, globals, d) {
+                True
+            } else if has_unresolved_type_family(fuel - 1u32, globals, e) {
+                True
+            } else {
+                has_unresolved_type_family(fuel - 1u32, globals, f)
+            }
         }
 }
 

@@ -353,24 +353,34 @@ fn walk_fields(
                                     if eval_in_ctx(fuel - 1u32, ctx, dom) is
                                         Err(e) { Err(e) }
                                         Ok(value) {
-                                            let field_prop: Bool = if field_sort is
-                                                Sort::SProp { True }
-                                                Sort::SType(_) { False }
-                                            let next_props: Bool = if all_props {
-                                                field_prop
-                                            } else {
-                                                False
-                                            }
-                                            walk_fields(
+                                            if kernel::core::positivity::check_normalized_field_domain(
                                                 fuel - 1u32,
                                                 globals,
                                                 enum_name,
-                                                enum_sort,
-                                                remaining - 1u32,
-                                                Cons(value, ctx),
-                                                cod,
-                                                next_props
-                                            )
+                                                ctx,
+                                                value
+                                            ) is
+                                                Err(e) { Err(e) }
+                                                Ok(Unit) {
+                                                    let field_prop: Bool = if field_sort is
+                                                        Sort::SProp { True }
+                                                        Sort::SType(_) { False }
+                                                    let next_props: Bool = if all_props {
+                                                        field_prop
+                                                    } else {
+                                                        False
+                                                    }
+                                                    walk_fields(
+                                                        fuel - 1u32,
+                                                        globals,
+                                                        enum_name,
+                                                        enum_sort,
+                                                        remaining - 1u32,
+                                                        Cons(value, ctx),
+                                                        cod,
+                                                        next_props
+                                                    )
+                                                }
                                         }
                                 } else {
                                     Err(KernelError::BadEnum)
@@ -417,21 +427,31 @@ fn check_indices(
                         Err(KernelError::BadEnum)
                     }
                     Ok(Unit) {
-                        if sort_of_index_tm(fuel - 1u32, globals, ctx, index) is
+                        if kernel::core::positivity::check_normalized_index(
+                            fuel - 1u32,
+                            globals,
+                            enum_name,
+                            ctx,
+                            index
+                        ) is
                             Err(e) { Err(e) }
-                            Ok(index_sort) {
-                                if fits_universe(enum_sort, index_sort) {
-                                    check_indices(
-                                        fuel - 1u32,
-                                        globals,
-                                        enum_name,
-                                        enum_sort,
-                                        ctx,
-                                        rest
-                                    )
-                                } else {
-                                    Err(KernelError::BadEnum)
-                                }
+                            Ok(Unit) {
+                                if sort_of_index_tm(fuel - 1u32, globals, ctx, index) is
+                                    Err(e) { Err(e) }
+                                    Ok(index_sort) {
+                                        if fits_universe(enum_sort, index_sort) {
+                                            check_indices(
+                                                fuel - 1u32,
+                                                globals,
+                                                enum_name,
+                                                enum_sort,
+                                                ctx,
+                                                rest
+                                            )
+                                        } else {
+                                            Err(KernelError::BadEnum)
+                                        }
+                                    }
                             }
                     }
             }
