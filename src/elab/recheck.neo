@@ -1,3 +1,4 @@
+use super::super::frontend::surface::Surf
 use super::super::kernel::core
 use super::ElabError
 use super::EnumSig
@@ -20,6 +21,47 @@ fn check_sigs(
         }
 }
 
+fn has_def(fuel: U32, defs: List[GlobalDef], name: String): Bool {
+    if fuel == 0u32 { False } else if defs is
+        Nil { False }
+        Cons(GlobalDef::GDef(other, _, _, _), rest) {
+            if other == name { True } else { has_def(fuel - 1u32, rest, name) }
+        }
+}
+
+fn check_sig_coverage(
+    fuel: U32,
+    sigs: List[GlobalSig],
+    defs: List[GlobalDef]
+): Result[Unit, ElabError] {
+    if fuel == 0u32 {
+        Err(ElabError::Trace("recheck_sig_coverage"))
+    } else if sigs is
+        Nil {
+            Ok(Unit)
+        }
+        Cons(GlobalSig::GSig(name, _, _, _, body), rest) {
+            if body is
+                Surf::SExtern(_, _, _, _, _, _, _) {
+                    check_sig_coverage(fuel - 1u32, rest, defs)
+                }
+                Surf::SFn(_, _, _, _, _, _, _, _) {
+                    if has_def(1000000u32, defs, name) {
+                        check_sig_coverage(fuel - 1u32, rest, defs)
+                    } else {
+                        Err(ElabError::Trace("recheck missing definition"))
+                    }
+                }
+            else {
+                if has_def(1000000u32, defs, name) {
+                    check_sig_coverage(fuel - 1u32, rest, defs)
+                } else {
+                    Err(ElabError::Trace("recheck missing definition"))
+                }
+            }
+        }
+}
+
 fn check_defs(
     fuel: U32,
     base_globals: fn(String) -> Option[core::EnumInfo],
@@ -30,35 +72,51 @@ fn check_defs(
     if fuel == 0u32 { Err(ElabError::Trace("recheck_defs")) } else if defs is
         Nil { Ok(Unit) }
         Cons(GlobalDef::GDef(name, ty, body, modes), rest) {
-            if super::lower::find_sig(
-                name,
-                sigs
-            ) is
-                Some(GlobalSig::GSig(_, _, ParamCtx::PParams(ctx, _, _), ret_tm, _)) {
-                    if core::eval::eval(10000u32, core::apply::ctx_env(ctx), ret_tm) is
-                        Err(e) {
-                            Err(ElabError::Kernel(e))
-                        }
-                        Ok(ret_val) {
-                            let globals = fn(n: String) => super::defs::defs_globals(
-                                base_globals,
-                                defs_table,
-                                n
-                            )
-                            if core::check::check(10000u32, globals, ctx, body, ret_val) is
+            if super::delta::def_table_lookup(defs_table, name) is
+                Some(_) {
+                    Err(ElabError::Trace("recheck duplicate definition"))
+                }
+                None {
+                    if super::lower::find_sig(
+                        name,
+                        sigs
+                    ) is
+                        Some(GlobalSig::GSig(_, _, ParamCtx::PParams(ctx, _, _), ret_tm, _)) {
+                            if core::eval::eval(
+                                10000u32,
+                                core::apply::ctx_env(ctx),
+                                ret_tm
+                            ) is
                                 Err(e) {
                                     Err(ElabError::Kernel(e))
                                 }
-                                Ok(Unit) {
-                                    let next = super::delta::def_table_insert(
+                                Ok(ret_val) {
+                                    let globals = fn(n: String) => super::defs::defs_globals(
+                                        base_globals,
                                         defs_table,
-                                        GlobalDef::GDef(name, ty, body, modes)
+                                        n
                                     )
-                                    check_defs(fuel - 1u32, base_globals, next, sigs, rest)
+                                    if core::check::check(
+                                        10000u32,
+                                        globals,
+                                        ctx,
+                                        body,
+                                        ret_val
+                                    ) is
+                                        Err(e) {
+                                            Err(ElabError::Kernel(e))
+                                        }
+                                        Ok(Unit) {
+                                            let next = super::delta::def_table_insert(
+                                                defs_table,
+                                                GlobalDef::GDef(name, ty, body, modes)
+                                            )
+                                            check_defs(fuel - 1u32, base_globals, next, sigs, rest)
+                                        }
                                 }
                         }
+                        None { Err(ElabError::Trace("recheck missing signature")) }
                 }
-                None { Err(ElabError::Trace("recheck missing signature")) }
         }
 }
 
@@ -73,12 +131,16 @@ pub fn recheck(program: ProgramElab): Result[Unit, ElabError] {
             if check_sigs(100000u32, globals, sigs) is
                 Err(e) { Err(e) }
                 Ok(Unit) {
-                    let empty = super::delta::def_bucket_list(
-                        256u32,
-                        256u32,
-                        super::delta::def_empty_buckets()
-                    )
-                    check_defs(200000u32, globals, empty, sigs, lowered)
+                    if check_sig_coverage(100000u32, sigs, lowered) is
+                        Err(e) { Err(e) }
+                        Ok(Unit) {
+                            let empty = super::delta::def_bucket_list(
+                                256u32,
+                                256u32,
+                                super::delta::def_empty_buckets()
+                            )
+                            check_defs(200000u32, globals, empty, sigs, lowered)
+                        }
                 }
         }
     else {

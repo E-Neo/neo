@@ -159,3 +159,60 @@ fn check_recheck_rejects_corrupted_proof(): Result[Unit, TestFailure] {
         }
     assert_eq(rejected, 1u32)
 }
+
+#[test]
+fn check_recheck_rejects_missing_definition(): Result[Unit, TestFailure] {
+    let source = b"fn helper(x: U32): U32 {\n    x\n}\n"
+    let rejected: U32 = if elab_program_lowered_theorems(
+        source
+    ) is
+        Ok(ProgramElab::PElab(sigs, reduced, _, ctors, enums)) {
+            if super::recheck::recheck(
+                ProgramElab::PElab(sigs, reduced, Nil, ctors, enums)
+            ) is
+                Err(_) {
+                    1u32
+                }
+            else {
+                0u32
+            }
+        }
+    else {
+        0u32
+    }
+    assert_eq(rejected, 1u32)
+}
+
+#[test]
+fn check_recheck_duplicate_def_rejects(): Result[Unit, TestFailure] {
+    let good = b"#[theorem]\nfn goal(x: U32): x = x {\n    Refl\n}\n"
+    let rejected: U32 = if elab_program_lowered_theorems(
+        good
+    ) is
+        Ok(ProgramElab::PElab(sigs, reduced, defs, ctors, enums)) {
+            if super::recheck::recheck(
+                ProgramElab::PElab(sigs, reduced, defs.append(defs), ctors, enums)
+            ) is
+                Err(_) {
+                    1u32
+                }
+            else {
+                0u32
+            }
+        }
+    else {
+        0u32
+    }
+    assert_eq(rejected, 1u32)
+}
+
+#[test]
+fn check_u32_distinct_cmp_rejects(): Result[Unit, TestFailure] {
+    let source = (
+        b"fn eq_local(a: U32, b: U32): Bool {\n    a == b\n}\n\n#[theorem]\nfn bad(a: U32, b: U32): eq_local(a, b) = Bool::True {\n    Refl\n}\n"
+    )
+    let rejected: U32 = if elab_program_lowered_theorems(source) is
+        Err(_) { 1u32 }
+    else { 0u32 }
+    assert_eq(rejected, 1u32)
+}
