@@ -5,6 +5,7 @@ use super::EnumSig
 use super::GlobalDef
 use super::GlobalSig
 use super::ParamCtx
+use super::ParamInfo
 use super::ProgramElab
 
 fn check_sigs(
@@ -14,7 +15,8 @@ fn check_sigs(
 ): Result[Unit, ElabError] {
     if fuel == 0u32 { Err(ElabError::Trace("recheck_sigs")) } else if sigs is
         Nil { Ok(Unit) }
-        Cons(GlobalSig::GSig(_, ty, _, _, _), rest) {
+        Cons(GlobalSig::GSig(_, _, ParamCtx::PParams(_, _, infos), ret_tm, _), rest) {
+            let ty = super::signature::pi_chain(infos, ret_tm)
             if core::infer::infer(10000u32, globals, Nil, ty) is
                 Err(e) { Err(ElabError::Kernel(e)) }
                 Ok(ty_ty) {
@@ -28,6 +30,22 @@ fn check_sigs(
                         Err(ElabError::Kernel(core::KernelError::NotType))
                     }
                 }
+        }
+}
+
+fn rebuild_ctx(
+    fuel: U32,
+    infos: List[ParamInfo],
+    ctx: List[core::Val]
+): Result[List[core::Val], ElabError] {
+    if fuel == 0u32 { Err(ElabError::Trace("recheck_ctx")) } else if infos is
+        Nil { Ok(ctx) }
+        Cons(ParamInfo::PInfo(_, dom, _, _), rest) {
+            if core::eval::eval(10000u32, core::apply::ctx_env(ctx), dom) is
+                Err(e) {
+                    Err(ElabError::Kernel(e))
+                }
+                Ok(dom_val) { rebuild_ctx(fuel - 1u32, rest, Cons(dom_val, ctx)) }
         }
 }
 
@@ -101,7 +119,7 @@ fn check_defs(
 ): Result[Unit, ElabError] {
     if fuel == 0u32 { Err(ElabError::Trace("recheck_defs")) } else if defs is
         Nil { Ok(Unit) }
-        Cons(GlobalDef::GDef(name, ty, body, modes), rest) {
+        Cons(GlobalDef::GDef(name, _, body, modes), rest) {
             if super::delta::def_table_lookup(defs_table, name) is
                 Some(_) {
                     Err(ElabError::Trace("recheck duplicate definition"))
@@ -111,37 +129,56 @@ fn check_defs(
                         name,
                         sigs
                     ) is
-                        Some(GlobalSig::GSig(_, _, ParamCtx::PParams(ctx, _, _), ret_tm, _)) {
-                            if core::eval::eval(
-                                10000u32,
-                                core::apply::ctx_env(ctx),
-                                ret_tm
-                            ) is
-                                Err(e) {
-                                    Err(ElabError::Kernel(e))
-                                }
-                                Ok(ret_val) {
-                                    let globals = fn(n: String) => super::defs::defs_globals(
-                                        base_globals,
-                                        defs_table,
-                                        n
-                                    )
-                                    if core::check::check(
+                        Some(GlobalSig::GSig(_, _, ParamCtx::PParams(_, _, infos), ret_tm, _)) {
+                            if rebuild_ctx(10000u32, infos, Nil) is
+                                Err(e) { Err(e) }
+                                Ok(ctx) {
+                                    if core::eval::eval(
                                         10000u32,
-                                        globals,
-                                        ctx,
-                                        body,
-                                        ret_val
+                                        core::apply::ctx_env(ctx),
+                                        ret_tm
                                     ) is
                                         Err(e) {
                                             Err(ElabError::Kernel(e))
                                         }
-                                        Ok(Unit) {
-                                            let next = super::delta::def_table_insert(
+                                        Ok(ret_val) {
+                                            let globals = fn(n: String) => super::defs::defs_globals(
+                                                base_globals,
                                                 defs_table,
-                                                GlobalDef::GDef(name, ty, body, modes)
+                                                n
                                             )
-                                            check_defs(fuel - 1u32, base_globals, next, sigs, rest)
+                                            if core::check::check(
+                                                10000u32,
+                                                globals,
+                                                ctx,
+                                                body,
+                                                ret_val
+                                            ) is
+                                                Err(e) {
+                                                    Err(ElabError::Kernel(e))
+                                                }
+                                                Ok(Unit) {
+                                                    let canonical_ty = super::signature::pi_chain(
+                                                        infos,
+                                                        ret_tm
+                                                    )
+                                                    let next = super::delta::def_table_insert(
+                                                        defs_table,
+                                                        GlobalDef::GDef(
+                                                            name,
+                                                            canonical_ty,
+                                                            body,
+                                                            modes
+                                                        )
+                                                    )
+                                                    check_defs(
+                                                        fuel - 1u32,
+                                                        base_globals,
+                                                        next,
+                                                        sigs,
+                                                        rest
+                                                    )
+                                                }
                                         }
                                 }
                         }
