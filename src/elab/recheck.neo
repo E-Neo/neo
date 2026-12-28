@@ -1,4 +1,5 @@
 use super::super::kernel::core
+use super::CtorSig
 use super::ElabError
 use super::EnumSig
 use super::GlobalDef
@@ -6,6 +7,252 @@ use super::GlobalSig
 use super::ParamCtx
 use super::ParamInfo
 use super::ProgramElab
+
+fn has_enum(fuel: U32, name: String, enums: List[EnumSig]): Bool {
+    if fuel == 0u32 { False } else if enums is
+        Nil { False }
+        Cons(EnumSig::ESig(other, _), rest) {
+            if other == name { True } else { has_enum(fuel - 1u32, name, rest) }
+        }
+}
+
+fn check_enum_unique(fuel: U32, enums: List[EnumSig]): Result[Unit, ElabError] {
+    if fuel == 0u32 {
+        Err(ElabError::Trace("recheck_enum_unique"))
+    } else if enums is
+        Nil {
+            Ok(Unit)
+        }
+        Cons(EnumSig::ESig(name, _), rest) {
+            if has_enum(100000u32, name, rest) {
+                Err(ElabError::Trace("recheck duplicate enum"))
+            } else {
+                check_enum_unique(fuel - 1u32, rest)
+            }
+        }
+}
+
+fn check_enums(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    enums: List[EnumSig]
+): Result[Unit, ElabError] {
+    if fuel == 0u32 { Err(ElabError::Trace("recheck_enums")) } else if enums is
+        Nil { Ok(Unit) }
+        Cons(EnumSig::ESig(name, info), rest) {
+            if info is
+                core::EnumInfo::EnumData(_, _, _, eliminable, _) {
+                    if core::enums::check_enum(10000u32, globals, name) is
+                        Err(e) {
+                            Err(ElabError::Kernel(e))
+                        }
+                        Ok(actual) {
+                            if actual == eliminable {
+                                check_enums(fuel - 1u32, globals, rest)
+                            } else {
+                                Err(ElabError::Trace("recheck enum elimination flag"))
+                            }
+                        }
+                }
+                core::EnumInfo::FnData(_, _, _) { Err(ElabError::Trace("recheck enum metadata")) }
+        }
+}
+
+fn has_ctor_name(fuel: U32, name: String, ctors: List[CtorSig]): Bool {
+    if fuel == 0u32 { False } else if ctors is
+        Nil { False }
+        Cons(CtorSig::CSig(other, _, _, _, _, _), rest) {
+            if other == name { True } else { has_ctor_name(fuel - 1u32, name, rest) }
+        }
+}
+
+fn has_enum_ctor(
+    fuel: U32,
+    enum_name: String,
+    ctor_name: String,
+    index: U32,
+    ctors: List[CtorSig]
+): Bool {
+    if fuel == 0u32 { False } else if ctors is
+        Nil { False }
+        Cons(CtorSig::CSig(name, owner, ctor_index, _, _, _), rest) {
+            if name == ctor_name {
+                if owner == enum_name {
+                    if ctor_index == index {
+                        True
+                    } else {
+                        has_enum_ctor(fuel - 1u32, enum_name, ctor_name, index, rest)
+                    }
+                } else {
+                    has_enum_ctor(fuel - 1u32, enum_name, ctor_name, index, rest)
+                }
+            } else {
+                has_enum_ctor(fuel - 1u32, enum_name, ctor_name, index, rest)
+            }
+        }
+}
+
+fn check_enum_ctor_coverage(
+    fuel: U32,
+    enum_name: String,
+    ctors: core::CtorList,
+    sigs: List[CtorSig]
+): Result[Unit, ElabError] {
+    if fuel == 0u32 {
+        Err(ElabError::Trace("recheck_enum_ctor_coverage"))
+    } else if ctors is
+        core::CtorList::CNil {
+            Ok(Unit)
+        }
+        core::CtorList::CCons(core::CtorInfo::CtorData(name, _, index, _, _, _), rest) {
+            if has_enum_ctor(100000u32, enum_name, name, index, sigs) {
+                check_enum_ctor_coverage(fuel - 1u32, enum_name, rest, sigs)
+            } else {
+                Err(ElabError::Trace("recheck missing constructor metadata"))
+            }
+        }
+}
+
+fn check_enum_ctor_coverages(
+    fuel: U32,
+    enums: List[EnumSig],
+    ctors: List[CtorSig]
+): Result[Unit, ElabError] {
+    if fuel == 0u32 {
+        Err(ElabError::Trace("recheck_enum_ctor_coverages"))
+    } else if enums is
+        Nil {
+            Ok(Unit)
+        }
+        Cons(EnumSig::ESig(name, info), rest) {
+            if info is
+                core::EnumInfo::EnumData(_, _, _, _, meta_ctors) {
+                    if check_enum_ctor_coverage(100000u32, name, meta_ctors, ctors) is
+                        Err(e) { Err(e) }
+                        Ok(Unit) { check_enum_ctor_coverages(fuel - 1u32, rest, ctors) }
+                }
+                core::EnumInfo::FnData(_, _, _) { Err(ElabError::Trace("recheck enum metadata")) }
+        }
+}
+
+fn check_ctor_sig(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    sig: CtorSig
+): Result[Unit, ElabError] {
+    if fuel == 0u32 {
+        Err(ElabError::Trace("recheck_ctor_sig"))
+    } else if sig is
+        CtorSig::CSig(name, enum_name, index, num_params, num_fields, ty) {
+            if globals(
+                enum_name
+            ) is
+                Some(core::EnumInfo::EnumData(stored, meta_params, _, _, ctors)) {
+                    if stored == enum_name {
+                        if meta_params == num_params {
+                            if core::apply::ctor_at(
+                                ctors,
+                                index
+                            ) is
+                                Some(
+                                    core::CtorInfo::CtorData(
+                                        meta_name,
+                                        owner,
+                                        meta_index,
+                                        ctor_params,
+                                        meta_fields,
+                                        meta_ty
+                                    )
+                                ) {
+                                    if name == meta_name {
+                                        if owner == enum_name {
+                                            if meta_index == index {
+                                                if ctor_params == num_params {
+                                                    if meta_fields == num_fields {
+                                                        if core::infer::convert::same_tm(
+                                                            10000u32,
+                                                            ty,
+                                                            meta_ty
+                                                        ) {
+                                                            Ok(Unit)
+                                                        } else {
+                                                            Err(
+                                                                ElabError::Trace(
+                                                                    "recheck constructor type mismatch"
+                                                                )
+                                                            )
+                                                        }
+                                                    } else {
+                                                        Err(
+                                                            ElabError::Trace(
+                                                                "recheck constructor field count"
+                                                            )
+                                                        )
+                                                    }
+                                                } else {
+                                                    Err(
+                                                        ElabError::Trace(
+                                                            "recheck constructor parameter count"
+                                                        )
+                                                    )
+                                                }
+                                            } else {
+                                                Err(
+                                                    ElabError::Trace(
+                                                        "recheck constructor index mismatch"
+                                                    )
+                                                )
+                                            }
+                                        } else {
+                                            Err(
+                                                ElabError::Trace(
+                                                    "recheck constructor owner mismatch"
+                                                )
+                                            )
+                                        }
+                                    } else {
+                                        Err(ElabError::Trace("recheck constructor name mismatch"))
+                                    }
+                                }
+                                None { Err(ElabError::Trace("recheck missing constructor")) }
+                        } else {
+                            Err(ElabError::Trace("recheck enum parameter count"))
+                        }
+                    } else {
+                        Err(ElabError::Trace("recheck enum name mismatch"))
+                    }
+                }
+                Some(core::EnumInfo::FnData(_, _, _)) {
+                    Err(ElabError::Trace("recheck constructor enum metadata"))
+                }
+                None { Err(ElabError::Trace("recheck unknown constructor enum")) }
+        }
+}
+
+fn check_ctors_meta(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    ctors: List[CtorSig]
+): Result[Unit, ElabError] {
+    if fuel == 0u32 {
+        Err(ElabError::Trace("recheck_ctors_meta"))
+    } else if ctors is
+        Nil {
+            Ok(Unit)
+        }
+        Cons(sig, rest) {
+            if sig is
+                CtorSig::CSig(name, _, _, _, _, _) {
+                    if has_ctor_name(100000u32, name, rest) {
+                        Err(ElabError::Trace("recheck duplicate constructor"))
+                    } else {
+                        if check_ctor_sig(fuel - 1u32, globals, sig) is
+                            Err(e) { Err(e) }
+                            Ok(Unit) { check_ctors_meta(fuel - 1u32, globals, rest) }
+                    }
+                }
+        }
+}
 
 fn check_sigs(
     fuel: U32,
@@ -181,21 +428,55 @@ pub fn recheck(program: ProgramElab): Result[Unit, ElabError] {
         ProgramElab::PElab(sigs, _, lowered, ctors, enums) {
             let begun = region_begin()
             let globals = super::globals::program_globals2(sigs, enums, ctors)
-            if check_sig_unique(100000u32, sigs) is
+            if check_enum_unique(100000u32, enums) is
                 Err(e) { Err(e) }
                 Ok(Unit) {
-                    if check_sigs(100000u32, globals, sigs) is
+                    if check_ctors_meta(100000u32, globals, ctors) is
                         Err(e) { Err(e) }
                         Ok(Unit) {
-                            if check_sig_coverage(100000u32, sigs, lowered) is
+                            if check_enums(100000u32, globals, enums) is
                                 Err(e) { Err(e) }
                                 Ok(Unit) {
-                                    let empty = super::delta::def_bucket_list(
-                                        256u32,
-                                        256u32,
-                                        super::delta::def_empty_buckets()
-                                    )
-                                    check_defs(200000u32, globals, empty, sigs, lowered)
+                                    if check_enum_ctor_coverages(
+                                        100000u32,
+                                        enums,
+                                        ctors
+                                    ) is
+                                        Err(e) { Err(e) }
+                                        Ok(Unit) {
+                                            if check_sig_unique(100000u32, sigs) is
+                                                Err(e) { Err(e) }
+                                                Ok(Unit) {
+                                                    if check_sigs(
+                                                        100000u32,
+                                                        globals,
+                                                        sigs
+                                                    ) is
+                                                        Err(e) { Err(e) }
+                                                        Ok(Unit) {
+                                                            if check_sig_coverage(
+                                                                100000u32,
+                                                                sigs,
+                                                                lowered
+                                                            ) is
+                                                                Err(e) { Err(e) }
+                                                                Ok(Unit) {
+                                                                    let empty = super::delta::def_bucket_list(
+                                                                        256u32,
+                                                                        256u32,
+                                                                        super::delta::def_empty_buckets()
+                                                                    )
+                                                                    check_defs(
+                                                                        200000u32,
+                                                                        globals,
+                                                                        empty,
+                                                                        sigs,
+                                                                        lowered
+                                                                    )
+                                                                }
+                                                        }
+                                                }
+                                        }
                                 }
                         }
                 }

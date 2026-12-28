@@ -1,8 +1,55 @@
 // Co-located type-elaboration checks.
 
+use super::super::kernel::core
 use super::elab_program
 use super::elab_program_lowered_theorems
+use super::CtorSig
+use super::EnumSig
 use super::ProgramElab
+
+fn remove_enum_ctors(fuel: U32, ctors: List[CtorSig]): List[CtorSig] {
+    if fuel == 0u32 {
+        ctors
+    } else if ctors is
+        Nil { Nil }
+        Cons(CtorSig::CSig(name, owner, index, params, fields, ty), rest) {
+            if owner == "E" {
+                remove_enum_ctors(fuel - 1u32, rest)
+            } else {
+                Cons(
+                    CtorSig::CSig(name, owner, index, params, fields, ty),
+                    remove_enum_ctors(fuel - 1u32, rest)
+                )
+            }
+        }
+}
+
+fn corrupt_enum_ctor_type(fuel: U32, ctors: List[CtorSig]): List[CtorSig] {
+    if fuel == 0u32 {
+        ctors
+    } else if ctors is
+        Nil { Nil }
+        Cons(CtorSig::CSig(name, owner, index, num_params, num_fields, ty), rest) {
+            if owner == "E" {
+                Cons(
+                    CtorSig::CSig(
+                        name,
+                        owner,
+                        index,
+                        num_params,
+                        num_fields,
+                        core::Tm::Ind("U32", core::Tm::TNil)
+                    ),
+                    rest
+                )
+            } else {
+                Cons(
+                    CtorSig::CSig(name, owner, index, num_params, num_fields, ty),
+                    corrupt_enum_ctor_type(fuel - 1u32, rest)
+                )
+            }
+        }
+}
 
 #[test]
 fn check_bound_type_application(): Result[Unit, TestFailure] {
@@ -124,6 +171,56 @@ fn check_type_family_nested_and_recursive(): Result[Unit, TestFailure] {
 }
 
 #[test]
+fn check_type_family_recursive_dependent(): Result[Unit, TestFailure] {
+    let source = (
+        b"fn Level(n: Nat): Type 0 {\n    if n is\n        Zero { U32 }\n        Succ(k) { Level(k) }\n}\n\nfn make(n: Nat): Level(n) {\n    if n is\n        Zero { 7u32 }\n        Succ(k) { make(k) }\n}\n\nfn cast(n: Nat, x: Level(Succ(n))): Level(n) {\n    x\n}\n"
+    )
+    let ok: U32 = if elab_program(source) is
+        Ok(_) { 1u32 }
+    else { 0u32 }
+    assert_eq(ok, 1u32)
+}
+
+#[test]
+fn check_type_family_recursive_dependent_recheck(): Result[Unit, TestFailure] {
+    let source = (
+        b"fn Level(n: Nat): Type 0 {\n    if n is\n        Zero { U32 }\n        Succ(k) { Level(k) }\n}\n\nfn make(n: Nat): Level(n) {\n    if n is\n        Zero { 7u32 }\n        Succ(k) { make(k) }\n}\n"
+    )
+    let ok: U32 = if elab_program_lowered_theorems(source) is
+        Ok(program) {
+            if super::recheck::recheck(program) is
+                Ok(_) { 1u32 }
+            else { 0u32 }
+        }
+    else {
+        0u32
+    }
+    assert_eq(ok, 1u32)
+}
+
+#[test]
+fn check_type_family_symbolic_stuck_rejects(): Result[Unit, TestFailure] {
+    let source = (
+        b"fn Level(n: Nat): Type 0 {\n    if n is\n        Zero { U32 }\n        Succ(k) { Level(k) }\n}\n\nfn bad(n: Nat, x: Level(Succ(n))): U32 {\n    x\n}\n"
+    )
+    let rejected: U32 = if elab_program(source) is
+        Err(_) { 1u32 }
+    else { 0u32 }
+    assert_eq(rejected, 1u32)
+}
+
+#[test]
+fn check_type_family_branch_stuck_rejects(): Result[Unit, TestFailure] {
+    let source = (
+        b"fn Level(n: Nat): Type 0 {\n    if n is\n        Zero { U32 }\n        Succ(k) { Level(k) }\n}\n\nfn bad(n: Nat): Level(n) {\n    if n is\n        Zero { 7u32 }\n        Succ(k) { 7u32 }\n}\n"
+    )
+    let rejected: U32 = if elab_program(source) is
+        Err(_) { 1u32 }
+    else { 0u32 }
+    assert_eq(rejected, 1u32)
+}
+
+#[test]
 fn check_recheck_accepts_valid_theorem(): Result[Unit, TestFailure] {
     let source = b"#[theorem]\nfn goal(x: U32): x = x {\n    Refl\n}\n"
     let ok: U32 = if elab_program_lowered_theorems(source) is
@@ -199,6 +296,119 @@ fn check_recheck_duplicate_def_rejects(): Result[Unit, TestFailure] {
             else {
                 0u32
             }
+        }
+    else {
+        0u32
+    }
+    assert_eq(rejected, 1u32)
+}
+
+#[test]
+fn check_recheck_duplicate_enum_rejects(): Result[Unit, TestFailure] {
+    let source = b"enum E { C }\n#[theorem]\nfn goal(x: U32): x = x {\n    Refl\n}\n"
+    let rejected: U32 = if elab_program_lowered_theorems(
+        source
+    ) is
+        Ok(ProgramElab::PElab(sigs, reduced, defs, ctors, enums)) {
+            if super::recheck::recheck(
+                ProgramElab::PElab(sigs, reduced, defs, ctors, enums.append(enums))
+            ) is
+                Err(_) { 1u32 } else { 0u32 }
+        }
+    else {
+        0u32
+    }
+    assert_eq(rejected, 1u32)
+}
+
+#[test]
+fn check_recheck_duplicate_ctor_rejects(): Result[Unit, TestFailure] {
+    let source = b"enum E { C }\n#[theorem]\nfn goal(x: U32): x = x {\n    Refl\n}\n"
+    let rejected: U32 = if elab_program_lowered_theorems(
+        source
+    ) is
+        Ok(ProgramElab::PElab(sigs, reduced, defs, ctors, enums)) {
+            if super::recheck::recheck(
+                ProgramElab::PElab(sigs, reduced, defs, ctors.append(ctors), enums)
+            ) is
+                Err(_) { 1u32 } else { 0u32 }
+        }
+    else {
+        0u32
+    }
+    assert_eq(rejected, 1u32)
+}
+
+#[test]
+fn check_recheck_ctor_metadata_mismatch_rejects(): Result[Unit, TestFailure] {
+    let source = b"enum E { C }\n#[theorem]\nfn goal(x: U32): x = x {\n    Refl\n}\n"
+    let rejected: U32 = if elab_program_lowered_theorems(
+        source
+    ) is
+        Ok(ProgramElab::PElab(sigs, reduced, defs, ctors, enums)) {
+            if super::recheck::recheck(
+                ProgramElab::PElab(
+                    sigs,
+                    reduced,
+                    defs,
+                    corrupt_enum_ctor_type(10000u32, ctors),
+                    enums
+                )
+            ) is
+                Err(_) { 1u32 } else { 0u32 }
+        }
+    else {
+        0u32
+    }
+    assert_eq(rejected, 1u32)
+}
+
+#[test]
+fn check_recheck_enum_flag_mismatch_rejects(): Result[Unit, TestFailure] {
+    let source = b"enum E { C }\n#[theorem]\nfn goal(x: U32): x = x {\n    Refl\n}\n"
+    let rejected: U32 = if elab_program_lowered_theorems(
+        source
+    ) is
+        Ok(ProgramElab::PElab(sigs, reduced, defs, ctors, enums)) {
+            if enums is
+                Cons(
+                    EnumSig::ESig(name, core::EnumInfo::EnumData(stored, params, sort, _, meta)),
+                    rest
+                ) {
+                    let bad: List[EnumSig] = Cons(
+                        EnumSig::ESig(
+                            name,
+                            core::EnumInfo::EnumData(stored, params, sort, True, meta)
+                        ),
+                        rest
+                    )
+                    if super::recheck::recheck(
+                        ProgramElab::PElab(sigs, reduced, defs, ctors, bad)
+                    ) is
+                        Err(_) { 1u32 } else { 0u32 }
+                }
+                else {
+                    0u32
+                }
+        }
+    else {
+        0u32
+    }
+    assert_eq(rejected, 1u32)
+}
+
+#[test]
+fn check_recheck_missing_ctor_metadata_rejects(): Result[Unit, TestFailure] {
+    let source = b"enum E { C }\n#[theorem]\nfn goal(x: U32): x = x {\n    Refl\n}\n"
+    let rejected: U32 = if elab_program_lowered_theorems(
+        source
+    ) is
+        Ok(ProgramElab::PElab(sigs, reduced, defs, ctors, enums)) {
+            let filtered = remove_enum_ctors(10000u32, ctors)
+            if super::recheck::recheck(
+                ProgramElab::PElab(sigs, reduced, defs, filtered, enums)
+            ) is
+                Err(_) { 1u32 } else { 0u32 }
         }
     else {
         0u32
