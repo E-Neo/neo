@@ -131,6 +131,7 @@ pub fn infer_match(
                                         params,
                                         ctors,
                                         branches,
+                                        scrutinee_level(ctx, scrut),
                                         InferState::InferNone
                                     )
                                 }
@@ -163,6 +164,7 @@ pub fn infer_ctors(
     params: Val,
     ctors: CtorList,
     branches: Tm,
+    scrut: Option[U32],
     state: InferState
 ): Result[Val, KernelError] {
     if fuel == 0u32 {
@@ -192,10 +194,31 @@ pub fn infer_ctors(
                             params,
                             rest,
                             branches,
+                            scrut,
                             state
                         )
                     }
-                    Ok(Refinement::RPossible(refined_ctx, fields, _)) {
+                    Ok(Refinement::RPossible(refined_ctx, fields, solutions)) {
+                        let branch_sols = check_branch_solutions(
+                            scrut,
+                            enum_name,
+                            index,
+                            params,
+                            kernel::core::apply::ctx_len(ctx),
+                            num_fields,
+                            solutions
+                        )
+                        let branch_fields = kernel::core::refine::map_solutions(
+                            fuel - 1u32,
+                            branch_sols,
+                            fields
+                        )
+                        let branch_context = kernel::core::refine::map_solutions(
+                            fuel - 1u32,
+                            branch_sols,
+                            refined_ctx
+                        )
+                        let branch_ctx = branch_fields.reverse().append(branch_context)
                         if kernel::core::apply::branch_at(
                             branches,
                             index
@@ -207,7 +230,7 @@ pub fn infer_ctors(
                                             if kernel::core::infer::infer(
                                                 fuel - 1u32,
                                                 globals,
-                                                fields.reverse().append(refined_ctx),
+                                                branch_ctx,
                                                 body
                                             ) is
                                                 Err(e) {
@@ -224,7 +247,7 @@ pub fn infer_ctors(
                                                         fuel - 1u32,
                                                         globals,
                                                         enum_name,
-                                                        fields.reverse().append(refined_ctx),
+                                                        branch_ctx,
                                                         ty
                                                     ) is
                                                         Err(e) {
@@ -239,6 +262,7 @@ pub fn infer_ctors(
                                                                 params,
                                                                 rest,
                                                                 branches,
+                                                                scrut,
                                                                 InferState::InferSome(ty)
                                                             )
                                                         }
@@ -248,7 +272,7 @@ pub fn infer_ctors(
                                             if kernel::core::check::check(
                                                 fuel - 1u32,
                                                 globals,
-                                                fields.reverse().append(refined_ctx),
+                                                branch_ctx,
                                                 body,
                                                 ty
                                             ) is
@@ -261,6 +285,7 @@ pub fn infer_ctors(
                                                         params,
                                                         rest,
                                                         branches,
+                                                        scrut,
                                                         InferState::InferSome(ty)
                                                     )
                                                 }
@@ -481,22 +506,36 @@ pub fn check_ctors(
                         ) is
                             BranchLookup::BSome(binders, body) {
                                 if binders == num_fields {
+                                    let branch_sols = check_branch_solutions(
+                                        scrut,
+                                        enum_name,
+                                        index,
+                                        params,
+                                        kernel::core::apply::ctx_len(ctx),
+                                        num_fields,
+                                        solutions
+                                    )
+                                    let branch_fields = kernel::core::refine::map_solutions(
+                                        fuel - 1u32,
+                                        branch_sols,
+                                        fields
+                                    )
+                                    let branch_context = kernel::core::refine::map_solutions(
+                                        fuel - 1u32,
+                                        branch_sols,
+                                        refined_ctx
+                                    )
+                                    let branch_ctx = branch_fields.reverse().append(
+                                        branch_context
+                                    )
                                     if kernel::core::check::check(
                                         fuel - 1u32,
                                         globals,
-                                        fields.reverse().append(refined_ctx),
+                                        branch_ctx,
                                         body,
                                         kernel::core::refine::apply_solution(
                                             fuel - 1u32,
-                                            check_branch_solutions(
-                                                scrut,
-                                                enum_name,
-                                                index,
-                                                params,
-                                                kernel::core::apply::ctx_len(ctx),
-                                                num_fields,
-                                                solutions
-                                            ),
+                                            branch_sols,
                                             expected
                                         )
                                     ) is
