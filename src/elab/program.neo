@@ -265,26 +265,35 @@ pub fn elab_defs(
     if elab::enums::refresh_enums(100000u32, globals0, enums, enum_spans) is
         Err(e) { Err(e) }
         Ok(enums2) {
-            let globals = elab::globals::program_globals2(sigs, enums2, ctors)
-            if check_sigs(100000, globals, sigs) is
+            let provisional = elab::globals::program_globals2(sigs, enums2, ctors)
+            if elab::ctor_resolve::resolve_sigs(
+                100000u32,
+                provisional,
+                ctors,
+                sigs
+            ) is
                 Err(e) { Err(e) }
-                Ok(Unit) {
-                    if check_theorem_sigs(100000, globals, sigs, items) is
+                Ok(sigs_resolved) {
+                    let globals = elab::globals::program_globals2(sigs_resolved, enums2, ctors)
+                    if check_sigs(100000, globals, sigs_resolved) is
                         Err(e) { Err(e) }
                         Ok(Unit) {
-                            if elab::defs::collect_defs(
-                                globals,
-                                ctors,
-                                Nil,
-                                elab::delta::def_bucket_list(
-                                    256u32,
-                                    256u32,
-                                    elab::delta::def_empty_buckets()
-                                ),
-                                sigs,
-                                keep_reduced,
-                                rctx
-                            ) is
+                            if check_theorem_sigs(100000, globals, sigs_resolved, items) is
+                                Err(e) { Err(e) }
+                                Ok(Unit) {
+                                    if elab::defs::collect_defs(
+                                        globals,
+                                        ctors,
+                                        Nil,
+                                        elab::delta::def_bucket_list(
+                                            256u32,
+                                            256u32,
+                                            elab::delta::def_empty_buckets()
+                                        ),
+                                        sigs_resolved,
+                                        keep_reduced,
+                                        rctx
+                                    ) is
                                 Err(e) {
                                     Err(e)
                                 }
@@ -327,7 +336,7 @@ pub fn elab_defs(
                                                             let kept = region_persist()
                                                             Ok(
                                                                 ProgramElab::PElab(
-                                                                    sigs,
+                                                                    sigs_resolved,
                                                                     reduced,
                                                                     lowered,
                                                                     ctors,
@@ -340,6 +349,7 @@ pub fn elab_defs(
                                 }
                         }
                 }
+        }
         }
 }
 

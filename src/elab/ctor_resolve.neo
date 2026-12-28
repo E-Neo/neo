@@ -1,0 +1,864 @@
+// Resolve generic constructor terms inside elaborated signature types.
+//
+// Type syntax elaborates constructors through `Tm::Ind`/`Const` applications
+// before full globals exist. Constructors with parameters need their implicit
+// type arguments filled before kernel checking; infer simple parameter terms
+// from field argument types when possible.
+
+use super::super::kernel::core
+use super::CtorSig
+use super::ElabError
+use super::GlobalSig
+use super::ParamCtx
+use super::ParamInfo
+use super::SpineResult
+
+fn all_params_known(fuel: U32, values: List[Option[core::Tm]]): Bool {
+    if fuel == 0u32 { False } else if values is
+        Nil { True }
+        Cons(value, rest) {
+            if value is
+                Some(_) { all_params_known(fuel - 1u32, rest) }
+                None { False }
+        }
+}
+
+fn set_param_at(
+    fuel: U32,
+    index: U32,
+    value: core::Tm,
+    values: List[Option[core::Tm]]
+): List[Option[core::Tm]] {
+    if fuel == 0u32 { values } else if values is
+        Nil { Nil }
+        Cons(current, rest) {
+            if index == 0u32 {
+                Cons(Some(value), rest)
+            } else {
+                Cons(current, set_param_at(fuel - 1u32, index - 1u32, value, rest))
+            }
+        }
+}
+
+fn collect_option_tms(
+    fuel: U32,
+    values: List[Option[core::Tm]],
+    acc: List[core::Tm]
+): Option[List[core::Tm]] {
+    if fuel == 0u32 { None } else if values is
+        Nil { Some(reverse_tms(1000u32, acc, Nil)) }
+        Cons(value, rest) {
+            if value is
+                Some(tm) { collect_option_tms(fuel - 1u32, rest, Cons(tm, acc)) }
+                None { None }
+        }
+}
+
+fn init_none(fuel: U32, count: U32, acc: List[Option[core::Tm]]): List[Option[core::Tm]] {
+    if fuel == 0u32 {
+        acc
+    } else if count == 0u32 {
+        acc
+    } else {
+        init_none(fuel - 1u32, count - 1u32, Cons(None, acc))
+    }
+}
+
+fn skip_params(fuel: U32, ty: core::Tm, remaining: U32): Option[core::Tm] {
+    if fuel == 0u32 {
+        None
+    } else if remaining == 0u32 {
+        Some(ty)
+    } else if ty is
+        core::Tm::Pi(_, _, cod) { skip_params(fuel - 1u32, cod, remaining - 1u32) }
+        core::Tm::TNil { None }
+        core::Tm::TCons(_, _) { None }
+        core::Tm::Var(_) { None }
+        core::Tm::Const(_) { None }
+        core::Tm::Ty(_) { None }
+        core::Tm::PropTy { None }
+        core::Tm::Ind(_, _) { None }
+        core::Tm::Ctor(_, _, _) { None }
+        core::Tm::Lam(_, _, _) { None }
+        core::Tm::App(_, _) { None }
+        core::Tm::Match(_, _) { None }
+        core::Tm::TBrNil { None }
+        core::Tm::TBrCons(_, _, _, _) { None }
+        core::Tm::Eq(_, _) { None }
+        core::Tm::ReflTm(_) { None }
+        core::Tm::J(_, _, _, _, _, _) { None }
+        core::Tm::NatLit(_) { None }
+}
+
+fn collect_fields(
+    fuel: U32,
+    ty: core::Tm,
+    fields: U32,
+    acc: List[core::Tm]
+): List[core::Tm] {
+    if fuel == 0u32 {
+        Nil
+    } else if fields == 0u32 {
+        acc
+    } else if ty is
+        core::Tm::Pi(_, dom, cod) {
+            collect_fields(fuel - 1u32, cod, fields - 1u32, Cons(dom, acc))
+        }
+        core::Tm::TNil { Nil }
+        core::Tm::TCons(_, _) { Nil }
+        core::Tm::Var(_) { Nil }
+        core::Tm::Const(_) { Nil }
+        core::Tm::Ty(_) { Nil }
+        core::Tm::PropTy { Nil }
+        core::Tm::Ind(_, _) { Nil }
+        core::Tm::Ctor(_, _, _) { Nil }
+        core::Tm::Lam(_, _, _) { Nil }
+        core::Tm::App(_, _) { Nil }
+        core::Tm::Match(_, _) { Nil }
+        core::Tm::TBrNil { Nil }
+        core::Tm::TBrCons(_, _, _, _) { Nil }
+        core::Tm::Eq(_, _) { Nil }
+        core::Tm::ReflTm(_) { Nil }
+        core::Tm::J(_, _, _, _, _, _) { Nil }
+        core::Tm::NatLit(_) { Nil }
+}
+
+fn field_domains(
+    fuel: U32,
+    ty: core::Tm,
+    params: U32,
+    fields: U32,
+    seen_params: U32,
+    acc: List[core::Tm]
+): List[core::Tm] {
+    if fuel == 0u32 {
+        Nil
+    } else if seen_params < params {
+        if skip_params(10000u32, ty, params - seen_params) is
+            Some(rest) { collect_fields(10000u32, rest, fields, Nil) }
+            None { Nil }
+    } else {
+        collect_fields(10000u32, ty, fields, Nil)
+    }
+}
+
+fn reverse_tms(fuel: U32, values: List[core::Tm], acc: List[core::Tm]): List[core::Tm] {
+    if fuel == 0u32 { acc } else if values is
+        Nil { acc }
+        Cons(head, rest) { reverse_tms(fuel - 1u32, rest, Cons(head, acc)) }
+}
+
+fn resolve_arg_type(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    ctx: List[core::Val],
+    arg: core::Tm
+): Option[core::Tm] {
+    if fuel == 0u32 {
+        None
+    } else if super::super::kernel::verify::infer(globals, ctx, arg) is
+        Ok(ty) {
+            if core::eval::quote(10000u32, core::apply::ctx_len(ctx), ty) is
+                Ok(tm) { Some(tm) }
+                Err(_) { None }
+        }
+        Err(_) { None }
+}
+
+fn fill_field_params(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    ctx: List[core::Val],
+    num_params: U32,
+    domains: List[core::Tm],
+    args: List[core::Tm],
+    field_index: U32,
+    params: List[Option[core::Tm]]
+): List[Option[core::Tm]] {
+    if fuel == 0u32 { params } else if domains is
+        Nil { params }
+        Cons(dom, more_domains) {
+            if args is
+                Nil { params }
+                Cons(arg, more_args) {
+                    if dom is
+                        core::Tm::Var(index) {
+                            if index < field_index {
+                                fill_field_params(
+                                    fuel - 1u32,
+                                    globals,
+                                    ctx,
+                                    num_params,
+                                    more_domains,
+                                    more_args,
+                                    field_index + 1u32,
+                                    params
+                                )
+                            } else {
+                                let param_offset = index - field_index
+                                if param_offset >= num_params {
+                                    fill_field_params(
+                                        fuel - 1u32,
+                                        globals,
+                                        ctx,
+                                        num_params,
+                                        more_domains,
+                                        more_args,
+                                        field_index + 1u32,
+                                        params
+                                    )
+                                } else {
+                                    let param_index = num_params - 1u32 - param_offset
+                                    let next = if resolve_arg_type(
+                                        fuel - 1u32,
+                                        globals,
+                                        ctx,
+                                        arg
+                                    ) is
+                                        Some(ty_tm) {
+                                            set_param_at(1000u32, param_index, ty_tm, params)
+                                        }
+                                    else {
+                                        params
+                                    }
+                                    fill_field_params(
+                                        fuel - 1u32,
+                                        globals,
+                                        ctx,
+                                        num_params,
+                                        more_domains,
+                                        more_args,
+                                        field_index + 1u32,
+                                        next
+                                    )
+                                }
+                            }
+                        }
+                        core::Tm::TNil {
+                            fill_field_params(
+                                fuel - 1u32,
+                                globals,
+                                ctx,
+                                num_params,
+                                more_domains,
+                                more_args,
+                                field_index + 1u32,
+                                params
+                            )
+                        }
+                        core::Tm::TCons(_, _) {
+                            fill_field_params(
+                                fuel - 1u32,
+                                globals,
+                                ctx,
+                                num_params,
+                                more_domains,
+                                more_args,
+                                field_index + 1u32,
+                                params
+                            )
+                        }
+                        core::Tm::Const(_) {
+                            fill_field_params(
+                                fuel - 1u32,
+                                globals,
+                                ctx,
+                                num_params,
+                                more_domains,
+                                more_args,
+                                field_index + 1u32,
+                                params
+                            )
+                        }
+                        core::Tm::Ty(_) {
+                            fill_field_params(
+                                fuel - 1u32,
+                                globals,
+                                ctx,
+                                num_params,
+                                more_domains,
+                                more_args,
+                                field_index + 1u32,
+                                params
+                            )
+                        }
+                        core::Tm::PropTy {
+                            fill_field_params(
+                                fuel - 1u32,
+                                globals,
+                                ctx,
+                                num_params,
+                                more_domains,
+                                more_args,
+                                field_index + 1u32,
+                                params
+                            )
+                        }
+                        core::Tm::Ind(_, _) {
+                            fill_field_params(
+                                fuel - 1u32,
+                                globals,
+                                ctx,
+                                num_params,
+                                more_domains,
+                                more_args,
+                                field_index + 1u32,
+                                params
+                            )
+                        }
+                        core::Tm::Ctor(_, _, _) {
+                            fill_field_params(
+                                fuel - 1u32,
+                                globals,
+                                ctx,
+                                num_params,
+                                more_domains,
+                                more_args,
+                                field_index + 1u32,
+                                params
+                            )
+                        }
+                        core::Tm::Pi(_, _, _) {
+                            fill_field_params(
+                                fuel - 1u32,
+                                globals,
+                                ctx,
+                                num_params,
+                                more_domains,
+                                more_args,
+                                field_index + 1u32,
+                                params
+                            )
+                        }
+                        core::Tm::Lam(_, _, _) {
+                            fill_field_params(
+                                fuel - 1u32,
+                                globals,
+                                ctx,
+                                num_params,
+                                more_domains,
+                                more_args,
+                                field_index + 1u32,
+                                params
+                            )
+                        }
+                        core::Tm::App(_, _) {
+                            fill_field_params(
+                                fuel - 1u32,
+                                globals,
+                                ctx,
+                                num_params,
+                                more_domains,
+                                more_args,
+                                field_index + 1u32,
+                                params
+                            )
+                        }
+                        core::Tm::Match(_, _) {
+                            fill_field_params(
+                                fuel - 1u32,
+                                globals,
+                                ctx,
+                                num_params,
+                                more_domains,
+                                more_args,
+                                field_index + 1u32,
+                                params
+                            )
+                        }
+                        core::Tm::TBrNil {
+                            fill_field_params(
+                                fuel - 1u32,
+                                globals,
+                                ctx,
+                                num_params,
+                                more_domains,
+                                more_args,
+                                field_index + 1u32,
+                                params
+                            )
+                        }
+                        core::Tm::TBrCons(_, _, _, _) {
+                            fill_field_params(
+                                fuel - 1u32,
+                                globals,
+                                ctx,
+                                num_params,
+                                more_domains,
+                                more_args,
+                                field_index + 1u32,
+                                params
+                            )
+                        }
+                        core::Tm::Eq(_, _) {
+                            fill_field_params(
+                                fuel - 1u32,
+                                globals,
+                                ctx,
+                                num_params,
+                                more_domains,
+                                more_args,
+                                field_index + 1u32,
+                                params
+                            )
+                        }
+                        core::Tm::ReflTm(_) {
+                            fill_field_params(
+                                fuel - 1u32,
+                                globals,
+                                ctx,
+                                num_params,
+                                more_domains,
+                                more_args,
+                                field_index + 1u32,
+                                params
+                            )
+                        }
+                        core::Tm::J(_, _, _, _, _, _) {
+                            fill_field_params(
+                                fuel - 1u32,
+                                globals,
+                                ctx,
+                                num_params,
+                                more_domains,
+                                more_args,
+                                field_index + 1u32,
+                                params
+                            )
+                        }
+                        core::Tm::NatLit(_) {
+                            fill_field_params(
+                                fuel - 1u32,
+                                globals,
+                                ctx,
+                                num_params,
+                                more_domains,
+                                more_args,
+                                field_index + 1u32,
+                                params
+                            )
+                        }
+                }
+        }
+}
+
+fn resolve_list(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    ctors: List[CtorSig],
+    ctx: List[core::Val],
+    values: List[core::Tm]
+): Result[List[core::Tm], core::KernelError] {
+    if fuel == 0u32 { Err(core::KernelError::OutOfFuel) } else if values is
+        Nil { Ok(Nil) }
+        Cons(value, rest) {
+            if resolve_tm(fuel - 1u32, globals, ctors, ctx, value) is
+                Err(e) { Err(e) }
+                Ok(head) {
+                    if resolve_list(fuel - 1u32, globals, ctors, ctx, rest) is
+                        Err(e) { Err(e) }
+                        Ok(tail) { Ok(Cons(head, tail)) }
+                }
+        }
+}
+
+fn resolve_ctor_app(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    ctors: List[CtorSig],
+    ctx: List[core::Val],
+    name: String,
+    args: List[core::Tm]
+): Option[core::Tm] {
+    if fuel == 0u32 { None } else if super::enums::find_ctor_sig(name, ctors) is
+        None { None }
+        Some(CtorSig::CSig(_, enum_name, index, num_params, num_fields, ctor_ty)) {
+            let arg_count = super::enums::tm_list_len(1000u32, args)
+            if resolve_list(fuel - 1u32, globals, ctors, ctx, args) is
+                Err(_) { None }
+                Ok(resolved_args) {
+                    if arg_count == num_params + num_fields {
+                        Some(core::Tm::Ctor(enum_name, index, super::lower::tm_list(resolved_args)))
+                    } else if num_fields > 0u32 {
+                        if arg_count == num_fields {
+                            let domains = reverse_tms(
+                                10000u32,
+                                field_domains(10000u32, ctor_ty, num_params, num_fields, 0u32, Nil),
+                                Nil
+                            )
+                            let params = init_none(1000u32, num_params, Nil)
+                            let filled = fill_field_params(
+                                10000u32,
+                                globals,
+                                ctx,
+                                num_params,
+                                domains,
+                                resolved_args,
+                                0u32,
+                                params
+                            )
+                            if all_params_known(1000u32, filled) {
+                                if collect_option_tms(1000u32, filled, Nil) is
+                                    Some(param_tms) {
+                                        Some(
+                                            core::Tm::Ctor(
+                                                enum_name,
+                                                index,
+                                                super::lower::tm_list(
+                                                    param_tms.append(resolved_args)
+                                                )
+                                            )
+                                        )
+                                    }
+                                else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                }
+        }
+}
+
+fn tm_const_name(tm: core::Tm): Option[String] {
+    if tm is
+        core::Tm::Const(name) { Some(name) }
+        core::Tm::TNil { None }
+        core::Tm::TCons(_, _) { None }
+        core::Tm::Var(_) { None }
+        core::Tm::Ty(_) { None }
+        core::Tm::PropTy { None }
+        core::Tm::Ind(_, _) { None }
+        core::Tm::Ctor(_, _, _) { None }
+        core::Tm::Pi(_, _, _) { None }
+        core::Tm::Lam(_, _, _) { None }
+        core::Tm::App(_, _) { None }
+        core::Tm::Match(_, _) { None }
+        core::Tm::TBrNil { None }
+        core::Tm::TBrCons(_, _, _, _) { None }
+        core::Tm::Eq(_, _) { None }
+        core::Tm::ReflTm(_) { None }
+        core::Tm::J(_, _, _, _, _, _) { None }
+        core::Tm::NatLit(_) { None }
+}
+
+fn resolve_tm(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    ctors: List[CtorSig],
+    ctx: List[core::Val],
+    tm: core::Tm
+): Result[core::Tm, core::KernelError] {
+    if fuel == 0u32 {
+        Err(core::KernelError::OutOfFuel)
+    } else if tm is
+        core::Tm::TNil {
+            Ok(core::Tm::TNil)
+        }
+        core::Tm::TCons(head, tail) {
+            if resolve_tm(fuel - 1u32, globals, ctors, ctx, head) is
+                Err(e) { Err(e) }
+                Ok(h) {
+                    if resolve_tm(fuel - 1u32, globals, ctors, ctx, tail) is
+                        Err(e) { Err(e) }
+                        Ok(t) { Ok(core::Tm::TCons(h, t)) }
+                }
+        }
+        core::Tm::Var(_) { Ok(tm) }
+        core::Tm::Const(_) { Ok(tm) }
+        core::Tm::Ty(_) { Ok(tm) }
+        core::Tm::PropTy { Ok(tm) }
+        core::Tm::Ind(name, args) {
+            if resolve_tm(fuel - 1u32, globals, ctors, ctx, args) is
+                Err(e) { Err(e) }
+                Ok(a) { Ok(core::Tm::Ind(name, a)) }
+        }
+        core::Tm::Ctor(name, index, args) {
+            if resolve_tm(fuel - 1u32, globals, ctors, ctx, args) is
+                Err(e) { Err(e) }
+                Ok(a) { Ok(core::Tm::Ctor(name, index, a)) }
+        }
+        core::Tm::Pi(name, dom, cod) {
+            if resolve_tm(fuel - 1u32, globals, ctors, ctx, dom) is
+                Err(e) { Err(e) }
+                Ok(d) {
+                    if core::eval::eval(10000u32, core::apply::ctx_env(ctx), d) is
+                        Err(e) { Err(e) }
+                        Ok(dom_val) {
+                            if resolve_tm(
+                                fuel - 1u32,
+                                globals,
+                                ctors,
+                                Cons(dom_val, ctx),
+                                cod
+                            ) is
+                                Err(e) {
+                                    Err(e)
+                                }
+                                Ok(c) { Ok(core::Tm::Pi(name, d, c)) }
+                        }
+                }
+        }
+        core::Tm::Lam(name, dom, body) {
+            if resolve_tm(fuel - 1u32, globals, ctors, ctx, dom) is
+                Err(e) { Err(e) }
+                Ok(d) {
+                    if core::eval::eval(10000u32, core::apply::ctx_env(ctx), d) is
+                        Err(e) { Err(e) }
+                        Ok(dom_val) {
+                            if resolve_tm(
+                                fuel - 1u32,
+                                globals,
+                                ctors,
+                                Cons(dom_val, ctx),
+                                body
+                            ) is
+                                Err(e) {
+                                    Err(e)
+                                }
+                                Ok(b) { Ok(core::Tm::Lam(name, d, b)) }
+                        }
+                }
+        }
+        core::Tm::App(f, a) {
+            if super::lower::spine(1000u32, tm, Nil) is
+                SpineResult::Sp(head, args) {
+                    if tm_const_name(head) is
+                        Some(name) {
+                            if resolve_ctor_app(
+                                fuel - 1u32,
+                                globals,
+                                ctors,
+                                ctx,
+                                name,
+                                args
+                            ) is
+                                Some(converted) { Ok(converted) }
+                                None {
+                                    if resolve_list(
+                                        fuel - 1u32,
+                                        globals,
+                                        ctors,
+                                        ctx,
+                                        args
+                                    ) is
+                                        Err(e) { Err(e) }
+                                        Ok(resolved_args) {
+                                            Ok(
+                                                super::tmutil::apply_args(
+                                                    1000u32,
+                                                    core::Tm::Const(name),
+                                                    resolved_args
+                                                )
+                                            )
+                                        }
+                                }
+                        }
+                        None {
+                            if resolve_tm(
+                                fuel - 1u32,
+                                globals,
+                                ctors,
+                                ctx,
+                                f
+                            ) is
+                                Err(e) { Err(e) }
+                                Ok(rf) {
+                                    if resolve_tm(
+                                        fuel - 1u32,
+                                        globals,
+                                        ctors,
+                                        ctx,
+                                        a
+                                    ) is
+                                        Err(e) { Err(e) }
+                                        Ok(ra) {
+                                            Ok(
+                                                core::Tm::App(
+                                                    rf,
+                                                    ra
+                                                )
+                                            )
+                                        }
+                                }
+                        }
+                }
+        }
+        core::Tm::Match(scrut, branches) {
+            if resolve_tm(fuel - 1u32, globals, ctors, ctx, scrut) is
+                Err(e) { Err(e) }
+                Ok(s) {
+                    if resolve_tm(fuel - 1u32, globals, ctors, ctx, branches) is
+                        Err(e) { Err(e) }
+                        Ok(b) { Ok(core::Tm::Match(s, b)) }
+                }
+        }
+        core::Tm::TBrNil { Ok(core::Tm::TBrNil) }
+        core::Tm::TBrCons(index, binders, body, rest) {
+            if resolve_tm(fuel - 1u32, globals, ctors, ctx, body) is
+                Err(e) { Err(e) }
+                Ok(b) {
+                    if resolve_tm(fuel - 1u32, globals, ctors, ctx, rest) is
+                        Err(e) { Err(e) }
+                        Ok(r) { Ok(core::Tm::TBrCons(index, binders, b, r)) }
+                }
+        }
+        core::Tm::Eq(lhs, rhs) {
+            if resolve_tm(fuel - 1u32, globals, ctors, ctx, lhs) is
+                Err(e) { Err(e) }
+                Ok(l) {
+                    if resolve_tm(fuel - 1u32, globals, ctors, ctx, rhs) is
+                        Err(e) { Err(e) }
+                        Ok(r) { Ok(core::Tm::Eq(l, r)) }
+                }
+        }
+        core::Tm::ReflTm(value) {
+            if resolve_tm(fuel - 1u32, globals, ctors, ctx, value) is
+                Err(e) { Err(e) }
+                Ok(v) { Ok(core::Tm::ReflTm(v)) }
+        }
+        core::Tm::J(a, b, c, d, e, f) {
+            if resolve_tm(fuel - 1u32, globals, ctors, ctx, a) is
+                Err(e) { Err(e) }
+                Ok(ra) {
+                    if resolve_tm(fuel - 1u32, globals, ctors, ctx, b) is
+                        Err(e) { Err(e) }
+                        Ok(rb) {
+                            if resolve_tm(fuel - 1u32, globals, ctors, ctx, c) is
+                                Err(e) { Err(e) }
+                                Ok(rc) {
+                                    if resolve_tm(fuel - 1u32, globals, ctors, ctx, d) is
+                                        Err(e) { Err(e) }
+                                        Ok(rd) {
+                                            if resolve_tm(
+                                                fuel - 1u32,
+                                                globals,
+                                                ctors,
+                                                ctx,
+                                                e
+                                            ) is
+                                                Err(e) { Err(e) }
+                                                Ok(re) {
+                                                    if resolve_tm(
+                                                        fuel - 1u32,
+                                                        globals,
+                                                        ctors,
+                                                        ctx,
+                                                        f
+                                                    ) is
+                                                        Err(e) { Err(e) }
+                                                        Ok(rf) {
+                                                            Ok(core::Tm::J(ra, rb, rc, rd, re, rf))
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+        core::Tm::NatLit(_) { Ok(tm) }
+}
+
+fn resolve_info_doms(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    ctors: List[CtorSig],
+    infos: List[ParamInfo],
+    ctx: List[core::Val],
+    acc: List[ParamInfo]
+): Result[ParamCtx, ElabError] {
+    if fuel == 0u32 {
+        Err(ElabError::Trace("resolve_info_doms"))
+    } else if infos is
+        Nil {
+            Ok(ParamCtx::PParams(ctx, Nil, acc.reverse()))
+        }
+        Cons(ParamInfo::PInfo(name, dom, implicit, mode), rest) {
+            if resolve_tm(fuel - 1u32, globals, ctors, ctx, dom) is
+                Err(e) { Err(ElabError::Kernel(e)) }
+                Ok(resolved_dom) {
+                    if core::eval::eval(
+                        10000u32,
+                        core::apply::ctx_env(ctx),
+                        resolved_dom
+                    ) is
+                        Err(e) {
+                            Err(ElabError::Kernel(e))
+                        }
+                        Ok(dom_val) {
+                            resolve_info_doms(
+                                fuel - 1u32,
+                                globals,
+                                ctors,
+                                rest,
+                                Cons(dom_val, ctx),
+                                Cons(ParamInfo::PInfo(name, resolved_dom, implicit, mode), acc)
+                            )
+                        }
+                }
+        }
+}
+
+fn resolve_sig(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    ctors: List[CtorSig],
+    sig: GlobalSig
+): Result[GlobalSig, ElabError] {
+    if fuel == 0u32 {
+        Err(ElabError::Trace("resolve_sig"))
+    } else if sig is
+        GlobalSig::GSig(name, _, ParamCtx::PParams(_, names, infos), ret_tm, body) {
+            if resolve_info_doms(fuel - 1u32, globals, ctors, infos, Nil, Nil) is
+                Err(e) { Err(e) }
+                Ok(ParamCtx::PParams(next_ctx, _, next_infos)) {
+                    if resolve_tm(fuel - 1u32, globals, ctors, next_ctx, ret_tm) is
+                        Err(e) {
+                            Err(ElabError::Kernel(e))
+                        }
+                        Ok(next_ret) {
+                            Ok(
+                                GlobalSig::GSig(
+                                    name,
+                                    super::signature::pi_chain(next_infos, next_ret),
+                                    ParamCtx::PParams(next_ctx, names, next_infos),
+                                    next_ret,
+                                    body
+                                )
+                            )
+                        }
+                }
+        }
+}
+
+fn resolve_sigs_go(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    ctors: List[CtorSig],
+    sigs: List[GlobalSig]
+): Result[List[GlobalSig], ElabError] {
+    if fuel == 0u32 { Err(ElabError::Trace("resolve_sigs")) } else if sigs is
+        Nil { Ok(Nil) }
+        Cons(sig, rest) {
+            if resolve_sig(fuel - 1u32, globals, ctors, sig) is
+                Err(e) { Err(e) }
+                Ok(head) {
+                    if resolve_sigs_go(fuel - 1u32, globals, ctors, rest) is
+                        Err(e) { Err(e) }
+                        Ok(tail) { Ok(Cons(head, tail)) }
+                }
+        }
+}
+
+pub fn resolve_sigs(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    ctors: List[CtorSig],
+    sigs: List[GlobalSig]
+): Result[List[GlobalSig], ElabError] { resolve_sigs_go(fuel, globals, ctors, sigs) }
