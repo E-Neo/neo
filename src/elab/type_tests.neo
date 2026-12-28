@@ -1,11 +1,60 @@
 // Co-located type-elaboration checks.
 
 use super::super::kernel::core
+use super::super::kernel::core::Val
 use super::elab_program
 use super::elab_program_lowered_theorems
 use super::CtorSig
 use super::EnumSig
+use super::GlobalDef
 use super::ProgramElab
+
+fn family_globals(name: String): Option[core::EnumInfo] {
+    if name == "F" {
+        Some(
+            core::EnumInfo::FnData(
+                core::Tm::Pi(
+                    "b",
+                    core::Tm::Ind("Bool", core::Tm::TNil),
+                    core::Tm::Ty(0u32)
+                ),
+                core::Tm::Match(
+                    core::Tm::Var(0u32),
+                    core::Tm::TBrCons(
+                        1u32,
+                        0u32,
+                        core::Tm::Ty(0u32),
+                        core::Tm::TBrCons(
+                            0u32,
+                            0u32,
+                            core::Tm::Ty(1u32),
+                            core::Tm::TBrNil
+                        )
+                    )
+                ),
+                Nil
+            )
+        )
+    } else {
+        None
+    }
+}
+
+fn val_family_kind(value: Val): U32 {
+    if value is
+        Val::VType(level) { if level == 0u32 { 1u32 } else { 0u32 } }
+        Val::VInd(name, _) { if name == "F" { 2u32 } else { 0u32 } }
+        Val::VNil { 0u32 }
+        Val::VCons(_, _) { 0u32 }
+        Val::VVar(_) { 0u32 }
+        Val::VConst(_) { 0u32 }
+        Val::VProp { 0u32 }
+        Val::VCtor(_, _, _) { 0u32 }
+        Val::VPi(_, _, _, _) { 0u32 }
+        Val::VLam(_, _, _, _) { 0u32 }
+        Val::VApp(_, _) { 0u32 }
+        Val::VError(_) { 0u32 }
+}
 
 fn hidden_negative_field(): core::Tm {
     core::Tm::Ind(
@@ -110,6 +159,34 @@ fn corrupt_bad_ctor_sigs(fuel: U32, ctors: List[CtorSig]): List[CtorSig] {
                 Cons(
                     CtorSig::CSig(name, owner, index, params, fields, ty),
                     corrupt_bad_ctor_sigs(fuel - 1u32, rest)
+                )
+            }
+        }
+}
+
+fn corrupt_helper_body(fuel: U32, defs: List[GlobalDef]): List[GlobalDef] {
+    if fuel == 0u32 {
+        defs
+    } else if defs is
+        Nil { Nil }
+        Cons(GlobalDef::GDef(name, ty, body, modes), rest) {
+            if name == "helper" {
+                Cons(
+                    GlobalDef::GDef(
+                        name,
+                        ty,
+                        core::Tm::App(
+                            core::Tm::Const("helper"),
+                            core::Tm::Var(0u32)
+                        ),
+                        modes
+                    ),
+                    rest
+                )
+            } else {
+                Cons(
+                    GlobalDef::GDef(name, ty, body, modes),
+                    corrupt_helper_body(fuel - 1u32, rest)
                 )
             }
         }
@@ -279,6 +356,42 @@ fn check_type_family_nested_and_recursive(): Result[Unit, TestFailure] {
 }
 
 #[test]
+fn check_whnf_global_type_family_ind(): Result[Unit, TestFailure] {
+    let args = core::Val::VCons(
+        core::Val::VCtor("Bool", 1u32, core::Val::VNil),
+        core::Val::VNil
+    )
+    let reduced = core::eval_global::whnf_global(
+        100u32,
+        family_globals,
+        core::Val::VInd("F", args)
+    )
+    let stuck_app = core::eval_global::whnf_global(
+        100u32,
+        family_globals,
+        core::Val::VApp(
+            core::Val::VConst("F"),
+            core::Val::VVar(0u32)
+        )
+    )
+    let stuck_ind = core::eval_global::whnf_global(
+        100u32,
+        family_globals,
+        core::Val::VInd(
+            "F",
+            core::Val::VCons(core::Val::VVar(0u32), core::Val::VNil)
+        )
+    )
+    let reduced_kind = val_family_kind(reduced)
+    let stuck_app_kind = val_family_kind(stuck_app)
+    let stuck_ind_kind = val_family_kind(stuck_ind)
+    assert_eq(
+        reduced_kind + stuck_app_kind * 10u32 + stuck_ind_kind * 100u32,
+        221u32
+    )
+}
+
+#[test]
 fn check_type_family_hidden_negative_rejects(): Result[Unit, TestFailure] {
     let source = (
         b"enum Bad {\n    Mk(f: Neg(True))\n}\n\nfn Neg(b: Bool): Type 0 {\n    if b is\n        True { fn(x: Bad) -> U32 }\n        False { U32 }\n}\n"
@@ -324,6 +437,43 @@ fn check_recheck_hidden_negative_enum_rejects(): Result[Unit, TestFailure] {
             let bad_enums = corrupt_bad_enums(10000u32, enums)
             if super::recheck::recheck(
                 ProgramElab::PElab(sigs, reduced, defs, bad_ctors, bad_enums)
+            ) is
+                Err(_) { 1u32 } else { 0u32 }
+        }
+    else {
+        0u32
+    }
+    assert_eq(rejected, 1u32)
+}
+
+#[test]
+fn check_theorem_reflexivity_distinct_vars_rejects(): Result[Unit, TestFailure] {
+    let source = (
+        b"#[theorem]\nfn bad(x: U32, y: U32): x = y {\n    Refl\n}\n"
+    )
+    let rejected: U32 = if elab_program(source) is
+        Err(_) { 1u32 }
+    else { 0u32 }
+    assert_eq(rejected, 1u32)
+}
+
+#[test]
+fn check_recheck_nonterminating_def_rejects(): Result[Unit, TestFailure] {
+    let source = (
+        b"fn helper(x: U32): U32 {\n    x\n}\n\n#[theorem]\nfn goal(x: U32): x = x {\n    Refl\n}\n"
+    )
+    let rejected: U32 = if elab_program_lowered_theorems(
+        source
+    ) is
+        Ok(ProgramElab::PElab(sigs, reduced, defs, ctors, enums)) {
+            if super::recheck::recheck(
+                ProgramElab::PElab(
+                    sigs,
+                    reduced,
+                    corrupt_helper_body(1000u32, defs),
+                    ctors,
+                    enums
+                )
             ) is
                 Err(_) { 1u32 } else { 0u32 }
         }
