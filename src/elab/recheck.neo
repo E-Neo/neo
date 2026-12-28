@@ -21,6 +21,26 @@ fn check_sigs(
         }
 }
 
+fn has_sig(fuel: U32, sigs: List[GlobalSig], name: String): Bool {
+    if fuel == 0u32 { False } else if sigs is
+        Nil { False }
+        Cons(GlobalSig::GSig(other, _, _, _, _), rest) {
+            if other == name { True } else { has_sig(fuel - 1u32, rest, name) }
+        }
+}
+
+fn check_sig_unique(fuel: U32, sigs: List[GlobalSig]): Result[Unit, ElabError] {
+    if fuel == 0u32 { Err(ElabError::Trace("recheck_sig_unique")) } else if sigs is
+        Nil { Ok(Unit) }
+        Cons(GlobalSig::GSig(name, _, _, _, _), rest) {
+            if has_sig(1000000u32, rest, name) {
+                Err(ElabError::Trace("recheck duplicate signature"))
+            } else {
+                check_sig_unique(fuel - 1u32, rest)
+            }
+        }
+}
+
 fn has_def(fuel: U32, defs: List[GlobalDef], name: String): Bool {
     if fuel == 0u32 { False } else if defs is
         Nil { False }
@@ -128,18 +148,22 @@ pub fn recheck(program: ProgramElab): Result[Unit, ElabError] {
         ProgramElab::PElab(sigs, _, lowered, ctors, enums) {
             let begun = region_begin()
             let globals = super::globals::program_globals2(sigs, enums, ctors)
-            if check_sigs(100000u32, globals, sigs) is
+            if check_sig_unique(100000u32, sigs) is
                 Err(e) { Err(e) }
                 Ok(Unit) {
-                    if check_sig_coverage(100000u32, sigs, lowered) is
+                    if check_sigs(100000u32, globals, sigs) is
                         Err(e) { Err(e) }
                         Ok(Unit) {
-                            let empty = super::delta::def_bucket_list(
-                                256u32,
-                                256u32,
-                                super::delta::def_empty_buckets()
-                            )
-                            check_defs(200000u32, globals, empty, sigs, lowered)
+                            if check_sig_coverage(100000u32, sigs, lowered) is
+                                Err(e) { Err(e) }
+                                Ok(Unit) {
+                                    let empty = super::delta::def_bucket_list(
+                                        256u32,
+                                        256u32,
+                                        super::delta::def_empty_buckets()
+                                    )
+                                    check_defs(200000u32, globals, empty, sigs, lowered)
+                                }
                         }
                 }
         }
