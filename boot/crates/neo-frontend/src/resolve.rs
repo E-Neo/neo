@@ -1039,10 +1039,9 @@ impl Tree<'_> {
 
     fn is_trait_target(&self, module: &str, target: &Expr) -> bool {
         match target {
-            Expr::Var(name, _) => self
-                .lookup(module, name)
-                .into_iter()
-                .any(|target| matches!(target, NameTarget::Item(key) if self.traits.contains(&key))),
+            Expr::Var(name, _) => self.lookup(module, name).into_iter().any(
+                |target| matches!(target, NameTarget::Item(key) if self.traits.contains(&key)),
+            ),
             Expr::Path(segments, _) => matches!(
                 self.resolve_path_ref(module, segments),
                 Ok(NameTarget::Item(key)) if self.traits.contains(&key)
