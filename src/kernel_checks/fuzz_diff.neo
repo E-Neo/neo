@@ -5,43 +5,67 @@ use kernel::core::apply::bool_globals
 use kernel::core::KernelError
 use kernel::core::Tm
 use kernel::core::Val
+use kernel::bridge
 use kernel::independent
+use kernel::independent::types
 use super::fuzz::mix
 use super::fuzz::tm_at
 use super::fuzz::val_at
 
 enum DiffVal {
-    DVOk(Tm)
+    DVOk(types::Tm)
     DVErr(U32)
 }
 
-fn err_tag(e: KernelError): U32 {
+fn err_tag(e: types::KernelError): U32 {
     if e is
-        KernelError::OutOfFuel { 1u32 }
-        KernelError::Unbound { 2u32 }
-        KernelError::NotFunction { 3u32 }
-        KernelError::NotType { 4u32 }
-        KernelError::TypeMismatch { 5u32 }
-        KernelError::Unsupported { 6u32 }
-        KernelError::UnknownEnum { 7u32 }
-        KernelError::UnknownCtor { 8u32 }
-        KernelError::NotExhaustive { 9u32 }
-        KernelError::BadBranch { 10u32 }
-        KernelError::BadEnum { 11u32 }
-        KernelError::LargeElimination { 12u32 }
+        types::KernelError::OutOfFuel { 1u32 }
+        types::KernelError::Unbound { 2u32 }
+        types::KernelError::NotFunction { 3u32 }
+        types::KernelError::NotType { 4u32 }
+        types::KernelError::TypeMismatch { 5u32 }
+        types::KernelError::Unsupported { 6u32 }
+        types::KernelError::UnknownEnum { 7u32 }
+        types::KernelError::UnknownCtor { 8u32 }
+        types::KernelError::NotExhaustive { 9u32 }
+        types::KernelError::BadBranch { 10u32 }
+        types::KernelError::BadEnum { 11u32 }
+        types::KernelError::LargeElimination { 12u32 }
 }
 
-fn val_diff(r: Result[Val, KernelError]): DiffVal {
+fn ind_globals(name: String): Option[types::EnumInfo] {
+    if bool_globals(name) is
+        Some(info) { Some(bridge::translate_enum(10000u32, info)) }
+        None { None }
+}
+
+fn val_diff_core(r: Result[Val, KernelError]): DiffVal {
     if r is
         Ok(value) {
             if core::eval::quote(20u32, 2u32, value) is
+                Ok(tm) { DiffVal::DVOk(bridge::translate_tm(10000u32, tm)) }
+                Err(e) { DiffVal::DVErr(err_tag(bridge::translate_error(e)) + 100u32) }
+        }
+        Err(e) { DiffVal::DVErr(err_tag(bridge::translate_error(e))) }
+}
+
+fn val_diff_ind(r: Result[types::Val, types::KernelError]): DiffVal {
+    if r is
+        Ok(value) {
+            if independent::eval::quote(20u32, 2u32, value) is
                 Ok(tm) { DiffVal::DVOk(tm) }
                 Err(e) { DiffVal::DVErr(err_tag(e) + 100u32) }
         }
         Err(e) { DiffVal::DVErr(err_tag(e)) }
 }
 
-fn tm_diff(r: Result[Tm, KernelError]): DiffVal {
+fn tm_diff_core(r: Result[Tm, KernelError]): DiffVal {
+    if r is
+        Ok(tm) { DiffVal::DVOk(bridge::translate_tm(10000u32, tm)) }
+        Err(e) { DiffVal::DVErr(err_tag(bridge::translate_error(e))) }
+}
+
+fn tm_diff_ind(r: Result[types::Tm, types::KernelError]): DiffVal {
     if r is
         Ok(tm) { DiffVal::DVOk(tm) }
         Err(e) { DiffVal::DVErr(err_tag(e)) }
@@ -52,11 +76,7 @@ fn same_diff(a: DiffVal, b: DiffVal): Bool {
         DiffVal::DVOk(ta) {
             if b is
                 DiffVal::DVOk(tb) {
-                    if core::infer::convert::same_tm(1000u32, ta, tb) {
-                        independent::infer::convert::same_tm(1000u32, ta, tb)
-                    } else {
-                        False
-                    }
+                    independent::infer::convert::same_tm(1000u32, ta, tb)
                 }
                 DiffVal::DVErr(_) { False }
         }
@@ -67,7 +87,10 @@ fn same_diff(a: DiffVal, b: DiffVal): Bool {
         }
 }
 
-fn bool_diff(a: Result[Bool, KernelError], b: Result[Bool, KernelError]): Bool {
+fn bool_diff(
+    a: Result[Bool, KernelError],
+    b: Result[Bool, types::KernelError]
+): Bool {
     if a is
         Ok(x) {
             if b is
@@ -76,28 +99,39 @@ fn bool_diff(a: Result[Bool, KernelError], b: Result[Bool, KernelError]): Bool {
         }
         Err(ea) {
             if b is
-                Err(eb) { err_tag(ea) == err_tag(eb) }
+                Err(eb) { err_tag(bridge::translate_error(ea)) == err_tag(eb) }
                 Ok(_) { False }
         }
 }
 
 pub fn tm_round_trip(state: U32): Bool {
     let tm = tm_at(3u32, state)
-    let core_eval = val_diff(core::eval::eval(15u32, Val::VNil, tm))
-    let ind_eval = val_diff(independent::eval::eval(15u32, Val::VNil, tm))
-    let core_norm = tm_diff(core::eval::normalize(15u32, tm))
-    let ind_norm = tm_diff(independent::eval::normalize(15u32, tm))
-    let core_infer = val_diff(core::infer::infer(15u32, bool_globals, Nil, tm))
-    let ind_infer = val_diff(independent::infer::infer(15u32, bool_globals, Nil, tm))
+    let itm = bridge::translate_tm(100000u32, tm)
+    let core_eval = val_diff_core(core::eval::eval(15u32, Val::VNil, tm))
+    let ind_eval = val_diff_ind(
+        independent::eval::eval(15u32, types::Val::VNil, itm)
+    )
+    let core_norm = tm_diff_core(core::eval::normalize(15u32, tm))
+    let ind_norm = tm_diff_ind(independent::eval::normalize(15u32, itm))
+    let core_infer = val_diff_core(core::infer::infer(15u32, bool_globals, Nil, tm))
+    let ind_infer = val_diff_ind(independent::infer::infer(15u32, ind_globals, Nil, itm))
     let core_check = core::check::check(15u32, bool_globals, Nil, tm, Val::VType(0u32))
-    let ind_check = independent::check::check(15u32, bool_globals, Nil, tm, Val::VType(0u32))
+    let ind_check = independent::check::check(
+        15u32,
+        ind_globals,
+        Nil,
+        itm,
+        types::Val::VType(0u32)
+    )
     let check_same: Bool = if core_check is
         Ok(_) {
             if ind_check is Ok(_) { True } else { False }
         }
         Err(ce) {
             if ind_check is
-                Err(ie) { err_tag(ce) == err_tag(ie) }
+                Err(ie) {
+                    err_tag(bridge::translate_error(ce)) == err_tag(ie)
+                }
                 Ok(_) { False }
         }
     if same_diff(core_eval, ind_eval) {
@@ -177,12 +211,16 @@ fn diff_val_at(fuel: U32, state: U32): Val {
 pub fn val_round_trip(state: U32): Bool {
     let left = diff_val_at(3u32, mix(state))
     let right = diff_val_at(3u32, mix(mix(mix(state))))
+    let ileft = bridge::translate_val(100000u32, left)
+    let iright = bridge::translate_val(100000u32, right)
     let core_conv = core::eval::conv(100u32, bool_globals, 8u32, left, right)
-    let ind_conv = independent::eval::conv(100u32, bool_globals, 8u32, left, right)
-    let core_quote = tm_diff(core::eval::quote(100u32, 8u32, left))
-    let ind_quote = tm_diff(independent::eval::quote(100u32, 8u32, left))
-    let core_apply = val_diff(core::apply::apply_val(15u32, left, right))
-    let ind_apply = val_diff(independent::apply::apply_val(15u32, left, right))
+    let ind_conv = independent::eval::conv(100u32, ind_globals, 8u32, ileft, iright)
+    let core_quote = tm_diff_core(core::eval::quote(100u32, 8u32, left))
+    let ind_quote = tm_diff_ind(independent::eval::quote(100u32, 8u32, ileft))
+    let core_apply = val_diff_core(core::apply::apply_val(15u32, left, right))
+    let ind_apply = val_diff_ind(
+        independent::apply::apply_val(15u32, ileft, iright)
+    )
     if bool_diff(core_conv, ind_conv) {
         if same_diff(core_quote, ind_quote) { same_diff(core_apply, ind_apply) } else { False }
     } else {
@@ -217,4 +255,3 @@ pub fn demo_diff_tm_fuzz(): U32 {
 pub fn demo_diff_val_fuzz(): U32 {
     if run_diff_val(60u32, 11u32) { 1u32 } else { 0u32 }
 }
-

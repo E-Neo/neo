@@ -1,0 +1,162 @@
+// Boundary translator from core kernel values to independent kernel values.
+
+use super::core
+use super::independent::types
+
+pub fn translate_error(e: core::KernelError): types::KernelError {
+    if e is
+        core::KernelError::OutOfFuel { types::KernelError::OutOfFuel }
+        core::KernelError::Unbound { types::KernelError::Unbound }
+        core::KernelError::NotFunction { types::KernelError::NotFunction }
+        core::KernelError::NotType { types::KernelError::NotType }
+        core::KernelError::TypeMismatch { types::KernelError::TypeMismatch }
+        core::KernelError::Unsupported { types::KernelError::Unsupported }
+        core::KernelError::UnknownEnum { types::KernelError::UnknownEnum }
+        core::KernelError::UnknownCtor { types::KernelError::UnknownCtor }
+        core::KernelError::NotExhaustive { types::KernelError::NotExhaustive }
+        core::KernelError::BadBranch { types::KernelError::BadBranch }
+        core::KernelError::BadEnum { types::KernelError::BadEnum }
+        core::KernelError::LargeElimination { types::KernelError::LargeElimination }
+}
+
+pub fn translate_tm(fuel: U32, tm: core::Tm): types::Tm {
+    if fuel == 0u32 { types::Tm::TNil } else if tm is
+        core::Tm::TNil { types::Tm::TNil }
+        core::Tm::TCons(head, tail) {
+            types::Tm::TCons(translate_tm(fuel - 1u32, head), translate_tm(fuel - 1u32, tail))
+        }
+        core::Tm::Var(index) { types::Tm::Var(index) }
+        core::Tm::Const(name) { types::Tm::Const(name) }
+        core::Tm::Ty(level) { types::Tm::Ty(level) }
+        core::Tm::PropTy { types::Tm::PropTy }
+        core::Tm::Ind(name, args) { types::Tm::Ind(name, translate_tm(fuel - 1u32, args)) }
+        core::Tm::Ctor(name, index, args) {
+            types::Tm::Ctor(name, index, translate_tm(fuel - 1u32, args))
+        }
+        core::Tm::Pi(name, dom, cod) {
+            types::Tm::Pi(name, translate_tm(fuel - 1u32, dom), translate_tm(fuel - 1u32, cod))
+        }
+        core::Tm::Lam(name, dom, body) {
+            types::Tm::Lam(name, translate_tm(fuel - 1u32, dom), translate_tm(fuel - 1u32, body))
+        }
+        core::Tm::App(f, a) {
+            types::Tm::App(translate_tm(fuel - 1u32, f), translate_tm(fuel - 1u32, a))
+        }
+        core::Tm::Match(scrut, branches) {
+            types::Tm::Match(translate_tm(fuel - 1u32, scrut), translate_tm(fuel - 1u32, branches))
+        }
+        core::Tm::TBrNil { types::Tm::TBrNil }
+        core::Tm::TBrCons(index, binders, body, rest) {
+            types::Tm::TBrCons(
+                index,
+                binders,
+                translate_tm(fuel - 1u32, body),
+                translate_tm(fuel - 1u32, rest)
+            )
+        }
+        core::Tm::Eq(lhs, rhs) {
+            types::Tm::Eq(translate_tm(fuel - 1u32, lhs), translate_tm(fuel - 1u32, rhs))
+        }
+        core::Tm::ReflTm(value) { types::Tm::ReflTm(translate_tm(fuel - 1u32, value)) }
+        core::Tm::J(a, b, c, d, e, f) {
+            types::Tm::J(
+                translate_tm(fuel - 1u32, a),
+                translate_tm(fuel - 1u32, b),
+                translate_tm(fuel - 1u32, c),
+                translate_tm(fuel - 1u32, d),
+                translate_tm(fuel - 1u32, e),
+                translate_tm(fuel - 1u32, f)
+            )
+        }
+        core::Tm::NatLit(value) { types::Tm::NatLit(value) }
+}
+
+pub fn translate_val(fuel: U32, value: core::Val): types::Val {
+    if fuel == 0u32 { types::Val::VNil } else if value is
+        core::Val::VNil { types::Val::VNil }
+        core::Val::VCons(head, tail) {
+            types::Val::VCons(translate_val(fuel - 1u32, head), translate_val(fuel - 1u32, tail))
+        }
+        core::Val::VVar(level) { types::Val::VVar(level) }
+        core::Val::VConst(name) { types::Val::VConst(name) }
+        core::Val::VType(level) { types::Val::VType(level) }
+        core::Val::VProp { types::Val::VProp }
+        core::Val::VInd(name, args) { types::Val::VInd(name, translate_val(fuel - 1u32, args)) }
+        core::Val::VCtor(name, index, args) {
+            types::Val::VCtor(name, index, translate_val(fuel - 1u32, args))
+        }
+        core::Val::VPi(name, dom, cod, env) {
+            types::Val::VPi(
+                name,
+                translate_val(fuel - 1u32, dom),
+                translate_tm(fuel - 1u32, cod),
+                translate_val(fuel - 1u32, env)
+            )
+        }
+        core::Val::VLam(name, dom, body, env) {
+            types::Val::VLam(
+                name,
+                translate_val(fuel - 1u32, dom),
+                translate_tm(fuel - 1u32, body),
+                translate_val(fuel - 1u32, env)
+            )
+        }
+        core::Val::VApp(f, a) {
+            types::Val::VApp(translate_val(fuel - 1u32, f), translate_val(fuel - 1u32, a))
+        }
+        core::Val::VError(e) { types::Val::VError(translate_error(e)) }
+}
+
+pub fn translate_sort(sort: core::Sort): types::Sort {
+    if sort is
+        core::Sort::SProp { types::Sort::SProp }
+        core::Sort::SType(level) { types::Sort::SType(level) }
+}
+
+pub fn translate_ctors(fuel: U32, ctors: core::CtorList): types::CtorList {
+    if fuel == 0u32 {
+        types::CtorList::CNil
+    } else if ctors is
+        core::CtorList::CNil {
+            types::CtorList::CNil
+        }
+        core::CtorList::CCons(info, rest) {
+            if info is
+                core::CtorInfo::CtorData(name, owner, index, params, fields, ty) {
+                    types::CtorList::CCons(
+                        types::CtorInfo::CtorData(
+                            name,
+                            owner,
+                            index,
+                            params,
+                            fields,
+                            translate_tm(100000u32, ty)
+                        ),
+                        translate_ctors(fuel - 1u32, rest)
+                    )
+                }
+        }
+}
+
+pub fn translate_enum(fuel: U32, info: core::EnumInfo): types::EnumInfo {
+    if fuel == 0u32 {
+        types::EnumInfo::EnumData("", 0u32, types::Sort::SProp, False, types::CtorList::CNil)
+    } else if info is
+        core::EnumInfo::EnumData(name, params, sort, elim, ctors) {
+            types::EnumInfo::EnumData(
+                name,
+                params,
+                translate_sort(sort),
+                elim,
+                translate_ctors(100000u32, ctors)
+            )
+        }
+        core::EnumInfo::FnData(ty, body, modes) {
+            types::EnumInfo::FnData(
+                translate_tm(100000u32, ty),
+                translate_tm(100000u32, body),
+                modes
+            )
+        }
+}
+

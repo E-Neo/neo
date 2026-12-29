@@ -1,0 +1,170 @@
+// Mirror of elaborated program metadata using independent kernel types.
+
+use super::super::kernel::core
+use super::super::kernel::bridge
+use super::super::kernel::independent::types
+use super::CtorSig
+use super::EnumSig
+use super::GlobalDef
+use super::GlobalSig
+use super::ParamCtx
+use super::ParamInfo
+use super::ProgramElab
+
+pub enum IParamInfo { IPInfo(String, types::Tm, Bool, U32) }
+
+pub enum IParamCtx { IPParams(List[types::Val], List[String], List[IParamInfo]) }
+
+pub enum IGlobalSig { IGSig(String, types::Tm, IParamCtx, types::Tm) }
+
+pub enum IGlobalDef { IGDef(String, types::Tm, types::Tm, List[U32]) }
+
+pub enum ICtorSig { ICSig(String, String, U32, U32, U32, types::Tm) }
+
+pub enum IEnumSig { IESig(String, types::EnumInfo) }
+
+pub enum IProgram {
+    IPElab(List[IGlobalSig], List[IGlobalDef], List[IGlobalDef], List[ICtorSig], List[IEnumSig])
+}
+
+pub enum Translated { TProg(IProgram, fn(String) -> Option[types::EnumInfo]) }
+
+fn translate_param_list(fuel: U32, infos: List[ParamInfo]): List[IParamInfo] {
+    if fuel == 0u32 { Nil } else if infos is
+        Nil { Nil }
+        Cons(info, rest) {
+            if info is
+                ParamInfo::PInfo(name, dom, implicit, mode) {
+                    Cons(
+                        IParamInfo::IPInfo(name, bridge::translate_tm(100000u32, dom), implicit, mode),
+                        translate_param_list(fuel - 1u32, rest)
+                    )
+                }
+        }
+}
+
+fn translate_params(fuel: U32, params: ParamCtx): IParamCtx {
+    if params is
+        ParamCtx::PParams(ctx, names, infos) {
+            IParamCtx::IPParams(
+                translate_val_list(fuel - 1u32, ctx),
+                names,
+                translate_param_list(fuel - 1u32, infos)
+            )
+        }
+}
+
+fn translate_val_list(fuel: U32, values: List[core::Val]): List[types::Val] {
+    if fuel == 0u32 { Nil } else if values is
+        Nil { Nil }
+        Cons(value, rest) {
+            Cons(bridge::translate_val(100000u32, value), translate_val_list(fuel - 1u32, rest))
+        }
+}
+
+fn translate_sig(fuel: U32, sig: GlobalSig): IGlobalSig {
+    if sig is
+        GlobalSig::GSig(name, ty, params, ret, _) {
+            IGlobalSig::IGSig(
+                name,
+                bridge::translate_tm(100000u32, ty),
+                translate_params(fuel - 1u32, params),
+                bridge::translate_tm(100000u32, ret)
+            )
+        }
+}
+
+fn translate_sigs(fuel: U32, sigs: List[GlobalSig]): List[IGlobalSig] {
+    if fuel == 0u32 { Nil } else if sigs is
+        Nil { Nil }
+        Cons(sig, rest) { Cons(translate_sig(fuel - 1u32, sig), translate_sigs(fuel - 1u32, rest)) }
+}
+
+fn translate_def(fuel: U32, def: GlobalDef): IGlobalDef {
+    if def is
+        GlobalDef::GDef(name, ty, body, modes) {
+            IGlobalDef::IGDef(
+                name,
+                bridge::translate_tm(100000u32, ty),
+                bridge::translate_tm(100000u32, body),
+                modes
+            )
+        }
+}
+
+fn translate_defs(fuel: U32, defs: List[GlobalDef]): List[IGlobalDef] {
+    if fuel == 0u32 { Nil } else if defs is
+        Nil { Nil }
+        Cons(def, rest) { Cons(translate_def(fuel - 1u32, def), translate_defs(fuel - 1u32, rest)) }
+}
+
+fn translate_ctor_sig(fuel: U32, sig: CtorSig): ICtorSig {
+    if sig is
+        CtorSig::CSig(name, enum_name, index, params, fields, ty) {
+            ICtorSig::ICSig(name, enum_name, index, params, fields, bridge::translate_tm(100000u32, ty))
+        }
+}
+
+fn translate_ctor_sigs(fuel: U32, sigs: List[CtorSig]): List[ICtorSig] {
+    if fuel == 0u32 { Nil } else if sigs is
+        Nil { Nil }
+        Cons(sig, rest) {
+            Cons(translate_ctor_sig(fuel - 1u32, sig), translate_ctor_sigs(fuel - 1u32, rest))
+        }
+}
+
+fn translate_enum_sig(fuel: U32, sig: EnumSig): IEnumSig {
+    if sig is
+        EnumSig::ESig(name, info) { IEnumSig::IESig(name, bridge::translate_enum(100000u32, info)) }
+}
+
+fn translate_enum_sigs(fuel: U32, sigs: List[EnumSig]): List[IEnumSig] {
+    if fuel == 0u32 { Nil } else if sigs is
+        Nil { Nil }
+        Cons(sig, rest) {
+            Cons(translate_enum_sig(fuel - 1u32, sig), translate_enum_sigs(fuel - 1u32, rest))
+        }
+}
+
+pub fn translate_program(program: ProgramElab): IProgram {
+    if program is
+        ProgramElab::PElab(sigs, reduced, lowered, ctors, enums) {
+            IProgram::IPElab(
+                translate_sigs(100000u32, sigs),
+                translate_defs(100000u32, reduced),
+                translate_defs(100000u32, lowered),
+                translate_ctor_sigs(100000u32, ctors),
+                translate_enum_sigs(100000u32, enums)
+            )
+        }
+}
+
+fn translate_core_global(
+    core_globals: fn(String) -> Option[core::EnumInfo],
+    name: String
+): Option[types::EnumInfo] {
+    if core_globals(name) is
+        Some(info) { Some(bridge::translate_enum(100000u32, info)) }
+        None { None }
+}
+
+pub fn translate_program_with_globals(program: ProgramElab): Translated {
+    if program is
+        ProgramElab::PElab(sigs, reduced, lowered, ctors, enums) {
+            let core_globals = super::globals::program_globals2(sigs, enums, ctors)
+            let translated_globals = fn(name: String) => translate_core_global(
+                core_globals,
+                name
+            )
+            Translated::TProg(
+                IProgram::IPElab(
+                    translate_sigs(100000u32, sigs),
+                    translate_defs(100000u32, reduced),
+                    translate_defs(100000u32, lowered),
+                    translate_ctor_sigs(100000u32, ctors),
+                    translate_enum_sigs(100000u32, enums)
+                ),
+                translated_globals
+            )
+        }
+}

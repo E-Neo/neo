@@ -181,7 +181,7 @@ specification lemmas over all U32 values, concrete byte-literal suffix and
 marker-bound checks, extended abstract scanner transition invariants over
 arbitrary symbol streams, universal consumed-length invariants for
 whitespace and identifier scanning, scanner start-symbol rejection, and
-skip-space and identifier-tail idempotence. The manifest target checks 138 theorems
+skip-space and identifier-tail idempotence. The manifest target checks 141 theorems
 across the std, logic, and lexer theorem modules without loading unrelated
 compiler modules. Theorem-only standard-library trait laws in
 `src/logic/trait_laws.neo` prove reflexivity, symmetry, and transitivity of the
