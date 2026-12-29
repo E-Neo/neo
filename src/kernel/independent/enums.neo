@@ -1,0 +1,940 @@
+use kernel::core::CtorInfo
+use kernel::core::CtorList
+use kernel::core::EnumInfo
+use kernel::core::KernelError
+use kernel::core::Sort
+use kernel::core::Tm
+use kernel::core::Val
+
+/// Intermediate state while walking a constructor's Pi spine.
+pub enum IEnumWalk {
+    EParams(List[Val], Tm)
+    EFields(List[Val], Tm, Bool)
+}
+
+/// Stage 0 rejects a field or result index only when it lives in a universe
+/// larger than the enum. A proposition may store data; it just cannot be
+/// eliminated into a type.
+pub fn fits_universe(enum_sort: Sort, member_sort: Sort): Bool {
+    if enum_sort is
+        Sort::SProp { True }
+        Sort::SType(level) {
+            if member_sort is
+                Sort::SProp { True }
+                Sort::SType(member_level) { member_level <= level }
+        }
+}
+
+fn value_type(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    ctx: List[Val],
+    value: Val
+): Result[Val, KernelError] {
+    if fuel == 0u32 {
+        Err(KernelError::OutOfFuel)
+    } else if value is
+        Val::VVar(level) {
+            kernel::independent::apply::ctx_type_of(fuel - 1u32, ctx, level)
+        }
+        Val::VApp(f, a) {
+            if value_type(fuel - 1u32, globals, ctx, f) is
+                Err(e) { Err(e) }
+                Ok(ty) {
+                    if kernel::independent::eval::whnf(
+                        fuel - 1u32,
+                        globals,
+                        ty
+                    ) is
+                        Val::VPi(_, _, cod, env) {
+                            kernel::independent::eval::eval(
+                                fuel - 1u32,
+                                kernel::independent::env::env_ext(env, a),
+                                cod
+                            )
+                        }
+                        Val::VError(e) { Err(e) }
+                    else { Err(KernelError::NotType) }
+                }
+        }
+    else {
+        Err(KernelError::NotType)
+    }
+}
+
+fn sort_of_value(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    ctx: List[Val],
+    value: Val
+): Result[Sort, KernelError] {
+    if fuel == 0u32 { Err(KernelError::OutOfFuel) } else if value is
+        Val::VProp { Ok(Sort::SProp) }
+        Val::VType(level) { Ok(Sort::SType(level + 1u32)) }
+        Val::VError(e) { Err(e) }
+        Val::VVar(level) {
+            if kernel::independent::apply::ctx_type_of(fuel - 1u32, ctx, level) is
+                Err(e) { Err(e) }
+                Ok(ty) {
+                    if ty is
+                        Val::VType(universe) { Ok(Sort::SType(universe)) }
+                        Val::VProp { Ok(Sort::SProp) }
+                        Val::VError(e) { Err(e) }
+                    else { Err(KernelError::NotType) }
+                }
+        }
+        Val::VInd(name, _) {
+            if name == "Eq" {
+                Ok(Sort::SProp)
+            } else if name == "Vec" {
+                Ok(Sort::SType(0u32))
+            } else if name == "Array" {
+                Ok(Sort::SType(0u32))
+            } else if name == "U32" {
+                Ok(Sort::SType(0u32))
+            } else if name == "String" {
+                Ok(Sort::SType(0u32))
+            } else if name == "Bytes" {
+                Ok(Sort::SType(0u32))
+            } else if name == "Unit" {
+                Ok(Sort::SType(0u32))
+            } else if globals(name) is
+                Some(EnumInfo::EnumData(stored_name, _, sort, _, ctors)) {
+                    if synthetic_entry_type(name, stored_name, ctors) is
+                        Some(_) {
+                            if kernel::independent::type_sort::function_result_sort(
+                                1000u32,
+                                globals,
+                                name
+                            ) is
+                                Some(result_sort) {
+                                    Ok(result_sort)
+                                }
+                            else {
+                                Err(KernelError::NotType)
+                            }
+                        }
+                    else {
+                        Ok(sort)
+                    }
+                }
+            else {
+                if globals(name) is
+                    Some(EnumInfo::FnData(_, _, _)) {
+                        if kernel::independent::type_sort::function_result_sort(
+                            1000u32,
+                            globals,
+                            name
+                        ) is
+                            Some(result_sort) {
+                                Ok(result_sort)
+                            }
+                        else {
+                            Err(KernelError::NotType)
+                        }
+                    }
+                else {
+                    Err(KernelError::NotType)
+                }
+            }
+        }
+        Val::VPi(_, dom, cod, env) {
+            if sort_of_value(fuel - 1u32, globals, ctx, dom) is
+                Err(e) { Err(e) }
+                Ok(sdom) {
+                    if kernel::independent::eval::eval(
+                        fuel - 1u32,
+                        kernel::independent::env::env_ext(
+                            env,
+                            Val::VVar(kernel::independent::apply::ctx_len(ctx))
+                        ),
+                        cod
+                    ) is
+                        Err(e) {
+                            Err(e)
+                        }
+                        Ok(vcod) {
+                            if sort_of_value(fuel - 1u32, globals, Cons(dom, ctx), vcod) is
+                                Err(e) { Err(e) }
+                                Ok(scod) { Ok(kernel::independent::apply::sort_max(sdom, scod)) }
+                        }
+                }
+        }
+        Val::VApp(_, _) {
+            if value_type(fuel - 1u32, globals, ctx, value) is
+                Err(e) { Err(e) }
+                Ok(ty) { sort_of_value(fuel - 1u32, globals, ctx, ty) }
+        }
+        Val::VNil { Err(KernelError::NotType) }
+        Val::VCons(_, _) { Err(KernelError::NotType) }
+        Val::VConst(_) { Err(KernelError::NotType) }
+        Val::VCtor(_, _, _) { Err(KernelError::NotType) }
+        Val::VLam(_, _, _, _) { Err(KernelError::NotType) }
+}
+
+fn sort_of_type_tm(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    ctx: List[Val],
+    tm: Tm
+): Result[Sort, KernelError] {
+    if fuel == 0u32 {
+        Err(KernelError::OutOfFuel)
+    } else if eval_in_ctx(fuel - 1u32, ctx, tm) is
+        Err(e) {
+            Err(e)
+        }
+        Ok(value) { sort_of_value(fuel - 1u32, globals, ctx, value) }
+}
+
+fn sort_of_index_tm(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    ctx: List[Val],
+    tm: Tm
+): Result[Sort, KernelError] {
+    if fuel == 0u32 {
+        Err(KernelError::OutOfFuel)
+    } else if eval_in_ctx(fuel - 1u32, ctx, tm) is
+        Err(e) {
+            Err(e)
+        }
+        Ok(value) {
+            if sort_of_value(fuel - 1u32, globals, ctx, value) is
+                Ok(sort) { Ok(sort) }
+                Err(KernelError::NotType) {
+                    if value is
+                        Val::VCtor(name, _, _) {
+                            if globals(name) is
+                                Some(EnumInfo::EnumData(_, _, sort, _, _)) {
+                                    Ok(sort)
+                                }
+                            else {
+                                if name == "Nat" {
+                                    Ok(Sort::SType(0u32))
+                                } else if name == "Bool" {
+                                    Ok(Sort::SType(0u32))
+                                } else if name == "U32" {
+                                    Ok(Sort::SType(0u32))
+                                } else if name == "String" {
+                                    Ok(Sort::SType(0u32))
+                                } else if name == "Bytes" {
+                                    Ok(Sort::SType(0u32))
+                                } else if name == "Unit" {
+                                    Ok(Sort::SType(0u32))
+                                } else {
+                                    Err(KernelError::NotType)
+                                }
+                            }
+                        }
+                        Val::VVar(level) {
+                            if kernel::independent::apply::ctx_type_of(fuel - 1u32, ctx, level) is
+                                Err(e) { Err(e) }
+                                Ok(ty) {
+                                    if sort_of_value(fuel - 1u32, globals, ctx, ty) is
+                                        Ok(sort) { Ok(sort) }
+                                        Err(KernelError::NotType) { Err(KernelError::NotType) }
+                                        Err(e) { Err(e) }
+                                }
+                        }
+                        Val::VError(e) { Err(e) }
+                    else { Err(KernelError::NotType) }
+                }
+                Err(e) { Err(e) }
+        }
+}
+
+fn eval_in_ctx(fuel: U32, ctx: List[Val], tm: Tm): Result[Val, KernelError] {
+    kernel::independent::eval::eval(fuel, kernel::independent::apply::ctx_env(ctx), tm)
+}
+
+pub fn tm_spine_len(fuel: U32, tm: Tm): U32 {
+    if fuel == 0u32 {
+        0u32
+    } else {
+        if tm is
+            Tm::TNil { 0u32 }
+            Tm::TCons(_, rest) { 1u32 + tm_spine_len(fuel - 1u32, rest) }
+            Tm::Var(_) { 0u32 }
+            Tm::Const(_) { 0u32 }
+            Tm::Ty(_) { 0u32 }
+            Tm::PropTy { 0u32 }
+            Tm::Ind(_, _) { 0u32 }
+            Tm::Ctor(_, _, _) { 0u32 }
+            Tm::Pi(_, _, _) { 0u32 }
+            Tm::Lam(_, _, _) { 0u32 }
+            Tm::App(_, _) { 0u32 }
+            Tm::Match(_, _) { 0u32 }
+            Tm::TBrNil { 0u32 }
+            Tm::TBrCons(_, _, _, _) { 0u32 }
+            Tm::Eq(_, _) { 0u32 }
+            Tm::ReflTm(_) { 0u32 }
+            Tm::J(_, _, _, _, _, _) { 0u32 }
+            Tm::NatLit(_) { 0u32 }
+    }
+}
+
+fn walk_params(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    remaining: U32,
+    ctx: List[Val],
+    ty: Tm
+): Result[IEnumWalk, KernelError] {
+    if fuel == 0u32 {
+        Err(KernelError::OutOfFuel)
+    } else if remaining == 0u32 {
+        Ok(IEnumWalk::EParams(ctx, ty))
+    } else {
+        if ty is
+            Tm::Pi(_, dom, cod) {
+                if sort_of_type_tm(fuel - 1u32, globals, ctx, dom) is
+                    Err(e) { Err(e) }
+                    Ok(_) {
+                        if eval_in_ctx(fuel - 1u32, ctx, dom) is
+                            Err(e) { Err(e) }
+                            Ok(value) {
+                                walk_params(
+                                    fuel - 1u32,
+                                    globals,
+                                    remaining - 1u32,
+                                    Cons(value, ctx),
+                                    cod
+                                )
+                            }
+                    }
+            }
+            Tm::TNil { Err(KernelError::BadEnum) }
+            Tm::TCons(_, _) { Err(KernelError::BadEnum) }
+            Tm::Var(_) { Err(KernelError::BadEnum) }
+            Tm::Const(_) { Err(KernelError::BadEnum) }
+            Tm::Ty(_) { Err(KernelError::BadEnum) }
+            Tm::PropTy { Err(KernelError::BadEnum) }
+            Tm::Ind(_, _) { Err(KernelError::BadEnum) }
+            Tm::Ctor(_, _, _) { Err(KernelError::BadEnum) }
+            Tm::Lam(_, _, _) { Err(KernelError::BadEnum) }
+            Tm::App(_, _) { Err(KernelError::BadEnum) }
+            Tm::Match(_, _) { Err(KernelError::BadEnum) }
+            Tm::TBrNil { Err(KernelError::BadEnum) }
+            Tm::TBrCons(_, _, _, _) { Err(KernelError::BadEnum) }
+            Tm::Eq(_, _) { Err(KernelError::BadEnum) }
+            Tm::ReflTm(_) { Err(KernelError::BadEnum) }
+            Tm::J(_, _, _, _, _, _) { Err(KernelError::BadEnum) }
+            Tm::NatLit(_) { Err(KernelError::BadEnum) }
+    }
+}
+
+fn walk_fields(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    enum_name: String,
+    enum_sort: Sort,
+    remaining: U32,
+    ctx: List[Val],
+    ty: Tm,
+    all_props: Bool
+): Result[IEnumWalk, KernelError] {
+    if fuel == 0u32 {
+        Err(KernelError::OutOfFuel)
+    } else if remaining == 0u32 {
+        Ok(IEnumWalk::EFields(ctx, ty, all_props))
+    } else {
+        if ty is
+            Tm::Pi(_, dom, cod) {
+                if kernel::independent::positivity::check_field_domain(enum_name, dom) is
+                    Err(_) {
+                        Err(KernelError::BadEnum)
+                    }
+                    Ok(Unit) {
+                        if sort_of_type_tm(fuel - 1u32, globals, ctx, dom) is
+                            Err(e) { Err(e) }
+                            Ok(field_sort) {
+                                if fits_universe(enum_sort, field_sort) {
+                                    if eval_in_ctx(fuel - 1u32, ctx, dom) is
+                                        Err(e) { Err(e) }
+                                        Ok(value) {
+                                            if kernel::independent::positivity::check_normalized_field_domain(
+                                                fuel - 1u32,
+                                                globals,
+                                                enum_name,
+                                                ctx,
+                                                value
+                                            ) is
+                                                Err(e) { Err(e) }
+                                                Ok(Unit) {
+                                                    let field_prop: Bool = if field_sort is
+                                                        Sort::SProp { True }
+                                                        Sort::SType(_) { False }
+                                                    let next_props: Bool = if all_props {
+                                                        field_prop
+                                                    } else {
+                                                        False
+                                                    }
+                                                    walk_fields(
+                                                        fuel - 1u32,
+                                                        globals,
+                                                        enum_name,
+                                                        enum_sort,
+                                                        remaining - 1u32,
+                                                        Cons(value, ctx),
+                                                        cod,
+                                                        next_props
+                                                    )
+                                                }
+                                        }
+                                } else {
+                                    Err(KernelError::BadEnum)
+                                }
+                            }
+                    }
+            }
+            Tm::TNil { Err(KernelError::BadEnum) }
+            Tm::TCons(_, _) { Err(KernelError::BadEnum) }
+            Tm::Var(_) { Err(KernelError::BadEnum) }
+            Tm::Const(_) { Err(KernelError::BadEnum) }
+            Tm::Ty(_) { Err(KernelError::BadEnum) }
+            Tm::PropTy { Err(KernelError::BadEnum) }
+            Tm::Ind(_, _) { Err(KernelError::BadEnum) }
+            Tm::Ctor(_, _, _) { Err(KernelError::BadEnum) }
+            Tm::Lam(_, _, _) { Err(KernelError::BadEnum) }
+            Tm::App(_, _) { Err(KernelError::BadEnum) }
+            Tm::Match(_, _) { Err(KernelError::BadEnum) }
+            Tm::TBrNil { Err(KernelError::BadEnum) }
+            Tm::TBrCons(_, _, _, _) { Err(KernelError::BadEnum) }
+            Tm::Eq(_, _) { Err(KernelError::BadEnum) }
+            Tm::ReflTm(_) { Err(KernelError::BadEnum) }
+            Tm::J(_, _, _, _, _, _) { Err(KernelError::BadEnum) }
+            Tm::NatLit(_) { Err(KernelError::BadEnum) }
+    }
+}
+
+fn check_indices(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    enum_name: String,
+    enum_sort: Sort,
+    ctx: List[Val],
+    indices: Tm
+): Result[Unit, KernelError] {
+    if fuel == 0u32 {
+        Err(KernelError::OutOfFuel)
+    } else {
+        if indices is
+            Tm::TNil { Ok(Unit) }
+            Tm::TCons(index, rest) {
+                if kernel::independent::positivity::check_index(enum_name, index) is
+                    Err(_) {
+                        Err(KernelError::BadEnum)
+                    }
+                    Ok(Unit) {
+                        if kernel::independent::positivity::check_normalized_index(
+                            fuel - 1u32,
+                            globals,
+                            enum_name,
+                            ctx,
+                            index
+                        ) is
+                            Err(e) { Err(e) }
+                            Ok(Unit) {
+                                if sort_of_index_tm(fuel - 1u32, globals, ctx, index) is
+                                    Err(e) { Err(e) }
+                                    Ok(index_sort) {
+                                        if fits_universe(enum_sort, index_sort) {
+                                            check_indices(
+                                                fuel - 1u32,
+                                                globals,
+                                                enum_name,
+                                                enum_sort,
+                                                ctx,
+                                                rest
+                                            )
+                                        } else {
+                                            Err(KernelError::BadEnum)
+                                        }
+                                    }
+                            }
+                    }
+            }
+            Tm::Var(_) { Err(KernelError::BadEnum) }
+            Tm::Const(_) { Err(KernelError::BadEnum) }
+            Tm::Ty(_) { Err(KernelError::BadEnum) }
+            Tm::PropTy { Err(KernelError::BadEnum) }
+            Tm::Ind(_, _) { Err(KernelError::BadEnum) }
+            Tm::Ctor(_, _, _) { Err(KernelError::BadEnum) }
+            Tm::Pi(_, _, _) { Err(KernelError::BadEnum) }
+            Tm::Lam(_, _, _) { Err(KernelError::BadEnum) }
+            Tm::App(_, _) { Err(KernelError::BadEnum) }
+            Tm::Match(_, _) { Err(KernelError::BadEnum) }
+            Tm::TBrNil { Err(KernelError::BadEnum) }
+            Tm::TBrCons(_, _, _, _) { Err(KernelError::BadEnum) }
+            Tm::Eq(_, _) { Err(KernelError::BadEnum) }
+            Tm::ReflTm(_) { Err(KernelError::BadEnum) }
+            Tm::J(_, _, _, _, _, _) { Err(KernelError::BadEnum) }
+            Tm::NatLit(_) { Err(KernelError::BadEnum) }
+    }
+}
+
+fn check_ctor(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    enum_name: String,
+    enum_sort: Sort,
+    num_params: U32,
+    ctor_params: U32,
+    num_fields: U32,
+    ty: Tm
+): Result[Bool, KernelError] {
+    if walk_params(fuel, globals, ctor_params, Nil, ty) is
+        Err(e) { Err(e) }
+        Ok(IEnumWalk::EParams(ctx, rest)) {
+            if walk_fields(
+                fuel,
+                globals,
+                enum_name,
+                enum_sort,
+                num_fields,
+                ctx,
+                rest,
+                True
+            ) is
+                Err(e) {
+                    Err(e)
+                }
+                Ok(IEnumWalk::EParams(_, _)) { Err(KernelError::BadEnum) }
+                Ok(IEnumWalk::EFields(field_ctx, result, all_props)) {
+                    if result is
+                        Tm::Ind(result_name, args) {
+                            if result_name == enum_name {
+                                if tm_spine_len(1000000u32, args) == num_params {
+                                    if check_indices(
+                                        fuel,
+                                        globals,
+                                        enum_name,
+                                        enum_sort,
+                                        field_ctx,
+                                        args
+                                    ) is
+                                        Err(e) {
+                                            Err(e)
+                                        }
+                                        Ok(Unit) { Ok(all_props) }
+                                } else {
+                                    Err(KernelError::BadEnum)
+                                }
+                            } else {
+                                Err(KernelError::BadEnum)
+                            }
+                        }
+                        Tm::TNil { Err(KernelError::BadEnum) }
+                        Tm::TCons(_, _) { Err(KernelError::BadEnum) }
+                        Tm::Var(_) { Err(KernelError::BadEnum) }
+                        Tm::Const(_) { Err(KernelError::BadEnum) }
+                        Tm::Ty(_) { Err(KernelError::BadEnum) }
+                        Tm::PropTy { Err(KernelError::BadEnum) }
+                        Tm::Ctor(_, _, _) { Err(KernelError::BadEnum) }
+                        Tm::Pi(_, _, _) { Err(KernelError::BadEnum) }
+                        Tm::Lam(_, _, _) { Err(KernelError::BadEnum) }
+                        Tm::App(_, _) { Err(KernelError::BadEnum) }
+                        Tm::Match(_, _) { Err(KernelError::BadEnum) }
+                        Tm::TBrNil { Err(KernelError::BadEnum) }
+                        Tm::TBrCons(_, _, _, _) { Err(KernelError::BadEnum) }
+                        Tm::Eq(_, _) { Err(KernelError::BadEnum) }
+                        Tm::ReflTm(_) { Err(KernelError::BadEnum) }
+                        Tm::J(_, _, _, _, _, _) { Err(KernelError::BadEnum) }
+                        Tm::NatLit(_) { Err(KernelError::BadEnum) }
+                }
+        }
+        Ok(IEnumWalk::EFields(_, _, _)) { Err(KernelError::BadEnum) }
+}
+
+fn check_ctor_list(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    enum_name: String,
+    enum_sort: Sort,
+    num_params: U32,
+    ctors: CtorList,
+    index: U32,
+    count: U32,
+    first: Bool
+): Result[Bool, KernelError] {
+    if fuel == 0u32 {
+        Err(KernelError::OutOfFuel)
+    } else {
+        if ctors is
+            CtorList::CNil {
+                let eliminable: Bool = if enum_sort is
+                    Sort::SProp {
+                        if count == 0u32 { True } else if count == 1u32 { first } else { False }
+                    }
+                    Sort::SType(_) { False }
+                Ok(eliminable)
+            }
+            CtorList::CCons(
+                CtorInfo::CtorData(_, ctor_enum, ctor_index, ctor_params, num_fields, ty),
+                rest
+            ) {
+                if ctor_enum == enum_name {
+                    if ctor_index == index {
+                        if check_ctor(
+                            fuel - 1u32,
+                            globals,
+                            enum_name,
+                            enum_sort,
+                            num_params,
+                            ctor_params,
+                            num_fields,
+                            ty
+                        ) is
+                            Err(e) {
+                                Err(e)
+                            }
+                            Ok(ctor_ok) {
+                                let next_first = if count == 0u32 { ctor_ok } else { first }
+                                check_ctor_list(
+                                    fuel - 1u32,
+                                    globals,
+                                    enum_name,
+                                    enum_sort,
+                                    num_params,
+                                    rest,
+                                    index + 1u32,
+                                    count + 1u32,
+                                    next_first
+                                )
+                            }
+                    } else {
+                        Err(KernelError::BadEnum)
+                    }
+                } else {
+                    Err(KernelError::BadEnum)
+                }
+            }
+    }
+}
+
+fn tm_pi_count(fuel: U32, tm: Tm): U32 {
+    if fuel == 0u32 {
+        0u32
+    } else if tm is
+        Tm::Pi(_, _, cod) {
+            1u32 + tm_pi_count(fuel - 1u32, cod)
+        }
+    else {
+        0u32
+    }
+}
+
+fn ctor_name_in(fuel: U32, name: String, names: List[String]): Bool {
+    if fuel == 0u32 { False } else if names is
+        Nil { False }
+        Cons(other, rest) {
+            if other == name { True } else { ctor_name_in(fuel - 1u32, name, rest) }
+        }
+}
+
+fn check_meta_go(
+    fuel: U32,
+    enum_name: String,
+    num_params: U32,
+    ctors: CtorList,
+    index: U32,
+    names: List[String]
+): Result[Unit, KernelError] {
+    if fuel == 0u32 { Err(KernelError::OutOfFuel) } else if ctors is
+        CtorList::CNil { Ok(Unit) }
+        CtorList::CCons(
+            CtorInfo::CtorData(name, owner, ctor_index, ctor_params, num_fields, ty),
+            rest
+        ) {
+            let synthetic_global: Bool = if name == enum_name {
+                if ctor_params == 0u32 { num_fields == 0u32 } else { False }
+            } else {
+                False
+            }
+            let fields_ok: Bool = if synthetic_global {
+                True
+            } else {
+                tm_pi_count(10000u32, ty) == ctor_params + num_fields
+            }
+            if owner == enum_name {
+                if ctor_index == index {
+                    if fields_ok {
+                        if name == "" {
+                            Err(KernelError::BadEnum)
+                        } else if ctor_name_in(10000u32, name, names) {
+                            Err(KernelError::BadEnum)
+                        } else {
+                            check_meta_go(
+                                fuel - 1u32,
+                                enum_name,
+                                num_params,
+                                rest,
+                                index + 1u32,
+                                Cons(name, names)
+                            )
+                        }
+                    } else {
+                        Err(KernelError::BadEnum)
+                    }
+                } else {
+                    Err(KernelError::BadEnum)
+                }
+            } else {
+                Err(KernelError::BadEnum)
+            }
+        }
+}
+
+/// Lightweight structural validation of stored enum metadata. This does not
+/// infer constructor field types; callers use it before trusting constructor
+/// ownership, indices, parameter counts, and names.
+pub fn check_meta(
+    fuel: U32,
+    enum_name: String,
+    num_params: U32,
+    ctors: CtorList
+): Result[Unit, KernelError] { check_meta_go(fuel, enum_name, num_params, ctors, 0u32, Nil) }
+
+fn drop_pis(fuel: U32, count: U32, tm: Tm): Option[Tm] {
+    if fuel == 0u32 {
+        None
+    } else if count == 0u32 {
+        Some(tm)
+    } else if tm is
+        Tm::Pi(_, _, cod) {
+            drop_pis(fuel - 1u32, count - 1u32, cod)
+        }
+    else {
+        None
+    }
+}
+
+fn type_shape_go(
+    fuel: U32,
+    enum_name: String,
+    num_params: U32,
+    ctors: CtorList
+): Result[Unit, KernelError] {
+    if fuel == 0u32 { Err(KernelError::OutOfFuel) } else if ctors is
+        CtorList::CNil { Ok(Unit) }
+        CtorList::CCons(CtorInfo::CtorData(_, _, _, ctor_params, num_fields, ty), rest) {
+            if drop_pis(10000u32, ctor_params + num_fields, ty) is
+                Some(result) {
+                    if result is
+                        Tm::Ind(result_name, args) {
+                            if result_name == enum_name {
+                                if tm_spine_len(10000u32, args) == num_params {
+                                    type_shape_go(fuel - 1u32, enum_name, num_params, rest)
+                                } else {
+                                    Err(KernelError::BadEnum)
+                                }
+                            } else {
+                                Err(KernelError::BadEnum)
+                            }
+                        }
+                    else {
+                        Err(KernelError::BadEnum)
+                    }
+                }
+                None { Err(KernelError::BadEnum) }
+        }
+}
+
+/// Validate that stored metadata describes an actual enum type: constructors
+/// return the enum applied to `num_params` indices after their parameters and
+/// fields. This rejects synthetic globals and malformed constructor results.
+pub fn check_enum_type(
+    fuel: U32,
+    key: String,
+    stored_name: String,
+    num_params: U32,
+    ctors: CtorList
+): Result[Unit, KernelError] {
+    if stored_name == key {
+        if check_meta(fuel - 1u32, key, num_params, ctors) is
+            Ok(Unit) {
+                type_shape_go(fuel - 1u32, key, num_params, ctors)
+            }
+            Err(e) { Err(e) }
+    } else {
+        Err(KernelError::BadEnum)
+    }
+}
+
+fn check_single_entry(
+    fuel: U32,
+    key: String,
+    stored_name: String,
+    ctors: CtorList
+): Result[Unit, KernelError] {
+    if fuel == 0u32 {
+        Err(KernelError::OutOfFuel)
+    } else if stored_name == key {
+        if ctors is
+            CtorList::CCons(
+                CtorInfo::CtorData(name, owner, _, ctor_params, num_fields, ty),
+                CtorList::CNil
+            ) {
+                if name == key {
+                    if owner == key {
+                        if ctor_params == 0u32 {
+                            if num_fields == 0u32 {
+                                Ok(Unit)
+                            } else if tm_pi_count(10000u32, ty) == num_fields {
+                                Ok(Unit)
+                            } else {
+                                Err(KernelError::BadEnum)
+                            }
+                        } else {
+                            Err(KernelError::BadEnum)
+                        }
+                    } else {
+                        Err(KernelError::BadEnum)
+                    }
+                } else {
+                    Err(KernelError::BadEnum)
+                }
+            }
+        else {
+            Err(KernelError::BadEnum)
+        }
+    } else {
+        Err(KernelError::BadEnum)
+    }
+}
+
+/// Return the declared type of a single self-named synthetic global entry.
+/// Genuine enum types return an `Ind` application of their own name and are
+/// excluded here.
+pub fn synthetic_entry_type(key: String, stored_name: String, ctors: CtorList): Option[Tm] {
+    if stored_name == key {
+        if ctors is
+            CtorList::CCons(
+                CtorInfo::CtorData(name, owner, index, ctor_params, num_fields, ty),
+                CtorList::CNil
+            ) {
+                if name == key {
+                    if owner == key {
+                        if index == 0u32 {
+                            if ctor_params == 0u32 {
+                                if num_fields == 0u32 {
+                                    if ty is
+                                        Tm::Ind(result_name, _) {
+                                            if result_name == key { None } else { Some(ty) }
+                                        }
+                                        Tm::TNil { Some(ty) }
+                                        Tm::TCons(_, _) { Some(ty) }
+                                        Tm::Var(_) { Some(ty) }
+                                        Tm::Const(_) { Some(ty) }
+                                        Tm::Ty(_) { Some(ty) }
+                                        Tm::PropTy { Some(ty) }
+                                        Tm::Ctor(_, _, _) { Some(ty) }
+                                        Tm::Pi(_, _, _) { Some(ty) }
+                                        Tm::Lam(_, _, _) { Some(ty) }
+                                        Tm::App(_, _) { Some(ty) }
+                                        Tm::Match(_, _) { Some(ty) }
+                                        Tm::TBrNil { Some(ty) }
+                                        Tm::TBrCons(_, _, _, _) { Some(ty) }
+                                        Tm::Eq(_, _) { Some(ty) }
+                                        Tm::ReflTm(_) { Some(ty) }
+                                        Tm::J(_, _, _, _, _, _) { Some(ty) }
+                                        Tm::NatLit(_) { Some(ty) }
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+        else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+/// Validate an entry used as a constructor, synthetic constant, or enum type.
+/// Genuine enum types must have full constructor result shapes; synthetic
+/// constructor and extern entries are single self-named entries.
+pub fn check_constructor_source(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    key: String,
+    stored_name: String,
+    num_params: U32,
+    ctors: CtorList
+): Result[Unit, KernelError] {
+    if fuel == 0u32 {
+        Err(KernelError::OutOfFuel)
+    } else if stored_name == key {
+        if check_enum_type(fuel - 1u32, key, stored_name, num_params, ctors) is
+            Ok(Unit) {
+                if check_enum(fuel - 1u32, globals, key) is
+                    Ok(_) { Ok(Unit) }
+                    Err(e) { Err(e) }
+            }
+            Err(_) { check_single_entry(fuel - 1u32, key, stored_name, ctors) }
+    } else {
+        Err(KernelError::BadEnum)
+    }
+}
+
+/// Re-validate an enum from its stored constructors and return whether it may
+/// be eliminated into a type. Stage 0 does the same in `check::check_enums`;
+/// this makes the self-hosted kernel authoritative instead of trusting the
+/// elaborator's flag.
+pub fn check_enum(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    name: String
+): Result[Bool, KernelError] {
+    if fuel == 0u32 {
+        Err(KernelError::OutOfFuel)
+    } else {
+        if globals(name) is
+            Some(EnumInfo::EnumData(stored_name, num_params, sort, _, ctors)) {
+                if stored_name == name {
+                    if check_meta(fuel - 1u32, name, num_params, ctors) is
+                        Ok(Unit) {
+                            check_ctor_list(
+                                fuel - 1u32,
+                                globals,
+                                name,
+                                sort,
+                                num_params,
+                                ctors,
+                                0u32,
+                                0u32,
+                                False
+                            )
+                        }
+                        Err(e) { Err(e) }
+                } else {
+                    Err(KernelError::BadEnum)
+                }
+            }
+            Some(EnumInfo::FnData(_, _, _)) { Err(KernelError::UnknownEnum) }
+            None { Err(KernelError::UnknownEnum) }
+    }
+}
+
+pub fn check_enum_context(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    name: String
+): Result[Unit, KernelError] {
+    if check_enum(fuel, globals, name) is
+        Ok(_) { Ok(Unit) }
+        Err(e) { Err(e) }
+}

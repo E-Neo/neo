@@ -1,0 +1,337 @@
+use kernel::core::FnInfo
+use kernel::core::FnList
+use kernel::core::TerminationError
+use kernel::core::Tm
+
+/// A function together with its direct calls to functions in the program.
+pub enum IGraphNode { Node(String, U32, Tm, List[String]) }
+
+pub enum IDfsState { DS(List[String], List[String]) }
+
+enum INameSet { NSet(Vec[List[String]]) }
+
+fn name_in(name: String, names: List[String]): Bool {
+    if names is
+        Nil { False }
+        Cons(other, rest) { if name == other { True } else { name_in(name, rest) } }
+}
+
+fn name_add(name: String, names: List[String]): List[String] {
+    if name_in(name, names) { names } else { Cons(name, names) }
+}
+
+fn set_bucket_list(fuel: U32, count: U32, acc: Vec[List[String]]): Vec[List[String]] {
+    if fuel == 0u32 {
+        acc
+    } else if count == 0u32 {
+        acc
+    } else {
+        let mut table = acc
+        table.push(Nil)
+        set_bucket_list(fuel - 1u32, count - 1u32, table)
+    }
+}
+
+fn set_hash_bytes(fuel: U32, bytes: Bytes, index: U32, acc: U32): U32 {
+    if fuel == 0u32 {
+        acc
+    } else if index >= bytes.length() {
+        acc
+    } else {
+        set_hash_bytes(fuel - 1u32, bytes, index + 1u32, acc * 31u32 + bytes.get(index))
+    }
+}
+
+fn set_hash(name: String): U32 { set_hash_bytes(1000u32, name.to_bytes(), 0u32, 0u32) % 256u32 }
+
+fn set_bucket_add(table: Vec[List[String]], name: String): Vec[List[String]] {
+    let index = set_hash(name)
+    if index < table.length() {
+        let mut out = table
+        out.set(index, Cons(name, out.get(index)))
+        out
+    } else {
+        table
+    }
+}
+
+fn set_fill(fuel: U32, names: List[String], table: Vec[List[String]]): Vec[List[String]] {
+    if fuel == 0u32 { table } else if names is
+        Nil { table }
+        Cons(name, rest) { set_fill(fuel - 1u32, rest, set_bucket_add(table, name)) }
+}
+
+fn name_set(names: List[String]): INameSet {
+    let empty: List[List[String]] = Nil
+    INameSet::NSet(set_fill(100000u32, names, set_bucket_list(256u32, 256u32, empty.to_vec())))
+}
+
+fn name_set_member(set: INameSet, name: String): Bool {
+    if set is
+        INameSet::NSet(buckets) {
+            let index = set_hash(name)
+            if index < buckets.length() { name_in(name, buckets.get(index)) } else { False }
+        }
+    else {
+        False
+    }
+}
+
+fn fn_name_list(fuel: U32, fns: FnList, acc: List[String]): List[String] {
+    if fuel == 0u32 { acc } else if fns is
+        FnList::FnNil { acc }
+        FnList::FnCons(FnInfo::FnData(name, _, _), rest) {
+            fn_name_list(fuel - 1u32, rest, name_add(name, acc))
+        }
+}
+
+fn direct_callees(fuel: U32, tm: Tm, names: INameSet, acc: List[String]): List[String] {
+    if fuel == 0u32 {
+        acc
+    } else if tm is
+        Tm::Const(name) {
+            if name_set_member(names, name) { name_add(name, acc) } else { acc }
+        }
+        Tm::Var(_) { acc }
+        Tm::Ty(_) { acc }
+        Tm::PropTy { acc }
+        Tm::NatLit(_) { acc }
+        Tm::TNil { acc }
+        Tm::TBrNil { acc }
+        Tm::TCons(head, tail) {
+            let a1 = direct_callees(fuel - 1u32, head, names, acc)
+            direct_callees(fuel - 1u32, tail, names, a1)
+        }
+        Tm::Ind(_, args) { direct_callees(fuel - 1u32, args, names, acc) }
+        Tm::Ctor(_, _, args) { direct_callees(fuel - 1u32, args, names, acc) }
+        Tm::Pi(_, dom, cod) {
+            let a1 = direct_callees(fuel - 1u32, dom, names, acc)
+            direct_callees(fuel - 1u32, cod, names, a1)
+        }
+        Tm::Lam(_, dom, body) {
+            let a1 = direct_callees(fuel - 1u32, dom, names, acc)
+            direct_callees(fuel - 1u32, body, names, a1)
+        }
+        Tm::App(f, a) {
+            let a1 = direct_callees(fuel - 1u32, f, names, acc)
+            direct_callees(fuel - 1u32, a, names, a1)
+        }
+        Tm::Match(scrut, branches) {
+            let a1 = direct_callees(fuel - 1u32, scrut, names, acc)
+            direct_callees(fuel - 1u32, branches, names, a1)
+        }
+        Tm::TBrCons(_, _, body, rest) {
+            let a1 = direct_callees(fuel - 1u32, body, names, acc)
+            direct_callees(fuel - 1u32, rest, names, a1)
+        }
+        Tm::Eq(lhs, rhs) {
+            let a1 = direct_callees(fuel - 1u32, lhs, names, acc)
+            direct_callees(fuel - 1u32, rhs, names, a1)
+        }
+        Tm::ReflTm(value) { direct_callees(fuel - 1u32, value, names, acc) }
+        Tm::J(a, b, c, d, e, f) {
+            let a1 = direct_callees(fuel - 1u32, a, names, acc)
+            let a2 = direct_callees(fuel - 1u32, b, names, a1)
+            let a3 = direct_callees(fuel - 1u32, c, names, a2)
+            let a4 = direct_callees(fuel - 1u32, d, names, a3)
+            let a5 = direct_callees(fuel - 1u32, e, names, a4)
+            direct_callees(fuel - 1u32, f, names, a5)
+        }
+}
+
+fn build_nodes(fuel: U32, fns: FnList, names: INameSet, acc: List[IGraphNode]): List[IGraphNode] {
+    if fuel == 0u32 { acc } else if fns is
+        FnList::FnNil { acc }
+        FnList::FnCons(FnInfo::FnData(name, arity, body), rest) {
+            let callees = direct_callees(10000000u32, body, names, Nil)
+            build_nodes(
+                fuel - 1u32,
+                rest,
+                names,
+                Cons(IGraphNode::Node(name, arity, body, callees), acc)
+            )
+        }
+}
+
+pub fn lookup_node(fuel: U32, name: String, nodes: List[IGraphNode]): Option[IGraphNode] {
+    if fuel == 0u32 { None } else if nodes is
+        Nil { None }
+        Cons(IGraphNode::Node(other, arity, body, callees), rest) {
+            if name == other {
+                Some(IGraphNode::Node(other, arity, body, callees))
+            } else {
+                lookup_node(fuel - 1u32, name, rest)
+            }
+        }
+}
+
+fn callees_of(fuel: U32, name: String, nodes: List[IGraphNode]): List[String] {
+    if fuel == 0u32 {
+        Nil
+    } else {
+        if lookup_node(fuel - 1u32, name, nodes) is
+            Some(IGraphNode::Node(_, _, _, callees)) {
+                callees
+            }
+            None { Nil }
+    }
+}
+
+fn callers_of(fuel: U32, target: String, nodes: List[IGraphNode], acc: List[String]): List[String] {
+    if fuel == 0u32 { acc } else if nodes is
+        Nil { acc }
+        Cons(IGraphNode::Node(name, _, _, callees), rest) {
+            if name_in(target, callees) {
+                callers_of(fuel - 1u32, target, rest, Cons(name, acc))
+            } else {
+                callers_of(fuel - 1u32, target, rest, acc)
+            }
+        }
+}
+
+fn dfs1(
+    fuel: U32,
+    name: String,
+    nodes: List[IGraphNode],
+    visited: List[String],
+    order: List[String]
+): IDfsState {
+    if fuel == 0u32 {
+        IDfsState::DS(visited, order)
+    } else if name_in(name, visited) {
+        IDfsState::DS(visited, order)
+    } else {
+        let seen: List[String] = Cons(name, visited)
+        let neighbors = callees_of(fuel - 1u32, name, nodes)
+        if dfs1_neighbors(fuel - 1u32, neighbors, nodes, seen, order) is
+            IDfsState::DS(v2, o2) {
+                IDfsState::DS(v2, Cons(name, o2))
+            }
+    }
+}
+
+fn dfs1_neighbors(
+    fuel: U32,
+    neighbors: List[String],
+    nodes: List[IGraphNode],
+    visited: List[String],
+    order: List[String]
+): IDfsState {
+    if fuel == 0u32 {
+        IDfsState::DS(visited, order)
+    } else if neighbors is
+        Nil {
+            IDfsState::DS(visited, order)
+        }
+        Cons(name, rest) {
+            if name_in(name, visited) {
+                dfs1_neighbors(fuel - 1u32, rest, nodes, visited, order)
+            } else if dfs1(fuel - 1u32, name, nodes, visited, order) is
+                IDfsState::DS(v2, o2) {
+                    dfs1_neighbors(fuel - 1u32, rest, nodes, v2, o2)
+                }
+        }
+}
+
+fn dfs1_all(
+    fuel: U32,
+    names: List[String],
+    nodes: List[IGraphNode],
+    visited: List[String],
+    order: List[String]
+): IDfsState {
+    if fuel == 0u32 {
+        IDfsState::DS(visited, order)
+    } else if names is
+        Nil {
+            IDfsState::DS(visited, order)
+        }
+        Cons(name, rest) {
+            if dfs1(fuel - 1u32, name, nodes, visited, order) is
+                IDfsState::DS(v2, o2) {
+                    dfs1_all(fuel - 1u32, rest, nodes, v2, o2)
+                }
+        }
+}
+
+fn dfs2(
+    fuel: U32,
+    name: String,
+    nodes: List[IGraphNode],
+    visited: List[String],
+    comp: List[String]
+): IDfsState {
+    if fuel == 0u32 {
+        IDfsState::DS(visited, comp)
+    } else if name_in(name, visited) {
+        IDfsState::DS(visited, comp)
+    } else {
+        let seen: List[String] = Cons(name, visited)
+        let members: List[String] = Cons(name, comp)
+        let neighbors = callers_of(fuel - 1u32, name, nodes, Nil)
+        dfs2_neighbors(fuel - 1u32, neighbors, nodes, seen, members)
+    }
+}
+
+fn dfs2_neighbors(
+    fuel: U32,
+    neighbors: List[String],
+    nodes: List[IGraphNode],
+    visited: List[String],
+    comp: List[String]
+): IDfsState {
+    if fuel == 0u32 {
+        IDfsState::DS(visited, comp)
+    } else if neighbors is
+        Nil {
+            IDfsState::DS(visited, comp)
+        }
+        Cons(name, rest) {
+            if name_in(name, visited) {
+                dfs2_neighbors(fuel - 1u32, rest, nodes, visited, comp)
+            } else if dfs2(fuel - 1u32, name, nodes, visited, comp) is
+                IDfsState::DS(v2, c2) {
+                    dfs2_neighbors(fuel - 1u32, rest, nodes, v2, c2)
+                }
+        }
+}
+
+fn collect_sccs(
+    fuel: U32,
+    order: List[String],
+    nodes: List[IGraphNode],
+    visited: List[String],
+    acc: List[List[String]]
+): Result[List[List[String]], TerminationError] {
+    if fuel == 0u32 { Err(TerminationError::TooDeep) } else if order is
+        Nil { Ok(acc) }
+        Cons(name, rest) {
+            if name_in(name, visited) {
+                collect_sccs(fuel - 1u32, rest, nodes, visited, acc)
+            } else if dfs2(fuel - 1u32, name, nodes, visited, Nil) is
+                IDfsState::DS(v2, comp) {
+                    collect_sccs(fuel - 1u32, rest, nodes, v2, Cons(comp, acc))
+                }
+        }
+}
+
+/// Partition every function into strongly connected components. Calls to
+/// functions outside the program are ignored.
+pub fn sccs(fns: FnList): Result[List[List[String]], TerminationError] {
+    let names = fn_name_list(10000000u32, fns, Nil)
+    let nodes = build_nodes(10000000u32, fns, name_set(names), Nil)
+    if dfs1_all(10000000u32, names, nodes, Nil, Nil) is
+        IDfsState::DS(_, order) {
+            collect_sccs(10000000u32, order, nodes, Nil, Nil)
+        }
+}
+
+pub fn node_arity(name: String, nodes: List[IGraphNode], fuel: U32): U32 {
+    if fuel == 0u32 {
+        0u32
+    } else {
+        if lookup_node(fuel - 1u32, name, nodes) is
+            Some(IGraphNode::Node(_, arity, _, _)) { arity }
+            None { 0u32 }
+    }
+}
