@@ -1,0 +1,238 @@
+// Infer omitted leading implicit arguments for generic functions inside
+// elaborated signature types, using unification against argument types.
+
+use super::super::kernel::core
+use super::super::kernel::verify
+
+fn reverse_tms(fuel: U32, values: List[core::Tm], acc: List[core::Tm]): List[core::Tm] {
+    if fuel == 0u32 { acc } else if values is
+        Nil { acc }
+        Cons(head, rest) { reverse_tms(fuel - 1u32, rest, Cons(head, acc)) }
+}
+
+fn collect_domains(fuel: U32, ty: core::Tm, acc: List[core::Tm]): List[core::Tm] {
+    if fuel == 0u32 {
+        reverse_tms(1000u32, acc, Nil)
+    } else if ty is
+        core::Tm::Pi(_, dom, cod) {
+            collect_domains(fuel - 1u32, cod, Cons(dom, acc))
+        }
+        core::Tm::TNil { reverse_tms(1000u32, acc, Nil) }
+        core::Tm::TCons(_, _) { reverse_tms(1000u32, acc, Nil) }
+        core::Tm::Var(_) { reverse_tms(1000u32, acc, Nil) }
+        core::Tm::Const(_) { reverse_tms(1000u32, acc, Nil) }
+        core::Tm::Ty(_) { reverse_tms(1000u32, acc, Nil) }
+        core::Tm::PropTy { reverse_tms(1000u32, acc, Nil) }
+        core::Tm::Ind(_, _) { reverse_tms(1000u32, acc, Nil) }
+        core::Tm::Ctor(_, _, _) { reverse_tms(1000u32, acc, Nil) }
+        core::Tm::Lam(_, _, _) { reverse_tms(1000u32, acc, Nil) }
+        core::Tm::App(_, _) { reverse_tms(1000u32, acc, Nil) }
+        core::Tm::Match(_, _) { reverse_tms(1000u32, acc, Nil) }
+        core::Tm::TBrNil { reverse_tms(1000u32, acc, Nil) }
+        core::Tm::TBrCons(_, _, _, _) { reverse_tms(1000u32, acc, Nil) }
+        core::Tm::Eq(_, _) { reverse_tms(1000u32, acc, Nil) }
+        core::Tm::ReflTm(_) { reverse_tms(1000u32, acc, Nil) }
+        core::Tm::J(_, _, _, _, _, _) { reverse_tms(1000u32, acc, Nil) }
+        core::Tm::NatLit(_) { reverse_tms(1000u32, acc, Nil) }
+}
+
+fn implicit_count(globals: fn(String) -> Option[core::EnumInfo], name: String): U32 {
+    if globals("@impl:".concat(name)) is
+        Some(core::EnumInfo::EnumData(_, count, _, _, _)) { count }
+        Some(core::EnumInfo::FnData(_, _, _)) { 0u32 }
+        None { 0u32 }
+}
+
+fn function_type(globals: fn(String) -> Option[core::EnumInfo], name: String): Option[core::Tm] {
+    if globals(name) is
+        Some(core::EnumInfo::EnumData(_, _, _, _, ctors)) {
+            if core::apply::ctor_at(
+                ctors,
+                0u32
+            ) is
+                Some(core::CtorInfo::CtorData(_, _, _, _, _, ty)) {
+                    Some(ty)
+                }
+                None { None }
+        }
+        Some(core::EnumInfo::FnData(ty, _, _)) { Some(ty) }
+        None { None }
+}
+
+fn solve_domains(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    ctx: List[core::Val],
+    domains: List[core::Tm],
+    args: List[core::Tm],
+    param_index: U32,
+    implicit: U32,
+    base: U32,
+    env: core::Val,
+    solutions: List[core::Solution]
+): Option[List[core::Solution]] {
+    if fuel == 0u32 {
+        None
+    } else if domains is
+        Nil {
+            if args is
+                Nil { Some(solutions) }
+                Cons(_, _) { None }
+        }
+        Cons(dom, rest_domains) {
+            if param_index < implicit {
+                solve_domains(
+                    fuel - 1u32,
+                    globals,
+                    ctx,
+                    rest_domains,
+                    args,
+                    param_index + 1u32,
+                    implicit,
+                    base,
+                    core::Val::VCons(core::Val::VVar(base + param_index), env),
+                    solutions
+                )
+            } else if args is
+                Cons(arg, rest_args) {
+                    if core::eval::eval(10000u32, env, dom) is
+                        Err(_) { None }
+                        Ok(dom_val) {
+                            if verify::infer(globals, ctx, arg) is
+                                Err(_) { None }
+                                Ok(arg_ty) {
+                                    if core::refine::unify(
+                                        10000u32,
+                                        solutions,
+                                        dom_val,
+                                        arg_ty
+                                    ) is
+                                        core::UnifyOutcome::UOk(next) {
+                                            if core::eval::eval(
+                                                10000u32,
+                                                core::apply::ctx_env(ctx),
+                                                arg
+                                            ) is
+                                                Err(_) {
+                                                    None
+                                                }
+                                                Ok(arg_val) {
+                                                    solve_domains(
+                                                        fuel - 1u32,
+                                                        globals,
+                                                        ctx,
+                                                        rest_domains,
+                                                        rest_args,
+                                                        param_index + 1u32,
+                                                        implicit,
+                                                        base,
+                                                        core::Val::VCons(arg_val, env),
+                                                        next
+                                                    )
+                                                }
+                                        }
+                                        core::UnifyOutcome::UImpossible { None }
+                                        core::UnifyOutcome::UStuck { None }
+                                }
+                        }
+                }
+                Nil { None }
+        }
+}
+
+fn collect_implicit_terms(
+    fuel: U32,
+    solutions: List[core::Solution],
+    remaining: U32,
+    level: U32,
+    quote_level: U32,
+    acc: List[core::Tm]
+): Option[List[core::Tm]] {
+    if fuel == 0u32 {
+        None
+    } else if remaining == 0u32 {
+        Some(reverse_tms(1000u32, acc, Nil))
+    } else {
+        if core::refine::solution_lookup(solutions, level) is
+            Some(value) {
+                if core::eval::quote(
+                    10000u32,
+                    quote_level,
+                    core::refine::apply_solution(10000u32, solutions, value)
+                ) is
+                    Err(_) {
+                        None
+                    }
+                    Ok(tm) {
+                        collect_implicit_terms(
+                            fuel - 1u32,
+                            solutions,
+                            remaining - 1u32,
+                            level + 1u32,
+                            quote_level,
+                            Cons(tm, acc)
+                        )
+                    }
+            }
+            None { None }
+    }
+}
+
+pub fn resolve_function_app(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    ctx: List[core::Val],
+    name: String,
+    args: List[core::Tm]
+): Option[core::Tm] {
+    let implicit = implicit_count(globals, name)
+    if implicit == 0u32 { None } else if function_type(globals, name) is
+        None { None }
+        Some(ty) {
+            let domains = collect_domains(10000u32, ty, Nil)
+            let total = super::enums::tm_list_len(1000u32, domains)
+            let arg_count = super::enums::tm_list_len(1000u32, args)
+            if arg_count == total - implicit {
+                let base = core::apply::ctx_len(ctx)
+                if solve_domains(
+                    10000u32,
+                    globals,
+                    ctx,
+                    domains,
+                    args,
+                    0u32,
+                    implicit,
+                    base,
+                    core::Val::VNil,
+                    Nil
+                ) is
+                    Some(solutions) {
+                        if collect_implicit_terms(
+                            1000u32,
+                            solutions,
+                            implicit,
+                            base,
+                            base,
+                            Nil
+                        ) is
+                            Some(implicit_terms) {
+                                Some(
+                                    super::tmutil::apply_args(
+                                        1000u32,
+                                        core::Tm::Const(name),
+                                        implicit_terms.append(args)
+                                    )
+                                )
+                            }
+                        else {
+                            None
+                        }
+                    }
+                else {
+                    None
+                }
+            } else {
+                None
+            }
+        }
+}

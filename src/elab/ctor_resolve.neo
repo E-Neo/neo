@@ -474,55 +474,47 @@ fn resolve_ctor_app(
         None { None }
         Some(CtorSig::CSig(_, enum_name, index, num_params, num_fields, ctor_ty)) {
             let arg_count = super::enums::tm_list_len(1000u32, args)
-            if resolve_list(fuel - 1u32, globals, ctors, ctx, args) is
-                Err(_) { None }
-                Ok(resolved_args) {
-                    if arg_count == num_params + num_fields {
-                        Some(core::Tm::Ctor(enum_name, index, super::lower::tm_list(resolved_args)))
-                    } else if num_fields > 0u32 {
-                        if arg_count == num_fields {
-                            let domains = reverse_tms(
-                                10000u32,
-                                field_domains(10000u32, ctor_ty, num_params, num_fields, 0u32, Nil),
-                                Nil
-                            )
-                            let params = init_none(1000u32, num_params, Nil)
-                            let filled = fill_field_params(
-                                10000u32,
-                                globals,
-                                ctx,
-                                num_params,
-                                domains,
-                                resolved_args,
-                                0u32,
-                                params
-                            )
-                            if all_params_known(1000u32, filled) {
-                                if collect_option_tms(1000u32, filled, Nil) is
-                                    Some(param_tms) {
-                                        Some(
-                                            core::Tm::Ctor(
-                                                enum_name,
-                                                index,
-                                                super::lower::tm_list(
-                                                    param_tms.append(resolved_args)
-                                                )
-                                            )
-                                        )
-                                    }
-                                else {
-                                    None
-                                }
-                            } else {
-                                None
+            if arg_count == num_params + num_fields {
+                Some(core::Tm::Ctor(enum_name, index, super::lower::tm_list(args)))
+            } else if num_fields > 0u32 {
+                if arg_count == num_fields {
+                    let domains = reverse_tms(
+                        10000u32,
+                        field_domains(10000u32, ctor_ty, num_params, num_fields, 0u32, Nil),
+                        Nil
+                    )
+                    let params = init_none(1000u32, num_params, Nil)
+                    let filled = fill_field_params(
+                        10000u32,
+                        globals,
+                        ctx,
+                        num_params,
+                        domains,
+                        args,
+                        0u32,
+                        params
+                    )
+                    if all_params_known(1000u32, filled) {
+                        if collect_option_tms(1000u32, filled, Nil) is
+                            Some(param_tms) {
+                                Some(
+                                    core::Tm::Ctor(
+                                        enum_name,
+                                        index,
+                                        super::lower::tm_list(param_tms.append(args))
+                                    )
+                                )
                             }
-                        } else {
-                            None
-                        }
+                            else { None }
                     } else {
                         None
                     }
+                } else {
+                    None
                 }
+            } else {
+                None
+            }
         }
 }
 
@@ -631,32 +623,42 @@ fn resolve_tm(
                 SpineResult::Sp(head, args) {
                     if tm_const_name(head) is
                         Some(name) {
-                            if resolve_ctor_app(
+                            if resolve_list(
                                 fuel - 1u32,
                                 globals,
                                 ctors,
                                 ctx,
-                                name,
                                 args
                             ) is
-                                Some(converted) { Ok(converted) }
-                                None {
-                                    if resolve_list(
+                                Err(e) { Err(e) }
+                                Ok(resolved_args) {
+                                    if resolve_ctor_app(
                                         fuel - 1u32,
                                         globals,
                                         ctors,
                                         ctx,
-                                        args
+                                        name,
+                                        resolved_args
                                     ) is
-                                        Err(e) { Err(e) }
-                                        Ok(resolved_args) {
-                                            Ok(
-                                                super::tmutil::apply_args(
-                                                    1000u32,
-                                                    core::Tm::Const(name),
-                                                    resolved_args
-                                                )
-                                            )
+                                        Some(converted) { Ok(converted) }
+                                        None {
+                                            if super::sig_resolve::resolve_function_app(
+                                                fuel - 1u32,
+                                                globals,
+                                                ctx,
+                                                name,
+                                                resolved_args
+                                            ) is
+                                                Some(call) { Ok(call) }
+                                                None {
+                                                    Ok(
+                                                        super::tmutil::apply_args(
+                                                            1000u32,
+                                                            core::Tm::Const(name),
+                                                            resolved_args
+                                                        )
+                                                    )
+                                                }
                                         }
                                 }
                         }

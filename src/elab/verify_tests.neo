@@ -43,6 +43,48 @@ fn check_type_valued_parameter_field_rejects(): Result[Unit, TestFailure] {
 }
 
 #[test]
+fn check_implicit_generic_function_equality(): Result[Unit, TestFailure] {
+    let source = (
+        b"fn id[T: Type](x: T): T {\n    x\n}\n\n#[theorem]\nfn id_zero(): id(0u32) = 0u32 {\n    Refl\n}\n"
+    )
+    let ok: U32 = if elab_program_lowered_theorems(source) is
+        Ok(program) {
+            if super::recheck::recheck(program) is
+                Ok(_) { 1u32 } else { 0u32 }
+        }
+    else {
+        0u32
+    }
+    assert_eq(ok, 1u32)
+}
+
+#[test]
+fn check_ambiguous_generic_function_rejected(): Result[Unit, TestFailure] {
+    let source = (
+        b"fn ignore[T: Type](x: U32): U32 {\n    0u32\n}\n\n#[theorem]\nfn bad(): ignore(0u32) = 0u32 {\n    Refl\n}\n"
+    )
+    let rejected: U32 = if elab_program(source) is
+        Err(_) { 1u32 } else { 0u32 }
+    assert_eq(rejected, 1u32)
+}
+
+#[test]
+fn check_generic_list_constructor_equality(): Result[Unit, TestFailure] {
+    let source = (
+        b"#[theorem]\nfn cons_refl(): Cons(0u32, Nil[U32]) = Cons(0u32, Nil[U32]) {\n    Refl\n}\n"
+    )
+    let ok: U32 = if elab_program_lowered_theorems(source) is
+        Ok(program) {
+            if super::recheck::recheck(program) is
+                Ok(_) { 1u32 } else { 0u32 }
+        }
+    else {
+        0u32
+    }
+    assert_eq(ok, 1u32)
+}
+
+#[test]
 fn check_ambiguous_generic_constructor_rejected(): Result[Unit, TestFailure] {
     let source = (
         b"#[theorem]\nfn err_refl(): Err(0u32) = Err(0u32) {\n    Refl\n}\n"
