@@ -677,6 +677,137 @@ pub fn whnf(fuel: U32, globals: fn(String) -> Option[EnumInfo], value: Val): Val
     }
 }
 
+fn norm_chain(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    level: U32,
+    args: Val
+): Result[Tm, KernelError] {
+    if fuel == 0u32 {
+        Err(KernelError::OutOfFuel)
+    } else if args is
+        Val::VNil { Ok(Tm::TNil) }
+        Val::VCons(head, tail) {
+            if norm_val(fuel - 1u32, globals, level, head) is
+                Err(e) { Err(e) }
+                Ok(nh) {
+                    if norm_chain(fuel - 1u32, globals, level, tail) is
+                        Err(e) { Err(e) }
+                        Ok(nt) { Ok(Tm::TCons(nh, nt)) }
+                }
+        }
+        Val::VVar(_) { Err(KernelError::Unsupported) }
+        Val::VConst(_) { Err(KernelError::Unsupported) }
+        Val::VType(_) { Err(KernelError::Unsupported) }
+        Val::VProp { Err(KernelError::Unsupported) }
+        Val::VInd(_, _) { Err(KernelError::Unsupported) }
+        Val::VCtor(_, _, _) { Err(KernelError::Unsupported) }
+        Val::VPi(_, _, _, _) { Err(KernelError::Unsupported) }
+        Val::VLam(_, _, _, _) { Err(KernelError::Unsupported) }
+        Val::VApp(_, _) { Err(KernelError::Unsupported) }
+        Val::VError(e) { Err(e) }
+}
+
+fn norm_val(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    level: U32,
+    value0: Val
+): Result[Tm, KernelError] {
+    if fuel == 0u32 {
+        Err(KernelError::OutOfFuel)
+    } else {
+        let value = whnf(fuel - 1u32, globals, value0)
+        if value is
+            Val::VNil { Ok(Tm::TNil) }
+            Val::VCons(head, tail) {
+                if norm_val(fuel - 1u32, globals, level, head) is
+                    Err(e) { Err(e) }
+                    Ok(nh) {
+                        if norm_val(fuel - 1u32, globals, level, tail) is
+                            Err(e) { Err(e) }
+                            Ok(nt) { Ok(Tm::TCons(nh, nt)) }
+                    }
+            }
+            Val::VVar(index) {
+                if index < level {
+                    Ok(Tm::Var(level - 1u32 - index))
+                } else {
+                    Err(KernelError::Unbound)
+                }
+            }
+            Val::VConst(name) { Ok(Tm::Const(name)) }
+            Val::VType(universe) { Ok(Tm::Ty(universe)) }
+            Val::VProp { Ok(Tm::PropTy) }
+            Val::VInd(name, args) {
+                if norm_chain(fuel - 1u32, globals, level, args) is
+                    Err(e) { Err(e) }
+                    Ok(arg_tm) { Ok(Tm::Ind(name, arg_tm)) }
+            }
+            Val::VCtor(name, index, args) {
+                if norm_chain(fuel - 1u32, globals, level, args) is
+                    Err(e) { Err(e) }
+                    Ok(arg_tm) { Ok(Tm::Ctor(name, index, arg_tm)) }
+            }
+            Val::VPi(name, dom, cod, env) {
+                if norm_val(fuel - 1u32, globals, level, dom) is
+                    Err(e) { Err(e) }
+                    Ok(dom_tm) {
+                        if eval(
+                            fuel - 1u32,
+                            kernel::core::env::env_ext(env, Val::VVar(level)),
+                            cod
+                        ) is
+                            Err(e) { Err(e) }
+                            Ok(cod_val) {
+                                if norm_val(
+                                    fuel - 1u32,
+                                    globals,
+                                    level + 1u32,
+                                    cod_val
+                                ) is
+                                    Err(e) { Err(e) }
+                                    Ok(cod_tm) { Ok(Tm::Pi(name, dom_tm, cod_tm)) }
+                            }
+                    }
+            }
+            Val::VLam(name, dom, body, env) {
+                if norm_val(fuel - 1u32, globals, level, dom) is
+                    Err(e) { Err(e) }
+                    Ok(dom_tm) {
+                        if eval(
+                            fuel - 1u32,
+                            kernel::core::env::env_ext(env, Val::VVar(level)),
+                            body
+                        ) is
+                            Err(e) { Err(e) }
+                            Ok(body_val) {
+                                if norm_val(
+                                    fuel - 1u32,
+                                    globals,
+                                    level + 1u32,
+                                    body_val
+                                ) is
+                                    Err(e) { Err(e) }
+                                    Ok(body_tm) {
+                                        Ok(Tm::Lam(name, dom_tm, body_tm))
+                                    }
+                            }
+                    }
+            }
+            Val::VApp(fun, arg) {
+                if norm_val(fuel - 1u32, globals, level, fun) is
+                    Err(e) { Err(e) }
+                    Ok(fun_tm) {
+                        if norm_val(fuel - 1u32, globals, level, arg) is
+                            Err(e) { Err(e) }
+                            Ok(arg_tm) { Ok(Tm::App(fun_tm, arg_tm)) }
+                    }
+            }
+            Val::VError(e) { Err(e) }
+    }
+}
+
 pub fn conv(
     fuel: U32,
     globals: fn(String) -> Option[EnumInfo],
@@ -687,246 +818,20 @@ pub fn conv(
     if fuel == 0u32 {
         Err(KernelError::OutOfFuel)
     } else {
-        let a = whnf(fuel - 1u32, globals, a0)
-        let b = whnf(fuel - 1u32, globals, b0)
-        if a is
-            Val::VNil {
-                if b is
-                    Val::VNil { Ok(True) }
-                    Val::VCons(_, _) { Ok(False) }
-                    Val::VVar(_) { Ok(False) }
-                    Val::VConst(_) { Ok(False) }
-                    Val::VType(_) { Ok(False) }
-                    Val::VProp { Ok(False) }
-                    Val::VInd(_, _) { Ok(False) }
-                    Val::VCtor(_, _, _) { Ok(False) }
-                    Val::VPi(_, _, _, _) { Ok(False) }
-                    Val::VLam(_, _, _, _) { Ok(False) }
-                    Val::VApp(_, _) { Ok(False) }
-                    Val::VError(e) { Err(e) }
-            }
-            Val::VCons(ah, at) {
-                if b is
-                    Val::VNil { Ok(False) }
-                    Val::VCons(bh, bt) {
-                        if conv(fuel - 1u32, globals, level, ah, bh) is
-                            Ok(True) {
-                                conv(fuel - 1u32, globals, level, at, bt)
-                            }
-                            Ok(False) { Ok(False) }
-                            Err(e) { Err(e) }
+        if norm_val(fuel - 1u32, globals, level, a0) is
+            Err(e) { Err(e) }
+            Ok(qa) {
+                if norm_val(fuel - 1u32, globals, level, b0) is
+                    Err(e) { Err(e) }
+                    Ok(qb) {
+                        Ok(
+                            kernel::independent::infer::convert::same_tm(
+                                fuel - 1u32,
+                                qa,
+                                qb
+                            )
+                        )
                     }
-                    Val::VVar(_) { Ok(False) }
-                    Val::VConst(_) { Ok(False) }
-                    Val::VType(_) { Ok(False) }
-                    Val::VProp { Ok(False) }
-                    Val::VInd(_, _) { Ok(False) }
-                    Val::VCtor(_, _, _) { Ok(False) }
-                    Val::VPi(_, _, _, _) { Ok(False) }
-                    Val::VLam(_, _, _, _) { Ok(False) }
-                    Val::VApp(_, _) { Ok(False) }
-                    Val::VError(e) { Err(e) }
             }
-            Val::VVar(i) {
-                if b is
-                    Val::VVar(j) { if i == j { Ok(True) } else { Ok(False) } }
-                    Val::VNil { Ok(False) }
-                    Val::VCons(_, _) { Ok(False) }
-                    Val::VConst(_) { Ok(False) }
-                    Val::VType(_) { Ok(False) }
-                    Val::VProp { Ok(False) }
-                    Val::VInd(_, _) { Ok(False) }
-                    Val::VCtor(_, _, _) { Ok(False) }
-                    Val::VPi(_, _, _, _) { Ok(False) }
-                    Val::VLam(_, _, _, _) { Ok(False) }
-                    Val::VApp(_, _) { Ok(False) }
-                    Val::VError(e) { Err(e) }
-            }
-            Val::VConst(x) {
-                if b is
-                    Val::VConst(y) { if x == y { Ok(True) } else { Ok(False) } }
-                    Val::VNil { Ok(False) }
-                    Val::VCons(_, _) { Ok(False) }
-                    Val::VVar(_) { Ok(False) }
-                    Val::VType(_) { Ok(False) }
-                    Val::VProp { Ok(False) }
-                    Val::VInd(_, _) { Ok(False) }
-                    Val::VCtor(_, _, _) { Ok(False) }
-                    Val::VPi(_, _, _, _) { Ok(False) }
-                    Val::VLam(_, _, _, _) { Ok(False) }
-                    Val::VApp(_, _) { Ok(False) }
-                    Val::VError(e) { Err(e) }
-            }
-            Val::VType(x) {
-                if b is
-                    Val::VType(y) { if x == y { Ok(True) } else { Ok(False) } }
-                    Val::VNil { Ok(False) }
-                    Val::VCons(_, _) { Ok(False) }
-                    Val::VVar(_) { Ok(False) }
-                    Val::VConst(_) { Ok(False) }
-                    Val::VProp { Ok(False) }
-                    Val::VInd(_, _) { Ok(False) }
-                    Val::VCtor(_, _, _) { Ok(False) }
-                    Val::VPi(_, _, _, _) { Ok(False) }
-                    Val::VLam(_, _, _, _) { Ok(False) }
-                    Val::VApp(_, _) { Ok(False) }
-                    Val::VError(e) { Err(e) }
-            }
-            Val::VProp {
-                if b is
-                    Val::VProp { Ok(True) }
-                    Val::VNil { Ok(False) }
-                    Val::VCons(_, _) { Ok(False) }
-                    Val::VVar(_) { Ok(False) }
-                    Val::VConst(_) { Ok(False) }
-                    Val::VType(_) { Ok(False) }
-                    Val::VInd(_, _) { Ok(False) }
-                    Val::VCtor(_, _, _) { Ok(False) }
-                    Val::VPi(_, _, _, _) { Ok(False) }
-                    Val::VLam(_, _, _, _) { Ok(False) }
-                    Val::VApp(_, _) { Ok(False) }
-                    Val::VError(e) { Err(e) }
-            }
-            Val::VInd(xn, xa) {
-                if b is
-                    Val::VInd(yn, ya) {
-                        if xn == yn { conv(fuel - 1u32, globals, level, xa, ya) } else { Ok(False) }
-                    }
-                    Val::VNil { Ok(False) }
-                    Val::VCons(_, _) { Ok(False) }
-                    Val::VVar(_) { Ok(False) }
-                    Val::VConst(_) { Ok(False) }
-                    Val::VType(_) { Ok(False) }
-                    Val::VProp { Ok(False) }
-                    Val::VCtor(_, _, _) { Ok(False) }
-                    Val::VPi(_, _, _, _) { Ok(False) }
-                    Val::VLam(_, _, _, _) { Ok(False) }
-                    Val::VApp(_, _) { Ok(False) }
-                    Val::VError(e) { Err(e) }
-            }
-            Val::VCtor(xn, xi, xa) {
-                if b is
-                    Val::VCtor(yn, yi, ya) {
-                        if xn == yn {
-                            if xi == yi {
-                                conv(fuel - 1u32, globals, level, xa, ya)
-                            } else {
-                                Ok(False)
-                            }
-                        } else {
-                            Ok(False)
-                        }
-                    }
-                    Val::VNil { Ok(False) }
-                    Val::VCons(_, _) { Ok(False) }
-                    Val::VVar(_) { Ok(False) }
-                    Val::VConst(_) { Ok(False) }
-                    Val::VType(_) { Ok(False) }
-                    Val::VProp { Ok(False) }
-                    Val::VInd(_, _) { Ok(False) }
-                    Val::VPi(_, _, _, _) { Ok(False) }
-                    Val::VLam(_, _, _, _) { Ok(False) }
-                    Val::VApp(_, _) { Ok(False) }
-                    Val::VError(e) { Err(e) }
-            }
-            Val::VPi(xn, xd, xc, xe) {
-                if b is
-                    Val::VPi(yn, yd, yc, ye) {
-                        if conv(fuel - 1u32, globals, level, xd, yd) is
-                            Ok(True) {
-                                if eval(
-                                    fuel - 1u32,
-                                    kernel::independent::env::env_ext(xe, Val::VVar(level)),
-                                    xc
-                                ) is
-                                    Ok(xv) {
-                                        if eval(
-                                            fuel - 1u32,
-                                            kernel::independent::env::env_ext(ye, Val::VVar(level)),
-                                            yc
-                                        ) is
-                                            Ok(yv) {
-                                                conv(fuel - 1u32, globals, level + 1u32, xv, yv)
-                                            }
-                                            Err(e) { Err(e) }
-                                    }
-                                    Err(e) { Err(e) }
-                            }
-                            Ok(False) { Ok(False) }
-                            Err(e) { Err(e) }
-                    }
-                    Val::VNil { Ok(False) }
-                    Val::VCons(_, _) { Ok(False) }
-                    Val::VVar(_) { Ok(False) }
-                    Val::VConst(_) { Ok(False) }
-                    Val::VType(_) { Ok(False) }
-                    Val::VProp { Ok(False) }
-                    Val::VInd(_, _) { Ok(False) }
-                    Val::VCtor(_, _, _) { Ok(False) }
-                    Val::VLam(_, _, _, _) { Ok(False) }
-                    Val::VApp(_, _) { Ok(False) }
-                    Val::VError(e) { Err(e) }
-            }
-            Val::VLam(xn, xd, xb, xe) {
-                if b is
-                    Val::VLam(yn, yd, yb, ye) {
-                        if conv(fuel - 1u32, globals, level, xd, yd) is
-                            Ok(True) {
-                                if eval(
-                                    fuel - 1u32,
-                                    kernel::independent::env::env_ext(xe, Val::VVar(level)),
-                                    xb
-                                ) is
-                                    Ok(xv) {
-                                        if eval(
-                                            fuel - 1u32,
-                                            kernel::independent::env::env_ext(ye, Val::VVar(level)),
-                                            yb
-                                        ) is
-                                            Ok(yv) {
-                                                conv(fuel - 1u32, globals, level + 1u32, xv, yv)
-                                            }
-                                            Err(e) { Err(e) }
-                                    }
-                                    Err(e) { Err(e) }
-                            }
-                            Ok(False) { Ok(False) }
-                            Err(e) { Err(e) }
-                    }
-                    Val::VNil { Ok(False) }
-                    Val::VCons(_, _) { Ok(False) }
-                    Val::VVar(_) { Ok(False) }
-                    Val::VConst(_) { Ok(False) }
-                    Val::VType(_) { Ok(False) }
-                    Val::VProp { Ok(False) }
-                    Val::VInd(_, _) { Ok(False) }
-                    Val::VCtor(_, _, _) { Ok(False) }
-                    Val::VPi(_, _, _, _) { Ok(False) }
-                    Val::VApp(_, _) { Ok(False) }
-                    Val::VError(e) { Err(e) }
-            }
-            Val::VApp(xf, xa) {
-                if b is
-                    Val::VApp(yf, ya) {
-                        if conv(fuel - 1u32, globals, level, xf, yf) is
-                            Ok(True) {
-                                conv(fuel - 1u32, globals, level, xa, ya)
-                            }
-                            Ok(False) { Ok(False) }
-                            Err(e) { Err(e) }
-                    }
-                    Val::VNil { Ok(False) }
-                    Val::VCons(_, _) { Ok(False) }
-                    Val::VVar(_) { Ok(False) }
-                    Val::VConst(_) { Ok(False) }
-                    Val::VType(_) { Ok(False) }
-                    Val::VProp { Ok(False) }
-                    Val::VInd(_, _) { Ok(False) }
-                    Val::VCtor(_, _, _) { Ok(False) }
-                    Val::VPi(_, _, _, _) { Ok(False) }
-                    Val::VLam(_, _, _, _) { Ok(False) }
-                    Val::VError(e) { Err(e) }
-            }
-            Val::VError(e) { Err(e) }
     }
 }
