@@ -255,3 +255,198 @@ pub fn demo_diff_tm_fuzz(): U32 {
 pub fn demo_diff_val_fuzz(): U32 {
     if run_diff_val(60u32, 11u32) { 1u32 } else { 0u32 }
 }
+
+fn eval_pair(tm: core::Tm): Bool {
+    let itm = bridge::translate_tm(10000u32, tm)
+    let core_result = val_diff_core(
+        core::eval::eval(20u32, core::Val::VNil, tm)
+    )
+    let ind_result = val_diff_ind(
+        independent::eval::eval(20u32, types::Val::VNil, itm)
+    )
+    same_diff(core_result, ind_result)
+}
+
+fn u32_const(value: U32): core::Tm {
+    core::Tm::Ctor("U32", value, core::Tm::TNil)
+}
+
+fn binop_term(name: String, a: U32, b: U32): core::Tm {
+    core::Tm::App(
+        core::Tm::App(core::Tm::Const(name), u32_const(a)),
+        u32_const(b)
+    )
+}
+
+fn unop_term(name: String, arg: core::Tm): core::Tm {
+    core::Tm::App(core::Tm::Const(name), arg)
+}
+
+fn binop_name(index: U32): String {
+    if index == 0u32 {
+        "u32_add"
+    } else if index == 1u32 {
+        "u32_sub"
+    } else if index == 2u32 {
+        "u32_mul"
+    } else if index == 3u32 {
+        "u32_div"
+    } else if index == 4u32 {
+        "u32_rem"
+    } else if index == 5u32 {
+        "u32_and"
+    } else if index == 6u32 {
+        "u32_or"
+    } else if index == 7u32 {
+        "u32_xor"
+    } else if index == 8u32 {
+        "u32_shl"
+    } else if index == 9u32 {
+        "u32_shr"
+    } else if index == 10u32 {
+        "u32_lt"
+    } else if index == 11u32 {
+        "u32_le"
+    } else if index == 12u32 {
+        "u32_gt"
+    } else if index == 13u32 {
+        "u32_ge"
+    } else if index == 14u32 {
+        "u32_eq"
+    } else {
+        "u32_ne"
+    }
+}
+
+fn edge_value(index: U32): U32 {
+    if index == 0u32 {
+        0u32
+    } else if index == 1u32 {
+        1u32
+    } else if index == 2u32 {
+        2u32
+    } else if index == 3u32 {
+        31u32
+    } else if index == 4u32 {
+        32u32
+    } else if index == 5u32 {
+        7u32
+    } else {
+        4294967295u32
+    }
+}
+
+fn check_binop_values(
+    fuel: U32,
+    name: String,
+    left_index: U32,
+    right_index: U32
+): Bool {
+    if fuel == 0u32 {
+        True
+    } else if eval_pair(
+        binop_term(name, edge_value(left_index), edge_value(right_index))
+    ) {
+        if right_index < 6u32 {
+            check_binop_values(
+                fuel - 1u32,
+                name,
+                left_index,
+                right_index + 1u32
+            )
+        } else if left_index < 6u32 {
+            check_binop_values(fuel - 1u32, name, left_index + 1u32, 0u32)
+        } else {
+            True
+        }
+    } else {
+        False
+    }
+}
+
+fn check_binops(fuel: U32, index: U32): Bool {
+    if fuel == 0u32 {
+        True
+    } else if index == 0u32 {
+        True
+    } else if check_binop_values(
+        1000u32,
+        binop_name(index - 1u32),
+        0u32,
+        0u32
+    ) {
+        check_binops(fuel - 1u32, index - 1u32)
+    } else {
+        False
+    }
+}
+
+pub fn demo_prim_u32_diff(): U32 {
+    if check_binops(16u32, 16u32) { 1u32 } else { 0u32 }
+}
+
+pub fn demo_prim_bytes_diff(): U32 {
+    if prim_bytes_ok() { 1u32 } else { 0u32 }
+}
+
+fn prim_bytes_ok(): Bool {
+    let bytes1 = core::Tm::Const("Bytes:6e656f")
+    let bytes2 = core::Tm::Const("Bytes:21")
+    let text1 = core::Tm::Const("String:neo")
+    let text2 = core::Tm::Const("String:!")
+    let ok1: Bool = eval_pair(unop_term("bytes_length", bytes1))
+    let ok2: Bool = eval_pair(
+        core::Tm::App(
+            core::Tm::App(core::Tm::Const("bytes_get"), bytes1),
+            u32_const(1u32)
+        )
+    )
+    let ok3: Bool = eval_pair(
+        core::Tm::App(
+            core::Tm::App(
+                core::Tm::App(core::Tm::Const("bytes_slice"), bytes1),
+                u32_const(1u32)
+            ),
+            u32_const(2u32)
+        )
+    )
+    let ok4: Bool = eval_pair(
+        core::Tm::App(
+            core::Tm::App(core::Tm::Const("bytes_concat"), bytes1),
+            bytes2
+        )
+    )
+    let ok5: Bool = eval_pair(
+        core::Tm::App(
+            core::Tm::App(core::Tm::Const("bytes_eq"), bytes1),
+            bytes2
+        )
+    )
+    let ok6: Bool = eval_pair(unop_term("bytes_from_u32", u32_const(255u32)))
+    let ok7: Bool = eval_pair(unop_term("str_length", text1))
+    let ok8: Bool = eval_pair(
+        core::Tm::App(
+            core::Tm::App(core::Tm::Const("str_eq"), text1),
+            text1
+        )
+    )
+    let ok9: Bool = eval_pair(
+        core::Tm::App(
+            core::Tm::App(core::Tm::Const("str_concat"), text1),
+            text2
+        )
+    )
+    if ok1 {
+        if ok2 {
+            if ok3 {
+                if ok4 {
+                    if ok5 {
+                        if ok6 {
+                            if ok7 { if ok8 { ok9 } else { False } } else { False }
+                        } else { False }
+                    } else { False }
+                } else { False }
+            } else { False }
+        } else { False }
+    } else { False }
+}
