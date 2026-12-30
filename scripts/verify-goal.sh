@@ -68,4 +68,7 @@ do
   fi
 done
 
+echo "verify-goal: running full fixpoint gate"
+bash scripts/fixpoint.sh
+
 echo "verify-goal: independent verification gate passed"

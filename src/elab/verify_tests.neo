@@ -170,3 +170,39 @@ fn check_verify_facade_identity(): Result[Unit, TestFailure] {
         Ok(Unit) { 1u32 } else { 0u32 }
     assert_eq(direct + facade * 10u32, 11u32)
 }
+
+#[test]
+fn check_independent_recheck_missing_root_rejects(): Result[Unit, TestFailure] {
+    let source = b"#[theorem]\nfn goal(x: U32): x = x {\n    Refl\n}\n"
+    let rejected: U32 = if elab_program_lowered_theorems(source) is
+        Ok(program) {
+            if super::recheck_independent::recheck_with_theorems(
+                program,
+                Cons("missing", Nil)
+            ) is
+                Err(_) { 1u32 } else { 0u32 }
+        }
+    else {
+        0u32
+    }
+    assert_eq(rejected, 1u32)
+}
+
+#[test]
+fn check_generic_constructor_variable_equality(): Result[Unit, TestFailure] {
+    let source = (
+        b"#[theorem]\nfn some_refl[T: Type](x: T): Some(x) = Some(x) {\n    Refl\n}\n"
+    )
+    let ok: U32 = if elab_program_lowered_theorems(source) is
+        Ok(program) {
+            if super::recheck_independent::recheck_with_theorems(
+                program,
+                Cons("some_refl", Nil)
+            ) is
+                Ok(_) { 1u32 } else { 0u32 }
+        }
+    else {
+        0u32
+    }
+    assert_eq(ok, 1u32)
+}
