@@ -8,31 +8,21 @@ cd "$root"
 bash scripts/style.sh
 bash scripts/verify-boundary.sh
 
+while IFS= read -r file; do
+  if [[ ! -s "$file" ]]; then
+    echo "verify-goal: missing or empty $file" >&2
+    exit 1
+  fi
+done < <(find src/kernel/independent -type f -name '*.neo' | sort)
 for file in \
-  src/kernel/independent/types.neo \
-  src/kernel/independent/mod.neo \
-  src/kernel/independent/eval.neo \
-  src/kernel/independent/eval_global.neo \
-  src/kernel/independent/apply.neo \
-  src/kernel/independent/env.neo \
-  src/kernel/independent/primitives.neo \
-  src/kernel/independent/check.neo \
-  src/kernel/independent/cases.neo \
-  src/kernel/independent/refine.neo \
-  src/kernel/independent/enums.neo \
-  src/kernel/independent/positivity.neo \
-  src/kernel/independent/termination.neo \
-  src/kernel/independent/infer/mod.neo \
-  src/kernel/independent/infer/convert.neo \
-  src/kernel/independent/infer/sort.neo \
-  src/kernel/independent/infer/j.neo \
-  src/kernel/independent/verify.neo \
   src/elab/recheck_independent.neo \
   src/elab/independent_program.neo \
-  src/kernel/bridge.neo
+  src/kernel/bridge.neo \
+  src/kernel_checks/parity.neo \
+  src/kernel_checks/adversarial.neo
 do
-  if [[ ! -f "$file" ]]; then
-    echo "verify-goal: missing $file" >&2
+  if [[ ! -s "$file" ]]; then
+    echo "verify-goal: missing or empty $file" >&2
     exit 1
   fi
 done
@@ -56,10 +46,25 @@ bash scripts/test.sh src/tests_main.neo >"$log" 2>&1
 for test in \
   check_independent_recheck_accepts_valid_theorem \
   check_independent_recheck_rejects_corrupted_proof \
+  check_independent_recheck_missing_root_rejects \
+  check_independent_recheck_metadata_corruption_matrix \
+  check_independent_recheck_non_prop_root_rejects \
+  check_independent_recheck_hidden_negative_enum_rejects \
+  check_independent_recheck_nonterminating_def_rejects \
+  check_generic_constructor_variable_equality \
+  check_generic_function_variable_equality \
   check_kernel_fuzz_diff_tm \
   check_kernel_fuzz_diff_val \
   check_kernel_fuzz_prim_u32_diff \
-  check_kernel_fuzz_prim_bytes_diff
+  check_kernel_fuzz_prim_bytes_diff \
+  check_kernel_parity_dependent \
+  check_kernel_parity_metadata \
+  check_kernel_parity_refinement_termination \
+  check_kernel_parity_primitives \
+  check_kernel_parity_fuzz_sweep \
+  check_kernel_adversarial_metadata_parity \
+  check_kernel_adversarial_type_family_parity \
+  check_kernel_adversarial_prop_elimination_parity
 do
   if ! grep -q "$test ... ok" "$log"; then
     echo "verify-goal: missing passing test $test" >&2

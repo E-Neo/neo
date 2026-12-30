@@ -432,21 +432,25 @@ fn check_sigs(
 ): Result[Unit, ElabError] {
     if fuel == 0u32 { Err(ElabError::Trace("recheck_sigs")) } else if sigs is
         Nil { Ok(Unit) }
-        Cons(IGlobalSig::IGSig(_, _, IParamCtx::IPParams(_, _, infos), ret_tm), rest) {
+        Cons(IGlobalSig::IGSig(_, stored_ty, IParamCtx::IPParams(_, _, infos), ret_tm), rest) {
             let ty = pi_chain_i(infos, ret_tm)
-            if verify::infer(globals, Nil, ty) is
-                Err(e) { Err(ind_err(e)) }
-                Ok(ty_ty) {
-                    if ty_ty is
-                        types::Val::VType(_) { check_sigs(fuel - 1u32, globals, rest) }
-                        types::Val::VProp { check_sigs(fuel - 1u32, globals, rest) }
-                        types::Val::VError(e) {
-                            Err(ind_err(e))
+            if verify::same_term(stored_ty, ty) {
+                if verify::infer(globals, Nil, ty) is
+                    Err(e) { Err(ind_err(e)) }
+                    Ok(ty_ty) {
+                        if ty_ty is
+                            types::Val::VType(_) { check_sigs(fuel - 1u32, globals, rest) }
+                            types::Val::VProp { check_sigs(fuel - 1u32, globals, rest) }
+                            types::Val::VError(e) {
+                                Err(ind_err(e))
+                            }
+                        else {
+                            Err(ind_err(types::KernelError::NotType))
                         }
-                    else {
-                        Err(ind_err(types::KernelError::NotType))
                     }
-                }
+            } else {
+                Err(ElabError::Trace("recheck signature type mismatch"))
+            }
         }
 }
 
@@ -630,7 +634,7 @@ fn check_defs(
 ): Result[Unit, ElabError] {
     if fuel == 0u32 { Err(ElabError::Trace("recheck_defs")) } else if defs is
         Nil { Ok(Unit) }
-        Cons(IGlobalDef::IGDef(name, _, body, modes), rest) {
+        Cons(IGlobalDef::IGDef(name, def_ty, body, modes), rest) {
             if def_table_lookup_i(defs_table, name) is
                 Some(_) {
                     Err(ElabError::Trace("recheck duplicate definition"))
@@ -641,47 +645,48 @@ fn check_defs(
                         sigs
                     ) is
                         Some(IGlobalSig::IGSig(_, _, IParamCtx::IPParams(_, _, infos), ret_tm)) {
-                            if rebuild_ctx(10000u32, infos, Nil) is
-                                Err(e) { Err(e) }
-                                Ok(ctx) {
-                                    if verify::eval_in_ctx(ctx, ret_tm) is
-                                        Err(e) {
-                                            Err(ind_err(e))
-                                        }
-                                        Ok(ret_val) {
-                                            let globals = fn(n: String) => defs_globals_i(
-                                                base_globals,
-                                                defs_table,
-                                                n
-                                            )
-                                            if verify::check_body(globals, ctx, body, ret_val) is
-                                                Err(e) {
-                                                    Err(ind_err(e))
-                                                }
-                                                Ok(Unit) {
-                                                    let canonical_ty = pi_chain_i(
-                                                        infos,
-                                                        ret_tm
-                                                    )
-                                                    let next = def_table_insert_i(
-                                                        defs_table,
-                                                        IGlobalDef::IGDef(
-                                                            name,
-                                                            canonical_ty,
-                                                            body,
-                                                            modes
+                            let canonical_ty = pi_chain_i(infos, ret_tm)
+                            if verify::same_term(def_ty, canonical_ty) {
+                                if rebuild_ctx(10000u32, infos, Nil) is
+                                    Err(e) { Err(e) }
+                                    Ok(ctx) {
+                                        if verify::eval_in_ctx(ctx, ret_tm) is
+                                            Err(e) {
+                                                Err(ind_err(e))
+                                            }
+                                            Ok(ret_val) {
+                                                let globals = fn(n: String) => defs_globals_i(
+                                                    base_globals,
+                                                    defs_table,
+                                                    n
+                                                )
+                                                if verify::check_body(globals, ctx, body, ret_val) is
+                                                    Err(e) {
+                                                        Err(ind_err(e))
+                                                    }
+                                                    Ok(Unit) {
+                                                        let next = def_table_insert_i(
+                                                            defs_table,
+                                                            IGlobalDef::IGDef(
+                                                                name,
+                                                                canonical_ty,
+                                                                body,
+                                                                modes
+                                                            )
                                                         )
-                                                    )
-                                                    check_defs(
-                                                        fuel - 1u32,
-                                                        base_globals,
-                                                        next,
-                                                        sigs,
-                                                        rest
-                                                    )
-                                                }
-                                        }
-                                }
+                                                        check_defs(
+                                                            fuel - 1u32,
+                                                            base_globals,
+                                                            next,
+                                                            sigs,
+                                                            rest
+                                                        )
+                                                    }
+                                            }
+                                    }
+                            } else {
+                                Err(ElabError::Trace("recheck definition type mismatch"))
+                            }
                         }
                         None { Err(ElabError::Trace("recheck missing signature")) }
                 }

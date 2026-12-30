@@ -886,3 +886,52 @@ fn check_recheck_dup_sig_rejects(): Result[Unit, TestFailure] {
     }
     assert_eq(rejected, 1u32)
 }
+
+
+#[test]
+fn check_independent_recheck_hidden_negative_enum_rejects(): Result[Unit, TestFailure] {
+    let source = (
+        b"enum Bad {\n    Mk(f: U32)\n}\n\nfn Neg(b: Bool): Type 0 {\n    if b is\n        True { fn(x: Bad) -> U32 }\n        False { U32 }\n}\n\n#[theorem]\nfn goal(x: U32): x = x {\n    Refl\n}\n"
+    )
+    let rejected: U32 = if elab_program_lowered_theorems(
+        source
+    ) is
+        Ok(ProgramElab::PElab(sigs, reduced, defs, ctors, enums)) {
+            let bad_ctors = corrupt_bad_ctor_sigs(10000u32, ctors)
+            let bad_enums = corrupt_bad_enums(10000u32, enums)
+            if super::recheck_independent::recheck(
+                ProgramElab::PElab(sigs, reduced, defs, bad_ctors, bad_enums)
+            ) is
+                Err(_) { 1u32 } else { 0u32 }
+        }
+    else {
+        0u32
+    }
+    assert_eq(rejected, 1u32)
+}
+
+#[test]
+fn check_independent_recheck_nonterminating_def_rejects(): Result[Unit, TestFailure] {
+    let source = (
+        b"fn helper(x: U32): U32 {\n    x\n}\n\n#[theorem]\nfn goal(x: U32): x = x {\n    Refl\n}\n"
+    )
+    let rejected: U32 = if elab_program_lowered_theorems(
+        source
+    ) is
+        Ok(ProgramElab::PElab(sigs, reduced, defs, ctors, enums)) {
+            if super::recheck_independent::recheck(
+                ProgramElab::PElab(
+                    sigs,
+                    reduced,
+                    corrupt_helper_body(1000u32, defs),
+                    ctors,
+                    enums
+                )
+            ) is
+                Err(_) { 1u32 } else { 0u32 }
+        }
+    else {
+        0u32
+    }
+    assert_eq(rejected, 1u32)
+}

@@ -255,21 +255,25 @@ fn check_sigs(
 ): Result[Unit, ElabError] {
     if fuel == 0u32 { Err(ElabError::Trace("recheck_sigs")) } else if sigs is
         Nil { Ok(Unit) }
-        Cons(GlobalSig::GSig(_, _, ParamCtx::PParams(_, _, infos), ret_tm, _), rest) {
+        Cons(GlobalSig::GSig(_, stored_ty, ParamCtx::PParams(_, _, infos), ret_tm, _), rest) {
             let ty = super::signature::pi_chain(infos, ret_tm)
-            if verify::infer(globals, Nil, ty) is
-                Err(e) { Err(ElabError::Kernel(e)) }
-                Ok(ty_ty) {
-                    if ty_ty is
-                        core::Val::VType(_) { check_sigs(fuel - 1u32, globals, rest) }
-                        core::Val::VProp { check_sigs(fuel - 1u32, globals, rest) }
-                        core::Val::VError(e) {
-                            Err(ElabError::Kernel(e))
+            if core::infer::convert::same_tm(200000u32, stored_ty, ty) {
+                if verify::infer(globals, Nil, ty) is
+                    Err(e) { Err(ElabError::Kernel(e)) }
+                    Ok(ty_ty) {
+                        if ty_ty is
+                            core::Val::VType(_) { check_sigs(fuel - 1u32, globals, rest) }
+                            core::Val::VProp { check_sigs(fuel - 1u32, globals, rest) }
+                            core::Val::VError(e) {
+                                Err(ElabError::Kernel(e))
+                            }
+                        else {
+                            Err(ElabError::Kernel(core::KernelError::NotType))
                         }
-                    else {
-                        Err(ElabError::Kernel(core::KernelError::NotType))
                     }
-                }
+            } else {
+                Err(ElabError::Trace("recheck signature type mismatch"))
+            }
         }
 }
 
@@ -455,7 +459,7 @@ fn check_defs(
 ): Result[Unit, ElabError] {
     if fuel == 0u32 { Err(ElabError::Trace("recheck_defs")) } else if defs is
         Nil { Ok(Unit) }
-        Cons(GlobalDef::GDef(name, _, body, modes), rest) {
+        Cons(GlobalDef::GDef(name, def_ty, body, modes), rest) {
             if super::delta::def_table_lookup(defs_table, name) is
                 Some(_) {
                     Err(ElabError::Trace("recheck duplicate definition"))
@@ -466,47 +470,48 @@ fn check_defs(
                         sigs
                     ) is
                         Some(GlobalSig::GSig(_, _, ParamCtx::PParams(_, _, infos), ret_tm, _)) {
-                            if rebuild_ctx(10000u32, infos, Nil) is
-                                Err(e) { Err(e) }
-                                Ok(ctx) {
-                                    if verify::eval_in_ctx(ctx, ret_tm) is
-                                        Err(e) {
-                                            Err(ElabError::Kernel(e))
-                                        }
-                                        Ok(ret_val) {
-                                            let globals = fn(n: String) => super::defs::defs_globals(
-                                                base_globals,
-                                                defs_table,
-                                                n
-                                            )
-                                            if verify::check_body(globals, ctx, body, ret_val) is
-                                                Err(e) {
-                                                    Err(ElabError::Kernel(e))
-                                                }
-                                                Ok(Unit) {
-                                                    let canonical_ty = super::signature::pi_chain(
-                                                        infos,
-                                                        ret_tm
-                                                    )
-                                                    let next = super::delta::def_table_insert(
-                                                        defs_table,
-                                                        GlobalDef::GDef(
-                                                            name,
-                                                            canonical_ty,
-                                                            body,
-                                                            modes
+                            let canonical_ty = super::signature::pi_chain(infos, ret_tm)
+                            if core::infer::convert::same_tm(200000u32, def_ty, canonical_ty) {
+                                if rebuild_ctx(10000u32, infos, Nil) is
+                                    Err(e) { Err(e) }
+                                    Ok(ctx) {
+                                        if verify::eval_in_ctx(ctx, ret_tm) is
+                                            Err(e) {
+                                                Err(ElabError::Kernel(e))
+                                            }
+                                            Ok(ret_val) {
+                                                let globals = fn(n: String) => super::defs::defs_globals(
+                                                    base_globals,
+                                                    defs_table,
+                                                    n
+                                                )
+                                                if verify::check_body(globals, ctx, body, ret_val) is
+                                                    Err(e) {
+                                                        Err(ElabError::Kernel(e))
+                                                    }
+                                                    Ok(Unit) {
+                                                        let next = super::delta::def_table_insert(
+                                                            defs_table,
+                                                            GlobalDef::GDef(
+                                                                name,
+                                                                canonical_ty,
+                                                                body,
+                                                                modes
+                                                            )
                                                         )
-                                                    )
-                                                    check_defs(
-                                                        fuel - 1u32,
-                                                        base_globals,
-                                                        next,
-                                                        sigs,
-                                                        rest
-                                                    )
-                                                }
-                                        }
-                                }
+                                                        check_defs(
+                                                            fuel - 1u32,
+                                                            base_globals,
+                                                            next,
+                                                            sigs,
+                                                            rest
+                                                        )
+                                                    }
+                                            }
+                                    }
+                            } else {
+                                Err(ElabError::Trace("recheck definition type mismatch"))
+                            }
                         }
                         None { Err(ElabError::Trace("recheck missing signature")) }
                 }

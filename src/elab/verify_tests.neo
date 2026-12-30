@@ -4,6 +4,10 @@ use super::super::kernel::core
 use super::super::kernel::verify
 use super::elab_program
 use super::elab_program_lowered_theorems
+use super::CtorSig
+use super::EnumSig
+use super::GlobalDef
+use super::GlobalSig
 use super::ProgramElab
 
 #[test]
@@ -200,6 +204,492 @@ fn check_generic_constructor_variable_equality(): Result[Unit, TestFailure] {
                 Cons("some_refl", Nil)
             ) is
                 Ok(_) { 1u32 } else { 0u32 }
+        }
+    else {
+        0u32
+    }
+    assert_eq(ok, 1u32)
+}
+
+
+fn both_reject_metadata(
+    sigs: List[GlobalSig],
+    reduced: List[GlobalDef],
+    lowered: List[GlobalDef],
+    ctors: List[CtorSig],
+    enums: List[EnumSig],
+    roots: List[String]
+): U32 {
+    if super::recheck_independent::recheck_with_theorems(
+        ProgramElab::PElab(sigs, reduced, lowered, ctors, enums),
+        roots
+    ) is
+        Err(_) {
+            if super::recheck::recheck_with_theorems(
+                ProgramElab::PElab(sigs, reduced, lowered, ctors, enums),
+                roots
+            ) is
+                Err(_) { 1u32 } else { 0u32 }
+        }
+    else {
+        0u32
+    }
+}
+
+fn corrupt_sig_types(fuel: U32, sigs: List[GlobalSig]): List[GlobalSig] {
+    if fuel == 0u32 { sigs } else if sigs is
+        Nil { Nil }
+        Cons(GlobalSig::GSig(name, _, params, ret, body), rest) {
+            Cons(
+                GlobalSig::GSig(name, core::Tm::Ty(0u32), params, ret, body),
+                corrupt_sig_types(fuel - 1u32, rest)
+            )
+        }
+}
+
+fn corrupt_def_types(fuel: U32, defs: List[GlobalDef]): List[GlobalDef] {
+    if fuel == 0u32 { defs } else if defs is
+        Nil { Nil }
+        Cons(GlobalDef::GDef(name, _, body, modes), rest) {
+            Cons(
+                GlobalDef::GDef(name, core::Tm::Ty(0u32), body, modes),
+                corrupt_def_types(fuel - 1u32, rest)
+            )
+        }
+}
+
+fn corrupt_ctor_owner(fuel: U32, ctors: List[CtorSig]): List[CtorSig] {
+    if fuel == 0u32 { ctors } else if ctors is
+        Nil { Nil }
+        Cons(CtorSig::CSig(name, _, index, params, fields, ty), rest) {
+            Cons(
+                CtorSig::CSig(name, "Wrong", index, params, fields, ty),
+                corrupt_ctor_owner(fuel - 1u32, rest)
+            )
+        }
+}
+
+fn corrupt_ctor_index(fuel: U32, ctors: List[CtorSig]): List[CtorSig] {
+    if fuel == 0u32 { ctors } else if ctors is
+        Nil { Nil }
+        Cons(CtorSig::CSig(name, owner, index, params, fields, ty), rest) {
+            Cons(
+                CtorSig::CSig(name, owner, index + 1u32, params, fields, ty),
+                corrupt_ctor_index(fuel - 1u32, rest)
+            )
+        }
+}
+
+fn corrupt_ctor_params(fuel: U32, ctors: List[CtorSig]): List[CtorSig] {
+    if fuel == 0u32 { ctors } else if ctors is
+        Nil { Nil }
+        Cons(CtorSig::CSig(name, owner, index, params, fields, ty), rest) {
+            Cons(
+                CtorSig::CSig(name, owner, index, params + 1u32, fields, ty),
+                corrupt_ctor_params(fuel - 1u32, rest)
+            )
+        }
+}
+
+fn corrupt_ctor_fields(fuel: U32, ctors: List[CtorSig]): List[CtorSig] {
+    if fuel == 0u32 { ctors } else if ctors is
+        Nil { Nil }
+        Cons(CtorSig::CSig(name, owner, index, params, fields, ty), rest) {
+            Cons(
+                CtorSig::CSig(name, owner, index, params, fields + 1u32, ty),
+                corrupt_ctor_fields(fuel - 1u32, rest)
+            )
+        }
+}
+
+fn corrupt_ctor_type(fuel: U32, ctors: List[CtorSig]): List[CtorSig] {
+    if fuel == 0u32 { ctors } else if ctors is
+        Nil { Nil }
+        Cons(CtorSig::CSig(name, owner, index, params, fields, _), rest) {
+            Cons(
+                CtorSig::CSig(name, owner, index, params, fields, core::Tm::Ty(0u32)),
+                corrupt_ctor_type(fuel - 1u32, rest)
+            )
+        }
+}
+
+fn corrupt_enum_stored_name(fuel: U32, enums: List[EnumSig]): List[EnumSig] {
+    if fuel == 0u32 { enums } else if enums is
+        Nil { Nil }
+        Cons(EnumSig::ESig(name, info), rest) {
+            if info is
+                core::EnumInfo::EnumData(_, params, sort, elim, meta) {
+                    Cons(
+                        EnumSig::ESig(
+                            name,
+                            core::EnumInfo::EnumData("Wrong", params, sort, elim, meta)
+                        ),
+                        corrupt_enum_stored_name(fuel - 1u32, rest)
+                    )
+                }
+                core::EnumInfo::FnData(ty, body, modes) {
+                    Cons(
+                        EnumSig::ESig(name, core::EnumInfo::FnData(ty, body, modes)),
+                        corrupt_enum_stored_name(fuel - 1u32, rest)
+                    )
+                }
+        }
+}
+
+fn corrupt_enum_flag(fuel: U32, enums: List[EnumSig]): List[EnumSig] {
+    if fuel == 0u32 { enums } else if enums is
+        Nil { Nil }
+        Cons(EnumSig::ESig(name, info), rest) {
+            if info is
+                core::EnumInfo::EnumData(stored, params, sort, elim, meta) {
+                    let flipped: Bool = if elim { False } else { True }
+                    Cons(
+                        EnumSig::ESig(
+                            name,
+                            core::EnumInfo::EnumData(stored, params, sort, flipped, meta)
+                        ),
+                        corrupt_enum_flag(fuel - 1u32, rest)
+                    )
+                }
+                core::EnumInfo::FnData(ty, body, modes) {
+                    Cons(
+                        EnumSig::ESig(name, core::EnumInfo::FnData(ty, body, modes)),
+                        corrupt_enum_flag(fuel - 1u32, rest)
+                    )
+                }
+        }
+}
+
+fn corrupt_meta_owner(fuel: U32, ctors: core::CtorList): core::CtorList {
+    if fuel == 0u32 { ctors } else if ctors is
+        core::CtorList::CNil { core::CtorList::CNil }
+        core::CtorList::CCons(
+            core::CtorInfo::CtorData(name, owner, index, params, fields, ty),
+            rest
+        ) {
+            core::CtorList::CCons(
+                core::CtorInfo::CtorData(name, "Wrong", index, params, fields, ty),
+                corrupt_meta_owner(fuel - 1u32, rest)
+            )
+        }
+}
+
+fn corrupt_meta_index(fuel: U32, ctors: core::CtorList): core::CtorList {
+    if fuel == 0u32 { ctors } else if ctors is
+        core::CtorList::CNil { core::CtorList::CNil }
+        core::CtorList::CCons(
+            core::CtorInfo::CtorData(name, owner, index, params, fields, ty),
+            rest
+        ) {
+            core::CtorList::CCons(
+                core::CtorInfo::CtorData(name, owner, index + 1u32, params, fields, ty),
+                corrupt_meta_index(fuel - 1u32, rest)
+            )
+        }
+}
+
+fn corrupt_enum_meta_owner(fuel: U32, enums: List[EnumSig]): List[EnumSig] {
+    if fuel == 0u32 { enums } else if enums is
+        Nil { Nil }
+        Cons(EnumSig::ESig(name, info), rest) {
+            if info is
+                core::EnumInfo::EnumData(stored, params, sort, elim, meta) {
+                    Cons(
+                        EnumSig::ESig(
+                            name,
+                            core::EnumInfo::EnumData(
+                                stored,
+                                params,
+                                sort,
+                                elim,
+                                corrupt_meta_owner(10000u32, meta)
+                            )
+                        ),
+                        corrupt_enum_meta_owner(fuel - 1u32, rest)
+                    )
+                }
+                core::EnumInfo::FnData(ty, body, modes) {
+                    Cons(
+                        EnumSig::ESig(name, core::EnumInfo::FnData(ty, body, modes)),
+                        corrupt_enum_meta_owner(fuel - 1u32, rest)
+                    )
+                }
+        }
+}
+
+fn corrupt_enum_meta_index(fuel: U32, enums: List[EnumSig]): List[EnumSig] {
+    if fuel == 0u32 { enums } else if enums is
+        Nil { Nil }
+        Cons(EnumSig::ESig(name, info), rest) {
+            if info is
+                core::EnumInfo::EnumData(stored, params, sort, elim, meta) {
+                    Cons(
+                        EnumSig::ESig(
+                            name,
+                            core::EnumInfo::EnumData(
+                                stored,
+                                params,
+                                sort,
+                                elim,
+                                corrupt_meta_index(10000u32, meta)
+                            )
+                        ),
+                        corrupt_enum_meta_index(fuel - 1u32, rest)
+                    )
+                }
+                core::EnumInfo::FnData(ty, body, modes) {
+                    Cons(
+                        EnumSig::ESig(name, core::EnumInfo::FnData(ty, body, modes)),
+                        corrupt_enum_meta_index(fuel - 1u32, rest)
+                    )
+                }
+        }
+}
+
+#[test]
+fn check_independent_recheck_metadata_corruption_matrix(): Result[Unit, TestFailure] {
+    let source = (
+        b"enum E { C }\n#[theorem]\nfn goal(x: U32): x = x {\n    Refl\n}\n"
+    )
+    let ok: U32 = if elab_program_lowered_theorems(source) is
+        Err(_) { 0u32 }
+        Ok(ProgramElab::PElab(sigs, reduced, defs, ctors, enums)) {
+            let roots: List[String] = Cons("goal", Nil)
+            let c1 = both_reject_metadata(
+                corrupt_sig_types(10000u32, sigs),
+                reduced,
+                defs,
+                ctors,
+                enums,
+                roots
+            )
+            let c2 = both_reject_metadata(
+                sigs,
+                reduced,
+                corrupt_def_types(10000u32, defs),
+                ctors,
+                enums,
+                roots
+            )
+            let c3 = both_reject_metadata(
+                sigs,
+                reduced,
+                defs,
+                corrupt_ctor_owner(10000u32, ctors),
+                enums,
+                roots
+            )
+            let c4 = both_reject_metadata(
+                sigs,
+                reduced,
+                defs,
+                corrupt_ctor_index(10000u32, ctors),
+                enums,
+                roots
+            )
+            let c5 = both_reject_metadata(
+                sigs,
+                reduced,
+                defs,
+                corrupt_ctor_params(10000u32, ctors),
+                enums,
+                roots
+            )
+            let c6 = both_reject_metadata(
+                sigs,
+                reduced,
+                defs,
+                corrupt_ctor_fields(10000u32, ctors),
+                enums,
+                roots
+            )
+            let c7 = both_reject_metadata(
+                sigs,
+                reduced,
+                defs,
+                corrupt_ctor_type(10000u32, ctors),
+                enums,
+                roots
+            )
+            let c8 = both_reject_metadata(
+                sigs,
+                reduced,
+                defs,
+                Nil,
+                enums,
+                roots
+            )
+            let c9 = both_reject_metadata(
+                sigs,
+                reduced,
+                defs,
+                ctors,
+                corrupt_enum_stored_name(10000u32, enums),
+                roots
+            )
+            let c10 = both_reject_metadata(
+                sigs,
+                reduced,
+                defs,
+                ctors,
+                corrupt_enum_flag(10000u32, enums),
+                roots
+            )
+            let c11 = both_reject_metadata(
+                sigs,
+                reduced,
+                defs,
+                ctors,
+                corrupt_enum_meta_owner(10000u32, enums),
+                roots
+            )
+            let c12 = both_reject_metadata(
+                sigs,
+                reduced,
+                defs,
+                ctors,
+                corrupt_enum_meta_index(10000u32, enums),
+                roots
+            )
+            let c13 = both_reject_metadata(
+                sigs.append(sigs),
+                reduced,
+                defs,
+                ctors,
+                enums,
+                roots
+            )
+            let c14 = both_reject_metadata(
+                sigs,
+                reduced,
+                defs.append(defs),
+                ctors,
+                enums,
+                roots
+            )
+            let c15 = both_reject_metadata(
+                sigs,
+                reduced,
+                Nil,
+                ctors,
+                enums,
+                roots
+            )
+            let c16 = both_reject_metadata(
+                sigs,
+                reduced,
+                defs,
+                ctors.append(ctors),
+                enums,
+                roots
+            )
+            let c17 = both_reject_metadata(
+                sigs,
+                reduced,
+                defs,
+                ctors,
+                enums.append(enums),
+                roots
+            )
+            let c18 = both_reject_metadata(
+                sigs,
+                reduced,
+                defs,
+                ctors,
+                enums,
+                Cons("missing", Nil)
+            )
+            let c19 = both_reject_metadata(
+                sigs,
+                reduced,
+                defs,
+                ctors,
+                enums,
+                Cons("goal", Cons("goal", Nil))
+            )
+            if c1 == 1u32 {
+                if c2 == 1u32 {
+                    if c3 == 1u32 {
+                        if c4 == 1u32 {
+                            if c5 == 1u32 {
+                                if c6 == 1u32 {
+                                    if c7 == 1u32 {
+                                        if c8 == 1u32 {
+                                            if c9 == 1u32 {
+                                                if c10 == 1u32 {
+                                                    if c11 == 1u32 {
+                                                        if c12 == 1u32 {
+                                                            if c13 == 1u32 {
+                                                                if c14 == 1u32 {
+                                                                    if c15 == 1u32 {
+                                                                        if c16 == 1u32 {
+                                                                            if c17 == 1u32 {
+                                                                                if c18 == 1u32 {
+                                                                                    c19
+                                                                                } else { 18u32 }
+                                                                            } else { 17u32 }
+                                                                        } else { 16u32 }
+                                                                    } else { 15u32 }
+                                                                } else { 14u32 }
+                                                            } else { 13u32 }
+                                                        } else { 12u32 }
+                                                    } else { 11u32 }
+                                                } else { 10u32 }
+                                            } else { 9u32 }
+                                        } else { 8u32 }
+                                    } else { 7u32 }
+                                } else { 6u32 }
+                            } else { 5u32 }
+                        } else { 4u32 }
+                    } else { 3u32 }
+                } else { 2u32 }
+            } else { 1u32 }
+        }
+    else { 0u32 }
+    assert_eq(ok, 1u32)
+}
+
+#[test]
+fn check_independent_recheck_non_prop_root_rejects(): Result[Unit, TestFailure] {
+    let source = (
+        b"fn helper(x: U32): U32 {\n    x\n}\n\n#[theorem]\nfn goal(x: U32): x = x {\n    Refl\n}\n"
+    )
+    let rejected: U32 = if elab_program_lowered_theorems(source) is
+        Ok(program) {
+            if super::recheck_independent::recheck_with_theorems(
+                program,
+                Cons("helper", Nil)
+            ) is
+                Err(_) { 1u32 } else { 0u32 }
+        }
+    else {
+        0u32
+    }
+    assert_eq(rejected, 1u32)
+}
+
+
+#[test]
+fn check_generic_function_variable_equality(): Result[Unit, TestFailure] {
+    let source = (
+        b"fn wrap[T: Type](x: T): Option[T] { Some(x) }\n#[theorem]\nfn wrap_refl[T: Type](x: T): wrap(x) = Some(x) {\n    Refl\n}\n"
+    )
+    let ok: U32 = if elab_program_lowered_theorems(source) is
+        Err(_) { 0u32 }
+        Ok(ProgramElab::PElab(sigs, reduced, defs, ctors, enums)) {
+            let roots: List[String] = Cons("wrap_refl", Nil)
+            if super::recheck_independent::recheck_with_theorems(
+                ProgramElab::PElab(sigs, reduced, defs, ctors, enums),
+                roots
+            ) is
+                Ok(_) {
+                    if super::recheck::recheck_with_theorems(
+                        ProgramElab::PElab(sigs, reduced, defs, ctors, enums),
+                        roots
+                    ) is
+                        Ok(_) { 1u32 } else { 0u32 }
+                }
+                Err(_) { 0u32 }
         }
     else {
         0u32
