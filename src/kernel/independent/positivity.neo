@@ -54,10 +54,12 @@ pub fn contains_enum(name: String, tm: Tm): Bool {
         }
 }
 
-/// Constructor result indices must not mention the enum being defined.
 pub fn check_index(name: String, tm: Tm): Result[Unit, PositivityError] {
     if contains_enum(name, tm) { Err(PositivityError::Nested) } else { Ok(Unit) }
 }
+
+// Trees are walked with an explicit worklist so positivity and occurrence
+// checks share the same traversal shape without deeply nested recursion.
 
 pub fn check_field_domain(name: String, dom: Tm): Result[Unit, PositivityError] {
     if dom is
@@ -77,18 +79,6 @@ pub fn check_field_domain(name: String, dom: Tm): Result[Unit, PositivityError] 
                 check_field_domain(name, cod)
             }
         }
-        Tm::Var(_) { Ok(Unit) }
-        Tm::Const(_) { Ok(Unit) }
-        Tm::Ty(_) { Ok(Unit) }
-        Tm::PropTy { Ok(Unit) }
-        Tm::NatLit(_) { Ok(Unit) }
-        Tm::TNil { Ok(Unit) }
-        Tm::TCons(_, _) {
-            if contains_enum(name, dom) { Err(PositivityError::Nested) } else { Ok(Unit) }
-        }
-        Tm::Ctor(_, _, _) {
-            if contains_enum(name, dom) { Err(PositivityError::Nested) } else { Ok(Unit) }
-        }
         Tm::Lam(_, inner_dom, body) {
             if contains_enum(name, inner_dom) {
                 Err(PositivityError::Negative)
@@ -96,23 +86,7 @@ pub fn check_field_domain(name: String, dom: Tm): Result[Unit, PositivityError] 
                 check_field_domain(name, body)
             }
         }
-        Tm::App(_, _) {
-            if contains_enum(name, dom) { Err(PositivityError::Nested) } else { Ok(Unit) }
-        }
-        Tm::Match(_, _) {
-            if contains_enum(name, dom) { Err(PositivityError::Nested) } else { Ok(Unit) }
-        }
-        Tm::TBrNil { Ok(Unit) }
-        Tm::TBrCons(_, _, _, _) {
-            if contains_enum(name, dom) { Err(PositivityError::Nested) } else { Ok(Unit) }
-        }
-        Tm::Eq(_, _) {
-            if contains_enum(name, dom) { Err(PositivityError::Nested) } else { Ok(Unit) }
-        }
-        Tm::ReflTm(_) {
-            if contains_enum(name, dom) { Err(PositivityError::Nested) } else { Ok(Unit) }
-        }
-        Tm::J(_, _, _, _, _, _) {
+        else {
             if contains_enum(name, dom) { Err(PositivityError::Nested) } else { Ok(Unit) }
         }
 }
@@ -179,126 +153,89 @@ pub fn check_normalized_index(
         }
 }
 
-/// Whether a normalized field type still contains an application of a
-/// type-valued global function. Such an application could not be unfolded
-/// with the available globals, so its positivity cannot be established.
+fn is_type_family(globals: fn(String) -> Option[EnumInfo], name: String): Bool {
+    if globals(name) is
+        Some(EnumInfo::FnData(_, _, _)) {
+            if kernel::independent::type_sort::function_result_sort(1000u32, globals, name) is
+                Some(_) { True } else { False }
+        }
+        else { False }
+}
+
+fn family_walk(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    work: List[Tm]
+): Bool {
+    if fuel == 0u32 {
+        True
+    } else if work is
+        Nil { False }
+        Cons(tm, rest) {
+            if tm is
+                Tm::Var(_) { family_walk(fuel - 1u32, globals, rest) }
+                Tm::Const(name) {
+                    if is_type_family(globals, name) {
+                        True
+                    } else {
+                        family_walk(fuel - 1u32, globals, rest)
+                    }
+                }
+                Tm::Ty(_) { family_walk(fuel - 1u32, globals, rest) }
+                Tm::PropTy { family_walk(fuel - 1u32, globals, rest) }
+                Tm::NatLit(_) { family_walk(fuel - 1u32, globals, rest) }
+                Tm::TNil { family_walk(fuel - 1u32, globals, rest) }
+                Tm::TBrNil { family_walk(fuel - 1u32, globals, rest) }
+                Tm::TCons(head, tail) {
+                    family_walk(fuel - 1u32, globals, Cons(head, Cons(tail, rest)))
+                }
+                Tm::Ind(name, args) {
+                    if is_type_family(globals, name) {
+                        True
+                    } else {
+                        family_walk(fuel - 1u32, globals, Cons(args, rest))
+                    }
+                }
+                Tm::Ctor(_, _, args) {
+                    family_walk(fuel - 1u32, globals, Cons(args, rest))
+                }
+                Tm::Pi(_, dom, cod) {
+                    family_walk(fuel - 1u32, globals, Cons(dom, Cons(cod, rest)))
+                }
+                Tm::Lam(_, dom, body) {
+                    family_walk(fuel - 1u32, globals, Cons(dom, Cons(body, rest)))
+                }
+                Tm::App(f, a) {
+                    family_walk(fuel - 1u32, globals, Cons(f, Cons(a, rest)))
+                }
+                Tm::Match(scrut, branches) {
+                    family_walk(fuel - 1u32, globals, Cons(scrut, Cons(branches, rest)))
+                }
+                Tm::TBrCons(_, _, body, more) {
+                    family_walk(fuel - 1u32, globals, Cons(body, Cons(more, rest)))
+                }
+                Tm::Eq(lhs, rhs) {
+                    family_walk(fuel - 1u32, globals, Cons(lhs, Cons(rhs, rest)))
+                }
+                Tm::ReflTm(value) {
+                    family_walk(fuel - 1u32, globals, Cons(value, rest))
+                }
+                Tm::J(a, b, c, d, e, f) {
+                    family_walk(
+                        fuel - 1u32,
+                        globals,
+                        Cons(a, Cons(b, Cons(c, Cons(d, Cons(e, Cons(f, rest))))))
+                    )
+                }
+        }
+}
+
 pub fn has_unresolved_type_family(
     fuel: U32,
     globals: fn(String) -> Option[EnumInfo],
     tm: Tm
 ): Bool {
-    if fuel == 0u32 {
-        True
-    } else if tm is
-        Tm::Var(_) { False }
-        Tm::Const(name) {
-            if globals(name) is
-                Some(EnumInfo::FnData(_, _, _)) {
-                    if kernel::independent::type_sort::function_result_sort(
-                        1000u32,
-                        globals,
-                        name
-                    ) is
-                        Some(_) { True } else { False }
-                }
-                else {
-                    False
-                }
-        }
-        Tm::Ty(_) { False }
-        Tm::PropTy { False }
-        Tm::NatLit(_) { False }
-        Tm::TNil { False }
-        Tm::TBrNil { False }
-        Tm::TCons(head, tail) {
-            if has_unresolved_type_family(fuel - 1u32, globals, head) {
-                True
-            } else {
-                has_unresolved_type_family(fuel - 1u32, globals, tail)
-            }
-        }
-        Tm::Ind(name, args) {
-            if globals(name) is
-                Some(EnumInfo::FnData(_, _, _)) {
-                    if kernel::independent::type_sort::function_result_sort(
-                        1000u32,
-                        globals,
-                        name
-                    ) is
-                        Some(_) {
-                            True
-                        }
-                        else {
-                            has_unresolved_type_family(fuel - 1u32, globals, args)
-                        }
-                }
-                else {
-                    has_unresolved_type_family(fuel - 1u32, globals, args)
-                }
-        }
-        Tm::Ctor(_, _, args) {
-            has_unresolved_type_family(fuel - 1u32, globals, args)
-        }
-        Tm::Pi(_, dom, cod) {
-            if has_unresolved_type_family(fuel - 1u32, globals, dom) {
-                True
-            } else {
-                has_unresolved_type_family(fuel - 1u32, globals, cod)
-            }
-        }
-        Tm::Lam(_, dom, body) {
-            if has_unresolved_type_family(fuel - 1u32, globals, dom) {
-                True
-            } else {
-                has_unresolved_type_family(fuel - 1u32, globals, body)
-            }
-        }
-        Tm::App(f, a) {
-            if has_unresolved_type_family(fuel - 1u32, globals, f) {
-                True
-            } else {
-                has_unresolved_type_family(fuel - 1u32, globals, a)
-            }
-        }
-        Tm::Match(scrut, branches) {
-            if has_unresolved_type_family(fuel - 1u32, globals, scrut) {
-                True
-            } else {
-                has_unresolved_type_family(fuel - 1u32, globals, branches)
-            }
-        }
-        Tm::TBrCons(_, _, body, rest) {
-            if has_unresolved_type_family(fuel - 1u32, globals, body) {
-                True
-            } else {
-                has_unresolved_type_family(fuel - 1u32, globals, rest)
-            }
-        }
-        Tm::Eq(lhs, rhs) {
-            if has_unresolved_type_family(fuel - 1u32, globals, lhs) {
-                True
-            } else {
-                has_unresolved_type_family(fuel - 1u32, globals, rhs)
-            }
-        }
-        Tm::ReflTm(value) {
-            has_unresolved_type_family(fuel - 1u32, globals, value)
-        }
-        Tm::J(a, b, c, d, e, f) {
-            if has_unresolved_type_family(fuel - 1u32, globals, a) {
-                True
-            } else if has_unresolved_type_family(fuel - 1u32, globals, b) {
-                True
-            } else if has_unresolved_type_family(fuel - 1u32, globals, c) {
-                True
-            } else if has_unresolved_type_family(fuel - 1u32, globals, d) {
-                True
-            } else if has_unresolved_type_family(fuel - 1u32, globals, e) {
-                True
-            } else {
-                has_unresolved_type_family(fuel - 1u32, globals, f)
-            }
-        }
+    family_walk(fuel, globals, Cons(tm, Nil))
 }
 
 pub fn check_ctor_positivity(name: String, ty: Tm): Result[Unit, PositivityError] {
@@ -308,23 +245,7 @@ pub fn check_ctor_positivity(name: String, ty: Tm): Result[Unit, PositivityError
                 Ok(Unit) { check_ctor_positivity(name, cod) }
                 Err(e) { Err(e) }
         }
-        Tm::Var(_) { Ok(Unit) }
-        Tm::Const(_) { Ok(Unit) }
-        Tm::Ty(_) { Ok(Unit) }
-        Tm::PropTy { Ok(Unit) }
-        Tm::TNil { Ok(Unit) }
-        Tm::TCons(_, _) { Ok(Unit) }
-        Tm::Ind(_, _) { Ok(Unit) }
-        Tm::Ctor(_, _, _) { Ok(Unit) }
-        Tm::Lam(_, _, _) { Ok(Unit) }
-        Tm::App(_, _) { Ok(Unit) }
-        Tm::Match(_, _) { Ok(Unit) }
-        Tm::TBrNil { Ok(Unit) }
-        Tm::TBrCons(_, _, _, _) { Ok(Unit) }
-        Tm::Eq(_, _) { Ok(Unit) }
-        Tm::ReflTm(_) { Ok(Unit) }
-        Tm::J(_, _, _, _, _, _) { Ok(Unit) }
-        Tm::NatLit(_) { Ok(Unit) }
+        else { Ok(Unit) }
 }
 
 pub fn check_ctors_positivity(name: String, ctors: CtorList): Result[Unit, PositivityError] {
@@ -345,6 +266,5 @@ pub fn check_positivity(
         Some(EnumInfo::EnumData(_, _, _, _, ctors)) {
             check_ctors_positivity(name, ctors)
         }
-        Some(EnumInfo::FnData(_, _, _)) { Err(PositivityError::Unknown) }
-        None { Err(PositivityError::Unknown) }
+        else { Err(PositivityError::Unknown) }
 }

@@ -1,5 +1,6 @@
 // Globals-aware evaluation used when a definition body needs to reduce a
-// match scrutininee that itself calls a top-level function.
+// match scrutininee that itself calls a top-level function.  Global unfolding
+// and evaluation are defined independently over the independent data model.
 
 use super::types::EnumInfo
 use super::types::KernelError
@@ -13,48 +14,20 @@ fn is_refl_value(value: Val): Bool {
         Val::VCtor(name, index, args) {
             if name == "Refl" {
                 if index == 0u32 {
-                    if args is
-                        Val::VCons(_, Val::VNil) { True }
-                        Val::VNil { False }
-                        Val::VCons(_, _) { False }
-                        Val::VVar(_) { False }
-                        Val::VConst(_) { False }
-                        Val::VType(_) { False }
-                        Val::VProp { False }
-                        Val::VInd(_, _) { False }
-                        Val::VCtor(_, _, _) { False }
-                        Val::VPi(_, _, _, _) { False }
-                        Val::VLam(_, _, _, _) { False }
-                        Val::VApp(_, _) { False }
-                        Val::VError(_) { False }
-                    else { False }
-                } else {
-                    False
-                }
-            } else {
-                False
-            }
+                    if args is Val::VCons(_, Val::VNil) { True } else { False }
+                } else { False }
+            } else { False }
         }
-        Val::VNil { False }
-        Val::VCons(_, _) { False }
-        Val::VVar(_) { False }
-        Val::VConst(_) { False }
-        Val::VType(_) { False }
-        Val::VProp { False }
-        Val::VInd(_, _) { False }
-        Val::VApp(_, _) { False }
-        Val::VPi(_, _, _, _) { False }
-        Val::VLam(_, _, _, _) { False }
-        Val::VError(_) { False }
+        else { False }
 }
 
 fn nat_value(fuel: U32, count: U32, acc: Val): Val {
-    if fuel == 0u32 {
-        acc
-    } else if count == 0u32 {
-        acc
-    } else {
-        nat_value(fuel - 1u32, count - 1u32, Val::VCtor("Nat", 1u32, Val::VCons(acc, Val::VNil)))
+    if fuel == 0u32 { acc } else if count == 0u32 { acc } else {
+        nat_value(
+            fuel - 1u32,
+            count - 1u32,
+            Val::VCtor("Nat", 1u32, Val::VCons(acc, Val::VNil))
+        )
     }
 }
 
@@ -62,40 +35,21 @@ fn global_spine(fuel: U32, value: Val, acc: List[Val]): IGlobalSpine {
     if fuel == 0u32 {
         IGlobalSpine::GSp(value, acc)
     } else if value is
-        Val::VApp(f, a) {
-            global_spine(fuel - 1u32, f, Cons(a, acc))
-        }
-    else {
-        IGlobalSpine::GSp(value, acc)
-    }
+        Val::VApp(f, a) { global_spine(fuel - 1u32, f, Cons(a, acc)) }
+        else { IGlobalSpine::GSp(value, acc) }
 }
 
 fn tm_pi_arity(fuel: U32, ty: Tm): U32 {
-    if fuel == 0u32 {
-        0u32
-    } else if ty is
-        Tm::Pi(_, _, cod) {
-            1u32 + tm_pi_arity(fuel - 1u32, cod)
-        }
-    else {
-        0u32
-    }
+    if fuel == 0u32 { 0u32 } else if ty is
+        Tm::Pi(_, _, cod) { 1u32 + tm_pi_arity(fuel - 1u32, cod) }
+        else { 0u32 }
 }
 
 fn chain_list(fuel: U32, value: Val): List[Val] {
     if fuel == 0u32 { Nil } else if value is
         Val::VNil { Nil }
         Val::VCons(head, tail) { Cons(head, chain_list(fuel - 1u32, tail)) }
-        Val::VVar(_) { Nil }
-        Val::VConst(_) { Nil }
-        Val::VType(_) { Nil }
-        Val::VProp { Nil }
-        Val::VInd(_, _) { Nil }
-        Val::VCtor(_, _, _) { Nil }
-        Val::VPi(_, _, _, _) { Nil }
-        Val::VLam(_, _, _, _) { Nil }
-        Val::VApp(_, _) { Nil }
-        Val::VError(_) { Nil }
+        else { Nil }
 }
 
 fn list_len(fuel: U32, values: List[Val]): U32 {
@@ -136,14 +90,26 @@ fn list_chain(fuel: U32, values: List[Val]): Val {
         Cons(value, rest) { Val::VCons(value, list_chain(fuel - 1u32, rest)) }
 }
 
+fn chain_of_used(fuel: U32, args: List[Val], arity: U32): Val {
+    let rev = list_take(fuel, args, arity, Nil)
+    let used = list_reverse(fuel, rev, Nil)
+    list_chain(fuel, used)
+}
+
+fn env_for_used(fuel: U32, args: List[Val], arity: U32): Val {
+    kernel::independent::apply::env_extend_list(
+        fuel,
+        Val::VNil,
+        chain_of_used(fuel, args, arity)
+    )
+}
+
 fn apply_rest(fuel: U32, value: Val, rest: List[Val]): Val {
     if fuel == 0u32 { value } else if rest is
         Nil { value }
         Cons(arg, more) {
             if kernel::independent::apply::apply_val(10000u32, value, arg) is
-                Ok(next) {
-                    apply_rest(fuel - 1u32, next, more)
-                }
+                Ok(next) { apply_rest(fuel - 1u32, next, more) }
                 Err(_) { value }
         }
 }
@@ -161,19 +127,9 @@ pub fn whnf_global(fuel: U32, globals: fn(String) -> Option[EnumInfo], value: Va
                                 Some(EnumInfo::FnData(ty, body, _)) {
                                     let arity = tm_pi_arity(1000u32, ty)
                                     if list_len(1000u32, args) >= arity {
-                                        let used_rev = list_take(1000u32, args, arity, Nil)
-                                        let used = list_reverse(1000u32, used_rev, Nil)
                                         let rest = list_drop(1000u32, args, arity)
-                                        if eval_global(
-                                            fuel - 1u32,
-                                            globals,
-                                            kernel::independent::apply::env_extend_list(
-                                                10000u32,
-                                                Val::VNil,
-                                                list_chain(10000u32, used)
-                                            ),
-                                            body
-                                        ) is
+                                        let env = env_for_used(10000u32, args, arity)
+                                        if eval_global(fuel - 1u32, globals, env, body) is
                                             Ok(next) {
                                                 whnf_global(
                                                     fuel - 1u32,
@@ -192,9 +148,10 @@ pub fn whnf_global(fuel: U32, globals: fn(String) -> Option[EnumInfo], value: Va
                                                             Some(_) {
                                                                 Val::VInd(
                                                                     name,
-                                                                    list_chain(
+                                                                    chain_of_used(
                                                                         1000u32,
-                                                                        used
+                                                                        args,
+                                                                        arity
                                                                     )
                                                                 )
                                                             }
@@ -207,32 +164,24 @@ pub fn whnf_global(fuel: U32, globals: fn(String) -> Option[EnumInfo], value: Va
                                         value
                                     }
                                 }
-                                Some(EnumInfo::EnumData(_, _, _, _, _)) { value }
-                                None { value }
+                                else { value }
                         }
-                    else {
-                        value
-                    }
+                        else { value }
                 }
-            else {
-                value
-            }
+                else { value }
         }
         Val::VConst(name) {
             if globals(name) is
                 Some(EnumInfo::FnData(ty, body, _)) {
                     if tm_pi_arity(1000u32, ty) == 0u32 {
                         if eval_global(fuel - 1u32, globals, Val::VNil, body) is
-                            Ok(next) {
-                                whnf_global(fuel - 1u32, globals, next)
-                            }
+                            Ok(next) { whnf_global(fuel - 1u32, globals, next) }
                             Err(_) { value }
                     } else {
                         value
                     }
                 }
-                Some(EnumInfo::EnumData(_, _, _, _, _)) { value }
-                None { value }
+                else { value }
         }
         Val::VInd(name, args) {
             if globals(name) is
@@ -240,19 +189,9 @@ pub fn whnf_global(fuel: U32, globals: fn(String) -> Option[EnumInfo], value: Va
                     let arity = tm_pi_arity(1000u32, ty)
                     let arg_list = chain_list(1000u32, args)
                     if list_len(1000u32, arg_list) >= arity {
-                        let used_rev = list_take(1000u32, arg_list, arity, Nil)
-                        let used = list_reverse(1000u32, used_rev, Nil)
                         let rest = list_drop(1000u32, arg_list, arity)
-                        if eval_global(
-                            fuel - 1u32,
-                            globals,
-                            kernel::independent::apply::env_extend_list(
-                                10000u32,
-                                Val::VNil,
-                                list_chain(10000u32, used)
-                            ),
-                            body
-                        ) is
+                        let env = env_for_used(10000u32, arg_list, arity)
+                        if eval_global(fuel - 1u32, globals, env, body) is
                             Ok(next) {
                                 whnf_global(
                                     fuel - 1u32,
@@ -265,21 +204,9 @@ pub fn whnf_global(fuel: U32, globals: fn(String) -> Option[EnumInfo], value: Va
                         value
                     }
                 }
-                Some(EnumInfo::EnumData(_, _, _, _, _)) { value }
-                None { value }
+                else { value }
         }
-        Val::VNil { value }
-        Val::VCons(_, _) { value }
-        Val::VVar(_) { value }
-        Val::VType(_) { value }
-        Val::VProp { value }
-        Val::VCtor(_, _, _) { value }
-        Val::VPi(_, _, _, _) { value }
-        Val::VLam(_, _, _, _) { value }
-        Val::VError(_) { value }
-    else {
-        value
-    }
+        else { value }
 }
 
 fn eval_branch(
@@ -292,25 +219,38 @@ fn eval_branch(
 ): Result[Val, KernelError] {
     if fuel == 0u32 {
         Err(KernelError::OutOfFuel)
-    } else if kernel::independent::apply::branch_at(
-        branches,
-        index
-    ) is
+    } else if kernel::independent::apply::branch_at(branches, index) is
         kernel::independent::types::BranchLookup::BSome(binders, body) {
-            if kernel::independent::apply::env_extend_fields(
-                fuel - 1u32,
-                env,
-                args,
-                binders
-            ) is
+            if kernel::independent::apply::env_extend_fields(fuel - 1u32, env, args, binders) is
                 Some(branch_env) {
                     eval_global(fuel - 1u32, globals, branch_env, body)
                 }
                 None { Err(KernelError::BadBranch) }
         }
-    else {
-        Err(KernelError::Unsupported)
-    }
+        else { Err(KernelError::Unsupported) }
+}
+
+fn prim_j_value(
+    ty: Val,
+    lhs: Val,
+    rhs: Val,
+    proof: Val,
+    motive: Val,
+    refl_case: Val
+): Val {
+    Val::VApp(
+        Val::VApp(
+            Val::VApp(
+                Val::VApp(
+                    Val::VApp(Val::VApp(Val::VConst("prim:J"), ty), lhs),
+                    rhs
+                ),
+                proof
+            ),
+            motive
+        ),
+        refl_case
+    )
 }
 
 pub fn eval_global(
@@ -319,18 +259,18 @@ pub fn eval_global(
     env: Val,
     tm: Tm
 ): Result[Val, KernelError] {
-    if fuel == 0u32 { Err(KernelError::OutOfFuel) } else if tm is
+    if fuel == 0u32 {
+        Err(KernelError::OutOfFuel)
+    } else if tm is
         Tm::TNil { Ok(Val::VNil) }
         Tm::TCons(head, tail) {
             if eval_global(fuel - 1u32, globals, env, head) is
+                Err(e) { Err(e) }
                 Ok(vhead) {
                     if eval_global(fuel - 1u32, globals, env, tail) is
-                        Ok(vtail) {
-                            Ok(Val::VCons(vhead, vtail))
-                        }
                         Err(e) { Err(e) }
+                        Ok(vtail) { Ok(Val::VCons(vhead, vtail)) }
                 }
-                Err(e) { Err(e) }
         }
         Tm::Var(index) { Ok(kernel::independent::env::env_lookup(fuel - 1u32, env, index)) }
         Tm::Const(name) { Ok(Val::VConst(name)) }
@@ -338,100 +278,119 @@ pub fn eval_global(
         Tm::PropTy { Ok(Val::VProp) }
         Tm::Ind(name, args) {
             if eval_global(fuel - 1u32, globals, env, args) is
-                Ok(vargs) { Ok(Val::VInd(name, vargs)) }
                 Err(e) { Err(e) }
+                Ok(vargs) { Ok(Val::VInd(name, vargs)) }
         }
         Tm::Ctor(name, index, args) {
             if eval_global(fuel - 1u32, globals, env, args) is
-                Ok(vargs) {
-                    Ok(Val::VCtor(name, index, vargs))
-                }
                 Err(e) { Err(e) }
+                Ok(vargs) { Ok(Val::VCtor(name, index, vargs)) }
         }
         Tm::Pi(name, dom, cod) {
             if eval_global(fuel - 1u32, globals, env, dom) is
-                Ok(vdom) {
-                    Ok(Val::VPi(name, vdom, cod, env))
-                }
                 Err(e) { Err(e) }
+                Ok(vdom) { Ok(Val::VPi(name, vdom, cod, env)) }
         }
         Tm::Lam(name, dom, body) {
             if eval_global(fuel - 1u32, globals, env, dom) is
-                Ok(vdom) {
-                    Ok(Val::VLam(name, vdom, body, env))
-                }
                 Err(e) { Err(e) }
+                Ok(vdom) { Ok(Val::VLam(name, vdom, body, env)) }
         }
-        Tm::App(f, a) {
+        Tm::App(f, arg) {
             if eval_global(fuel - 1u32, globals, env, f) is
-                Ok(Val::VLam(_, _, body, closure_env)) {
-                    if eval_global(fuel - 1u32, globals, env, a) is
-                        Ok(value) {
-                            eval_global(
-                                fuel - 1u32,
-                                globals,
-                                kernel::independent::env::env_ext(closure_env, value),
-                                body
-                            )
-                        }
-                        Err(e) { Err(e) }
-                }
-                Ok(Val::VError(e)) { Err(e) }
-                Ok(neutral) {
-                    if eval_global(fuel - 1u32, globals, env, a) is
-                        Ok(value) {
-                            let rv = whnf_global(fuel - 1u32, globals, value)
-                            Ok(kernel::independent::env::apply_prim(1000u32, neutral, rv))
-                        }
-                        Err(e) { Err(e) }
-                }
                 Err(e) { Err(e) }
+                Ok(fun_val) {
+                    if fun_val is
+                        Val::VLam(_, _, body, closure_env) {
+                            if eval_global(fuel - 1u32, globals, env, arg) is
+                                Err(e) { Err(e) }
+                                Ok(value) {
+                                    eval_global(
+                                        fuel - 1u32,
+                                        globals,
+                                        kernel::independent::env::env_ext(closure_env, value),
+                                        body
+                                    )
+                                }
+                        }
+                        Val::VError(e) { Err(e) }
+                        else {
+                            if eval_global(fuel - 1u32, globals, env, arg) is
+                                Err(e) { Err(e) }
+                                Ok(value) {
+                                    let reduced = whnf_global(fuel - 1u32, globals, value)
+                                    Ok(
+                                        kernel::independent::primitives::apply_prim(
+                                            1000u32,
+                                            fun_val,
+                                            reduced
+                                        )
+                                    )
+                                }
+                        }
+                }
         }
         Tm::Match(scrut, branches) {
             if eval_global(fuel - 1u32, globals, env, scrut) is
+                Err(e) { Err(e) }
                 Ok(vscrut) {
                     let reduced = whnf_global(fuel - 1u32, globals, vscrut)
                     if reduced is
                         Val::VCtor(_, index, args) {
-                            eval_branch(fuel - 1u32, globals, env, branches, index, args)
+                            eval_branch(
+                                fuel - 1u32,
+                                globals,
+                                env,
+                                branches,
+                                index,
+                                args
+                            )
                         }
                         Val::VError(e) { Err(e) }
-                    else { Err(KernelError::Unsupported) }
+                        else { Err(KernelError::Unsupported) }
                 }
-                Err(e) { Err(e) }
         }
         Tm::TBrNil { Err(KernelError::Unsupported) }
         Tm::TBrCons(_, _, _, _) { Err(KernelError::Unsupported) }
         Tm::Eq(lhs, rhs) {
             if eval_global(fuel - 1u32, globals, env, lhs) is
-                Ok(vlhs) {
-                    if eval_global(fuel - 1u32, globals, env, rhs) is
-                        Ok(vrhs) {
-                            Ok(Val::VInd("Eq", Val::VCons(vlhs, Val::VCons(vrhs, Val::VNil))))
-                        }
-                        Err(e) { Err(e) }
-                }
                 Err(e) { Err(e) }
+                Ok(left) {
+                    if eval_global(fuel - 1u32, globals, env, rhs) is
+                        Err(e) { Err(e) }
+                        Ok(right) {
+                            Ok(
+                                Val::VInd(
+                                    "Eq",
+                                    Val::VCons(left, Val::VCons(right, Val::VNil))
+                                )
+                            )
+                        }
+                }
         }
-        Tm::NatLit(value) { Ok(nat_value(1000u32, value, Val::VCtor("Nat", 0u32, Val::VNil))) }
+        Tm::NatLit(value) {
+            Ok(nat_value(1000u32, value, Val::VCtor("Nat", 0u32, Val::VNil)))
+        }
         Tm::ReflTm(value) {
             if eval_global(fuel - 1u32, globals, env, value) is
-                Ok(v) {
-                    Ok(Val::VCtor("Refl", 0u32, Val::VCons(v, Val::VNil)))
-                }
                 Err(e) { Err(e) }
+                Ok(v) { Ok(Val::VCtor("Refl", 0u32, Val::VCons(v, Val::VNil))) }
         }
         Tm::J(ty, lhs, rhs, proof, motive, refl_case) {
             if eval_global(fuel - 1u32, globals, env, proof) is
+                Err(e) { Err(e) }
                 Ok(proof_val) {
                     if is_refl_value(proof_val) {
                         eval_global(fuel - 1u32, globals, env, refl_case)
                     } else {
                         if eval_global(fuel - 1u32, globals, env, ty) is
+                            Err(e) { Err(e) }
                             Ok(vty) {
                                 if eval_global(fuel - 1u32, globals, env, lhs) is
+                                    Err(e) { Err(e) }
                                     Ok(vlhs) {
                                         if eval_global(fuel - 1u32, globals, env, rhs) is
+                                            Err(e) { Err(e) }
                                             Ok(vrhs) {
                                                 if eval_global(
                                                     fuel - 1u32,
@@ -439,6 +398,7 @@ pub fn eval_global(
                                                     env,
                                                     motive
                                                 ) is
+                                                    Err(e) { Err(e) }
                                                     Ok(vmotive) {
                                                         if eval_global(
                                                             fuel - 1u32,
@@ -446,42 +406,24 @@ pub fn eval_global(
                                                             env,
                                                             refl_case
                                                         ) is
+                                                            Err(e) { Err(e) }
                                                             Ok(vrefl) {
                                                                 Ok(
-                                                                    Val::VApp(
-                                                                        Val::VApp(
-                                                                            Val::VApp(
-                                                                                Val::VApp(
-                                                                                    Val::VApp(
-                                                                                        Val::VApp(
-                                                                                            Val::VConst(
-                                                                                                "prim:J"
-                                                                                            ),
-                                                                                            vty
-                                                                                        ),
-                                                                                        vlhs
-                                                                                    ),
-                                                                                    vrhs
-                                                                                ),
-                                                                                proof_val
-                                                                            ),
-                                                                            vmotive
-                                                                        ),
+                                                                    prim_j_value(
+                                                                        vty,
+                                                                        vlhs,
+                                                                        vrhs,
+                                                                        proof_val,
+                                                                        vmotive,
                                                                         vrefl
                                                                     )
                                                                 )
                                                             }
-                                                            Err(e) { Err(e) }
                                                     }
-                                                    Err(e) { Err(e) }
                                             }
-                                            Err(e) { Err(e) }
                                     }
-                                    Err(e) { Err(e) }
                             }
-                            Err(e) { Err(e) }
                     }
                 }
-                Err(e) { Err(e) }
         }
 }

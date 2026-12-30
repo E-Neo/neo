@@ -3,6 +3,41 @@ use super::types::KernelError
 use super::types::Tm
 use super::types::Val
 
+fn eval_ctx(fuel: U32, ctx: List[Val], tm: Tm): Result[Val, KernelError] {
+    kernel::independent::eval::eval(fuel, kernel::independent::apply::ctx_env(ctx), tm)
+}
+
+fn same_val(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    ctx: List[Val],
+    left: Val,
+    right: Val
+): Result[Bool, KernelError] {
+    kernel::independent::eval::conv(fuel, globals, kernel::independent::apply::ctx_len(ctx), left, right)
+}
+
+fn apply_ctx(fuel: U32, f: Val, arg: Val): Result[Val, KernelError] {
+    kernel::independent::apply::apply_val(fuel, f, arg)
+}
+
+fn eq_pair_value(lhs: Val, rhs: Val): Val {
+    Val::VInd("Eq", Val::VCons(lhs, Val::VCons(rhs, Val::VNil)))
+}
+
+fn check_equal(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    ctx: List[Val],
+    left: Val,
+    right: Val
+): Result[Unit, KernelError] {
+    if same_val(fuel, globals, ctx, left, right) is
+        Ok(True) { Ok(Unit) }
+        Ok(False) { Err(KernelError::TypeMismatch) }
+        Err(e) { Err(e) }
+}
+
 pub fn check(
     fuel: U32,
     globals: fn(String) -> Option[EnumInfo],
@@ -12,292 +47,152 @@ pub fn check(
 ): Result[Unit, KernelError] {
     if fuel == 0u32 {
         Err(KernelError::OutOfFuel)
-    } else {
-        if tm is
-            Tm::Lam(name, dom, body) {
-                if expected is
-                    Val::VPi(_, pdom, cod, env) {
-                        if kernel::independent::eval::eval(
-                            fuel - 1u32,
-                            kernel::independent::apply::ctx_env(ctx),
-                            dom
-                        ) is
-                            Ok(vdom) {
-                                if kernel::independent::eval::conv(
-                                    fuel - 1u32,
-                                    globals,
-                                    kernel::independent::apply::ctx_len(ctx),
-                                    vdom,
-                                    pdom
-                                ) is
-                                    Ok(True) {
-                                        if kernel::independent::eval::eval(
-                                            fuel - 1u32,
-                                            kernel::independent::env::env_ext(
-                                                env,
-                                                Val::VVar(kernel::independent::apply::ctx_len(ctx))
-                                            ),
-                                            cod
-                                        ) is
-                                            Ok(codv) {
-                                                check(
-                                                    fuel - 1u32,
-                                                    globals,
-                                                    Cons(pdom, ctx),
-                                                    body,
-                                                    codv
-                                                )
-                                            }
-                                            Err(e) { Err(e) }
-                                    }
-                                    Ok(False) { Err(KernelError::TypeMismatch) }
-                                    Err(e) { Err(e) }
-                            }
-                            Err(e) { Err(e) }
-                    }
-                    Val::VError(e) { Err(e) }
-                    Val::VNil { Err(KernelError::NotFunction) }
-                    Val::VCons(_, _) { Err(KernelError::NotFunction) }
-                    Val::VVar(_) { Err(KernelError::NotFunction) }
-                    Val::VConst(_) { Err(KernelError::NotFunction) }
-                    Val::VType(_) { Err(KernelError::NotFunction) }
-                    Val::VProp { Err(KernelError::NotFunction) }
-                    Val::VInd(_, _) { Err(KernelError::NotFunction) }
-                    Val::VCtor(_, _, _) { Err(KernelError::NotFunction) }
-                    Val::VLam(_, _, _, _) { Err(KernelError::NotFunction) }
-                    Val::VApp(_, _) { Err(KernelError::NotFunction) }
-            }
-            Tm::ReflTm(value) {
-                let normalized_expected = kernel::independent::eval::whnf(fuel - 1u32, globals, expected)
-                if normalized_expected is
-                    Val::VInd(name, Val::VCons(lhs, Val::VCons(rhs, Val::VNil))) {
-                        if name == "Eq" {
-                            if kernel::independent::eval::eval(
-                                fuel - 1u32,
-                                kernel::independent::apply::ctx_env(ctx),
-                                value
-                            ) is
-                                Ok(v) {
-                                    if kernel::independent::eval::conv(
+    } else if tm is
+        Tm::Lam(_, dom, body) {
+            if expected is
+                Val::VPi(_, pdom, cod, env) {
+                    if eval_ctx(fuel - 1u32, ctx, dom) is
+                        Err(e) { Err(e) }
+                        Ok(vdom) {
+                            if check_equal(fuel - 1u32, globals, ctx, vdom, pdom) is
+                                Err(e) { Err(e) }
+                                Ok(Unit) {
+                                    if kernel::independent::eval::eval(
                                         fuel - 1u32,
-                                        globals,
-                                        kernel::independent::apply::ctx_len(ctx),
-                                        v,
-                                        lhs
+                                        kernel::independent::env::env_ext(
+                                            env,
+                                            Val::VVar(kernel::independent::apply::ctx_len(ctx))
+                                        ),
+                                        cod
                                     ) is
-                                        Ok(True) {
-                                            if kernel::independent::eval::conv(
+                                        Err(e) { Err(e) }
+                                        Ok(codv) {
+                                            check(
                                                 fuel - 1u32,
                                                 globals,
-                                                kernel::independent::apply::ctx_len(ctx),
-                                                lhs,
-                                                rhs
-                                            ) is
-                                                Ok(True) {
-                                                    Ok(Unit)
-                                                }
-                                                Ok(False) { Err(KernelError::TypeMismatch) }
-                                                Err(e) { Err(e) }
+                                                Cons(pdom, ctx),
+                                                body,
+                                                codv
+                                            )
                                         }
-                                        Ok(False) { Err(KernelError::TypeMismatch) }
-                                        Err(e) { Err(e) }
                                 }
-                                Err(e) { Err(e) }
-                        } else {
-                            Err(KernelError::TypeMismatch)
                         }
-                    }
-                    Val::VInd(_, _) { Err(KernelError::TypeMismatch) }
-                    Val::VNil { Err(KernelError::TypeMismatch) }
-                    Val::VCons(_, _) { Err(KernelError::TypeMismatch) }
-                    Val::VVar(_) { Err(KernelError::TypeMismatch) }
-                    Val::VConst(_) { Err(KernelError::TypeMismatch) }
-                    Val::VType(_) { Err(KernelError::TypeMismatch) }
-                    Val::VProp { Err(KernelError::TypeMismatch) }
-                    Val::VCtor(_, _, _) { Err(KernelError::TypeMismatch) }
-                    Val::VPi(_, _, _, _) { Err(KernelError::TypeMismatch) }
-                    Val::VLam(_, _, _, _) { Err(KernelError::TypeMismatch) }
-                    Val::VApp(_, _) { Err(KernelError::TypeMismatch) }
-                    Val::VError(e) { Err(e) }
-            }
-            Tm::J(ty, lhs, rhs, proof, motive, refl_case) {
-                if kernel::independent::eval::eval(
-                    fuel - 1u32,
-                    kernel::independent::apply::ctx_env(ctx),
-                    ty
-                ) is
-                    Err(e) {
-                        Err(e)
-                    }
-                    Ok(vty) {
-                        if kernel::independent::infer::sort::infer_sort(
-                            fuel - 1u32,
-                            globals,
-                            ctx,
-                            vty
-                        ) is
-                            Err(e) {
-                                Err(e)
-                            }
-                            Ok(_) {
-                                if check(fuel - 1u32, globals, ctx, lhs, vty) is
+                }
+                Val::VError(e) { Err(e) }
+                else { Err(KernelError::NotFunction) }
+        }
+        Tm::ReflTm(value) {
+            let normalized_expected = kernel::independent::eval::whnf(fuel - 1u32, globals, expected)
+            if normalized_expected is
+                Val::VError(e) { Err(e) }
+                Val::VInd(name, parts) {
+                    if name == "Eq" {
+                        if parts is
+                            Val::VCons(lhs, Val::VCons(rhs, Val::VNil)) {
+                                if eval_ctx(fuel - 1u32, ctx, value) is
                                     Err(e) { Err(e) }
-                                    Ok(Unit) {
-                                        if check(fuel - 1u32, globals, ctx, rhs, vty) is
+                                    Ok(v) {
+                                        if check_equal(fuel - 1u32, globals, ctx, v, lhs) is
                                             Err(e) { Err(e) }
                                             Ok(Unit) {
-                                                if kernel::independent::eval::eval(
-                                                    fuel - 1u32,
-                                                    kernel::independent::apply::ctx_env(ctx),
-                                                    lhs
-                                                ) is
-                                                    Ok(vlhs) {
-                                                        if kernel::independent::eval::eval(
-                                                            fuel - 1u32,
-                                                            kernel::independent::apply::ctx_env(ctx),
-                                                            rhs
-                                                        ) is
-                                                            Ok(vrhs) {
-                                                                if check(
-                                                                    fuel - 1u32,
-                                                                    globals,
-                                                                    ctx,
-                                                                    proof,
-                                                                    Val::VInd(
-                                                                        "Eq",
-                                                                        Val::VCons(
-                                                                            vlhs,
-                                                                            Val::VCons(
-                                                                                vrhs,
-                                                                                Val::VNil
-                                                                            )
-                                                                        )
-                                                                    )
-                                                                ) is
-                                                                    Ok(Unit) {
-                                                                        if kernel::independent::eval::eval(
-                                                                            fuel - 1u32,
-                                                                            kernel::independent::apply::ctx_env(
-                                                                                ctx
-                                                                            ),
-                                                                            motive
-                                                                        ) is
-                                                                            Ok(vmotive) {
-                                                                                if kernel::independent::apply::apply_val(
-                                                                                    fuel - 1u32,
-                                                                                    vmotive,
-                                                                                    vlhs
-                                                                                ) is
-                                                                                    Ok(lhs_ty) {
-                                                                                        if kernel::independent::apply::apply_val(
-                                                                                            fuel -
-                                                                                                1u32,
-                                                                                            vmotive,
-                                                                                            vrhs
-                                                                                        ) is
-                                                                                            Ok(
-                                                                                                rhs_ty
-                                                                                            ) {
-                                                                                                if kernel::independent::eval::conv(
-                                                                                                    fuel -
-                                                                                                        1u32,
-                                                                                                    globals,
-                                                                                                    kernel::independent::apply::ctx_len(
-                                                                                                        ctx
-                                                                                                    ),
-                                                                                                    rhs_ty,
-                                                                                                    expected
-                                                                                                ) is
-                                                                                                    Ok(
-                                                                                                        True
-                                                                                                    ) {
-                                                                                                        check(
-                                                                                                            fuel -
-                                                                                                                1u32,
-                                                                                                            globals,
-                                                                                                            ctx,
-                                                                                                            refl_case,
-                                                                                                            lhs_ty
-                                                                                                        )
-                                                                                                    }
-                                                                                                    Ok(
-                                                                                                        False
-                                                                                                    ) {
-                                                                                                        Err(
-                                                                                                            KernelError::TypeMismatch
-                                                                                                        )
-                                                                                                    }
-                                                                                                    Err(
-                                                                                                        e
-                                                                                                    ) {
-                                                                                                        Err(
-                                                                                                            e
-                                                                                                        )
-                                                                                                    }
-                                                                                            }
-                                                                                            Err(e) {
-                                                                                                Err(
-                                                                                                    e
-                                                                                                )
-                                                                                            }
-                                                                                    }
-                                                                                    Err(e) {
-                                                                                        Err(e)
-                                                                                    }
-                                                                            }
-                                                                            Err(e) { Err(e) }
-                                                                    }
-                                                                    Err(e) { Err(e) }
-                                                            }
-                                                            Err(e) { Err(e) }
-                                                    }
-                                                    Err(e) { Err(e) }
+                                                check_equal(fuel - 1u32, globals, ctx, lhs, rhs)
                                             }
                                     }
                             }
+                            else { Err(KernelError::TypeMismatch) }
+                    } else {
+                        Err(KernelError::TypeMismatch)
                     }
-            }
-            Tm::Var(_) { kernel::independent::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected) }
-            Tm::Ty(_) { kernel::independent::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected) }
-            Tm::PropTy { kernel::independent::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected) }
-            Tm::Pi(_, _, _) {
-                kernel::independent::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected)
-            }
-            Tm::App(_, _) {
-                kernel::independent::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected)
-            }
-            Tm::Eq(_, _) {
-                kernel::independent::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected)
-            }
-            Tm::NatLit(_) {
-                kernel::independent::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected)
-            }
-            Tm::Const(_) {
-                kernel::independent::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected)
-            }
-            Tm::TNil { kernel::independent::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected) }
-            Tm::TCons(_, _) {
-                kernel::independent::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected)
-            }
-            Tm::Ind(_, _) {
-                kernel::independent::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected)
-            }
-            Tm::Ctor(_, _, _) {
-                kernel::independent::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected)
-            }
-            Tm::Match(scrut, branches) {
-                kernel::independent::cases::check_match(
-                    fuel - 1u32,
-                    globals,
-                    ctx,
-                    scrut,
-                    branches,
-                    expected
-                )
-            }
-            Tm::TBrNil { kernel::independent::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected) }
-            Tm::TBrCons(_, _, _, _) {
-                kernel::independent::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected)
-            }
-    }
+                }
+                else { Err(KernelError::TypeMismatch) }
+        }
+        Tm::J(ty, lhs, rhs, proof, motive, refl_case) {
+            if eval_ctx(fuel - 1u32, ctx, ty) is
+                Err(e) { Err(e) }
+                Ok(vty) {
+                    if kernel::independent::infer::sort::infer_sort(fuel - 1u32, globals, ctx, vty) is
+                        Err(e) { Err(e) }
+                        Ok(_) {
+                            if check(fuel - 1u32, globals, ctx, lhs, vty) is
+                                Err(e) { Err(e) }
+                                Ok(Unit) {
+                                    if check(fuel - 1u32, globals, ctx, rhs, vty) is
+                                        Err(e) { Err(e) }
+                                        Ok(Unit) {
+                                            if eval_ctx(fuel - 1u32, ctx, lhs) is
+                                                Err(e) { Err(e) }
+                                                Ok(vlhs) {
+                                                    if eval_ctx(fuel - 1u32, ctx, rhs) is
+                                                        Err(e) { Err(e) }
+                                                        Ok(vrhs) {
+                                                            if check(
+                                                                fuel - 1u32,
+                                                                globals,
+                                                                ctx,
+                                                                proof,
+                                                                eq_pair_value(vlhs, vrhs)
+                                                            ) is
+                                                                Err(e) { Err(e) }
+                                                                Ok(Unit) {
+                                                                    if eval_ctx(
+                                                                        fuel - 1u32,
+                                                                        ctx,
+                                                                        motive
+                                                                    ) is
+                                                                        Err(e) { Err(e) }
+                                                                        Ok(vmotive) {
+                                                                            if apply_ctx(
+                                                                                fuel - 1u32,
+                                                                                vmotive,
+                                                                                vlhs
+                                                                            ) is
+                                                                                Err(e) { Err(e) }
+                                                                                Ok(lhs_ty) {
+                                                                                    if apply_ctx(
+                                                                                        fuel - 1u32,
+                                                                                        vmotive,
+                                                                                        vrhs
+                                                                                    ) is
+                                                                                        Err(e) { Err(e) }
+                                                                                        Ok(rhs_ty) {
+                                                                                            if check_equal(
+                                                                                                fuel -
+                                                                                                    1u32,
+                                                                                                globals,
+                                                                                                ctx,
+                                                                                                rhs_ty,
+                                                                                                expected
+                                                                                            ) is
+                                                                                                Err(e) {
+                                                                                                    Err(
+                                                                                                        e
+                                                                                                    )
+                                                                                                }
+                                                                                                Ok(Unit) {
+                                                                                                    check(
+                                                                                                        fuel -
+                                                                                                            1u32,
+                                                                                                        globals,
+                                                                                                        ctx,
+                                                                                                        refl_case,
+                                                                                                        lhs_ty
+                                                                                                    )
+                                                                                                }
+                                                                                        }
+                                                                                }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+        Tm::Match(scrut, branches) {
+            kernel::independent::cases::check_match(fuel - 1u32, globals, ctx, scrut, branches, expected)
+        }
+        else {
+            kernel::independent::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected)
+        }
 }

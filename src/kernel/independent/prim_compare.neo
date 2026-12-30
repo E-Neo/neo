@@ -1,9 +1,17 @@
 use super::types::KernelError
 use super::types::Val
 
-fn compare_u32(a: U32, b: U32): U32 { if a < b { 1u32 } else if a == b { 0u32 } else { 2u32 } }
+fn rank_u32(a: U32, b: U32): U32 {
+    if a < b {
+        1u32
+    } else if a == b {
+        0u32
+    } else {
+        2u32
+    }
+}
 
-fn compare_bytes(fuel: U32, left: Bytes, right: Bytes, index: U32): U32 {
+fn rank_bytes(fuel: U32, left: Bytes, right: Bytes, index: U32): U32 {
     if fuel == 0u32 {
         0u32
     } else if index >= left.length() {
@@ -13,21 +21,17 @@ fn compare_bytes(fuel: U32, left: Bytes, right: Bytes, index: U32): U32 {
     } else {
         let lb = left.get(index)
         let rb = right.get(index)
-        if lb < rb {
-            1u32
-        } else if lb > rb {
-            2u32
-        } else {
-            compare_bytes(fuel - 1u32, left, right, index + 1u32)
+        if lb < rb { 1u32 } else if lb > rb { 2u32 } else {
+            rank_bytes(fuel - 1u32, left, right, index + 1u32)
         }
     }
 }
 
-fn compare_strings(left: String, right: String): U32 {
-    compare_bytes(100000u32, left.to_bytes(), right.to_bytes(), 0u32)
+fn rank_strings(left: String, right: String): U32 {
+    rank_bytes(100000u32, left.to_bytes(), right.to_bytes(), 0u32)
 }
 
-fn val_tag(value: Val): U32 {
+fn variant_rank(value: Val): U32 {
     if value is
         Val::VNil { 0u32 }
         Val::VCons(_, _) { 1u32 }
@@ -43,157 +47,83 @@ fn val_tag(value: Val): U32 {
         Val::VError(_) { 11u32 }
 }
 
+fn compare_same_kind(fuel: U32, left: Val, right: Val): U32 {
+    if left is
+        Val::VCons(lh, lt) {
+            if right is
+                Val::VCons(rh, rt) {
+                    let head_rank = val_compare(fuel - 1u32, lh, rh)
+                    if head_rank == 0u32 {
+                        val_compare(fuel - 1u32, lt, rt)
+                    } else {
+                        head_rank
+                    }
+                }
+                else { 0u32 }
+        }
+        Val::VVar(li) {
+            if right is Val::VVar(ri) { rank_u32(li, ri) } else { 0u32 }
+        }
+        Val::VConst(lc) {
+            if right is Val::VConst(rc) { rank_strings(lc, rc) } else { 0u32 }
+        }
+        Val::VType(ll) {
+            if right is Val::VType(rl) { rank_u32(ll, rl) } else { 0u32 }
+        }
+        Val::VInd(ln, la) {
+            if right is
+                Val::VInd(rn, ra) {
+                    let name_rank = rank_strings(ln, rn)
+                    if name_rank == 0u32 {
+                        val_compare(fuel - 1u32, la, ra)
+                    } else {
+                        name_rank
+                    }
+                }
+                else { 0u32 }
+        }
+        Val::VCtor(ln, li, la) {
+            if right is
+                Val::VCtor(rn, ri, ra) {
+                    let name_rank = rank_strings(ln, rn)
+                    if name_rank == 0u32 {
+                        let index_rank = rank_u32(li, ri)
+                        if index_rank == 0u32 {
+                            val_compare(fuel - 1u32, la, ra)
+                        } else {
+                            index_rank
+                        }
+                    } else {
+                        name_rank
+                    }
+                }
+                else { 0u32 }
+        }
+        Val::VApp(lf, la) {
+            if right is
+                Val::VApp(rf, ra) {
+                    let fn_rank = val_compare(fuel - 1u32, lf, rf)
+                    if fn_rank == 0u32 {
+                        val_compare(fuel - 1u32, la, ra)
+                    } else {
+                        fn_rank
+                    }
+                }
+                else { 0u32 }
+        }
+        else { 0u32 }
+}
+
 pub fn val_compare(fuel: U32, left: Val, right: Val): U32 {
     if fuel == 0u32 {
         0u32
     } else {
-        let lt = val_tag(left)
-        let rt = val_tag(right)
-        if lt == rt {
-            if left is
-                Val::VNil { 0u32 }
-                Val::VCons(lh, lt) {
-                    if right is
-                        Val::VCons(rh, rt) {
-                            let head_cmp = val_compare(fuel - 1u32, lh, rh)
-                            if head_cmp == 0u32 {
-                                val_compare(fuel - 1u32, lt, rt)
-                            } else {
-                                head_cmp
-                            }
-                        }
-                        Val::VNil { 0u32 }
-                        Val::VVar(_) { 0u32 }
-                        Val::VConst(_) { 0u32 }
-                        Val::VType(_) { 0u32 }
-                        Val::VProp { 0u32 }
-                        Val::VInd(_, _) { 0u32 }
-                        Val::VCtor(_, _, _) { 0u32 }
-                        Val::VPi(_, _, _, _) { 0u32 }
-                        Val::VLam(_, _, _, _) { 0u32 }
-                        Val::VApp(_, _) { 0u32 }
-                        Val::VError(_) { 0u32 }
-                }
-                Val::VVar(li) {
-                    if right is
-                        Val::VVar(ri) { compare_u32(li, ri) }
-                        Val::VNil { 0u32 }
-                        Val::VCons(_, _) { 0u32 }
-                        Val::VConst(_) { 0u32 }
-                        Val::VType(_) { 0u32 }
-                        Val::VProp { 0u32 }
-                        Val::VInd(_, _) { 0u32 }
-                        Val::VCtor(_, _, _) { 0u32 }
-                        Val::VPi(_, _, _, _) { 0u32 }
-                        Val::VLam(_, _, _, _) { 0u32 }
-                        Val::VApp(_, _) { 0u32 }
-                        Val::VError(_) { 0u32 }
-                }
-                Val::VConst(lc) {
-                    if right is
-                        Val::VConst(rc) { compare_strings(lc, rc) }
-                        Val::VNil { 0u32 }
-                        Val::VCons(_, _) { 0u32 }
-                        Val::VVar(_) { 0u32 }
-                        Val::VType(_) { 0u32 }
-                        Val::VProp { 0u32 }
-                        Val::VInd(_, _) { 0u32 }
-                        Val::VCtor(_, _, _) { 0u32 }
-                        Val::VPi(_, _, _, _) { 0u32 }
-                        Val::VLam(_, _, _, _) { 0u32 }
-                        Val::VApp(_, _) { 0u32 }
-                        Val::VError(_) { 0u32 }
-                }
-                Val::VType(ll) {
-                    if right is
-                        Val::VType(rl) { compare_u32(ll, rl) }
-                        Val::VNil { 0u32 }
-                        Val::VCons(_, _) { 0u32 }
-                        Val::VVar(_) { 0u32 }
-                        Val::VConst(_) { 0u32 }
-                        Val::VProp { 0u32 }
-                        Val::VInd(_, _) { 0u32 }
-                        Val::VCtor(_, _, _) { 0u32 }
-                        Val::VPi(_, _, _, _) { 0u32 }
-                        Val::VLam(_, _, _, _) { 0u32 }
-                        Val::VApp(_, _) { 0u32 }
-                        Val::VError(_) { 0u32 }
-                }
-                Val::VProp { 0u32 }
-                Val::VInd(ln, la) {
-                    if right is
-                        Val::VInd(rn, ra) {
-                            let name_cmp = compare_strings(ln, rn)
-                            if name_cmp == 0u32 {
-                                val_compare(fuel - 1u32, la, ra)
-                            } else {
-                                name_cmp
-                            }
-                        }
-                        Val::VNil { 0u32 }
-                        Val::VCons(_, _) { 0u32 }
-                        Val::VVar(_) { 0u32 }
-                        Val::VConst(_) { 0u32 }
-                        Val::VType(_) { 0u32 }
-                        Val::VProp { 0u32 }
-                        Val::VCtor(_, _, _) { 0u32 }
-                        Val::VPi(_, _, _, _) { 0u32 }
-                        Val::VLam(_, _, _, _) { 0u32 }
-                        Val::VApp(_, _) { 0u32 }
-                        Val::VError(_) { 0u32 }
-                }
-                Val::VCtor(ln, li, la) {
-                    if right is
-                        Val::VCtor(rn, ri, ra) {
-                            let name_cmp = compare_strings(ln, rn)
-                            if name_cmp == 0u32 {
-                                let index_cmp = compare_u32(li, ri)
-                                if index_cmp == 0u32 {
-                                    val_compare(fuel - 1u32, la, ra)
-                                } else {
-                                    index_cmp
-                                }
-                            } else {
-                                name_cmp
-                            }
-                        }
-                        Val::VNil { 0u32 }
-                        Val::VCons(_, _) { 0u32 }
-                        Val::VVar(_) { 0u32 }
-                        Val::VConst(_) { 0u32 }
-                        Val::VType(_) { 0u32 }
-                        Val::VProp { 0u32 }
-                        Val::VInd(_, _) { 0u32 }
-                        Val::VPi(_, _, _, _) { 0u32 }
-                        Val::VLam(_, _, _, _) { 0u32 }
-                        Val::VApp(_, _) { 0u32 }
-                        Val::VError(_) { 0u32 }
-                }
-                Val::VPi(_, _, _, _) { 0u32 }
-                Val::VLam(_, _, _, _) { 0u32 }
-                Val::VApp(lf, la) {
-                    if right is
-                        Val::VApp(rf, ra) {
-                            let fn_cmp = val_compare(fuel - 1u32, lf, rf)
-                            if fn_cmp == 0u32 { val_compare(fuel - 1u32, la, ra) } else { fn_cmp }
-                        }
-                        Val::VNil { 0u32 }
-                        Val::VCons(_, _) { 0u32 }
-                        Val::VVar(_) { 0u32 }
-                        Val::VConst(_) { 0u32 }
-                        Val::VType(_) { 0u32 }
-                        Val::VProp { 0u32 }
-                        Val::VInd(_, _) { 0u32 }
-                        Val::VCtor(_, _, _) { 0u32 }
-                        Val::VPi(_, _, _, _) { 0u32 }
-                        Val::VLam(_, _, _, _) { 0u32 }
-                        Val::VError(_) { 0u32 }
-                }
-                Val::VError(_) { 0u32 }
-        } else if lt < rt {
-            1u32
+        let lr = variant_rank(left)
+        let rr = variant_rank(right)
+        if lr == rr {
+            compare_same_kind(fuel, left, right)
         } else {
-            2u32
+            rank_u32(lr, rr)
         }
     }
 }
@@ -216,43 +146,45 @@ fn is_commutative(name: String): Bool {
     }
 }
 
-fn neutral_binop(name: String, left: Val, right: Val): Val {
+fn symbolic(name: String, left: Val, right: Val): Val {
     Val::VApp(Val::VApp(Val::VConst(name), left), right)
+}
+
+fn equal_symbolic(name: String, left: Val, right: Val): Val {
+    if name == "u32_eq" {
+        kernel::independent::primitives::bool_val(True)
+    } else if name == "u32_le" {
+        kernel::independent::primitives::bool_val(True)
+    } else if name == "u32_ge" {
+        kernel::independent::primitives::bool_val(True)
+    } else if name == "u32_ne" {
+        kernel::independent::primitives::bool_val(False)
+    } else if name == "u32_lt" {
+        kernel::independent::primitives::bool_val(False)
+    } else if name == "u32_gt" {
+        kernel::independent::primitives::bool_val(False)
+    } else if name == "u32_sub" {
+        kernel::independent::primitives::u32_lit(0u32)
+    } else {
+        symbolic(name, left, right)
+    }
 }
 
 pub fn apply_u32_symbolic(name: String, left: Val, right: Val): Val {
     let cmp = val_compare(1000u32, left, right)
     if cmp == 0u32 {
-        if name == "u32_eq" {
-            super::env::bool_val(True)
-        } else if name == "u32_le" {
-            super::env::bool_val(True)
-        } else if name == "u32_ge" {
-            super::env::bool_val(True)
-        } else if name == "u32_ne" {
-            super::env::bool_val(False)
-        } else if name == "u32_lt" {
-            super::env::bool_val(False)
-        } else if name == "u32_gt" {
-            super::env::bool_val(False)
-        } else if name == "u32_sub" {
-            super::env::u32_lit(0u32)
-        } else if is_commutative(name) {
-            neutral_binop(name, left, right)
-        } else {
-            neutral_binop(name, left, right)
-        }
+        equal_symbolic(name, left, right)
     } else if name == "u32_gt" {
-        neutral_binop("u32_lt", right, left)
+        symbolic("u32_lt", right, left)
     } else if name == "u32_ge" {
-        neutral_binop("u32_le", right, left)
+        symbolic("u32_le", right, left)
     } else if is_commutative(name) {
         if cmp == 2u32 {
-            neutral_binop(name, right, left)
+            symbolic(name, right, left)
         } else {
-            neutral_binop(name, left, right)
+            symbolic(name, left, right)
         }
     } else {
-        neutral_binop(name, left, right)
+        symbolic(name, left, right)
     }
 }

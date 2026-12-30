@@ -3,8 +3,40 @@ use super::super::types::KernelError
 use super::super::types::Tm
 use super::super::types::Val
 
-/// Infer the type of a `J` eliminator, validating the equality type, both
-/// endpoints, the proof, the motive's results, and the `Refl` branch.
+fn eval_here(fuel: U32, ctx: List[Val], tm: Tm): Result[Val, KernelError] {
+    kernel::independent::eval::eval(fuel, kernel::independent::apply::ctx_env(ctx), tm)
+}
+
+fn check_here(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    ctx: List[Val],
+    tm: Tm,
+    expected: Val
+): Result[Unit, KernelError] {
+    kernel::independent::check::check(fuel, globals, ctx, tm, expected)
+}
+
+fn sort_here(
+    fuel: U32,
+    globals: fn(String) -> Option[EnumInfo],
+    ctx: List[Val],
+    value: Val
+): Result[kernel::independent::types::Sort, KernelError] {
+    kernel::independent::infer::sort::infer_sort(fuel, globals, ctx, value)
+}
+
+fn apply_here(fuel: U32, fun: Val, arg: Val): Result[Val, KernelError] {
+    kernel::independent::apply::apply_val(fuel, fun, arg)
+}
+
+fn eq_value(lhs: Val, rhs: Val): Val {
+    Val::VInd("Eq", Val::VCons(lhs, Val::VCons(rhs, Val::VNil)))
+}
+
+/// Infer the type of a `J` eliminator.  The eliminator stages are:
+/// validate the equality type, check both endpoints, check the proof,
+/// evaluate the motive, and finally check the `Refl` branch.
 pub fn infer_j(
     fuel: U32,
     globals: fn(String) -> Option[EnumInfo],
@@ -18,164 +50,118 @@ pub fn infer_j(
 ): Result[Val, KernelError] {
     if fuel == 0u32 {
         Err(KernelError::OutOfFuel)
-    } else {
-        if kernel::independent::eval::eval(fuel - 1u32, kernel::independent::apply::ctx_env(ctx), ty) is
-            Err(e) {
-                Err(e)
-            }
-            Ok(vty) {
-                if super::sort::infer_sort(fuel - 1u32, globals, ctx, vty) is
-                    Err(e) { Err(e) }
-                    Ok(_) {
-                        if kernel::independent::check::check(
-                            fuel - 1u32,
-                            globals,
-                            ctx,
-                            lhs,
-                            vty
-                        ) is
-                            Err(e) {
-                                Err(e)
-                            }
-                            Ok(Unit) {
-                                if kernel::independent::check::check(
-                                    fuel - 1u32,
-                                    globals,
-                                    ctx,
-                                    rhs,
-                                    vty
-                                ) is
-                                    Err(e) {
-                                        Err(e)
-                                    }
-                                    Ok(Unit) {
-                                        if kernel::independent::eval::eval(
-                                            fuel - 1u32,
-                                            kernel::independent::apply::ctx_env(ctx),
-                                            lhs
-                                        ) is
-                                            Err(e) {
-                                                Err(e)
-                                            }
-                                            Ok(vlhs) {
-                                                if kernel::independent::eval::eval(
-                                                    fuel - 1u32,
-                                                    kernel::independent::apply::ctx_env(ctx),
-                                                    rhs
-                                                ) is
-                                                    Err(e) {
-                                                        Err(e)
-                                                    }
-                                                    Ok(vrhs) {
-                                                        if kernel::independent::check::check(
-                                                            fuel - 1u32,
-                                                            globals,
-                                                            ctx,
-                                                            proof,
-                                                            Val::VInd(
-                                                                "Eq",
-                                                                Val::VCons(
-                                                                    vlhs,
-                                                                    Val::VCons(vrhs, Val::VNil)
-                                                                )
-                                                            )
-                                                        ) is
-                                                            Err(e) {
-                                                                Err(e)
-                                                            }
-                                                            Ok(Unit) {
-                                                                if kernel::independent::eval::eval(
-                                                                    fuel - 1u32,
-                                                                    kernel::independent::apply::ctx_env(
-                                                                        ctx
-                                                                    ),
-                                                                    motive
-                                                                ) is
-                                                                    Err(e) {
-                                                                        Err(e)
-                                                                    }
-                                                                    Ok(vmotive) {
-                                                                        if kernel::independent::apply::apply_val(
-                                                                            fuel - 1u32,
-                                                                            vmotive,
-                                                                            vlhs
-                                                                        ) is
-                                                                            Err(e) {
-                                                                                Err(e)
-                                                                            }
-                                                                            Ok(lhs_ty) {
-                                                                                if kernel::independent::apply::apply_val(
-                                                                                    fuel - 1u32,
-                                                                                    vmotive,
-                                                                                    vrhs
-                                                                                ) is
-                                                                                    Err(e) {
-                                                                                        Err(e)
-                                                                                    }
-                                                                                    Ok(rhs_ty) {
-                                                                                        if super::sort::infer_sort(
-                                                                                            fuel -
-                                                                                                1u32,
-                                                                                            globals,
-                                                                                            ctx,
-                                                                                            lhs_ty
-                                                                                        ) is
-                                                                                            Err(e) {
+    } else if eval_here(fuel - 1u32, ctx, ty) is
+        Err(e) { Err(e) }
+        Ok(vty) {
+            if sort_here(fuel - 1u32, globals, ctx, vty) is
+                Err(e) { Err(e) }
+                Ok(_) {
+                    if check_here(fuel - 1u32, globals, ctx, lhs, vty) is
+                        Err(e) { Err(e) }
+                        Ok(Unit) {
+                            if check_here(fuel - 1u32, globals, ctx, rhs, vty) is
+                                Err(e) { Err(e) }
+                                Ok(Unit) {
+                                    if eval_here(fuel - 1u32, ctx, lhs) is
+                                        Err(e) { Err(e) }
+                                        Ok(vlhs) {
+                                            if eval_here(fuel - 1u32, ctx, rhs) is
+                                                Err(e) { Err(e) }
+                                                Ok(vrhs) {
+                                                    if check_here(
+                                                        fuel - 1u32,
+                                                        globals,
+                                                        ctx,
+                                                        proof,
+                                                        eq_value(vlhs, vrhs)
+                                                    ) is
+                                                        Err(e) { Err(e) }
+                                                        Ok(Unit) {
+                                                            if eval_here(
+                                                                fuel - 1u32,
+                                                                ctx,
+                                                                motive
+                                                            ) is
+                                                                Err(e) { Err(e) }
+                                                                Ok(vmotive) {
+                                                                    if apply_here(
+                                                                        fuel - 1u32,
+                                                                        vmotive,
+                                                                        vlhs
+                                                                    ) is
+                                                                        Err(e) { Err(e) }
+                                                                        Ok(lhs_ty) {
+                                                                            if apply_here(
+                                                                                fuel - 1u32,
+                                                                                vmotive,
+                                                                                vrhs
+                                                                            ) is
+                                                                                Err(e) {
+                                                                                    Err(e)
+                                                                                }
+                                                                                Ok(rhs_ty) {
+                                                                                    if sort_here(
+                                                                                        fuel -
+                                                                                            1u32,
+                                                                                        globals,
+                                                                                        ctx,
+                                                                                        lhs_ty
+                                                                                    ) is
+                                                                                        Err(e) {
+                                                                                            Err(
+                                                                                                e
+                                                                                            )
+                                                                                        }
+                                                                                        Ok(_) {
+                                                                                            if sort_here(
+                                                                                                fuel -
+                                                                                                    1u32,
+                                                                                                globals,
+                                                                                                ctx,
+                                                                                                rhs_ty
+                                                                                            ) is
                                                                                                 Err(
                                                                                                     e
-                                                                                                )
-                                                                                            }
-                                                                                            Ok(_) {
-                                                                                                if super::sort::infer_sort(
-                                                                                                    fuel -
-                                                                                                        1u32,
-                                                                                                    globals,
-                                                                                                    ctx,
-                                                                                                    rhs_ty
-                                                                                                ) is
+                                                                                                ) {
                                                                                                     Err(
                                                                                                         e
-                                                                                                    ) {
+                                                                                                    )
+                                                                                                }
+                                                                                                Ok(
+                                                                                                    _
+                                                                                                ) {
+                                                                                                    if check_here(
+                                                                                                        fuel -
+                                                                                                            1u32,
+                                                                                                        globals,
+                                                                                                        ctx,
+                                                                                                        refl_case,
+                                                                                                        lhs_ty
+                                                                                                    ) is
                                                                                                         Err(
                                                                                                             e
-                                                                                                        )
-                                                                                                    }
-                                                                                                    Ok(
-                                                                                                        _
-                                                                                                    ) {
-                                                                                                        if kernel::independent::check::check(
-                                                                                                            fuel -
-                                                                                                                1u32,
-                                                                                                            globals,
-                                                                                                            ctx,
-                                                                                                            refl_case,
-                                                                                                            lhs_ty
-                                                                                                        ) is
-                                                                                                            Ok(
-                                                                                                                Unit
-                                                                                                            ) {
-                                                                                                                Ok(
-                                                                                                                    rhs_ty
-                                                                                                                )
-                                                                                                            }
+                                                                                                        ) {
                                                                                                             Err(
                                                                                                                 e
-                                                                                                            ) {
-                                                                                                                Err(
-                                                                                                                    e
-                                                                                                                )
-                                                                                                            }
-                                                                                                    }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
-    }
+                                                                                                            )
+                                                                                                        }
+                                                                                                        Ok(
+                                                                                                            Unit
+                                                                                                        ) {
+                                                                                                            Ok(
+                                                                                                                rhs_ty
+                                                                                                            )
+                                                                                                        }
+                                                                                                }
+                                                                                        }
+                                                                                }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
 }
