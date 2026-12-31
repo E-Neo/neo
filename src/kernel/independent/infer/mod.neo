@@ -1,23 +1,31 @@
-use super::types::CtorInfo
-use super::types::CtorList
-use super::types::EnumInfo
-use super::types::KernelError
-use super::types::Sort
-use super::types::Tm
-use super::types::Val
+use super::types::{
+    CtorInfo
+    CtorList
+    EnumInfo
+    KernelError
+    Sort
+    Tm
+    Val
+}
 
 pub mod convert;
 pub mod j;
 pub mod sort;
 
 pub fn tm_arg_count(fuel: U32, tm: Tm): U32 {
-    if fuel == 0u32 { 0u32 } else if tm is
-        Tm::TCons(_, rest) { 1u32 + tm_arg_count(fuel - 1u32, rest) }
-        else { 0u32 }
+    if fuel == 0u32 {
+        0u32
+    } else if tm is
+        Tm::TCons(_, rest) {
+            1u32 + tm_arg_count(fuel - 1u32, rest)
+        }
+        _ { 0u32 }
 }
 
 fn no_tm_args(args: Tm): Bool {
-    if args is Tm::TNil { True } else { False }
+    if args is
+        Tm::TNil { True }
+        _ { False }
 }
 
 fn primitive_nullary_name(name: String): Bool {
@@ -44,22 +52,34 @@ fn check_ind_args(
         Tm::TCons(arg, rest) {
             if ty is
                 Val::VPi(_, dom, cod, env) {
-                    if kernel::independent::check::check(fuel - 1u32, globals, ctx, arg, dom) is
-                        Err(e) { Err(e) }
+                    if kernel::independent::check::check(
+                        fuel - 1u32,
+                        globals,
+                        ctx,
+                        arg,
+                        dom
+                    ) is
+                        Err(e) {
+                            Err(e)
+                        }
                         Ok(Unit) {
                             if kernel::independent::eval::eval(
                                 fuel - 1u32,
                                 kernel::independent::apply::ctx_env(ctx),
                                 arg
                             ) is
-                                Err(e) { Err(e) }
+                                Err(e) {
+                                    Err(e)
+                                }
                                 Ok(arg_val) {
                                     if kernel::independent::eval::eval(
                                         fuel - 1u32,
                                         kernel::independent::env::env_ext(env, arg_val),
                                         cod
                                     ) is
-                                        Err(e) { Err(e) }
+                                        Err(e) {
+                                            Err(e)
+                                        }
                                         Ok(next) {
                                             check_ind_args(fuel - 1u32, globals, ctx, next, rest)
                                         }
@@ -67,9 +87,9 @@ fn check_ind_args(
                         }
                 }
                 Val::VError(e) { Err(e) }
-                else { Err(KernelError::BadEnum) }
+                _ { Err(KernelError::BadEnum) }
         }
-        else { Err(KernelError::BadEnum) }
+        _ { Err(KernelError::BadEnum) }
 }
 
 fn infer_ind_apply(
@@ -88,7 +108,10 @@ fn infer_ind_apply(
         Err(KernelError::TypeMismatch)
     } else if num_params == 0u32 {
         Ok(kernel::independent::apply::sort_value(sort))
-    } else if kernel::independent::apply::ctor_at(ctors, 0u32) is
+    } else if kernel::independent::apply::ctor_at(
+        ctors,
+        0u32
+    ) is
         Some(CtorInfo::CtorData(_, _, _, _, _, ty)) {
             if kernel::independent::eval::eval(fuel - 1u32, Val::VNil, ty) is
                 Err(e) { Err(e) }
@@ -115,12 +138,18 @@ pub fn infer_ctor_apply(
             if ty is
                 Val::VPi(_, _, _, _) { Err(KernelError::TypeMismatch) }
                 Val::VError(e) { Err(e) }
-                else { Ok(ty) }
+                _ { Ok(ty) }
         }
         Tm::TCons(arg, rest) {
             if ty is
                 Val::VPi(_, dom, cod, env) {
-                    if kernel::independent::check::check(fuel - 1u32, globals, ctx, arg, dom) is
+                    if kernel::independent::check::check(
+                        fuel - 1u32,
+                        globals,
+                        ctx,
+                        arg,
+                        dom
+                    ) is
                         Ok(Unit) {
                             if kernel::independent::eval::eval(
                                 fuel - 1u32,
@@ -134,13 +163,7 @@ pub fn infer_ctor_apply(
                                         cod
                                     ) is
                                         Ok(next) {
-                                            infer_ctor_apply(
-                                                fuel - 1u32,
-                                                globals,
-                                                ctx,
-                                                next,
-                                                rest
-                                            )
+                                            infer_ctor_apply(fuel - 1u32, globals, ctx, next, rest)
                                         }
                                         Err(e) { Err(e) }
                                 }
@@ -149,9 +172,9 @@ pub fn infer_ctor_apply(
                         Err(e) { Err(e) }
                 }
                 Val::VError(e) { Err(e) }
-                else { Err(KernelError::Unsupported) }
+                _ { Err(KernelError::Unsupported) }
         }
-        else { Err(KernelError::Unsupported) }
+        _ { Err(KernelError::Unsupported) }
 }
 
 pub fn starts_with(value: String, prefix: String): Bool {
@@ -165,10 +188,6 @@ pub fn starts_with(value: String, prefix: String): Bool {
 pub fn tm_has_var(index: U32, tm: Tm): Bool {
     if tm is
         Tm::Var(i) { i == index }
-        Tm::Const(_) { False }
-        Tm::Ty(_) { False }
-        Tm::PropTy { False }
-        Tm::TNil { False }
         Tm::TCons(head, tail) {
             if tm_has_var(index, head) { True } else { tm_has_var(index, tail) }
         }
@@ -184,13 +203,10 @@ pub fn tm_has_var(index: U32, tm: Tm): Bool {
         Tm::Match(scrut, branches) {
             if tm_has_var(index, scrut) { True } else { tm_has_var(index, branches) }
         }
-        Tm::TBrNil { False }
         Tm::TBrCons(_, binders, body, rest) {
             if tm_has_var(index + binders, body) { True } else { tm_has_var(index, rest) }
         }
-        Tm::Eq(lhs, rhs) {
-            if tm_has_var(index, lhs) { True } else { tm_has_var(index, rhs) }
-        }
+        Tm::Eq(lhs, rhs) { if tm_has_var(index, lhs) { True } else { tm_has_var(index, rhs) } }
         Tm::ReflTm(value) { tm_has_var(index, value) }
         Tm::J(a, b, c, d, e, f) {
             if tm_has_var(index, a) {
@@ -207,13 +223,11 @@ pub fn tm_has_var(index: U32, tm: Tm): Bool {
                 tm_has_var(index, f)
             }
         }
-        Tm::NatLit(_) { False }
+        _ { False }
 }
 
 pub fn tm_shift(fuel: U32, by: U32, cutoff: U32, tm: Tm): Tm {
-    if fuel == 0u32 {
-        tm
-    } else if tm is
+    if fuel == 0u32 { tm } else if tm is
         Tm::TNil { Tm::TNil }
         Tm::TCons(head, tail) {
             Tm::TCons(
@@ -244,10 +258,7 @@ pub fn tm_shift(fuel: U32, by: U32, cutoff: U32, tm: Tm): Tm {
             )
         }
         Tm::App(f, a) {
-            Tm::App(
-                tm_shift(fuel - 1u32, by, cutoff, f),
-                tm_shift(fuel - 1u32, by, cutoff, a)
-            )
+            Tm::App(tm_shift(fuel - 1u32, by, cutoff, f), tm_shift(fuel - 1u32, by, cutoff, a))
         }
         Tm::Match(scrut, branches) {
             Tm::Match(
@@ -265,10 +276,7 @@ pub fn tm_shift(fuel: U32, by: U32, cutoff: U32, tm: Tm): Tm {
             )
         }
         Tm::Eq(lhs, rhs) {
-            Tm::Eq(
-                tm_shift(fuel - 1u32, by, cutoff, lhs),
-                tm_shift(fuel - 1u32, by, cutoff, rhs)
-            )
+            Tm::Eq(tm_shift(fuel - 1u32, by, cutoff, lhs), tm_shift(fuel - 1u32, by, cutoff, rhs))
         }
         Tm::ReflTm(value) { Tm::ReflTm(tm_shift(fuel - 1u32, by, cutoff, value)) }
         Tm::J(a, b, c, d, e, f) {
@@ -299,14 +307,16 @@ pub fn infer_vec_type(
                 kernel::independent::apply::ctx_env(ctx),
                 elem
             ) is
-                Err(e) { Err(e) }
+                Err(e) {
+                    Err(e)
+                }
                 Ok(value) {
                     if sort::infer_sort(fuel - 1u32, globals, ctx, value) is
                         Err(e) { Err(e) }
                         Ok(_) { Ok(Val::VType(0u32)) }
                 }
         }
-        else { Err(KernelError::TypeMismatch) }
+        _ { Err(KernelError::TypeMismatch) }
 }
 
 fn infer_eq_type(
@@ -322,12 +332,20 @@ fn infer_eq_type(
             if infer(fuel - 1u32, globals, ctx, lhs) is
                 Err(e) { Err(e) }
                 Ok(ty) {
-                    if kernel::independent::check::check(fuel - 1u32, globals, ctx, rhs, ty) is
-                        Ok(Unit) { Ok(Val::VProp) }
+                    if kernel::independent::check::check(
+                        fuel - 1u32,
+                        globals,
+                        ctx,
+                        rhs,
+                        ty
+                    ) is
+                        Ok(Unit) {
+                            Ok(Val::VProp)
+                        }
                         Err(e) { Err(e) }
                 }
         }
-        else { Err(KernelError::TypeMismatch) }
+        _ { Err(KernelError::TypeMismatch) }
 }
 
 pub fn infer_array_type(
@@ -343,7 +361,9 @@ pub fn infer_array_type(
                 kernel::independent::apply::ctx_env(ctx),
                 elem
             ) is
-                Err(e) { Err(e) }
+                Err(e) {
+                    Err(e)
+                }
                 Ok(value) {
                     if sort::infer_sort(fuel, globals, ctx, value) is
                         Err(e) { Err(e) }
@@ -358,24 +378,31 @@ pub fn infer_array_type(
                                         index_ty,
                                         Val::VInd("Nat", Val::VNil)
                                     ) is
-                                        Err(e) { Err(e) }
+                                        Err(e) {
+                                            Err(e)
+                                        }
                                         Ok(True) { Ok(Val::VType(0u32)) }
                                         Ok(False) { Err(KernelError::TypeMismatch) }
                                 }
                         }
                 }
         }
-        else { Err(KernelError::TypeMismatch) }
+        _ { Err(KernelError::TypeMismatch) }
 }
 
 fn fn_type_ends_in_sort(fuel: U32, ty: Tm): Bool {
     if fuel == 0u32 {
         False
     } else if ty is
-        Tm::Pi(_, _, cod) { fn_type_ends_in_sort(fuel - 1u32, cod) }
+        Tm::Pi(_, _, cod) {
+            fn_type_ends_in_sort(fuel - 1u32, cod)
+        }
         Tm::Ty(_) { True }
-        Tm::PropTy { True }
-        else { False }
+        Tm::PropTy {
+            let __dup_tag = 0u32
+            True
+        }
+        _ { False }
 }
 
 pub fn infer(
@@ -387,7 +414,9 @@ pub fn infer(
     if fuel == 0u32 {
         Err(KernelError::OutOfFuel)
     } else if tm is
-        Tm::Var(index) { kernel::independent::apply::ctx_get(ctx, index) }
+        Tm::Var(index) {
+            kernel::independent::apply::ctx_get(ctx, index)
+        }
         Tm::Ty(level) { Ok(Val::VType(level + 1u32)) }
         Tm::PropTy { Ok(Val::VType(0u32)) }
         Tm::Pi(name, dom, cod) {
@@ -466,7 +495,13 @@ pub fn infer(
         Tm::App(f, a) {
             if infer(fuel - 1u32, globals, ctx, f) is
                 Ok(Val::VPi(_, dom, cod, env)) {
-                    if kernel::independent::check::check(fuel - 1u32, globals, ctx, a, dom) is
+                    if kernel::independent::check::check(
+                        fuel - 1u32,
+                        globals,
+                        ctx,
+                        a,
+                        dom
+                    ) is
                         Ok(Unit) {
                             if tm_has_var(0u32, cod) {
                                 if kernel::independent::eval::eval(
@@ -499,13 +534,20 @@ pub fn infer(
         Tm::Eq(lhs, rhs) {
             if infer(fuel - 1u32, globals, ctx, lhs) is
                 Ok(ty) {
-                    if kernel::independent::check::check(fuel - 1u32, globals, ctx, rhs, ty) is
-                        Ok(Unit) { Ok(Val::VProp) }
+                    if kernel::independent::check::check(
+                        fuel - 1u32,
+                        globals,
+                        ctx,
+                        rhs,
+                        ty
+                    ) is
+                        Ok(Unit) {
+                            Ok(Val::VProp)
+                        }
                         Err(e) { Err(e) }
                 }
                 Err(e) { Err(e) }
         }
-        Tm::ReflTm(_) { Err(KernelError::Unsupported) }
         Tm::J(ty, lhs, rhs, proof, motive, refl_case) {
             j::infer_j(fuel, globals, ctx, ty, lhs, rhs, proof, motive, refl_case)
         }
@@ -514,7 +556,9 @@ pub fn infer(
                 Ok(Val::VInd("String", Val::VNil))
             } else if starts_with(name, "Bytes:") {
                 Ok(Val::VInd("Bytes", Val::VNil))
-            } else if globals(name) is
+            } else if globals(
+                name
+            ) is
                 Some(EnumInfo::EnumData(stored_name, num_params, _, _, ctors)) {
                     if kernel::independent::enums::check_constructor_source(
                         fuel - 1u32,
@@ -524,9 +568,14 @@ pub fn infer(
                         num_params,
                         ctors
                     ) is
-                        Err(e) { Err(e) }
+                        Err(e) {
+                            Err(e)
+                        }
                         Ok(Unit) {
-                            if kernel::independent::apply::ctor_at(ctors, 0u32) is
+                            if kernel::independent::apply::ctor_at(
+                                ctors,
+                                0u32
+                            ) is
                                 Some(CtorInfo::CtorData(_, _, _, _, _, ty)) {
                                     kernel::independent::eval::eval(fuel - 1u32, Val::VNil, ty)
                                 }
@@ -542,8 +591,6 @@ pub fn infer(
                         None { Err(KernelError::Unsupported) }
                 }
         }
-        Tm::TNil { Err(KernelError::Unsupported) }
-        Tm::TCons(_, _) { Err(KernelError::Unsupported) }
         Tm::Ind(name, args) {
             if name == "Vec" {
                 infer_vec_type(fuel - 1u32, globals, ctx, args)
@@ -552,14 +599,16 @@ pub fn infer(
             } else if name == "Eq" {
                 infer_eq_type(fuel - 1u32, globals, ctx, args)
             } else if primitive_nullary_name(name) {
-                if no_tm_args(args) {
-                    Ok(Val::VType(0u32))
-                } else {
-                    Err(KernelError::TypeMismatch)
-                }
-            } else if globals(name) is
+                if no_tm_args(args) { Ok(Val::VType(0u32)) } else { Err(KernelError::TypeMismatch) }
+            } else if globals(
+                name
+            ) is
                 Some(EnumInfo::EnumData(stored_name, num_params, sort, _, ctors)) {
-                    if kernel::independent::enums::check_enum(fuel - 1u32, globals, name) is
+                    if kernel::independent::enums::check_enum(
+                        fuel - 1u32,
+                        globals,
+                        name
+                    ) is
                         Err(e) {
                             if kernel::independent::enums::synthetic_entry_type(
                                 name,
@@ -568,8 +617,14 @@ pub fn infer(
                             ) is
                                 Some(ty) {
                                     if fn_type_ends_in_sort(1000u32, ty) {
-                                        if kernel::independent::eval::eval(fuel - 1u32, Val::VNil, ty) is
-                                            Err(e2) { Err(e2) }
+                                        if kernel::independent::eval::eval(
+                                            fuel - 1u32,
+                                            Val::VNil,
+                                            ty
+                                        ) is
+                                            Err(e2) {
+                                                Err(e2)
+                                            }
                                             Ok(fnty) {
                                                 infer_ctor_apply(
                                                     fuel - 1u32,
@@ -583,7 +638,7 @@ pub fn infer(
                                         Err(e)
                                     }
                                 }
-                                else { Err(e) }
+                                _ { Err(e) }
                         }
                         Ok(_) {
                             infer_ind_apply(
@@ -602,9 +657,7 @@ pub fn infer(
                     if fn_type_ends_in_sort(1000u32, ty) {
                         if kernel::independent::eval::eval(fuel - 1u32, Val::VNil, ty) is
                             Err(e) { Err(e) }
-                            Ok(fnty) {
-                                infer_ctor_apply(fuel - 1u32, globals, ctx, fnty, args)
-                            }
+                            Ok(fnty) { infer_ctor_apply(fuel - 1u32, globals, ctx, fnty, args) }
                     } else {
                         Err(KernelError::UnknownEnum)
                     }
@@ -614,12 +667,26 @@ pub fn infer(
         Tm::NatLit(_) { Ok(Val::VInd("Nat", Val::VNil)) }
         Tm::Ctor(name, index, args) {
             if name == "U32" {
-                if no_tm_args(args) { Ok(Val::VInd("U32", Val::VNil)) } else { Err(KernelError::TypeMismatch) }
+                if no_tm_args(args) {
+                    Ok(Val::VInd("U32", Val::VNil))
+                } else {
+                    Err(KernelError::TypeMismatch)
+                }
             } else if name == "String" {
-                if no_tm_args(args) { Ok(Val::VInd("String", Val::VNil)) } else { Err(KernelError::TypeMismatch) }
+                if no_tm_args(args) {
+                    Ok(Val::VInd("String", Val::VNil))
+                } else {
+                    Err(KernelError::TypeMismatch)
+                }
             } else if name == "Bytes" {
-                if no_tm_args(args) { Ok(Val::VInd("Bytes", Val::VNil)) } else { Err(KernelError::TypeMismatch) }
-            } else if globals(name) is
+                if no_tm_args(args) {
+                    Ok(Val::VInd("Bytes", Val::VNil))
+                } else {
+                    Err(KernelError::TypeMismatch)
+                }
+            } else if globals(
+                name
+            ) is
                 Some(EnumInfo::EnumData(stored_name, num_params, _, _, ctors)) {
                     if kernel::independent::enums::check_constructor_source(
                         fuel - 1u32,
@@ -629,16 +696,24 @@ pub fn infer(
                         num_params,
                         ctors
                     ) is
-                        Err(e) { Err(e) }
+                        Err(e) {
+                            Err(e)
+                        }
                         Ok(Unit) {
-                            if kernel::independent::apply::ctor_at(ctors, index) is
-                                Some(
-                                    CtorInfo::CtorData(_, _, _, ctor_params, num_fields, ty)
-                                ) {
-                                    if tm_arg_count(fuel - 1u32, args) == ctor_params +
-                                        num_fields {
-                                        if kernel::independent::eval::eval(fuel - 1u32, Val::VNil, ty) is
-                                            Err(e) { Err(e) }
+                            if kernel::independent::apply::ctor_at(
+                                ctors,
+                                index
+                            ) is
+                                Some(CtorInfo::CtorData(_, _, _, ctor_params, num_fields, ty)) {
+                                    if tm_arg_count(fuel - 1u32, args) == ctor_params + num_fields {
+                                        if kernel::independent::eval::eval(
+                                            fuel - 1u32,
+                                            Val::VNil,
+                                            ty
+                                        ) is
+                                            Err(e) {
+                                                Err(e)
+                                            }
                                             Ok(vty) {
                                                 infer_ctor_apply(
                                                     fuel - 1u32,
@@ -655,12 +730,10 @@ pub fn infer(
                                 None { Err(KernelError::UnknownCtor) }
                         }
                 }
-                Some(EnumInfo::FnData(_, _, _)) { Err(KernelError::UnknownEnum) }
-                None { Err(KernelError::UnknownEnum) }
+                _ { Err(KernelError::UnknownEnum) }
         }
         Tm::Match(scrut, branches) {
             kernel::independent::cases::infer_match(fuel - 1u32, globals, ctx, scrut, branches)
         }
-        Tm::TBrNil { Err(KernelError::Unsupported) }
-        Tm::TBrCons(_, _, _, _) { Err(KernelError::Unsupported) }
+        _ { Err(KernelError::Unsupported) }
 }

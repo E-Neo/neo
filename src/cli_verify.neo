@@ -2,8 +2,10 @@
 
 use list_reverse
 
-use frontend::surface::Surf
-use frontend::loader::LoadError
+use frontend::{
+    loader::LoadError
+    surface::Surf
+}
 
 enum ManifestLine {
     MLSkip
@@ -32,6 +34,8 @@ fn load_report(e: frontend::loader::LoadError): String {
             )
         }
         frontend::loader::LoadError::LAmbiguous(_, _, _, path, line, col, line_bytes) {
+            let __dup_tag = 0u32
+
             frontend::diagnostic::render_line_error(
                 line_bytes,
                 path,
@@ -40,9 +44,7 @@ fn load_report(e: frontend::loader::LoadError): String {
                 frontend::loader::load_title(e)
             )
         }
-    else {
-        "error: ".concat(frontend::loader::load_title(e))
-    }
+        _ { "error: ".concat(frontend::loader::load_title(e)) }
 }
 
 fn stop(message: String): IO[Result[U32, IoError]] {
@@ -77,17 +79,15 @@ fn after_verified(
                 }
                 Ok(frontend::parser::Source::Src(surf, _)) {
                     let roots = frontend::fmt::proof_stats::theorem_names(surf)
-                    if elab::recheck_independent::recheck_with_theorems(
-                        program,
-                        roots
-                    ) is
-                        Err(e) { stop(elab::render_error(source, e)) }
+                    if elab::recheck_independent::recheck_with_theorems(program, roots) is
+                        Err(e) {
+                            stop(elab::render_error(source, e))
+                        }
                         Ok(Unit) {
-                            if elab::recheck::recheck_with_theorems(
-                                program,
-                                roots
-                            ) is
-                                Err(e) { stop(elab::render_error(source, e)) }
+                            if elab::recheck::recheck_with_theorems(program, roots) is
+                                Err(e) {
+                                    stop(elab::render_error(source, e))
+                                }
                                 Ok(Unit) {
                                     if summary {
                                         after_verify_parsed(surf)
@@ -437,8 +437,7 @@ fn load_manifest_targets(
                         )
                     )
                 }
-                ManifestLine::MLSkip { load_manifest_targets(fuel - 1u32, rest, acc) }
-                ManifestLine::MLError(_) { load_manifest_targets(fuel - 1u32, rest, acc) }
+                _ { load_manifest_targets(fuel - 1u32, rest, acc) }
         }
 }
 
@@ -471,16 +470,14 @@ fn after_manifest_read(summary: Bool, r: Result[Bytes, IoError]): IO[Result[U32,
                         }
                         Ok(targets) {
                             if targets is
-                                Nil {
-                                    fail("verification manifest has no targets")
+                                Nil { fail("verification manifest has no targets") }
+                                _ {
+                                    IO::bind(
+                                        load_manifest_targets(1000000u32, targets, b""),
+                                        fn(loaded: Result[Bytes, frontend::loader::LoadError]) =>
+                                            after_manifest_loaded(summary, loaded)
+                                    )
                                 }
-                            else {
-                                IO::bind(
-                                    load_manifest_targets(1000000u32, targets, b""),
-                                    fn(loaded: Result[Bytes, frontend::loader::LoadError]) =>
-                                        after_manifest_loaded(summary, loaded)
-                                )
-                            }
                         }
                 }
         }
@@ -522,12 +519,8 @@ fn verify_args_loop(
                 verify_args_loop(tail, True, manifest, source)
             } else if arg == "--manifest" {
                 if tail is
-                    Cons(path, rest) {
-                        verify_args_loop(rest, summary, path, source)
-                    }
-                else {
-                    stop("usage: neo verify [--summary] [--manifest <path>] [<source>]")
-                }
+                    Cons(path, rest) { verify_args_loop(rest, summary, path, source) }
+                    _ { stop("usage: neo verify [--summary] [--manifest <path>] [<source>]") }
             } else if source == "" {
                 verify_args_loop(tail, summary, manifest, arg)
             } else {

@@ -1,7 +1,9 @@
-use super::types::EnumInfo
-use super::types::KernelError
-use super::types::Tm
-use super::types::Val
+use super::types::{
+    EnumInfo
+    KernelError
+    Tm
+    Val
+}
 
 fn eval_ctx(fuel: U32, ctx: List[Val], tm: Tm): Result[Val, KernelError] {
     kernel::independent::eval::eval(fuel, kernel::independent::apply::ctx_env(ctx), tm)
@@ -14,7 +16,13 @@ fn same_val(
     left: Val,
     right: Val
 ): Result[Bool, KernelError] {
-    kernel::independent::eval::conv(fuel, globals, kernel::independent::apply::ctx_len(ctx), left, right)
+    kernel::independent::eval::conv(
+        fuel,
+        globals,
+        kernel::independent::apply::ctx_len(ctx),
+        left,
+        right
+    )
 }
 
 fn apply_ctx(fuel: U32, f: Val, arg: Val): Result[Val, KernelError] {
@@ -65,24 +73,24 @@ pub fn check(
                                         ),
                                         cod
                                     ) is
-                                        Err(e) { Err(e) }
+                                        Err(e) {
+                                            Err(e)
+                                        }
                                         Ok(codv) {
-                                            check(
-                                                fuel - 1u32,
-                                                globals,
-                                                Cons(pdom, ctx),
-                                                body,
-                                                codv
-                                            )
+                                            check(fuel - 1u32, globals, Cons(pdom, ctx), body, codv)
                                         }
                                 }
                         }
                 }
                 Val::VError(e) { Err(e) }
-                else { Err(KernelError::NotFunction) }
+                _ { Err(KernelError::NotFunction) }
         }
         Tm::ReflTm(value) {
-            let normalized_expected = kernel::independent::eval::whnf(fuel - 1u32, globals, expected)
+            let normalized_expected = kernel::independent::eval::whnf(
+                fuel - 1u32,
+                globals,
+                expected
+            )
             if normalized_expected is
                 Val::VError(e) { Err(e) }
                 Val::VInd(name, parts) {
@@ -92,26 +100,39 @@ pub fn check(
                                 if eval_ctx(fuel - 1u32, ctx, value) is
                                     Err(e) { Err(e) }
                                     Ok(v) {
-                                        if check_equal(fuel - 1u32, globals, ctx, v, lhs) is
+                                        if check_equal(
+                                            fuel - 1u32,
+                                            globals,
+                                            ctx,
+                                            v,
+                                            lhs
+                                        ) is
                                             Err(e) { Err(e) }
                                             Ok(Unit) {
                                                 check_equal(fuel - 1u32, globals, ctx, lhs, rhs)
                                             }
                                     }
                             }
-                            else { Err(KernelError::TypeMismatch) }
+                            _ { Err(KernelError::TypeMismatch) }
                     } else {
                         Err(KernelError::TypeMismatch)
                     }
                 }
-                else { Err(KernelError::TypeMismatch) }
+                _ { Err(KernelError::TypeMismatch) }
         }
         Tm::J(ty, lhs, rhs, proof, motive, refl_case) {
             if eval_ctx(fuel - 1u32, ctx, ty) is
                 Err(e) { Err(e) }
                 Ok(vty) {
-                    if kernel::independent::infer::sort::infer_sort(fuel - 1u32, globals, ctx, vty) is
-                        Err(e) { Err(e) }
+                    if kernel::independent::infer::sort::infer_sort(
+                        fuel - 1u32,
+                        globals,
+                        ctx,
+                        vty
+                    ) is
+                        Err(e) {
+                            Err(e)
+                        }
                         Ok(_) {
                             if check(fuel - 1u32, globals, ctx, lhs, vty) is
                                 Err(e) { Err(e) }
@@ -132,7 +153,9 @@ pub fn check(
                                                                 proof,
                                                                 eq_pair_value(vlhs, vrhs)
                                                             ) is
-                                                                Err(e) { Err(e) }
+                                                                Err(e) {
+                                                                    Err(e)
+                                                                }
                                                                 Ok(Unit) {
                                                                     if eval_ctx(
                                                                         fuel - 1u32,
@@ -146,14 +169,18 @@ pub fn check(
                                                                                 vmotive,
                                                                                 vlhs
                                                                             ) is
-                                                                                Err(e) { Err(e) }
+                                                                                Err(e) {
+                                                                                    Err(e)
+                                                                                }
                                                                                 Ok(lhs_ty) {
                                                                                     if apply_ctx(
                                                                                         fuel - 1u32,
                                                                                         vmotive,
                                                                                         vrhs
                                                                                     ) is
-                                                                                        Err(e) { Err(e) }
+                                                                                        Err(e) {
+                                                                                            Err(e)
+                                                                                        }
                                                                                         Ok(rhs_ty) {
                                                                                             if check_equal(
                                                                                                 fuel -
@@ -163,12 +190,16 @@ pub fn check(
                                                                                                 rhs_ty,
                                                                                                 expected
                                                                                             ) is
-                                                                                                Err(e) {
+                                                                                                Err(
+                                                                                                    e
+                                                                                                ) {
                                                                                                     Err(
                                                                                                         e
                                                                                                     )
                                                                                                 }
-                                                                                                Ok(Unit) {
+                                                                                                Ok(
+                                                                                                    Unit
+                                                                                                ) {
                                                                                                     check(
                                                                                                         fuel -
                                                                                                             1u32,
@@ -190,9 +221,14 @@ pub fn check(
                 }
         }
         Tm::Match(scrut, branches) {
-            kernel::independent::cases::check_match(fuel - 1u32, globals, ctx, scrut, branches, expected)
+            kernel::independent::cases::check_match(
+                fuel - 1u32,
+                globals,
+                ctx,
+                scrut,
+                branches,
+                expected
+            )
         }
-        else {
-            kernel::independent::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected)
-        }
+        _ { kernel::independent::cases::check_infer(fuel - 1u32, globals, ctx, tm, expected) }
 }

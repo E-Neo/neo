@@ -1,10 +1,12 @@
-use super::CtorInfo
-use super::CtorList
-use super::EnumInfo
-use super::KernelError
-use super::Sort
-use super::Tm
-use super::Val
+use super::{
+    CtorInfo
+    CtorList
+    EnumInfo
+    KernelError
+    Sort
+    Tm
+    Val
+}
 
 /// Intermediate state while walking a constructor's Pi spine.
 pub enum EnumWalk {
@@ -54,12 +56,10 @@ fn value_type(
                             )
                         }
                         Val::VError(e) { Err(e) }
-                    else { Err(KernelError::NotType) }
+                        _ { Err(KernelError::NotType) }
                 }
         }
-    else {
-        Err(KernelError::NotType)
-    }
+        _ { Err(KernelError::NotType) }
 }
 
 fn sort_of_value(
@@ -80,7 +80,7 @@ fn sort_of_value(
                         Val::VType(universe) { Ok(Sort::SType(universe)) }
                         Val::VProp { Ok(Sort::SProp) }
                         Val::VError(e) { Err(e) }
-                    else { Err(KernelError::NotType) }
+                        _ { Err(KernelError::NotType) }
                 }
         }
         Val::VInd(name, _) {
@@ -110,33 +110,25 @@ fn sort_of_value(
                                 Some(result_sort) {
                                     Ok(result_sort)
                                 }
-                            else {
-                                Err(KernelError::NotType)
-                            }
+                                _ { Err(KernelError::NotType) }
                         }
-                    else {
-                        Ok(sort)
-                    }
+                        _ { Ok(sort) }
                 }
-            else {
-                if globals(name) is
-                    Some(EnumInfo::FnData(_, _, _)) {
-                        if kernel::core::type_sort::function_result_sort(
-                            1000u32,
-                            globals,
-                            name
-                        ) is
-                            Some(result_sort) {
-                                Ok(result_sort)
-                            }
-                        else {
-                            Err(KernelError::NotType)
+                _ {
+                    if globals(name) is
+                        Some(EnumInfo::FnData(_, _, _)) {
+                            if kernel::core::type_sort::function_result_sort(
+                                1000u32,
+                                globals,
+                                name
+                            ) is
+                                Some(result_sort) {
+                                    Ok(result_sort)
+                                }
+                                _ { Err(KernelError::NotType) }
                         }
-                    }
-                else {
-                    Err(KernelError::NotType)
+                        _ { Err(KernelError::NotType) }
                 }
-            }
         }
         Val::VPi(_, dom, cod, env) {
             if sort_of_value(fuel - 1u32, globals, ctx, dom) is
@@ -165,11 +157,7 @@ fn sort_of_value(
                 Err(e) { Err(e) }
                 Ok(ty) { sort_of_value(fuel - 1u32, globals, ctx, ty) }
         }
-        Val::VNil { Err(KernelError::NotType) }
-        Val::VCons(_, _) { Err(KernelError::NotType) }
-        Val::VConst(_) { Err(KernelError::NotType) }
-        Val::VCtor(_, _, _) { Err(KernelError::NotType) }
-        Val::VLam(_, _, _, _) { Err(KernelError::NotType) }
+        _ { Err(KernelError::NotType) }
 }
 
 fn sort_of_type_tm(
@@ -206,26 +194,24 @@ fn sort_of_index_tm(
                     if value is
                         Val::VCtor(name, _, _) {
                             if globals(name) is
-                                Some(EnumInfo::EnumData(_, _, sort, _, _)) {
-                                    Ok(sort)
+                                Some(EnumInfo::EnumData(_, _, sort, _, _)) { Ok(sort) }
+                                _ {
+                                    if name == "Nat" {
+                                        Ok(Sort::SType(0u32))
+                                    } else if name == "Bool" {
+                                        Ok(Sort::SType(0u32))
+                                    } else if name == "U32" {
+                                        Ok(Sort::SType(0u32))
+                                    } else if name == "String" {
+                                        Ok(Sort::SType(0u32))
+                                    } else if name == "Bytes" {
+                                        Ok(Sort::SType(0u32))
+                                    } else if name == "Unit" {
+                                        Ok(Sort::SType(0u32))
+                                    } else {
+                                        Err(KernelError::NotType)
+                                    }
                                 }
-                            else {
-                                if name == "Nat" {
-                                    Ok(Sort::SType(0u32))
-                                } else if name == "Bool" {
-                                    Ok(Sort::SType(0u32))
-                                } else if name == "U32" {
-                                    Ok(Sort::SType(0u32))
-                                } else if name == "String" {
-                                    Ok(Sort::SType(0u32))
-                                } else if name == "Bytes" {
-                                    Ok(Sort::SType(0u32))
-                                } else if name == "Unit" {
-                                    Ok(Sort::SType(0u32))
-                                } else {
-                                    Err(KernelError::NotType)
-                                }
-                            }
                         }
                         Val::VVar(level) {
                             if kernel::core::apply::ctx_type_of(fuel - 1u32, ctx, level) is
@@ -238,7 +224,7 @@ fn sort_of_index_tm(
                                 }
                         }
                         Val::VError(e) { Err(e) }
-                    else { Err(KernelError::NotType) }
+                        _ { Err(KernelError::NotType) }
                 }
                 Err(e) { Err(e) }
         }
@@ -255,22 +241,7 @@ pub fn tm_spine_len(fuel: U32, tm: Tm): U32 {
         if tm is
             Tm::TNil { 0u32 }
             Tm::TCons(_, rest) { 1u32 + tm_spine_len(fuel - 1u32, rest) }
-            Tm::Var(_) { 0u32 }
-            Tm::Const(_) { 0u32 }
-            Tm::Ty(_) { 0u32 }
-            Tm::PropTy { 0u32 }
-            Tm::Ind(_, _) { 0u32 }
-            Tm::Ctor(_, _, _) { 0u32 }
-            Tm::Pi(_, _, _) { 0u32 }
-            Tm::Lam(_, _, _) { 0u32 }
-            Tm::App(_, _) { 0u32 }
-            Tm::Match(_, _) { 0u32 }
-            Tm::TBrNil { 0u32 }
-            Tm::TBrCons(_, _, _, _) { 0u32 }
-            Tm::Eq(_, _) { 0u32 }
-            Tm::ReflTm(_) { 0u32 }
-            Tm::J(_, _, _, _, _, _) { 0u32 }
-            Tm::NatLit(_) { 0u32 }
+            _ { 0u32 }
     }
 }
 
@@ -304,23 +275,7 @@ fn walk_params(
                             }
                     }
             }
-            Tm::TNil { Err(KernelError::BadEnum) }
-            Tm::TCons(_, _) { Err(KernelError::BadEnum) }
-            Tm::Var(_) { Err(KernelError::BadEnum) }
-            Tm::Const(_) { Err(KernelError::BadEnum) }
-            Tm::Ty(_) { Err(KernelError::BadEnum) }
-            Tm::PropTy { Err(KernelError::BadEnum) }
-            Tm::Ind(_, _) { Err(KernelError::BadEnum) }
-            Tm::Ctor(_, _, _) { Err(KernelError::BadEnum) }
-            Tm::Lam(_, _, _) { Err(KernelError::BadEnum) }
-            Tm::App(_, _) { Err(KernelError::BadEnum) }
-            Tm::Match(_, _) { Err(KernelError::BadEnum) }
-            Tm::TBrNil { Err(KernelError::BadEnum) }
-            Tm::TBrCons(_, _, _, _) { Err(KernelError::BadEnum) }
-            Tm::Eq(_, _) { Err(KernelError::BadEnum) }
-            Tm::ReflTm(_) { Err(KernelError::BadEnum) }
-            Tm::J(_, _, _, _, _, _) { Err(KernelError::BadEnum) }
-            Tm::NatLit(_) { Err(KernelError::BadEnum) }
+            _ { Err(KernelError::BadEnum) }
     }
 }
 
@@ -360,7 +315,9 @@ fn walk_fields(
                                                 ctx,
                                                 value
                                             ) is
-                                                Err(e) { Err(e) }
+                                                Err(e) {
+                                                    Err(e)
+                                                }
                                                 Ok(Unit) {
                                                     let field_prop: Bool = if field_sort is
                                                         Sort::SProp { True }
@@ -388,23 +345,7 @@ fn walk_fields(
                             }
                     }
             }
-            Tm::TNil { Err(KernelError::BadEnum) }
-            Tm::TCons(_, _) { Err(KernelError::BadEnum) }
-            Tm::Var(_) { Err(KernelError::BadEnum) }
-            Tm::Const(_) { Err(KernelError::BadEnum) }
-            Tm::Ty(_) { Err(KernelError::BadEnum) }
-            Tm::PropTy { Err(KernelError::BadEnum) }
-            Tm::Ind(_, _) { Err(KernelError::BadEnum) }
-            Tm::Ctor(_, _, _) { Err(KernelError::BadEnum) }
-            Tm::Lam(_, _, _) { Err(KernelError::BadEnum) }
-            Tm::App(_, _) { Err(KernelError::BadEnum) }
-            Tm::Match(_, _) { Err(KernelError::BadEnum) }
-            Tm::TBrNil { Err(KernelError::BadEnum) }
-            Tm::TBrCons(_, _, _, _) { Err(KernelError::BadEnum) }
-            Tm::Eq(_, _) { Err(KernelError::BadEnum) }
-            Tm::ReflTm(_) { Err(KernelError::BadEnum) }
-            Tm::J(_, _, _, _, _, _) { Err(KernelError::BadEnum) }
-            Tm::NatLit(_) { Err(KernelError::BadEnum) }
+            _ { Err(KernelError::BadEnum) }
     }
 }
 
@@ -434,7 +375,9 @@ fn check_indices(
                             ctx,
                             index
                         ) is
-                            Err(e) { Err(e) }
+                            Err(e) {
+                                Err(e)
+                            }
                             Ok(Unit) {
                                 if sort_of_index_tm(fuel - 1u32, globals, ctx, index) is
                                     Err(e) { Err(e) }
@@ -455,22 +398,7 @@ fn check_indices(
                             }
                     }
             }
-            Tm::Var(_) { Err(KernelError::BadEnum) }
-            Tm::Const(_) { Err(KernelError::BadEnum) }
-            Tm::Ty(_) { Err(KernelError::BadEnum) }
-            Tm::PropTy { Err(KernelError::BadEnum) }
-            Tm::Ind(_, _) { Err(KernelError::BadEnum) }
-            Tm::Ctor(_, _, _) { Err(KernelError::BadEnum) }
-            Tm::Pi(_, _, _) { Err(KernelError::BadEnum) }
-            Tm::Lam(_, _, _) { Err(KernelError::BadEnum) }
-            Tm::App(_, _) { Err(KernelError::BadEnum) }
-            Tm::Match(_, _) { Err(KernelError::BadEnum) }
-            Tm::TBrNil { Err(KernelError::BadEnum) }
-            Tm::TBrCons(_, _, _, _) { Err(KernelError::BadEnum) }
-            Tm::Eq(_, _) { Err(KernelError::BadEnum) }
-            Tm::ReflTm(_) { Err(KernelError::BadEnum) }
-            Tm::J(_, _, _, _, _, _) { Err(KernelError::BadEnum) }
-            Tm::NatLit(_) { Err(KernelError::BadEnum) }
+            _ { Err(KernelError::BadEnum) }
     }
 }
 
@@ -525,23 +453,7 @@ fn check_ctor(
                                 Err(KernelError::BadEnum)
                             }
                         }
-                        Tm::TNil { Err(KernelError::BadEnum) }
-                        Tm::TCons(_, _) { Err(KernelError::BadEnum) }
-                        Tm::Var(_) { Err(KernelError::BadEnum) }
-                        Tm::Const(_) { Err(KernelError::BadEnum) }
-                        Tm::Ty(_) { Err(KernelError::BadEnum) }
-                        Tm::PropTy { Err(KernelError::BadEnum) }
-                        Tm::Ctor(_, _, _) { Err(KernelError::BadEnum) }
-                        Tm::Pi(_, _, _) { Err(KernelError::BadEnum) }
-                        Tm::Lam(_, _, _) { Err(KernelError::BadEnum) }
-                        Tm::App(_, _) { Err(KernelError::BadEnum) }
-                        Tm::Match(_, _) { Err(KernelError::BadEnum) }
-                        Tm::TBrNil { Err(KernelError::BadEnum) }
-                        Tm::TBrCons(_, _, _, _) { Err(KernelError::BadEnum) }
-                        Tm::Eq(_, _) { Err(KernelError::BadEnum) }
-                        Tm::ReflTm(_) { Err(KernelError::BadEnum) }
-                        Tm::J(_, _, _, _, _, _) { Err(KernelError::BadEnum) }
-                        Tm::NatLit(_) { Err(KernelError::BadEnum) }
+                        _ { Err(KernelError::BadEnum) }
                 }
         }
         Ok(EnumWalk::EFields(_, _, _)) { Err(KernelError::BadEnum) }
@@ -620,9 +532,7 @@ fn tm_pi_count(fuel: U32, tm: Tm): U32 {
         Tm::Pi(_, _, cod) {
             1u32 + tm_pi_count(fuel - 1u32, cod)
         }
-    else {
-        0u32
-    }
+        _ { 0u32 }
 }
 
 fn ctor_name_in(fuel: U32, name: String, names: List[String]): Bool {
@@ -705,9 +615,7 @@ fn drop_pis(fuel: U32, count: U32, tm: Tm): Option[Tm] {
         Tm::Pi(_, _, cod) {
             drop_pis(fuel - 1u32, count - 1u32, cod)
         }
-    else {
-        None
-    }
+        _ { None }
 }
 
 fn type_shape_go(
@@ -733,9 +641,7 @@ fn type_shape_go(
                                 Err(KernelError::BadEnum)
                             }
                         }
-                    else {
-                        Err(KernelError::BadEnum)
-                    }
+                        _ { Err(KernelError::BadEnum) }
                 }
                 None { Err(KernelError::BadEnum) }
         }
@@ -796,9 +702,7 @@ fn check_single_entry(
                     Err(KernelError::BadEnum)
                 }
             }
-        else {
-            Err(KernelError::BadEnum)
-        }
+            _ { Err(KernelError::BadEnum) }
     } else {
         Err(KernelError::BadEnum)
     }
@@ -823,23 +727,7 @@ pub fn synthetic_entry_type(key: String, stored_name: String, ctors: CtorList): 
                                         Tm::Ind(result_name, _) {
                                             if result_name == key { None } else { Some(ty) }
                                         }
-                                        Tm::TNil { Some(ty) }
-                                        Tm::TCons(_, _) { Some(ty) }
-                                        Tm::Var(_) { Some(ty) }
-                                        Tm::Const(_) { Some(ty) }
-                                        Tm::Ty(_) { Some(ty) }
-                                        Tm::PropTy { Some(ty) }
-                                        Tm::Ctor(_, _, _) { Some(ty) }
-                                        Tm::Pi(_, _, _) { Some(ty) }
-                                        Tm::Lam(_, _, _) { Some(ty) }
-                                        Tm::App(_, _) { Some(ty) }
-                                        Tm::Match(_, _) { Some(ty) }
-                                        Tm::TBrNil { Some(ty) }
-                                        Tm::TBrCons(_, _, _, _) { Some(ty) }
-                                        Tm::Eq(_, _) { Some(ty) }
-                                        Tm::ReflTm(_) { Some(ty) }
-                                        Tm::J(_, _, _, _, _, _) { Some(ty) }
-                                        Tm::NatLit(_) { Some(ty) }
+                                        _ { Some(ty) }
                                 } else {
                                     None
                                 }
@@ -856,9 +744,7 @@ pub fn synthetic_entry_type(key: String, stored_name: String, ctors: CtorList): 
                     None
                 }
             }
-        else {
-            None
-        }
+            _ { None }
     } else {
         None
     }
@@ -924,8 +810,7 @@ pub fn check_enum(
                     Err(KernelError::BadEnum)
                 }
             }
-            Some(EnumInfo::FnData(_, _, _)) { Err(KernelError::UnknownEnum) }
-            None { Err(KernelError::UnknownEnum) }
+            _ { Err(KernelError::UnknownEnum) }
     }
 }
 

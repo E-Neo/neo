@@ -1,12 +1,14 @@
-use super::types::CtorInfo
-use super::types::EnumInfo
-use super::types::KernelError
-use super::types::Refinement
-use super::types::Solution
-use super::types::Telescope
-use super::types::Tm
-use super::types::UnifyOutcome
-use super::types::Val
+use super::types::{
+    CtorInfo
+    EnumInfo
+    KernelError
+    Refinement
+    Solution
+    Telescope
+    Tm
+    UnifyOutcome
+    Val
+}
 
 pub fn solution_lookup(solutions: List[Solution], level: U32): Option[Val] {
     if solutions is
@@ -32,15 +34,8 @@ enum IOccurItem {
     OTm(Tm, Val, U32)
 }
 
-fn occurs_push_list(
-    fuel: U32,
-    test: IVarTest,
-    values: Val,
-    work: List[IOccurItem]
-): Bool {
-    if fuel == 0u32 {
-        True
-    } else if values is
+fn occurs_push_list(fuel: U32, test: IVarTest, values: Val, work: List[IOccurItem]): Bool {
+    if fuel == 0u32 { True } else if values is
         Val::VNil { occurs_walk(fuel - 1u32, test, work) }
         Val::VCons(head, tail) {
             occurs_walk(
@@ -49,13 +44,11 @@ fn occurs_push_list(
                 Cons(IOccurItem::OVal(head), Cons(IOccurItem::OVal(tail), work))
             )
         }
-        else { occurs_walk(fuel - 1u32, test, Cons(IOccurItem::OVal(values), work)) }
+        _ { occurs_walk(fuel - 1u32, test, Cons(IOccurItem::OVal(values), work)) }
 }
 
 fn occurs_walk(fuel: U32, test: IVarTest, work: List[IOccurItem]): Bool {
-    if fuel == 0u32 {
-        True
-    } else if work is
+    if fuel == 0u32 { True } else if work is
         Nil { False }
         Cons(item, rest) {
             if item is
@@ -68,7 +61,6 @@ fn occurs_walk(fuel: U32, test: IVarTest, work: List[IOccurItem]): Bool {
                                 occurs_walk(fuel - 1u32, test, rest)
                             }
                         }
-                        Val::VNil { occurs_walk(fuel - 1u32, test, rest) }
                         Val::VCons(head, tail) {
                             occurs_walk(
                                 fuel - 1u32,
@@ -76,9 +68,6 @@ fn occurs_walk(fuel: U32, test: IVarTest, work: List[IOccurItem]): Bool {
                                 Cons(IOccurItem::OVal(head), Cons(IOccurItem::OVal(tail), rest))
                             )
                         }
-                        Val::VConst(_) { occurs_walk(fuel - 1u32, test, rest) }
-                        Val::VType(_) { occurs_walk(fuel - 1u32, test, rest) }
-                        Val::VProp { occurs_walk(fuel - 1u32, test, rest) }
                         Val::VInd(_, args) {
                             occurs_walk(fuel - 1u32, test, Cons(IOccurItem::OVal(args), rest))
                         }
@@ -112,7 +101,7 @@ fn occurs_walk(fuel: U32, test: IVarTest, work: List[IOccurItem]): Bool {
                                 Cons(IOccurItem::OVal(f), Cons(IOccurItem::OVal(a), rest))
                             )
                         }
-                        Val::VError(_) { occurs_walk(fuel - 1u32, test, rest) }
+                        _ { occurs_walk(fuel - 1u32, test, rest) }
                 }
                 IOccurItem::OTm(tm, env, depth) {
                     if tm is
@@ -146,10 +135,6 @@ fn occurs_walk(fuel: U32, test: IVarTest, work: List[IOccurItem]): Bool {
                                 )
                             )
                         }
-                        Tm::Const(_) { occurs_walk(fuel - 1u32, test, rest) }
-                        Tm::Ty(_) { occurs_walk(fuel - 1u32, test, rest) }
-                        Tm::PropTy { occurs_walk(fuel - 1u32, test, rest) }
-                        Tm::TNil { occurs_walk(fuel - 1u32, test, rest) }
                         Tm::Ind(_, args) {
                             occurs_walk(
                                 fuel - 1u32,
@@ -204,7 +189,6 @@ fn occurs_walk(fuel: U32, test: IVarTest, work: List[IOccurItem]): Bool {
                                 )
                             )
                         }
-                        Tm::TBrNil { occurs_walk(fuel - 1u32, test, rest) }
                         Tm::TBrCons(_, binders, body, more) {
                             occurs_walk(
                                 fuel - 1u32,
@@ -246,10 +230,7 @@ fn occurs_walk(fuel: U32, test: IVarTest, work: List[IOccurItem]): Bool {
                                                 IOccurItem::OTm(d, env, depth),
                                                 Cons(
                                                     IOccurItem::OTm(e, env, depth),
-                                                    Cons(
-                                                        IOccurItem::OTm(f, env, depth),
-                                                        rest
-                                                    )
+                                                    Cons(IOccurItem::OTm(f, env, depth), rest)
                                                 )
                                             )
                                         )
@@ -257,7 +238,7 @@ fn occurs_walk(fuel: U32, test: IVarTest, work: List[IOccurItem]): Bool {
                                 )
                             )
                         }
-                        Tm::NatLit(_) { occurs_walk(fuel - 1u32, test, rest) }
+                        _ { occurs_walk(fuel - 1u32, test, rest) }
                 }
         }
 }
@@ -304,9 +285,7 @@ fn apply_solution_env(fuel: U32, solutions: List[Solution], env: Val): Val {
         Val::VConst(name) { Val::VConst(name) }
         Val::VType(level) { Val::VType(level) }
         Val::VProp { Val::VProp }
-        Val::VInd(name, args) {
-            Val::VInd(name, apply_solution(fuel - 1u32, solutions, args))
-        }
+        Val::VInd(name, args) { Val::VInd(name, apply_solution(fuel - 1u32, solutions, args)) }
         Val::VCtor(name, index, args) {
             Val::VCtor(name, index, apply_solution(fuel - 1u32, solutions, args))
         }
@@ -341,7 +320,9 @@ pub fn apply_solution(fuel: U32, solutions: List[Solution], value: Val): Val {
     } else if value is
         Val::VVar(level) {
             if solution_lookup(solutions, level) is
-                Some(solution) { apply_solution(fuel - 1u32, solutions, solution) }
+                Some(solution) {
+                    apply_solution(fuel - 1u32, solutions, solution)
+                }
                 None { Val::VVar(level) }
         }
         Val::VNil { Val::VNil }
@@ -354,9 +335,7 @@ pub fn apply_solution(fuel: U32, solutions: List[Solution], value: Val): Val {
         Val::VConst(name) { Val::VConst(name) }
         Val::VType(level) { Val::VType(level) }
         Val::VProp { Val::VProp }
-        Val::VInd(name, args) {
-            Val::VInd(name, apply_solution(fuel - 1u32, solutions, args))
-        }
+        Val::VInd(name, args) { Val::VInd(name, apply_solution(fuel - 1u32, solutions, args)) }
         Val::VCtor(name, index, args) {
             Val::VCtor(name, index, apply_solution(fuel - 1u32, solutions, args))
         }
@@ -386,9 +365,7 @@ pub fn apply_solution(fuel: U32, solutions: List[Solution], value: Val): Val {
 }
 
 pub fn map_solutions(fuel: U32, solutions: List[Solution], values: List[Val]): List[Val] {
-    if fuel == 0u32 {
-        values
-    } else if values is
+    if fuel == 0u32 { values } else if values is
         Nil { Nil }
         Cons(value, rest) {
             Cons(
@@ -435,12 +412,7 @@ pub fn solve_var(fuel: U32, solutions: List[Solution], level: U32, value: Val): 
     }
 }
 
-fn unify_var_left(
-    fuel: U32,
-    solutions: List[Solution],
-    level: U32,
-    other: Val
-): UnifyOutcome {
+fn unify_var_left(fuel: U32, solutions: List[Solution], level: U32, other: Val): UnifyOutcome {
     if solution_lookup(solutions, level) is
         Some(value) { unify(fuel, solutions, value, other) }
         None {
@@ -452,17 +424,11 @@ fn unify_var_left(
                         solve_var(fuel, solutions, level, Val::VVar(level2))
                     }
                 }
-                else { solve_var(fuel, solutions, level, other) }
+                _ { solve_var(fuel, solutions, level, other) }
         }
 }
 
-fn unify_cons(
-    fuel: U32,
-    solutions: List[Solution],
-    ah: Val,
-    at: Val,
-    nb: Val
-): UnifyOutcome {
+fn unify_cons(fuel: U32, solutions: List[Solution], ah: Val, at: Val, nb: Val): UnifyOutcome {
     if nb is
         Val::VCons(bh, bt) {
             if unify(fuel, solutions, ah, bh) is
@@ -470,19 +436,11 @@ fn unify_cons(
                 UnifyOutcome::UImpossible { UnifyOutcome::UImpossible }
                 UnifyOutcome::UStuck { UnifyOutcome::UStuck }
         }
-        Val::VVar(other) {
-            solve_var(fuel, solutions, other, Val::VCons(ah, at))
-        }
-        else { UnifyOutcome::UStuck }
+        Val::VVar(other) { solve_var(fuel, solutions, other, Val::VCons(ah, at)) }
+        _ { UnifyOutcome::UStuck }
 }
 
-fn unify_app(
-    fuel: U32,
-    solutions: List[Solution],
-    f: Val,
-    x: Val,
-    nb: Val
-): UnifyOutcome {
+fn unify_app(fuel: U32, solutions: List[Solution], f: Val, x: Val, nb: Val): UnifyOutcome {
     if nb is
         Val::VApp(g, y) {
             if unify(fuel, solutions, f, g) is
@@ -491,7 +449,7 @@ fn unify_app(
                 UnifyOutcome::UStuck { UnifyOutcome::UStuck }
         }
         Val::VVar(other) { solve_var(fuel, solutions, other, Val::VApp(f, x)) }
-        else { UnifyOutcome::UStuck }
+        _ { UnifyOutcome::UStuck }
 }
 
 pub fn unify(fuel: U32, solutions: List[Solution], a: Val, b: Val): UnifyOutcome {
@@ -505,10 +463,8 @@ pub fn unify(fuel: U32, solutions: List[Solution], a: Val, b: Val): UnifyOutcome
             Val::VNil {
                 if nb is
                     Val::VNil { UnifyOutcome::UOk(solutions) }
-                    Val::VVar(other) {
-                        solve_var(fuel - 1u32, solutions, other, Val::VNil)
-                    }
-                    else { UnifyOutcome::UStuck }
+                    Val::VVar(other) { solve_var(fuel - 1u32, solutions, other, Val::VNil) }
+                    _ { UnifyOutcome::UStuck }
             }
             Val::VCons(ah, at) { unify_cons(fuel - 1u32, solutions, ah, at, nb) }
             Val::VType(u) {
@@ -516,18 +472,14 @@ pub fn unify(fuel: U32, solutions: List[Solution], a: Val, b: Val): UnifyOutcome
                     Val::VType(v) {
                         if u == v { UnifyOutcome::UOk(solutions) } else { UnifyOutcome::UStuck }
                     }
-                    Val::VVar(other) {
-                        solve_var(fuel - 1u32, solutions, other, Val::VType(u))
-                    }
-                    else { UnifyOutcome::UStuck }
+                    Val::VVar(other) { solve_var(fuel - 1u32, solutions, other, Val::VType(u)) }
+                    _ { UnifyOutcome::UStuck }
             }
             Val::VProp {
                 if nb is
                     Val::VProp { UnifyOutcome::UOk(solutions) }
-                    Val::VVar(other) {
-                        solve_var(fuel - 1u32, solutions, other, Val::VProp)
-                    }
-                    else { UnifyOutcome::UStuck }
+                    Val::VVar(other) { solve_var(fuel - 1u32, solutions, other, Val::VProp) }
+                    _ { UnifyOutcome::UStuck }
             }
             Val::VInd(n, args) {
                 if nb is
@@ -539,14 +491,9 @@ pub fn unify(fuel: U32, solutions: List[Solution], a: Val, b: Val): UnifyOutcome
                         }
                     }
                     Val::VVar(other) {
-                        solve_var(
-                            fuel - 1u32,
-                            solutions,
-                            other,
-                            Val::VInd(n, args)
-                        )
+                        solve_var(fuel - 1u32, solutions, other, Val::VInd(n, args))
                     }
-                    else { UnifyOutcome::UStuck }
+                    _ { UnifyOutcome::UStuck }
             }
             Val::VCtor(n, i, args) {
                 if nb is
@@ -562,14 +509,9 @@ pub fn unify(fuel: U32, solutions: List[Solution], a: Val, b: Val): UnifyOutcome
                         }
                     }
                     Val::VVar(other) {
-                        solve_var(
-                            fuel - 1u32,
-                            solutions,
-                            other,
-                            Val::VCtor(n, i, args)
-                        )
+                        solve_var(fuel - 1u32, solutions, other, Val::VCtor(n, i, args))
                     }
-                    else { UnifyOutcome::UStuck }
+                    _ { UnifyOutcome::UStuck }
             }
             Val::VApp(f, x) { unify_app(fuel - 1u32, solutions, f, x, nb) }
             Val::VConst(n) {
@@ -577,22 +519,15 @@ pub fn unify(fuel: U32, solutions: List[Solution], a: Val, b: Val): UnifyOutcome
                     Val::VConst(m) {
                         if n == m { UnifyOutcome::UOk(solutions) } else { UnifyOutcome::UStuck }
                     }
-                    Val::VVar(other) {
-                        solve_var(fuel - 1u32, solutions, other, Val::VConst(n))
-                    }
-                    else { UnifyOutcome::UStuck }
-            }
-            Val::VPi(_, _, _, _) {
-                if nb is
-                    Val::VVar(other) { solve_var(fuel - 1u32, solutions, other, na) }
-                    else { UnifyOutcome::UStuck }
-            }
-            Val::VLam(_, _, _, _) {
-                if nb is
-                    Val::VVar(other) { solve_var(fuel - 1u32, solutions, other, na) }
-                    else { UnifyOutcome::UStuck }
+                    Val::VVar(other) { solve_var(fuel - 1u32, solutions, other, Val::VConst(n)) }
+                    _ { UnifyOutcome::UStuck }
             }
             Val::VError(_) { UnifyOutcome::UStuck }
+            _ {
+                if nb is
+                    Val::VVar(other) { solve_var(fuel - 1u32, solutions, other, na) }
+                    _ { UnifyOutcome::UStuck }
+            }
     }
 }
 
@@ -618,13 +553,11 @@ pub fn ctor_telescope(
         }
         Val::VInd(_, _) { Ok(Telescope::Telesc(fields.reverse(), ty)) }
         Val::VError(e) { Err(e) }
-        else { Err(KernelError::Unsupported) }
+        _ { Err(KernelError::Unsupported) }
 }
 
 pub fn val_list_chain(fuel: U32, values: List[Val]): Val {
-    if fuel == 0u32 {
-        Val::VNil
-    } else if values is
+    if fuel == 0u32 { Val::VNil } else if values is
         Nil { Val::VNil }
         Cons(value, rest) { Val::VCons(value, val_list_chain(fuel - 1u32, rest)) }
 }
@@ -672,7 +605,12 @@ pub fn check_one_solution(
         Ok(ty) {
             if kernel::independent::eval::quote(100u32, temp_level, value) is
                 Ok(tm) {
-                    if kernel::independent::infer::infer(fuel, globals, full_ctx, tm) is
+                    if kernel::independent::infer::infer(
+                        fuel,
+                        globals,
+                        full_ctx,
+                        tm
+                    ) is
                         Ok(inferred) {
                             if kernel::independent::eval::conv(
                                 100u32,
@@ -681,7 +619,9 @@ pub fn check_one_solution(
                                 inferred,
                                 apply_solution(100u32, solutions, ty)
                             ) is
-                                Ok(True) { Ok(Unit) }
+                                Ok(True) {
+                                    Ok(Unit)
+                                }
                                 Ok(False) { Err(KernelError::TypeMismatch) }
                                 Err(e) { Err(e) }
                         }
@@ -699,21 +639,13 @@ pub fn check_solutions(
     fields: List[Val],
     solutions: List[Solution]
 ): Result[Unit, KernelError] {
-    if fuel == 0u32 {
-        Err(KernelError::OutOfFuel)
-    } else if solutions is
+    if fuel == 0u32 { Err(KernelError::OutOfFuel) } else if solutions is
         Nil { Ok(Unit) }
         Cons(Solution::Sol(level, value), rest) {
-            if check_one_solution(
-                fuel,
-                globals,
-                ctx,
-                fields,
-                solutions,
-                level,
-                value
-            ) is
-                Ok(Unit) { check_solutions(fuel - 1u32, globals, ctx, fields, rest) }
+            if check_one_solution(fuel, globals, ctx, fields, solutions, level, value) is
+                Ok(Unit) {
+                    check_solutions(fuel - 1u32, globals, ctx, fields, rest)
+                }
                 Err(e) { Err(e) }
         }
 }
@@ -728,13 +660,17 @@ pub fn refine_constructor(
 ): Result[Refinement, KernelError] {
     if globals(enum_name) is
         Some(EnumInfo::EnumData(_, _, _, _, _)) {
-            if kernel::independent::enums::check_enum_context(fuel - 1u32, globals, enum_name) is
-                Err(e) { Err(e) }
-                Ok(_) {
-                    refine_constructor_checked(fuel, globals, enum_name, index, params, ctx)
+            if kernel::independent::enums::check_enum_context(
+                fuel - 1u32,
+                globals,
+                enum_name
+            ) is
+                Err(e) {
+                    Err(e)
                 }
+                Ok(_) { refine_constructor_checked(fuel, globals, enum_name, index, params, ctx) }
         }
-        else { Err(KernelError::UnknownEnum) }
+        _ { Err(KernelError::UnknownEnum) }
 }
 
 fn refine_constructor_checked(
@@ -747,11 +683,18 @@ fn refine_constructor_checked(
 ): Result[Refinement, KernelError] {
     if globals(enum_name) is
         Some(EnumInfo::EnumData(_, _, _, _, ctors)) {
-            if kernel::independent::apply::ctor_at(ctors, index) is
+            if kernel::independent::apply::ctor_at(
+                ctors,
+                index
+            ) is
                 Some(CtorInfo::CtorData(_, _, _, _, _, ty)) {
                     if kernel::independent::eval::eval(fuel, Val::VNil, ty) is
                         Ok(vty) {
-                            if kernel::independent::apply::apply_type(fuel, vty, params) is
+                            if kernel::independent::apply::apply_type(
+                                fuel,
+                                vty,
+                                params
+                            ) is
                                 Ok(field_ty) {
                                     if ctor_telescope(
                                         fuel,
@@ -784,8 +727,9 @@ fn refine_constructor_checked(
                                                             if kernel::independent::eval::conv(
                                                                 fuel,
                                                                 globals,
-                                                                kernel::independent::apply::ctx_len(ctx) +
-                                                                    val_list_len(fields),
+                                                                kernel::independent::apply::ctx_len(
+                                                                    ctx
+                                                                ) + val_list_len(fields),
                                                                 apply_solution(
                                                                     fuel,
                                                                     solutions,
@@ -794,10 +738,7 @@ fn refine_constructor_checked(
                                                                 apply_solution(
                                                                     fuel,
                                                                     solutions,
-                                                                    Val::VInd(
-                                                                        enum_name,
-                                                                        params
-                                                                    )
+                                                                    Val::VInd(enum_name, params)
                                                                 )
                                                             ) is
                                                                 Ok(True) {
@@ -818,9 +759,7 @@ fn refine_constructor_checked(
                                                                     )
                                                                 }
                                                                 Ok(False) {
-                                                                    Err(
-                                                                        KernelError::TypeMismatch
-                                                                    )
+                                                                    Err(KernelError::TypeMismatch)
                                                                 }
                                                                 Err(e) { Err(e) }
                                                         }
@@ -835,5 +774,5 @@ fn refine_constructor_checked(
                 }
                 None { Err(KernelError::UnknownCtor) }
         }
-        else { Err(KernelError::UnknownEnum) }
+        _ { Err(KernelError::UnknownEnum) }
 }

@@ -1,20 +1,15 @@
-use super::types::CtorInfo
-use super::types::CtorList
-use super::types::EnumInfo
-use super::types::KernelError
-use super::types::PositivityError
-use super::types::Tm
-use super::types::Val
+use super::types::{
+    CtorInfo
+    CtorList
+    EnumInfo
+    KernelError
+    PositivityError
+    Tm
+    Val
+}
 
 pub fn contains_enum(name: String, tm: Tm): Bool {
     if tm is
-        Tm::Var(_) { False }
-        Tm::Const(_) { False }
-        Tm::Ty(_) { False }
-        Tm::PropTy { False }
-        Tm::NatLit(_) { False }
-        Tm::TNil { False }
-        Tm::TBrNil { False }
         Tm::TCons(head, tail) {
             if contains_enum(name, head) { True } else { contains_enum(name, tail) }
         }
@@ -52,6 +47,7 @@ pub fn contains_enum(name: String, tm: Tm): Bool {
                 contains_enum(name, f)
             }
         }
+        _ { False }
 }
 
 pub fn check_index(name: String, tm: Tm): Result[Unit, PositivityError] {
@@ -86,9 +82,7 @@ pub fn check_field_domain(name: String, dom: Tm): Result[Unit, PositivityError] 
                 check_field_domain(name, body)
             }
         }
-        else {
-            if contains_enum(name, dom) { Err(PositivityError::Nested) } else { Ok(Unit) }
-        }
+        _ { if contains_enum(name, dom) { Err(PositivityError::Nested) } else { Ok(Unit) } }
 }
 
 pub fn check_normalized_field_domain(
@@ -104,7 +98,9 @@ pub fn check_normalized_field_domain(
         kernel::independent::apply::ctx_len(ctx),
         normalized
     ) is
-        Err(e) { Err(e) }
+        Err(e) {
+            Err(e)
+        }
         Ok(tm) {
             if check_field_domain(enum_name, tm) is
                 Err(_) { Err(KernelError::BadEnum) }
@@ -130,7 +126,9 @@ pub fn check_normalized_index(
         kernel::independent::apply::ctx_env(ctx),
         index
     ) is
-        Err(e) { Err(e) }
+        Err(e) {
+            Err(e)
+        }
         Ok(value) {
             let normalized = kernel::independent::eval::whnf(fuel, globals, value)
             if kernel::independent::eval::quote(
@@ -138,7 +136,9 @@ pub fn check_normalized_index(
                 kernel::independent::apply::ctx_len(ctx),
                 normalized
             ) is
-                Err(e) { Err(e) }
+                Err(e) {
+                    Err(e)
+                }
                 Ok(tm) {
                     if check_index(enum_name, tm) is
                         Err(_) { Err(KernelError::BadEnum) }
@@ -156,24 +156,24 @@ pub fn check_normalized_index(
 fn is_type_family(globals: fn(String) -> Option[EnumInfo], name: String): Bool {
     if globals(name) is
         Some(EnumInfo::FnData(_, _, _)) {
-            if kernel::independent::type_sort::function_result_sort(1000u32, globals, name) is
-                Some(_) { True } else { False }
+            if kernel::independent::type_sort::function_result_sort(
+                1000u32,
+                globals,
+                name
+            ) is
+                Some(_) {
+                    True
+                }
+                _ { False }
         }
-        else { False }
+        _ { False }
 }
 
-fn family_walk(
-    fuel: U32,
-    globals: fn(String) -> Option[EnumInfo],
-    work: List[Tm]
-): Bool {
-    if fuel == 0u32 {
-        True
-    } else if work is
+fn family_walk(fuel: U32, globals: fn(String) -> Option[EnumInfo], work: List[Tm]): Bool {
+    if fuel == 0u32 { True } else if work is
         Nil { False }
         Cons(tm, rest) {
             if tm is
-                Tm::Var(_) { family_walk(fuel - 1u32, globals, rest) }
                 Tm::Const(name) {
                     if is_type_family(globals, name) {
                         True
@@ -181,11 +181,6 @@ fn family_walk(
                         family_walk(fuel - 1u32, globals, rest)
                     }
                 }
-                Tm::Ty(_) { family_walk(fuel - 1u32, globals, rest) }
-                Tm::PropTy { family_walk(fuel - 1u32, globals, rest) }
-                Tm::NatLit(_) { family_walk(fuel - 1u32, globals, rest) }
-                Tm::TNil { family_walk(fuel - 1u32, globals, rest) }
-                Tm::TBrNil { family_walk(fuel - 1u32, globals, rest) }
                 Tm::TCons(head, tail) {
                     family_walk(fuel - 1u32, globals, Cons(head, Cons(tail, rest)))
                 }
@@ -196,30 +191,22 @@ fn family_walk(
                         family_walk(fuel - 1u32, globals, Cons(args, rest))
                     }
                 }
-                Tm::Ctor(_, _, args) {
-                    family_walk(fuel - 1u32, globals, Cons(args, rest))
-                }
+                Tm::Ctor(_, _, args) { family_walk(fuel - 1u32, globals, Cons(args, rest)) }
                 Tm::Pi(_, dom, cod) {
                     family_walk(fuel - 1u32, globals, Cons(dom, Cons(cod, rest)))
                 }
                 Tm::Lam(_, dom, body) {
                     family_walk(fuel - 1u32, globals, Cons(dom, Cons(body, rest)))
                 }
-                Tm::App(f, a) {
-                    family_walk(fuel - 1u32, globals, Cons(f, Cons(a, rest)))
-                }
+                Tm::App(f, a) { family_walk(fuel - 1u32, globals, Cons(f, Cons(a, rest))) }
                 Tm::Match(scrut, branches) {
                     family_walk(fuel - 1u32, globals, Cons(scrut, Cons(branches, rest)))
                 }
                 Tm::TBrCons(_, _, body, more) {
                     family_walk(fuel - 1u32, globals, Cons(body, Cons(more, rest)))
                 }
-                Tm::Eq(lhs, rhs) {
-                    family_walk(fuel - 1u32, globals, Cons(lhs, Cons(rhs, rest)))
-                }
-                Tm::ReflTm(value) {
-                    family_walk(fuel - 1u32, globals, Cons(value, rest))
-                }
+                Tm::Eq(lhs, rhs) { family_walk(fuel - 1u32, globals, Cons(lhs, Cons(rhs, rest))) }
+                Tm::ReflTm(value) { family_walk(fuel - 1u32, globals, Cons(value, rest)) }
                 Tm::J(a, b, c, d, e, f) {
                     family_walk(
                         fuel - 1u32,
@@ -227,6 +214,7 @@ fn family_walk(
                         Cons(a, Cons(b, Cons(c, Cons(d, Cons(e, Cons(f, rest))))))
                     )
                 }
+                _ { family_walk(fuel - 1u32, globals, rest) }
         }
 }
 
@@ -234,9 +222,7 @@ pub fn has_unresolved_type_family(
     fuel: U32,
     globals: fn(String) -> Option[EnumInfo],
     tm: Tm
-): Bool {
-    family_walk(fuel, globals, Cons(tm, Nil))
-}
+): Bool { family_walk(fuel, globals, Cons(tm, Nil)) }
 
 pub fn check_ctor_positivity(name: String, ty: Tm): Result[Unit, PositivityError] {
     if ty is
@@ -245,7 +231,7 @@ pub fn check_ctor_positivity(name: String, ty: Tm): Result[Unit, PositivityError
                 Ok(Unit) { check_ctor_positivity(name, cod) }
                 Err(e) { Err(e) }
         }
-        else { Ok(Unit) }
+        _ { Ok(Unit) }
 }
 
 pub fn check_ctors_positivity(name: String, ctors: CtorList): Result[Unit, PositivityError] {
@@ -266,5 +252,5 @@ pub fn check_positivity(
         Some(EnumInfo::EnumData(_, _, _, _, ctors)) {
             check_ctors_positivity(name, ctors)
         }
-        else { Err(PositivityError::Unknown) }
+        _ { Err(PositivityError::Unknown) }
 }

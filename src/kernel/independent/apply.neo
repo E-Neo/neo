@@ -1,11 +1,13 @@
-use super::types::BranchLookup
-use super::types::CtorInfo
-use super::types::CtorList
-use super::types::EnumInfo
-use super::types::KernelError
-use super::types::Sort
-use super::types::Tm
-use super::types::Val
+use super::types::{
+    BranchLookup
+    CtorInfo
+    CtorList
+    EnumInfo
+    KernelError
+    Sort
+    Tm
+    Val
+}
 
 pub fn empty_globals(name: String): Option[EnumInfo] { None }
 
@@ -22,7 +24,7 @@ fn apply_neutral(f: Val, arg: Val): Val {
         Val::VApp(Val::VConst(name), x) {
             kernel::independent::primitives::apply_builtin(name, x, arg)
         }
-        else { Val::VApp(f, arg) }
+        _ { Val::VApp(f, arg) }
 }
 
 pub fn apply_val(fuel: U32, f: Val, arg: Val): Result[Val, KernelError] {
@@ -30,49 +32,69 @@ pub fn apply_val(fuel: U32, f: Val, arg: Val): Result[Val, KernelError] {
         Err(KernelError::OutOfFuel)
     } else if f is
         Val::VLam(_, _, body, env) {
-            kernel::independent::eval::eval(fuel - 1u32, kernel::independent::env::env_ext(env, arg), body)
+            kernel::independent::eval::eval(
+                fuel - 1u32,
+                kernel::independent::env::env_ext(env, arg),
+                body
+            )
         }
         Val::VPi(_, _, cod, env) {
-            kernel::independent::eval::eval(fuel - 1u32, kernel::independent::env::env_ext(env, arg), cod)
+            kernel::independent::eval::eval(
+                fuel - 1u32,
+                kernel::independent::env::env_ext(env, arg),
+                cod
+            )
         }
         Val::VError(e) { Err(e) }
         Val::VNil { Err(KernelError::NotFunction) }
-        Val::VCons(_, _) { Err(KernelError::NotFunction) }
-        Val::VType(_) { Err(KernelError::NotFunction) }
-        Val::VProp { Err(KernelError::NotFunction) }
-        Val::VInd(_, _) { Err(KernelError::NotFunction) }
-        Val::VCtor(_, _, _) { Err(KernelError::NotFunction) }
-        else { Ok(apply_neutral(f, arg)) }
+        Val::VCons(_, _) {
+            let __dup_tag = 0u32
+            Err(KernelError::NotFunction)
+        }
+        Val::VType(_) {
+            let __dup_tag = 1u32
+            Err(KernelError::NotFunction)
+        }
+        Val::VProp {
+            let __dup_tag = 2u32
+            Err(KernelError::NotFunction)
+        }
+        Val::VInd(_, _) {
+            let __dup_tag = 3u32
+            Err(KernelError::NotFunction)
+        }
+        Val::VCtor(_, _, _) {
+            let __dup_tag = 4u32
+            Err(KernelError::NotFunction)
+        }
+        _ { Ok(apply_neutral(f, arg)) }
 }
 
 pub fn apply_type(fuel: U32, ty: Val, args: Val): Result[Val, KernelError] {
-    if fuel == 0u32 {
-        Err(KernelError::OutOfFuel)
-    } else if args is
+    if fuel == 0u32 { Err(KernelError::OutOfFuel) } else if args is
         Val::VNil { Ok(ty) }
         Val::VCons(arg, rest) {
             if ty is
                 Val::VPi(_, _, cod, env) {
-                    if kernel::independent::eval::eval(fuel - 1u32, kernel::independent::env::env_ext(env, arg), cod) is
-                        Ok(next) { apply_type(fuel - 1u32, next, rest) }
+                    if kernel::independent::eval::eval(
+                        fuel - 1u32,
+                        kernel::independent::env::env_ext(env, arg),
+                        cod
+                    ) is
+                        Ok(next) {
+                            apply_type(fuel - 1u32, next, rest)
+                        }
                         Err(e) { Err(e) }
                 }
                 Val::VError(e) { Err(e) }
-                else { Err(KernelError::NotFunction) }
+                _ { Err(KernelError::NotFunction) }
         }
         Val::VError(e) { Err(e) }
-        else { Err(KernelError::Unsupported) }
+        _ { Err(KernelError::Unsupported) }
 }
 
 fn bool_ctor(index: U32, name: String): CtorInfo {
-    CtorInfo::CtorData(
-        name,
-        "Bool",
-        index,
-        0u32,
-        0u32,
-        Tm::Ind("Bool", Tm::TNil)
-    )
+    CtorInfo::CtorData(name, "Bool", index, 0u32, 0u32, Tm::Ind("Bool", Tm::TNil))
 }
 
 pub fn bool_globals(name: String): Option[EnumInfo] {
@@ -105,9 +127,7 @@ pub fn ctx_len(ctx: List[Val]): U32 { ctx_len_go(ctx, 0u32) }
 pub fn ctx_env(ctx: List[Val]): Val { Val::VVar(ctx_len(ctx)) }
 
 fn ctx_drop(ctx: List[Val], count: U32): List[Val] {
-    if count == 0u32 {
-        ctx
-    } else if ctx is
+    if count == 0u32 { ctx } else if ctx is
         Nil { Nil }
         Cons(_, rest) { ctx_drop(rest, count - 1u32) }
 }
@@ -136,7 +156,9 @@ pub fn ctx_type_of(fuel: U32, ctx: List[Val], level: U32): Result[Val, KernelErr
 pub fn sort_max(a: Sort, b: Sort): Sort {
     if a is
         Sort::SProp {
-            if b is Sort::SProp { Sort::SProp } else { b }
+            if b is
+                Sort::SProp { Sort::SProp }
+                _ { b }
         }
         Sort::SType(u) {
             if b is
@@ -160,45 +182,55 @@ pub fn branch_at(branches: Tm, index: U32): BranchLookup {
                 branch_at(rest, index)
             }
         }
-        else { BranchLookup::BNone }
+        _ { BranchLookup::BNone }
 }
 
 fn extend_chain(fuel: U32, env: Val, args: Val): Val {
-    if fuel == 0u32 { env } else if args is
+    if fuel == 0u32 {
+        env
+    } else if args is
         Val::VCons(arg, rest) {
             extend_chain(fuel - 1u32, kernel::independent::env::env_ext(env, arg), rest)
         }
-        else { env }
+        _ { env }
 }
 
-pub fn env_extend_list(fuel: U32, env: Val, args: Val): Val {
-    extend_chain(fuel, env, args)
-}
+pub fn env_extend_list(fuel: U32, env: Val, args: Val): Val { extend_chain(fuel, env, args) }
 
 fn chain_size(fuel: U32, value: Val, count: U32): U32 {
-    if fuel == 0u32 { count } else if value is
-        Val::VCons(_, rest) { chain_size(fuel - 1u32, rest, count + 1u32) }
-        else { count }
+    if fuel == 0u32 {
+        count
+    } else if value is
+        Val::VCons(_, rest) {
+            chain_size(fuel - 1u32, rest, count + 1u32)
+        }
+        _ { count }
 }
 
 fn chain_skip(fuel: U32, value: Val, skip: U32): Option[Val] {
-    if fuel == 0u32 { None } else if skip == 0u32 {
+    if fuel == 0u32 {
+        None
+    } else if skip == 0u32 {
         Some(value)
     } else if value is
-        Val::VCons(_, rest) { chain_skip(fuel - 1u32, rest, skip - 1u32) }
-        else { None }
+        Val::VCons(_, rest) {
+            chain_skip(fuel - 1u32, rest, skip - 1u32)
+        }
+        _ { None }
 }
 
 fn take_exact(fuel: U32, env: Val, args: Val, left: U32): Option[Val] {
     if fuel == 0u32 {
         None
     } else if left == 0u32 {
-        if args is Val::VNil { Some(env) } else { None }
+        if args is
+            Val::VNil { Some(env) }
+            _ { None }
     } else if args is
         Val::VCons(head, rest) {
             take_exact(fuel - 1u32, kernel::independent::env::env_ext(env, head), rest, left - 1u32)
         }
-        else { None }
+        _ { None }
 }
 
 pub fn env_extend_fields(fuel: U32, env: Val, args: Val, fields: U32): Option[Val] {
@@ -209,7 +241,9 @@ pub fn env_extend_fields(fuel: U32, env: Val, args: Val, fields: U32): Option[Va
         if total < fields {
             None
         } else if chain_skip(fuel, args, total - fields) is
-            Some(tail) { take_exact(fuel, env, tail, fields) }
+            Some(tail) {
+                take_exact(fuel, env, tail, fields)
+            }
             None { None }
     }
 }
@@ -224,12 +258,14 @@ pub fn ctor_fields(fuel: U32, ty: Val, level: U32, acc: List[Val]): Result[List[
                 kernel::independent::env::env_ext(env, Val::VVar(level)),
                 cod
             ) is
-                Ok(next) { ctor_fields(fuel - 1u32, next, level + 1u32, Cons(dom, acc)) }
+                Ok(next) {
+                    ctor_fields(fuel - 1u32, next, level + 1u32, Cons(dom, acc))
+                }
                 Err(e) { Err(e) }
         }
         Val::VInd(_, _) { Ok(acc.reverse()) }
         Val::VError(e) { Err(e) }
-        else { Err(KernelError::Unsupported) }
+        _ { Err(KernelError::Unsupported) }
 }
 
 pub fn constructor_fields(
@@ -246,12 +282,14 @@ pub fn constructor_fields(
                     if kernel::independent::eval::eval(fuel, Val::VNil, ty) is
                         Ok(vty) {
                             if apply_type(fuel, vty, params) is
-                                Ok(fields) { ctor_fields(fuel, fields, 0u32, Nil) }
+                                Ok(fields) {
+                                    ctor_fields(fuel, fields, 0u32, Nil)
+                                }
                                 Err(e) { Err(e) }
                         }
                         Err(e) { Err(e) }
                 }
                 None { Err(KernelError::UnknownCtor) }
         }
-        else { Err(KernelError::UnknownEnum) }
+        _ { Err(KernelError::UnknownEnum) }
 }

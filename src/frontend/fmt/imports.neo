@@ -1,0 +1,991 @@
+// Sort import blocks and merge same-root imports into canonical use trees.
+// This pass runs on already-formatted lines and recursively sorts grouped
+// imports while preserving visibility, aliases, globs, duplicates, and
+// indentation.
+
+use list_reverse
+use super::layout_support::spaces
+
+pub enum UEntry { UE(U32, Bool, List[String], String, Bool) }
+
+pub enum ParsedUse {
+    PUse(UEntry)
+    PNo
+}
+
+enum DeclParse {
+    DParsed(List[UEntry], List[String])
+    DPNo
+}
+
+enum ItemsParse {
+    IParsed(List[UEntry], List[String])
+    INo
+}
+
+enum CollectResult { CR(List[UEntry], List[String]) }
+
+enum RunResult { RTaken(List[UEntry], List[UEntry]) }
+
+fn split_lines(fuel: U32, bytes: Bytes, start: U32, index: U32, acc: List[String]): List[String] {
+    if fuel == 0u32 {
+        list_reverse[String](acc, Nil)
+    } else if index >= bytes.length() {
+        if index > start {
+            if bytes.slice(start, index).to_str() is
+                Ok(line) {
+                    list_reverse[String](Cons(line, acc), Nil)
+                }
+                Err(_) { list_reverse[String](Cons("", acc), Nil) }
+        } else {
+            list_reverse[String](Cons("", acc), Nil)
+        }
+    } else if bytes.get(index) == 10u32 {
+        if bytes.slice(start, index).to_str() is
+            Ok(line) {
+                split_lines(fuel - 1u32, bytes, index + 1u32, index + 1u32, Cons(line, acc))
+            }
+            Err(_) { split_lines(fuel - 1u32, bytes, index + 1u32, index + 1u32, Cons("", acc)) }
+    } else {
+        split_lines(fuel - 1u32, bytes, start, index + 1u32, acc)
+    }
+}
+
+fn contains_byte(fuel: U32, bytes: Bytes, index: U32, target: U32): Bool {
+    if fuel == 0u32 {
+        False
+    } else if index >= bytes.length() {
+        False
+    } else if bytes.get(index) == target {
+        True
+    } else {
+        contains_byte(fuel - 1u32, bytes, index + 1u32, target)
+    }
+}
+
+fn contains_slash_pair(fuel: U32, bytes: Bytes, index: U32): Bool {
+    if fuel == 0u32 {
+        False
+    } else if index + 1u32 >= bytes.length() {
+        False
+    } else if bytes.get(index) == 47u32 {
+        if bytes.get(index + 1u32) == 47u32 {
+            True
+        } else {
+            contains_slash_pair(fuel - 1u32, bytes, index + 1u32)
+        }
+    } else {
+        contains_slash_pair(fuel - 1u32, bytes, index + 1u32)
+    }
+}
+
+fn starts_at(fuel: U32, bytes: Bytes, start: U32, text: String): Bool {
+    let tb = text.to_bytes()
+    if fuel == 0u32 {
+        False
+    } else if start + tb.length() > bytes.length() {
+        False
+    } else if tb.length() == 0u32 {
+        True
+    } else {
+        bytes_starts(fuel - 1u32, bytes, start, tb, 0u32)
+    }
+}
+
+fn bytes_starts(fuel: U32, bytes: Bytes, start: U32, tb: Bytes, index: U32): Bool {
+    if fuel == 0u32 {
+        False
+    } else if index >= tb.length() {
+        True
+    } else if bytes.get(start + index) == tb.get(index) {
+        bytes_starts(fuel - 1u32, bytes, start, tb, index + 1u32)
+    } else {
+        False
+    }
+}
+
+fn trim_trailing_spaces(fuel: U32, text: String, start: U32, end: U32): String {
+    if fuel == 0u32 {
+        text.slice(start, end)
+    } else if end <= start {
+        ""
+    } else if text.to_bytes().get(end - 1u32) == 32u32 {
+        trim_trailing_spaces(fuel - 1u32, text, start, end - 1u32)
+    } else {
+        text.slice(start, end)
+    }
+}
+
+fn find_double_colon(fuel: U32, bytes: Bytes, index: U32): U32 {
+    if fuel == 0u32 {
+        bytes.length()
+    } else if index + 1u32 >= bytes.length() {
+        bytes.length()
+    } else if bytes.get(index) == 58u32 {
+        if bytes.get(index + 1u32) == 58u32 {
+            index
+        } else {
+            find_double_colon(fuel - 1u32, bytes, index + 1u32)
+        }
+    } else {
+        find_double_colon(fuel - 1u32, bytes, index + 1u32)
+    }
+}
+
+fn split_path(fuel: U32, bytes: Bytes, text: String, start: U32, acc: List[String]): List[String] {
+    if fuel == 0u32 {
+        Nil
+    } else {
+        let split = find_double_colon(fuel - 1u32, bytes, start)
+        let piece = if split >= bytes.length() {
+            trim_trailing_spaces(1000u32, text, start, text.length())
+        } else {
+            trim_trailing_spaces(1000u32, text, start, split)
+        }
+        if piece == "" {
+            Nil
+        } else if split >= bytes.length() {
+            list_reverse[String](Cons(piece, acc), Nil)
+        } else {
+            split_path(fuel - 1u32, bytes, text, split + 2u32, Cons(piece, acc))
+        }
+    }
+}
+
+fn find_alias_marker(fuel: U32, bytes: Bytes, index: U32): U32 {
+    if fuel == 0u32 {
+        bytes.length()
+    } else if index + 3u32 >= bytes.length() {
+        bytes.length()
+    } else if bytes.get(index) == 32u32 {
+        if bytes.get(index + 1u32) == 97u32 {
+            if bytes.get(index + 2u32) == 115u32 {
+                if bytes.get(index + 3u32) == 32u32 {
+                    index
+                } else {
+                    find_alias_marker(fuel - 1u32, bytes, index + 1u32)
+                }
+            } else {
+                find_alias_marker(fuel - 1u32, bytes, index + 1u32)
+            }
+        } else {
+            find_alias_marker(fuel - 1u32, bytes, index + 1u32)
+        }
+    } else {
+        find_alias_marker(fuel - 1u32, bytes, index + 1u32)
+    }
+}
+
+fn leading_spaces(fuel: U32, bytes: Bytes, index: U32): U32 {
+    if fuel == 0u32 {
+        index
+    } else if index >= bytes.length() {
+        index
+    } else if bytes.get(index) == 32u32 {
+        leading_spaces(fuel - 1u32, bytes, index + 1u32)
+    } else {
+        index
+    }
+}
+
+fn drop_last(fuel: U32, values: List[String], acc: List[String]): List[String] {
+    if fuel == 0u32 {
+        list_reverse[String](acc, Nil)
+    } else if values is
+        Nil {
+            list_reverse[String](acc, Nil)
+        }
+        Cons(_, Nil) { list_reverse[String](acc, Nil) }
+        Cons(head, rest) { drop_last(fuel - 1u32, rest, Cons(head, acc)) }
+}
+
+fn append_segs(fuel: U32, left: List[String], right: List[String]): List[String] {
+    if fuel == 0u32 { right } else if left is
+        Nil { right }
+        Cons(head, rest) { Cons(head, append_segs(fuel - 1u32, rest, right)) }
+}
+
+fn append_entries(fuel: U32, left: List[UEntry], right: List[UEntry]): List[UEntry] {
+    if fuel == 0u32 { right } else if left is
+        Nil { right }
+        Cons(head, rest) { Cons(head, append_entries(fuel - 1u32, rest, right)) }
+}
+
+fn prepend_lines(fuel: U32, lines: List[String], acc: List[String]): List[String] {
+    if fuel == 0u32 { acc } else if lines is
+        Nil { acc }
+        Cons(line, rest) { prepend_lines(fuel - 1u32, rest, Cons(line, acc)) }
+}
+
+fn parse_tree(indent: U32, is_pub: Bool, tail: String): ParsedUse {
+    let bytes = tail.to_bytes()
+    if contains_byte(10000u32, bytes, 0u32, 123u32) {
+        ParsedUse::PNo
+    } else if contains_byte(10000u32, bytes, 0u32, 125u32) {
+        ParsedUse::PNo
+    } else if contains_byte(10000u32, bytes, 0u32, 44u32) {
+        ParsedUse::PNo
+    } else {
+        let alias_pos = find_alias_marker(10000u32, bytes, 0u32)
+        let has_alias = alias_pos < bytes.length()
+        let base = if has_alias { tail.slice(0u32, alias_pos) } else { tail }
+        let alias = if has_alias {
+            trim_trailing_spaces(1000u32, tail, alias_pos + 4u32, tail.length())
+        } else {
+            ""
+        }
+        let segs = split_path(10000u32, base.to_bytes(), base, 0u32, Nil)
+        if segs is
+            Nil { ParsedUse::PNo }
+            _ {
+                let rev = list_reverse[String](segs, Nil)
+                if rev is
+                    Cons(last, rest) {
+                        if last == "*" {
+                            if rest is
+                                Nil { ParsedUse::PNo }
+                                _ {
+                                    let root_segs: List[String] = list_reverse[String](rest, Nil)
+                                    ParsedUse::PUse(UEntry::UE(indent, is_pub, root_segs, "", True))
+                                }
+                        } else {
+                            ParsedUse::PUse(UEntry::UE(indent, is_pub, segs, alias, False))
+                        }
+                    }
+                    _ { ParsedUse::PNo }
+            }
+    }
+}
+
+fn parse_leaf_fields(
+    fuel: U32,
+    indent: U32,
+    is_pub: Bool,
+    base_segs: List[String],
+    content: String
+): ParsedUse {
+    let bytes = content.to_bytes()
+    if content == "" {
+        ParsedUse::PNo
+    } else if contains_byte(10000u32, bytes, 0u32, 123u32) {
+        ParsedUse::PNo
+    } else if contains_byte(10000u32, bytes, 0u32, 125u32) {
+        ParsedUse::PNo
+    } else if contains_byte(10000u32, bytes, 0u32, 44u32) {
+        ParsedUse::PNo
+    } else {
+        let alias_pos = find_alias_marker(10000u32, bytes, 0u32)
+        let has_alias = alias_pos < bytes.length()
+        let base = if has_alias { content.slice(0u32, alias_pos) } else { content }
+        let alias = if has_alias {
+            trim_trailing_spaces(1000u32, content, alias_pos + 4u32, content.length())
+        } else {
+            ""
+        }
+        let segs = split_path(fuel - 1u32, base.to_bytes(), base, 0u32, Nil)
+        if segs is
+            Nil { ParsedUse::PNo }
+            _ {
+                let rev = list_reverse[String](segs, Nil)
+                if rev is
+                    Cons(last, rest) {
+                        if last == "*" {
+                            let rel: List[String] = list_reverse[String](rest, Nil)
+                            let full = append_segs(fuel - 1u32, base_segs, rel)
+                            ParsedUse::PUse(UEntry::UE(indent, is_pub, full, "", True))
+                        } else {
+                            let full = append_segs(fuel - 1u32, base_segs, segs)
+                            ParsedUse::PUse(UEntry::UE(indent, is_pub, full, alias, False))
+                        }
+                    }
+                    _ { ParsedUse::PNo }
+            }
+    }
+}
+
+fn ends_group_header(text: String): Bool {
+    let len = text.length()
+    if len < 3u32 { False } else { text.slice(len - 3u32, len) == "::{" }
+}
+
+fn parse_group_items(
+    fuel: U32,
+    lines: List[String],
+    close_indent: U32,
+    base_segs: List[String],
+    outer_indent: U32,
+    is_pub: Bool,
+    acc: List[UEntry]
+): ItemsParse {
+    if fuel == 0u32 { ItemsParse::INo } else if lines is
+        Nil { ItemsParse::INo }
+        Cons(line, rest) {
+            let bytes = line.to_bytes()
+            let len = bytes.length()
+            if contains_slash_pair(10000u32, bytes, 0u32) {
+                ItemsParse::INo
+            } else {
+                let indent = leading_spaces(1000u32, bytes, 0u32)
+                let raw = line.slice(indent, len)
+                let text = trim_trailing_spaces(1000u32, raw, 0u32, raw.length())
+                if indent == close_indent {
+                    if text == "}" { ItemsParse::IParsed(acc, rest) } else { ItemsParse::INo }
+                } else if indent < close_indent {
+                    ItemsParse::INo
+                } else if text == "" {
+                    ItemsParse::INo
+                } else if ends_group_header(text) {
+                    let header = text.slice(0u32, text.length() - 3u32)
+                    let segs = split_path(10000u32, header.to_bytes(), header, 0u32, Nil)
+                    if segs is
+                        Nil { ItemsParse::INo }
+                        _ {
+                            let next_base = append_segs(fuel - 1u32, base_segs, segs)
+                            if parse_group_items(
+                                fuel - 1u32,
+                                rest,
+                                indent,
+                                next_base,
+                                outer_indent,
+                                is_pub,
+                                acc
+                            ) is
+                                ItemsParse::IParsed(after_nested, remaining) {
+                                    parse_group_items(
+                                        fuel - 1u32,
+                                        remaining,
+                                        close_indent,
+                                        base_segs,
+                                        outer_indent,
+                                        is_pub,
+                                        after_nested
+                                    )
+                                }
+                                ItemsParse::INo { ItemsParse::INo }
+                        }
+                } else {
+                    if parse_leaf_fields(
+                        fuel - 1u32,
+                        outer_indent,
+                        is_pub,
+                        base_segs,
+                        text
+                    ) is
+                        ParsedUse::PUse(entry) {
+                            parse_group_items(
+                                fuel - 1u32,
+                                rest,
+                                close_indent,
+                                base_segs,
+                                outer_indent,
+                                is_pub,
+                                append_entries(fuel - 1u32, acc, Cons(entry, Nil))
+                            )
+                        }
+                        ParsedUse::PNo { ItemsParse::INo }
+                }
+            }
+        }
+}
+
+fn parse_decl(fuel: U32, lines: List[String]): DeclParse {
+    if fuel == 0u32 { DeclParse::DPNo } else if lines is
+        Nil { DeclParse::DPNo }
+        Cons(line, rest) {
+            let bytes = line.to_bytes()
+            let len = bytes.length()
+            if contains_slash_pair(10000u32, bytes, 0u32) {
+                DeclParse::DPNo
+            } else {
+                let indent = leading_spaces(1000u32, bytes, 0u32)
+                let raw = line.slice(indent, len)
+                let text = trim_trailing_spaces(1000u32, raw, 0u32, raw.length())
+                let is_pub = starts_at(1000u32, text.to_bytes(), 0u32, "pub ")
+                let offset = if is_pub { 4u32 } else { 0u32 }
+                if starts_at(1000u32, text.to_bytes(), offset, "use ") {
+                    let tail = trim_trailing_spaces(1000u32, text, offset + 4u32, text.length())
+                    if ends_group_header(tail) {
+                        let header = tail.slice(0u32, tail.length() - 3u32)
+                        let base = split_path(10000u32, header.to_bytes(), header, 0u32, Nil)
+                        if base is
+                            Nil { DeclParse::DPNo }
+                            _ {
+                                if parse_group_items(
+                                    fuel - 1u32,
+                                    rest,
+                                    indent,
+                                    base,
+                                    indent,
+                                    is_pub,
+                                    Nil
+                                ) is
+                                    ItemsParse::IParsed(entries, remaining) {
+                                        DeclParse::DParsed(entries, remaining)
+                                    }
+                                    ItemsParse::INo { DeclParse::DPNo }
+                            }
+                    } else {
+                        if parse_tree(indent, is_pub, tail) is
+                            ParsedUse::PUse(entry) {
+                                DeclParse::DParsed(Cons(entry, Nil), rest)
+                            }
+                            ParsedUse::PNo { DeclParse::DPNo }
+                    }
+                } else {
+                    DeclParse::DPNo
+                }
+            }
+        }
+}
+
+fn collect_block(fuel: U32, lines: List[String], entries: List[UEntry]): CollectResult {
+    if fuel == 0u32 {
+        CollectResult::CR(entries, lines)
+    } else {
+        if parse_decl(fuel - 1u32, lines) is
+            DeclParse::DParsed(next_entries, remaining) {
+                let combined = append_entries(fuel - 1u32, entries, next_entries)
+                collect_block(fuel - 1u32, remaining, combined)
+            }
+            DeclParse::DPNo { CollectResult::CR(entries, lines) }
+    }
+}
+
+fn ancestors(entry: UEntry): List[String] {
+    if entry is
+        UEntry::UE(_, _, segs, _, _) { drop_last(10000u32, segs, Nil) }
+        _ { Nil }
+}
+
+fn common_two(fuel: U32, a: List[String], b: List[String]): List[String] {
+    if fuel == 0u32 { Nil } else if a is
+        Nil { Nil }
+        Cons(x, xs) {
+            if b is
+                Nil { Nil }
+                Cons(y, ys) { if x == y { Cons(x, common_two(fuel - 1u32, xs, ys)) } else { Nil } }
+        }
+        _ { Nil }
+}
+
+fn common_prefix(fuel: U32, entries: List[UEntry], acc: List[String]): List[String] {
+    if fuel == 0u32 { acc } else if entries is
+        Nil { acc }
+        Cons(entry, rest) {
+            let next = if acc is
+                Nil { ancestors(entry) }
+                _ { common_two(1000u32, acc, ancestors(entry)) }
+            common_prefix(fuel - 1u32, rest, next)
+        }
+        _ { acc }
+}
+
+fn segs_root(fuel: U32, segs: List[String]): String {
+    if fuel == 0u32 { "" } else if segs is
+        Nil { "" }
+        Cons(h, _) { h }
+        _ { "" }
+}
+
+fn relative_head_segs(fuel: U32, segs: List[String], prefix_len: U32): String {
+    let rest = drop_segments(fuel, segs, prefix_len)
+    if rest is
+        Cons(h, _) { h }
+        _ { "" }
+}
+
+fn join_segments(fuel: U32, segs: List[String], acc: String): String {
+    if fuel == 0u32 { acc } else if segs is
+        Nil { acc }
+        Cons(seg, rest) {
+            let next = if acc == "" { seg } else { acc.concat("::").concat(seg) }
+            join_segments(fuel - 1u32, rest, next)
+        }
+        _ { acc }
+}
+
+fn drop_segments(fuel: U32, segs: List[String], count: U32): List[String] {
+    if fuel == 0u32 { segs } else if count == 0u32 { segs } else if segs is
+        Nil { Nil }
+        Cons(_, rest) { drop_segments(fuel - 1u32, rest, count - 1u32) }
+        _ { Nil }
+}
+
+fn leaf_from_fields(
+    fuel: U32,
+    segs: List[String],
+    alias: String,
+    glob: Bool,
+    prefix_len: U32
+): String {
+    let rest = drop_segments(fuel, segs, prefix_len)
+    if glob {
+        if rest is
+            Nil { "*" }
+            _ { join_segments(fuel, rest, "").concat("::*") }
+    } else {
+        let base = join_segments(fuel, rest, "")
+        if alias == "" { base } else { base.concat(" as ").concat(alias) }
+    }
+}
+
+fn collect_named(
+    fuel: U32,
+    head: String,
+    prefix_len: U32,
+    entries: List[UEntry],
+    acc: List[UEntry]
+): List[UEntry] {
+    if fuel == 0u32 { acc } else if entries is
+        Nil { acc }
+        Cons(e, rest) {
+            if e is
+                UEntry::UE(ind, is_pub, segs, alias, glob) {
+                    if relative_head_segs(fuel - 1u32, segs, prefix_len) == head {
+                        collect_named(
+                            fuel - 1u32,
+                            head,
+                            prefix_len,
+                            rest,
+                            Cons(UEntry::UE(ind, is_pub, segs, alias, glob), acc)
+                        )
+                    } else {
+                        collect_named(fuel - 1u32, head, prefix_len, rest, acc)
+                    }
+                }
+                _ { collect_named(fuel - 1u32, head, prefix_len, rest, acc) }
+        }
+        _ { acc }
+}
+
+fn collect_other(
+    fuel: U32,
+    head: String,
+    prefix_len: U32,
+    entries: List[UEntry],
+    acc: List[UEntry]
+): List[UEntry] {
+    if fuel == 0u32 {
+        list_reverse[UEntry](acc, Nil)
+    } else if entries is
+        Nil {
+            list_reverse[UEntry](acc, Nil)
+        }
+        Cons(e, rest) {
+            if e is
+                UEntry::UE(ind, is_pub, segs, alias, glob) {
+                    if relative_head_segs(fuel - 1u32, segs, prefix_len) == head {
+                        collect_other(fuel - 1u32, head, prefix_len, rest, acc)
+                    } else {
+                        collect_other(
+                            fuel - 1u32,
+                            head,
+                            prefix_len,
+                            rest,
+                            Cons(UEntry::UE(ind, is_pub, segs, alias, glob), acc)
+                        )
+                    }
+                }
+                _ { collect_other(fuel - 1u32, head, prefix_len, rest, acc) }
+        }
+        _ { list_reverse[UEntry](acc, Nil) }
+}
+
+fn count_entries(fuel: U32, entries: List[UEntry]): U32 {
+    if fuel == 0u32 { 0u32 } else if entries is
+        Nil { 0u32 }
+        Cons(_, rest) { 1u32 + count_entries(fuel - 1u32, rest) }
+        _ { 0u32 }
+}
+
+fn group_has_self(fuel: U32, entries: List[UEntry], prefix_len: U32): Bool {
+    if fuel == 0u32 { False } else if entries is
+        Nil { False }
+        Cons(e, rest) {
+            if e is
+                UEntry::UE(_, _, segs, _, _) {
+                    let tail = drop_segments(1000u32, segs, prefix_len)
+                    if tail is
+                        Nil { True }
+                        Cons(_, Nil) { True }
+                        _ { group_has_self(fuel - 1u32, rest, prefix_len) }
+                }
+                _ { group_has_self(fuel - 1u32, rest, prefix_len) }
+        }
+        _ { False }
+}
+
+fn render_children(
+    fuel: U32,
+    entries: List[UEntry],
+    prefix_len: U32,
+    indent: U32,
+    acc: List[String]
+): List[String] {
+    if fuel == 0u32 { acc } else if entries is
+        Nil { acc }
+        Cons(e, rest) {
+            if e is
+                UEntry::UE(eind, ep, esegs, ealias, eglob) {
+                    let head = relative_head_segs(fuel - 1u32, esegs, prefix_len)
+                    if head == "" {
+                        let line = spaces(1000u32, indent, "").concat("*")
+                        render_children(fuel - 1u32, rest, prefix_len, indent, Cons(line, acc))
+                    } else {
+                        let all: List[UEntry] = Cons(
+                            UEntry::UE(eind, ep, esegs, ealias, eglob),
+                            rest
+                        )
+                        let group = list_reverse[UEntry](
+                            collect_named(fuel - 1u32, head, prefix_len, all, Nil),
+                            Nil
+                        )
+                        let others = collect_other(fuel - 1u32, head, prefix_len, all, Nil)
+                        let size = count_entries(fuel - 1u32, group)
+                        if size <= 1u32 {
+                            let line = (
+                                spaces(1000u32, indent, "")
+                                    .concat(
+                                    leaf_from_fields(fuel - 1u32, esegs, ealias, eglob, prefix_len)
+                                )
+                            )
+                            render_children(
+                                fuel - 1u32,
+                                others,
+                                prefix_len,
+                                indent,
+                                Cons(line, acc)
+                            )
+                        } else if group_has_self(fuel - 1u32, group, prefix_len) {
+                            let line = (
+                                spaces(1000u32, indent, "")
+                                    .concat(
+                                    leaf_from_fields(fuel - 1u32, esegs, ealias, eglob, prefix_len)
+                                )
+                            )
+                            render_children(fuel - 1u32, rest, prefix_len, indent, Cons(line, acc))
+                        } else {
+                            let open = (spaces(1000u32, indent, "").concat(head.concat("::{")))
+                            let inner = render_children(
+                                fuel - 1u32,
+                                group,
+                                prefix_len + 1u32,
+                                indent + 4u32,
+                                Cons(open, acc)
+                            )
+                            let close = spaces(1000u32, indent, "").concat("}")
+                            render_children(
+                                fuel - 1u32,
+                                others,
+                                prefix_len,
+                                indent,
+                                Cons(close, inner)
+                            )
+                        }
+                    }
+                }
+                _ { acc }
+        }
+        _ { acc }
+}
+
+fn render_group(
+    fuel: U32,
+    entries: List[UEntry],
+    prefix: List[String],
+    indent: U32,
+    is_pub: Bool,
+    acc: List[String]
+): List[String] {
+    let kw = if is_pub { "pub use " } else { "use " }
+    let open = (
+        spaces(1000u32, indent, "")
+            .concat(kw)
+            .concat(join_segments(1000u32, prefix, "").concat("::{"))
+    )
+    let inner = render_children(
+        fuel - 1u32,
+        entries,
+        list_string_count(1000u32, prefix),
+        indent + 4u32,
+        Cons(open, acc)
+    )
+    let close = spaces(1000u32, indent, "").concat("}")
+    Cons(close, inner)
+}
+
+fn list_string_count(fuel: U32, items: List[String]): U32 {
+    if fuel == 0u32 { 0u32 } else if items is
+        Nil { 0u32 }
+        Cons(_, rest) { 1u32 + list_string_count(fuel - 1u32, rest) }
+        _ { 0u32 }
+}
+
+fn render_single(entry: UEntry): String {
+    if entry is
+        UEntry::UE(indent, is_pub, segs, alias, glob) {
+            let kw = if is_pub { "pub use " } else { "use " }
+            let path = if glob {
+                if segs is
+                    Nil { "*" }
+                    _ { join_segments(1000u32, segs, "").concat("::*") }
+            } else {
+                let base = join_segments(1000u32, segs, "")
+                if alias == "" { base } else { base.concat(" as ").concat(alias) }
+            }
+            spaces(1000u32, indent, "").concat(kw).concat(path)
+        }
+        _ { "" }
+}
+
+fn render_single_lines(fuel: U32, entries: List[UEntry]): List[String] {
+    if fuel == 0u32 { Nil } else if entries is
+        Nil { Nil }
+        Cons(entry, rest) { Cons(render_single(entry), render_single_lines(fuel - 1u32, rest)) }
+        _ { Nil }
+}
+
+fn split_family(
+    fuel: U32,
+    entries: List[UEntry],
+    indent: U32,
+    is_pub: Bool,
+    root: String,
+    acc: List[UEntry]
+): RunResult {
+    if fuel == 0u32 {
+        RunResult::RTaken(list_reverse[UEntry](acc, Nil), entries)
+    } else if entries is
+        Nil {
+            RunResult::RTaken(list_reverse[UEntry](acc, Nil), Nil)
+        }
+        Cons(e, rest) {
+            if e is
+                UEntry::UE(ind, pub2, segs, _, _) {
+                    if ind == indent {
+                        if pub2 == is_pub {
+                            if segs_root(fuel - 1u32, segs) == root {
+                                split_family(fuel - 1u32, rest, indent, is_pub, root, Cons(e, acc))
+                            } else {
+                                RunResult::RTaken(list_reverse[UEntry](acc, Nil), entries)
+                            }
+                        } else {
+                            RunResult::RTaken(list_reverse[UEntry](acc, Nil), entries)
+                        }
+                    } else {
+                        RunResult::RTaken(list_reverse[UEntry](acc, Nil), entries)
+                    }
+                }
+                _ { RunResult::RTaken(list_reverse[UEntry](acc, Nil), entries) }
+        }
+        _ { RunResult::RTaken(list_reverse[UEntry](acc, Nil), entries) }
+}
+
+fn render_run(fuel: U32, entries: List[UEntry], indent: U32, is_pub: Bool): List[String] {
+    if count_entries(fuel - 1u32, entries) <= 1u32 {
+        render_single_lines(fuel - 1u32, entries)
+    } else {
+        let prefix = common_prefix(fuel - 1u32, entries, Nil)
+        if prefix is
+            Nil { render_single_lines(fuel - 1u32, entries) }
+            _ {
+                let rev = render_group(fuel - 1u32, entries, prefix, indent, is_pub, Nil)
+                list_reverse[String](rev, Nil)
+            }
+    }
+}
+
+fn render_entries(fuel: U32, entries: List[UEntry], acc: List[String]): List[String] {
+    if fuel == 0u32 {
+        list_reverse[String](acc, Nil)
+    } else if entries is
+        Nil {
+            list_reverse[String](acc, Nil)
+        }
+        Cons(entry, rest) {
+            if entry is
+                UEntry::UE(indent, is_pub, segs, _, _) {
+                    let root = segs_root(1000u32, segs)
+                    if split_family(
+                        fuel - 1u32,
+                        entries,
+                        indent,
+                        is_pub,
+                        root,
+                        Nil
+                    ) is
+                        RunResult::RTaken(run, remaining) {
+                            let lines = render_run(fuel - 1u32, run, indent, is_pub)
+                            render_entries(
+                                fuel - 1u32,
+                                remaining,
+                                prepend_lines(fuel - 1u32, lines, acc)
+                            )
+                        }
+                        _ { list_reverse[String](acc, Nil) }
+                }
+                _ { list_reverse[String](acc, Nil) }
+        }
+        _ { list_reverse[String](acc, Nil) }
+}
+
+fn compare_bytes(fuel: U32, a: Bytes, b: Bytes, index: U32): U32 {
+    if fuel == 0u32 {
+        0u32
+    } else if index >= a.length() {
+        if index >= b.length() { 0u32 } else { 1u32 }
+    } else if index >= b.length() {
+        2u32
+    } else {
+        let x = a.get(index)
+        let y = b.get(index)
+        if x < y {
+            1u32
+        } else if x > y {
+            2u32
+        } else {
+            compare_bytes(fuel - 1u32, a, b, index + 1u32)
+        }
+    }
+}
+
+fn compare_strings(fuel: U32, a: String, b: String): U32 {
+    compare_bytes(fuel, a.to_bytes(), b.to_bytes(), 0u32)
+}
+
+fn compare_segs(fuel: U32, a: List[String], b: List[String]): U32 {
+    if fuel == 0u32 { 0u32 } else if a is
+        Nil {
+            if b is
+                Nil { 0u32 }
+                _ { 1u32 }
+        }
+        Cons(x, xs) {
+            if b is
+                Nil { 2u32 }
+                Cons(y, ys) {
+                    let c = compare_strings(1000u32, x, y)
+                    if c == 0u32 { compare_segs(fuel - 1u32, xs, ys) } else { c }
+                }
+        }
+        _ { 0u32 }
+}
+
+fn compare_bool(a: Bool, b: Bool): U32 { if a == b { 0u32 } else if a { 2u32 } else { 1u32 } }
+
+fn compare_u32(a: U32, b: U32): U32 { if a == b { 0u32 } else if a < b { 1u32 } else { 2u32 } }
+
+fn entry_less(fuel: U32, a: UEntry, b: UEntry): Bool {
+    if a is
+        UEntry::UE(ind_a, pub_a, segs_a, alias_a, glob_a) {
+            if b is
+                UEntry::UE(ind_b, pub_b, segs_b, alias_b, glob_b) {
+                    let c = compare_segs(fuel - 1u32, segs_a, segs_b)
+                    if c != 0u32 {
+                        c == 1u32
+                    } else {
+                        let ca = compare_strings(1000u32, alias_a, alias_b)
+                        if ca != 0u32 {
+                            ca == 1u32
+                        } else {
+                            let cg = compare_bool(glob_a, glob_b)
+                            if cg != 0u32 {
+                                cg == 1u32
+                            } else {
+                                let cp = compare_bool(pub_a, pub_b)
+                                if cp != 0u32 {
+                                    cp == 1u32
+                                } else {
+                                    compare_u32(ind_a, ind_b) == 1u32
+                                }
+                            }
+                        }
+                    }
+                }
+                _ { False }
+        }
+        _ { False }
+}
+
+fn insert_entry(fuel: U32, entry: UEntry, sorted: List[UEntry]): List[UEntry] {
+    if fuel == 0u32 { Cons(entry, sorted) } else if sorted is
+        Nil { Cons(entry, Nil) }
+        Cons(head, rest) {
+            if entry_less(1000u32, entry, head) {
+                Cons(entry, sorted)
+            } else {
+                Cons(head, insert_entry(fuel - 1u32, entry, rest))
+            }
+        }
+        _ { Cons(entry, sorted) }
+}
+
+fn sort_entries(fuel: U32, entries: List[UEntry], acc: List[UEntry]): List[UEntry] {
+    if fuel == 0u32 { acc } else if entries is
+        Nil { acc }
+        Cons(entry, rest) { sort_entries(fuel - 1u32, rest, insert_entry(100000u32, entry, acc)) }
+        _ { acc }
+}
+
+fn same_lines(fuel: U32, a: List[String], b: List[String]): Bool {
+    if fuel == 0u32 { True } else if a is
+        Nil {
+            if b is
+                Nil { True }
+                _ { False }
+        }
+        Cons(x, xs) {
+            if b is
+                Nil { False }
+                Cons(y, ys) { if x == y { same_lines(fuel - 1u32, xs, ys) } else { False } }
+        }
+        _ { False }
+}
+
+fn transform_lines(fuel: U32, lines: List[String], acc: List[String]): List[String] {
+    if fuel == 0u32 {
+        list_reverse[String](acc, Nil)
+    } else if lines is
+        Nil {
+            list_reverse[String](acc, Nil)
+        }
+        Cons(line, rest) {
+            if parse_decl(fuel - 1u32, lines) is
+                DeclParse::DParsed(entries, after_first) {
+                    if collect_block(
+                        fuel - 1u32,
+                        after_first,
+                        entries
+                    ) is
+                        CollectResult::CR(all_entries, remaining) {
+                            let sorted = sort_entries(1000000u32, all_entries, Nil)
+                            let rendered = render_entries(1000000u32, sorted, Nil)
+                            transform_lines(
+                                fuel - 1u32,
+                                remaining,
+                                prepend_lines(100000u32, rendered, acc)
+                            )
+                        }
+                        _ { transform_lines(fuel - 1u32, rest, Cons(line, acc)) }
+                }
+                DeclParse::DPNo { transform_lines(fuel - 1u32, rest, Cons(line, acc)) }
+        }
+        _ { list_reverse[String](acc, Nil) }
+}
+
+fn join_all(fuel: U32, lines: List[String], acc: String): String {
+    if fuel == 0u32 { acc } else if lines is
+        Nil { acc }
+        Cons(line, rest) {
+            let next = if acc == "" { line } else { acc.concat("\n").concat(line) }
+            join_all(fuel - 1u32, rest, next)
+        }
+        _ { acc }
+}
+
+pub fn merge_imports_text(fuel: U32, text: String): String {
+    let bytes = text.to_bytes()
+    let lines = split_lines(fuel - 1u32, bytes, 0u32, 0u32, Nil)
+    let out = transform_lines(1000000u32, lines, Nil)
+    if same_lines(1000000u32, out, lines) { text } else { join_all(100000u32, out, "") }
+}

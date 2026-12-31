@@ -1,7 +1,9 @@
-use super::types::FnInfo
-use super::types::FnList
-use super::types::TerminationError
-use super::types::Tm
+use super::types::{
+    FnInfo
+    FnList
+    TerminationError
+    Tm
+}
 
 pub enum IGraphNode { Node(String, U32, Tm, List[String]) }
 
@@ -10,9 +12,7 @@ pub enum IDfsState { DS(List[String], List[String]) }
 fn name_in(name: String, names: List[String]): Bool {
     if names is
         Nil { False }
-        Cons(head, rest) {
-            if head == name { True } else { name_in(name, rest) }
-        }
+        Cons(head, rest) { if head == name { True } else { name_in(name, rest) } }
 }
 
 fn name_add(name: String, names: List[String]): List[String] {
@@ -26,15 +26,15 @@ enum INameSet { NSet(Vec[List[String]]) }
 fn bucket_hash(name: String): U32 {
     let bytes = name.to_bytes()
     let len = bytes.length()
-    if len == 0u32 {
-        0u32
-    } else {
-        (bytes.get(0u32) * 31u32 + bytes.get(len - 1u32)) % 256u32
-    }
+    if len == 0u32 { 0u32 } else { (bytes.get(0u32) * 31u32 + bytes.get(len - 1u32)) % 256u32 }
 }
 
 fn make_buckets(fuel: U32, count: U32, acc: Vec[List[String]]): Vec[List[String]] {
-    if fuel == 0u32 { acc } else if count == 0u32 { acc } else {
+    if fuel == 0u32 {
+        acc
+    } else if count == 0u32 {
+        acc
+    } else {
         let mut next = acc
         next.push(Nil)
         make_buckets(fuel - 1u32, count - 1u32, next)
@@ -60,9 +60,7 @@ fn fill_buckets(fuel: U32, names: List[String], table: Vec[List[String]]): Vec[L
 
 fn name_set(names: List[String]): INameSet {
     let empty: List[List[String]] = Nil
-    INameSet::NSet(
-        fill_buckets(100000u32, names, make_buckets(256u32, 256u32, empty.to_vec()))
-    )
+    INameSet::NSet(fill_buckets(100000u32, names, make_buckets(256u32, 256u32, empty.to_vec())))
 }
 
 fn in_name_set(set: INameSet, name: String): Bool {
@@ -71,7 +69,7 @@ fn in_name_set(set: INameSet, name: String): Bool {
             let slot = bucket_hash(name)
             if slot < table.length() { name_in(name, table.get(slot)) } else { False }
         }
-    else { False }
+        _ { False }
 }
 
 fn fn_name_list(fuel: U32, fns: FnList, acc: List[String]): List[String] {
@@ -128,15 +126,10 @@ fn scan_callees(fuel: U32, tm: Tm, names: INameSet, acc: List[String]): List[Str
             let a5 = scan_callees(fuel - 1u32, e, names, a4)
             scan_callees(fuel - 1u32, f, names, a5)
         }
-        else { acc }
+        _ { acc }
 }
 
-fn add_nodes(
-    fuel: U32,
-    fns: FnList,
-    names: INameSet,
-    acc: List[IGraphNode]
-): List[IGraphNode] {
+fn add_nodes(fuel: U32, fns: FnList, names: INameSet, acc: List[IGraphNode]): List[IGraphNode] {
     if fuel == 0u32 { acc } else if fns is
         FnList::FnNil { acc }
         FnList::FnCons(FnInfo::FnData(name, arity, body), rest) {
@@ -151,9 +144,7 @@ fn add_nodes(
 }
 
 pub fn lookup_node(fuel: U32, name: String, nodes: List[IGraphNode]): Option[IGraphNode] {
-    if fuel == 0u32 {
-        None
-    } else if nodes is
+    if fuel == 0u32 { None } else if nodes is
         Nil { None }
         Cons(IGraphNode::Node(other, arity, body, callees), rest) {
             if name == other {
@@ -168,19 +159,14 @@ fn callees_of(fuel: U32, name: String, nodes: List[IGraphNode]): List[String] {
     if fuel == 0u32 {
         Nil
     } else if lookup_node(fuel - 1u32, name, nodes) is
-        Some(IGraphNode::Node(_, _, _, callees)) { callees }
+        Some(IGraphNode::Node(_, _, _, callees)) {
+            callees
+        }
         None { Nil }
 }
 
-fn callers_of(
-    fuel: U32,
-    target: String,
-    nodes: List[IGraphNode],
-    acc: List[String]
-): List[String] {
-    if fuel == 0u32 {
-        acc
-    } else if nodes is
+fn callers_of(fuel: U32, target: String, nodes: List[IGraphNode], acc: List[String]): List[String] {
+    if fuel == 0u32 { acc } else if nodes is
         Nil { acc }
         Cons(IGraphNode::Node(name, _, _, callees), rest) {
             if name_in(target, callees) {
@@ -197,22 +183,13 @@ enum IOrderTask {
 }
 
 fn push_visits(fuel: U32, names: List[String], rest: List[IOrderTask]): List[IOrderTask] {
-    if fuel == 0u32 {
-        rest
-    } else if names is
+    if fuel == 0u32 { rest } else if names is
         Nil { rest }
-        Cons(name, tail) {
-            Cons(
-                IOrderTask::VisitNode(name),
-                push_visits(fuel - 1u32, tail, rest)
-            )
-        }
+        Cons(name, tail) { Cons(IOrderTask::VisitNode(name), push_visits(fuel - 1u32, tail, rest)) }
 }
 
 fn push_names(fuel: U32, names: List[String], rest: List[String]): List[String] {
-    if fuel == 0u32 {
-        rest
-    } else if names is
+    if fuel == 0u32 { rest } else if names is
         Nil { rest }
         Cons(name, tail) { Cons(name, push_names(fuel - 1u32, tail, rest)) }
 }
@@ -262,7 +239,9 @@ fn order_all(
     if fuel == 0u32 {
         IDfsState::DS(visited, order)
     } else if names is
-        Nil { IDfsState::DS(visited, order) }
+        Nil {
+            IDfsState::DS(visited, order)
+        }
         Cons(name, rest) {
             if order_walk(
                 fuel - 1u32,
@@ -311,9 +290,7 @@ fn collect_all(
     visited: List[String],
     acc: List[List[String]]
 ): Result[List[List[String]], TerminationError] {
-    if fuel == 0u32 {
-        Err(TerminationError::TooDeep)
-    } else if order is
+    if fuel == 0u32 { Err(TerminationError::TooDeep) } else if order is
         Nil { Ok(acc) }
         Cons(name, rest) {
             if name_in(name, visited) {
@@ -345,6 +322,8 @@ pub fn node_arity(name: String, nodes: List[IGraphNode], fuel: U32): U32 {
     if fuel == 0u32 {
         0u32
     } else if lookup_node(fuel - 1u32, name, nodes) is
-        Some(IGraphNode::Node(_, arity, _, _)) { arity }
+        Some(IGraphNode::Node(_, arity, _, _)) {
+            arity
+        }
         None { 0u32 }
 }

@@ -14,9 +14,7 @@ pub enum IZeroGuard {
 }
 
 pub fn rel_at(fuel: U32, rels: List[IRel], index: U32): IRel {
-    if fuel == 0u32 {
-        IRel::RUnknown
-    } else if rels is
+    if fuel == 0u32 { IRel::RUnknown } else if rels is
         Nil { IRel::RUnknown }
         Cons(rel, rest) {
             if index == 0u32 { rel } else { rel_at(fuel - 1u32, rest, index - 1u32) }
@@ -24,7 +22,11 @@ pub fn rel_at(fuel: U32, rels: List[IRel], index: U32): IRel {
 }
 
 fn repeat_unknown(fuel: U32, remaining: U32, acc: List[IRel]): List[IRel] {
-    if fuel == 0u32 { acc } else if remaining == 0u32 { acc } else {
+    if fuel == 0u32 {
+        acc
+    } else if remaining == 0u32 {
+        acc
+    } else {
         repeat_unknown(fuel - 1u32, remaining - 1u32, Cons(IRel::RUnknown, acc))
     }
 }
@@ -38,9 +40,7 @@ pub fn unknown_rels(arity: U32): List[IRel] { unknown(arity, arity, Nil) }
 pub fn fresh(arity: U32): IEnvEntry { IEnvEntry::Env(unknown_rels(arity), False) }
 
 pub fn rels_set(fuel: U32, rels: List[IRel], index: U32, rel: IRel): List[IRel] {
-    if fuel == 0u32 {
-        rels
-    } else if rels is
+    if fuel == 0u32 { rels } else if rels is
         Nil { Nil }
         Cons(head, rest) {
             if index == 0u32 {
@@ -52,13 +52,14 @@ pub fn rels_set(fuel: U32, rels: List[IRel], index: U32, rel: IRel): List[IRel] 
 }
 
 pub fn init_env(fuel: U32, arity: U32, index: U32): List[IEnvEntry] {
-    if fuel == 0u32 { Nil } else if index >= arity { Nil } else {
+    if fuel == 0u32 {
+        Nil
+    } else if index >= arity {
+        Nil
+    } else {
         let k = arity - 1u32 - index
         let rels = rels_set(fuel - 1u32, unknown_rels(arity), k, IRel::REqual)
-        Cons(
-            IEnvEntry::Env(rels, False),
-            init_env(fuel - 1u32, arity, index + 1u32)
-        )
+        Cons(IEnvEntry::Env(rels, False), init_env(fuel - 1u32, arity, index + 1u32))
     }
 }
 
@@ -70,9 +71,7 @@ pub fn env_at(fuel: U32, env: List[IEnvEntry], index: U32): Option[IEnvEntry] {
         }
 }
 
-pub fn env_push(env: List[IEnvEntry], entry: IEnvEntry): List[IEnvEntry] {
-    Cons(entry, env)
-}
+pub fn env_push(env: List[IEnvEntry], entry: IEnvEntry): List[IEnvEntry] { Cons(entry, env) }
 
 fn mark_entry(fuel: U32, env: List[IEnvEntry], index: U32): List[IEnvEntry] {
     if fuel == 0u32 { env } else if env is
@@ -81,10 +80,7 @@ fn mark_entry(fuel: U32, env: List[IEnvEntry], index: U32): List[IEnvEntry] {
             if index == 0u32 {
                 Cons(IEnvEntry::Env(rels, True), rest)
             } else {
-                Cons(
-                    IEnvEntry::Env(rels, flag),
-                    mark_entry(fuel - 1u32, rest, index - 1u32)
-                )
+                Cons(IEnvEntry::Env(rels, flag), mark_entry(fuel - 1u32, rest, index - 1u32))
             }
         }
 }
@@ -97,15 +93,16 @@ pub fn env_is_nonzero(fuel: U32, env: List[IEnvEntry], index: U32): Bool {
     if fuel == 0u32 {
         False
     } else if env_at(fuel - 1u32, env, index) is
-        Some(IEnvEntry::Env(_, flag)) { flag }
+        Some(IEnvEntry::Env(_, flag)) {
+            flag
+        }
         None { False }
 }
 
 pub fn strict_rel(rel: IRel): IRel {
     if rel is
-        IRel::REqual { IRel::RLess }
-        IRel::RLess { IRel::RLess }
         IRel::RUnknown { IRel::RUnknown }
+        _ { IRel::RLess }
 }
 
 pub fn strict_rels(fuel: U32, rels: List[IRel]): List[IRel] {
@@ -117,17 +114,17 @@ pub fn strict_rels(fuel: U32, rels: List[IRel]): List[IRel] {
 pub fn field_rels(scrut: List[IRel]): List[IRel] { strict_rels(1000000u32, scrut) }
 
 pub fn is_tnil_tm(tm: Tm): Bool {
-    if tm is Tm::TNil { True } else { False }
+    if tm is
+        Tm::TNil { True }
+        _ { False }
 }
 
 fn is_u32_tag(tag: U32, tm: Tm): Bool {
     if tm is
         Tm::Ctor(name, index, args) {
-            if name == "U32" {
-                if index == tag { is_tnil_tm(args) } else { False }
-            } else { False }
+            if name == "U32" { if index == tag { is_tnil_tm(args) } else { False } } else { False }
         }
-        else { False }
+        _ { False }
 }
 
 pub fn is_u32_zero_tm(tm: Tm): Bool { is_u32_tag(0u32, tm) }
@@ -142,19 +139,19 @@ enum IAppNode {
 fn app_node(tm: Tm): IAppNode {
     if tm is
         Tm::App(f, a) { IAppNode::ANode(f, a) }
-        else { IAppNode::ALeaf }
+        _ { IAppNode::ALeaf }
 }
 
 fn as_var(tm: Tm): Option[U32] {
     if tm is
         Tm::Var(index) { Some(index) }
-        else { None }
+        _ { None }
 }
 
 fn as_const(tm: Tm): Option[String] {
     if tm is
         Tm::Const(name) { Some(name) }
-        else { None }
+        _ { None }
 }
 
 /// If `tm` is `x - 1u32`, return the de Bruijn index of `x`.
@@ -165,9 +162,7 @@ pub fn guarded_decrement_var(tm: Tm): Option[U32] {
                 if app_node(f) is
                     IAppNode::ANode(g, x) {
                         if as_const(g) is
-                            Some(op) {
-                                if op == "u32_sub" { as_var(x) } else { None }
-                            }
+                            Some(op) { if op == "u32_sub" { as_var(x) } else { None } }
                             None { None }
                     }
                     IAppNode::ALeaf { None }
@@ -244,10 +239,14 @@ fn zero_guard_right(tm: Tm): IZeroGuard {
 
 fn zero_guard_left(tm: Tm): IZeroGuard {
     if compare_op_left("u32_eq", 0u32, tm) is
-        IZeroGuard::ZSome(v, tag) { IZeroGuard::ZSome(v, tag) }
+        IZeroGuard::ZSome(v, tag) {
+            IZeroGuard::ZSome(v, tag)
+        }
         IZeroGuard::ZNone {
             if compare_op_left("u32_ne", 1u32, tm) is
-                IZeroGuard::ZSome(v, tag) { IZeroGuard::ZSome(v, tag) }
+                IZeroGuard::ZSome(v, tag) {
+                    IZeroGuard::ZSome(v, tag)
+                }
                 IZeroGuard::ZNone { compare_op_left("u32_lt", 1u32, tm) }
         }
 }
@@ -262,7 +261,9 @@ fn arg_nonzero(fuel: U32, tm: Tm, env: List[IEnvEntry]): Bool {
     if fuel == 0u32 {
         False
     } else if as_var(tm) is
-        Some(index) { env_is_nonzero(1000000u32, env, index) }
+        Some(index) {
+            env_is_nonzero(1000000u32, env, index)
+        }
         None { False }
 }
 
@@ -280,11 +281,7 @@ pub fn size_of(fuel: U32, arity: U32, tm: Tm, env: List[IEnvEntry]): List[IRel] 
                 Some(index) {
                     if env_at(1000000u32, env, index) is
                         Some(IEnvEntry::Env(rels, flag)) {
-                            if flag {
-                                strict_rels(arity + 1u32, rels)
-                            } else {
-                                unknown_rels(arity)
-                            }
+                            if flag { strict_rels(arity + 1u32, rels) } else { unknown_rels(arity) }
                         }
                         None { unknown_rels(arity) }
                 }
@@ -295,16 +292,13 @@ pub fn size_of(fuel: U32, arity: U32, tm: Tm, env: List[IEnvEntry]): List[IRel] 
                                 Tm::Lam(_, _, body) {
                                     let arg_rels = size_of(fuel - 1u32, arity, a, env)
                                     let nz = arg_nonzero(fuel - 1u32, a, env)
-                                    let inner = env_push(
-                                        env,
-                                        IEnvEntry::Env(arg_rels, nz)
-                                    )
+                                    let inner = env_push(env, IEnvEntry::Env(arg_rels, nz))
                                     size_of(fuel - 1u32, arity, body, inner)
                                 }
-                                else { unknown_rels(arity) }
+                                _ { unknown_rels(arity) }
                         }
                         IAppNode::ALeaf { unknown_rels(arity) }
                 }
         }
-        else { unknown_rels(arity) }
+        _ { unknown_rels(arity) }
 }

@@ -1,12 +1,14 @@
-use super::CtorInfo
-use super::EnumInfo
-use super::KernelError
-use super::Refinement
-use super::Solution
-use super::Telescope
-use super::Tm
-use super::UnifyOutcome
-use super::Val
+use super::{
+    CtorInfo
+    EnumInfo
+    KernelError
+    Refinement
+    Solution
+    Telescope
+    Tm
+    UnifyOutcome
+    Val
+}
 
 pub fn solution_lookup(solutions: List[Solution], level: U32): Option[Val] {
     if solutions is
@@ -30,7 +32,6 @@ fn level_matches(test: VarTest, level: U32): Bool {
 fn occurs_val(fuel: U32, test: VarTest, value: Val): Bool {
     if fuel == 0u32 { True } else if value is
         Val::VVar(other) { level_matches(test, other) }
-        Val::VNil { False }
         Val::VCons(head, tail) {
             if occurs_val(fuel - 1u32, test, head) {
                 True
@@ -38,9 +39,6 @@ fn occurs_val(fuel: U32, test: VarTest, value: Val): Bool {
                 occurs_val(fuel - 1u32, test, tail)
             }
         }
-        Val::VConst(_) { False }
-        Val::VType(_) { False }
-        Val::VProp { False }
         Val::VInd(_, args) { occurs_val(fuel - 1u32, test, args) }
         Val::VCtor(_, _, args) { occurs_val(fuel - 1u32, test, args) }
         Val::VPi(_, dom, cod, env) {
@@ -60,7 +58,7 @@ fn occurs_val(fuel: U32, test: VarTest, value: Val): Bool {
         Val::VApp(f, a) {
             if occurs_val(fuel - 1u32, test, f) { True } else { occurs_val(fuel - 1u32, test, a) }
         }
-        Val::VError(_) { False }
+        _ { False }
 }
 
 fn occurs_tm(fuel: U32, test: VarTest, tm: Tm, env: Val, depth: U32): Bool {
@@ -85,10 +83,6 @@ fn occurs_tm(fuel: U32, test: VarTest, tm: Tm, env: Val, depth: U32): Bool {
                 occurs_tm(fuel - 1u32, test, tail, env, depth)
             }
         }
-        Tm::Const(_) { False }
-        Tm::Ty(_) { False }
-        Tm::PropTy { False }
-        Tm::TNil { False }
         Tm::Ind(_, args) { occurs_tm(fuel - 1u32, test, args, env, depth) }
         Tm::Ctor(_, _, args) { occurs_tm(fuel - 1u32, test, args, env, depth) }
         Tm::Pi(_, dom, cod) {
@@ -119,7 +113,6 @@ fn occurs_tm(fuel: U32, test: VarTest, tm: Tm, env: Val, depth: U32): Bool {
                 occurs_tm(fuel - 1u32, test, branches, env, depth)
             }
         }
-        Tm::TBrNil { False }
         Tm::TBrCons(_, binders, body, rest) {
             if occurs_tm(fuel - 1u32, test, body, env, depth + binders) {
                 True
@@ -150,7 +143,7 @@ fn occurs_tm(fuel: U32, test: VarTest, tm: Tm, env: Val, depth: U32): Bool {
                 occurs_tm(fuel - 1u32, test, f, env, depth)
             }
         }
-        Tm::NatLit(_) { False }
+        _ { False }
 }
 
 pub fn occurs_var(level: U32, value: Val): Bool {
@@ -345,33 +338,14 @@ pub fn unify(fuel: U32, solutions: List[Solution], a: Val, b: Val): UnifyOutcome
                                     solve_var(fuel - 1u32, solutions, level, Val::VVar(other))
                                 }
                             }
-                            Val::VNil { solve_var(fuel - 1u32, solutions, level, nb) }
-                            Val::VCons(_, _) { solve_var(fuel - 1u32, solutions, level, nb) }
-                            Val::VConst(_) { solve_var(fuel - 1u32, solutions, level, nb) }
-                            Val::VType(_) { solve_var(fuel - 1u32, solutions, level, nb) }
-                            Val::VProp { solve_var(fuel - 1u32, solutions, level, nb) }
-                            Val::VInd(_, _) { solve_var(fuel - 1u32, solutions, level, nb) }
-                            Val::VCtor(_, _, _) { solve_var(fuel - 1u32, solutions, level, nb) }
-                            Val::VPi(_, _, _, _) { solve_var(fuel - 1u32, solutions, level, nb) }
-                            Val::VLam(_, _, _, _) { solve_var(fuel - 1u32, solutions, level, nb) }
-                            Val::VApp(_, _) { solve_var(fuel - 1u32, solutions, level, nb) }
-                            Val::VError(_) { solve_var(fuel - 1u32, solutions, level, nb) }
+                            _ { solve_var(fuel - 1u32, solutions, level, nb) }
                     }
             }
             Val::VNil {
                 if nb is
                     Val::VNil { UnifyOutcome::UOk(solutions) }
                     Val::VVar(other) { solve_var(fuel - 1u32, solutions, other, Val::VNil) }
-                    Val::VCons(_, _) { UnifyOutcome::UStuck }
-                    Val::VConst(_) { UnifyOutcome::UStuck }
-                    Val::VType(_) { UnifyOutcome::UStuck }
-                    Val::VProp { UnifyOutcome::UStuck }
-                    Val::VInd(_, _) { UnifyOutcome::UStuck }
-                    Val::VCtor(_, _, _) { UnifyOutcome::UStuck }
-                    Val::VPi(_, _, _, _) { UnifyOutcome::UStuck }
-                    Val::VLam(_, _, _, _) { UnifyOutcome::UStuck }
-                    Val::VApp(_, _) { UnifyOutcome::UStuck }
-                    Val::VError(_) { UnifyOutcome::UStuck }
+                    _ { UnifyOutcome::UStuck }
             }
             Val::VCons(ah, at) {
                 if nb is
@@ -386,16 +360,7 @@ pub fn unify(fuel: U32, solutions: List[Solution], a: Val, b: Val): UnifyOutcome
                     Val::VVar(other) {
                         solve_var(fuel - 1u32, solutions, other, Val::VCons(ah, at))
                     }
-                    Val::VNil { UnifyOutcome::UStuck }
-                    Val::VConst(_) { UnifyOutcome::UStuck }
-                    Val::VType(_) { UnifyOutcome::UStuck }
-                    Val::VProp { UnifyOutcome::UStuck }
-                    Val::VInd(_, _) { UnifyOutcome::UStuck }
-                    Val::VCtor(_, _, _) { UnifyOutcome::UStuck }
-                    Val::VPi(_, _, _, _) { UnifyOutcome::UStuck }
-                    Val::VLam(_, _, _, _) { UnifyOutcome::UStuck }
-                    Val::VApp(_, _) { UnifyOutcome::UStuck }
-                    Val::VError(_) { UnifyOutcome::UStuck }
+                    _ { UnifyOutcome::UStuck }
             }
             Val::VType(u) {
                 if nb is
@@ -403,31 +368,13 @@ pub fn unify(fuel: U32, solutions: List[Solution], a: Val, b: Val): UnifyOutcome
                         if u == v { UnifyOutcome::UOk(solutions) } else { UnifyOutcome::UStuck }
                     }
                     Val::VVar(other) { solve_var(fuel - 1u32, solutions, other, Val::VType(u)) }
-                    Val::VNil { UnifyOutcome::UStuck }
-                    Val::VCons(_, _) { UnifyOutcome::UStuck }
-                    Val::VConst(_) { UnifyOutcome::UStuck }
-                    Val::VProp { UnifyOutcome::UStuck }
-                    Val::VInd(_, _) { UnifyOutcome::UStuck }
-                    Val::VCtor(_, _, _) { UnifyOutcome::UStuck }
-                    Val::VPi(_, _, _, _) { UnifyOutcome::UStuck }
-                    Val::VLam(_, _, _, _) { UnifyOutcome::UStuck }
-                    Val::VApp(_, _) { UnifyOutcome::UStuck }
-                    Val::VError(_) { UnifyOutcome::UStuck }
+                    _ { UnifyOutcome::UStuck }
             }
             Val::VProp {
                 if nb is
                     Val::VProp { UnifyOutcome::UOk(solutions) }
                     Val::VVar(other) { solve_var(fuel - 1u32, solutions, other, Val::VProp) }
-                    Val::VNil { UnifyOutcome::UStuck }
-                    Val::VCons(_, _) { UnifyOutcome::UStuck }
-                    Val::VConst(_) { UnifyOutcome::UStuck }
-                    Val::VType(_) { UnifyOutcome::UStuck }
-                    Val::VInd(_, _) { UnifyOutcome::UStuck }
-                    Val::VCtor(_, _, _) { UnifyOutcome::UStuck }
-                    Val::VPi(_, _, _, _) { UnifyOutcome::UStuck }
-                    Val::VLam(_, _, _, _) { UnifyOutcome::UStuck }
-                    Val::VApp(_, _) { UnifyOutcome::UStuck }
-                    Val::VError(_) { UnifyOutcome::UStuck }
+                    _ { UnifyOutcome::UStuck }
             }
             Val::VInd(n, args) {
                 if nb is
@@ -441,16 +388,7 @@ pub fn unify(fuel: U32, solutions: List[Solution], a: Val, b: Val): UnifyOutcome
                     Val::VVar(other) {
                         solve_var(fuel - 1u32, solutions, other, Val::VInd(n, args))
                     }
-                    Val::VNil { UnifyOutcome::UStuck }
-                    Val::VCons(_, _) { UnifyOutcome::UStuck }
-                    Val::VConst(_) { UnifyOutcome::UStuck }
-                    Val::VType(_) { UnifyOutcome::UStuck }
-                    Val::VProp { UnifyOutcome::UStuck }
-                    Val::VCtor(_, _, _) { UnifyOutcome::UStuck }
-                    Val::VPi(_, _, _, _) { UnifyOutcome::UStuck }
-                    Val::VLam(_, _, _, _) { UnifyOutcome::UStuck }
-                    Val::VApp(_, _) { UnifyOutcome::UStuck }
-                    Val::VError(_) { UnifyOutcome::UStuck }
+                    _ { UnifyOutcome::UStuck }
             }
             Val::VCtor(n, i, args) {
                 if nb is
@@ -468,16 +406,7 @@ pub fn unify(fuel: U32, solutions: List[Solution], a: Val, b: Val): UnifyOutcome
                     Val::VVar(other) {
                         solve_var(fuel - 1u32, solutions, other, Val::VCtor(n, i, args))
                     }
-                    Val::VNil { UnifyOutcome::UStuck }
-                    Val::VCons(_, _) { UnifyOutcome::UStuck }
-                    Val::VConst(_) { UnifyOutcome::UStuck }
-                    Val::VType(_) { UnifyOutcome::UStuck }
-                    Val::VProp { UnifyOutcome::UStuck }
-                    Val::VInd(_, _) { UnifyOutcome::UStuck }
-                    Val::VPi(_, _, _, _) { UnifyOutcome::UStuck }
-                    Val::VLam(_, _, _, _) { UnifyOutcome::UStuck }
-                    Val::VApp(_, _) { UnifyOutcome::UStuck }
-                    Val::VError(_) { UnifyOutcome::UStuck }
+                    _ { UnifyOutcome::UStuck }
             }
             Val::VApp(f, x) {
                 if nb is
@@ -490,16 +419,7 @@ pub fn unify(fuel: U32, solutions: List[Solution], a: Val, b: Val): UnifyOutcome
                             UnifyOutcome::UStuck { UnifyOutcome::UStuck }
                     }
                     Val::VVar(other) { solve_var(fuel - 1u32, solutions, other, Val::VApp(f, x)) }
-                    Val::VNil { UnifyOutcome::UStuck }
-                    Val::VCons(_, _) { UnifyOutcome::UStuck }
-                    Val::VConst(_) { UnifyOutcome::UStuck }
-                    Val::VType(_) { UnifyOutcome::UStuck }
-                    Val::VProp { UnifyOutcome::UStuck }
-                    Val::VInd(_, _) { UnifyOutcome::UStuck }
-                    Val::VCtor(_, _, _) { UnifyOutcome::UStuck }
-                    Val::VPi(_, _, _, _) { UnifyOutcome::UStuck }
-                    Val::VLam(_, _, _, _) { UnifyOutcome::UStuck }
-                    Val::VError(_) { UnifyOutcome::UStuck }
+                    _ { UnifyOutcome::UStuck }
             }
             Val::VConst(n) {
                 if nb is
@@ -507,46 +427,19 @@ pub fn unify(fuel: U32, solutions: List[Solution], a: Val, b: Val): UnifyOutcome
                         if n == m { UnifyOutcome::UOk(solutions) } else { UnifyOutcome::UStuck }
                     }
                     Val::VVar(other) { solve_var(fuel - 1u32, solutions, other, Val::VConst(n)) }
-                    Val::VNil { UnifyOutcome::UStuck }
-                    Val::VCons(_, _) { UnifyOutcome::UStuck }
-                    Val::VType(_) { UnifyOutcome::UStuck }
-                    Val::VProp { UnifyOutcome::UStuck }
-                    Val::VInd(_, _) { UnifyOutcome::UStuck }
-                    Val::VCtor(_, _, _) { UnifyOutcome::UStuck }
-                    Val::VPi(_, _, _, _) { UnifyOutcome::UStuck }
-                    Val::VLam(_, _, _, _) { UnifyOutcome::UStuck }
-                    Val::VApp(_, _) { UnifyOutcome::UStuck }
-                    Val::VError(_) { UnifyOutcome::UStuck }
+                    _ { UnifyOutcome::UStuck }
             }
             Val::VPi(_, _, _, _) {
                 if nb is
                     Val::VPi(_, _, _, _) { UnifyOutcome::UStuck }
                     Val::VVar(other) { solve_var(fuel - 1u32, solutions, other, na) }
-                    Val::VNil { UnifyOutcome::UStuck }
-                    Val::VCons(_, _) { UnifyOutcome::UStuck }
-                    Val::VConst(_) { UnifyOutcome::UStuck }
-                    Val::VType(_) { UnifyOutcome::UStuck }
-                    Val::VProp { UnifyOutcome::UStuck }
-                    Val::VInd(_, _) { UnifyOutcome::UStuck }
-                    Val::VCtor(_, _, _) { UnifyOutcome::UStuck }
-                    Val::VLam(_, _, _, _) { UnifyOutcome::UStuck }
-                    Val::VApp(_, _) { UnifyOutcome::UStuck }
-                    Val::VError(_) { UnifyOutcome::UStuck }
+                    _ { UnifyOutcome::UStuck }
             }
             Val::VLam(_, _, _, _) {
                 if nb is
                     Val::VLam(_, _, _, _) { UnifyOutcome::UStuck }
                     Val::VVar(other) { solve_var(fuel - 1u32, solutions, other, na) }
-                    Val::VNil { UnifyOutcome::UStuck }
-                    Val::VCons(_, _) { UnifyOutcome::UStuck }
-                    Val::VConst(_) { UnifyOutcome::UStuck }
-                    Val::VType(_) { UnifyOutcome::UStuck }
-                    Val::VProp { UnifyOutcome::UStuck }
-                    Val::VInd(_, _) { UnifyOutcome::UStuck }
-                    Val::VCtor(_, _, _) { UnifyOutcome::UStuck }
-                    Val::VPi(_, _, _, _) { UnifyOutcome::UStuck }
-                    Val::VApp(_, _) { UnifyOutcome::UStuck }
-                    Val::VError(_) { UnifyOutcome::UStuck }
+                    _ { UnifyOutcome::UStuck }
             }
             Val::VError(_) { UnifyOutcome::UStuck }
     }
@@ -575,15 +468,7 @@ pub fn ctor_telescope(
             }
             Val::VInd(_, _) { Ok(Telescope::Telesc(fields.reverse(), ty)) }
             Val::VError(e) { Err(e) }
-            Val::VNil { Err(KernelError::Unsupported) }
-            Val::VCons(_, _) { Err(KernelError::Unsupported) }
-            Val::VVar(_) { Err(KernelError::Unsupported) }
-            Val::VConst(_) { Err(KernelError::Unsupported) }
-            Val::VType(_) { Err(KernelError::Unsupported) }
-            Val::VProp { Err(KernelError::Unsupported) }
-            Val::VCtor(_, _, _) { Err(KernelError::Unsupported) }
-            Val::VLam(_, _, _, _) { Err(KernelError::Unsupported) }
-            Val::VApp(_, _) { Err(KernelError::Unsupported) }
+            _ { Err(KernelError::Unsupported) }
     }
 }
 
@@ -708,8 +593,7 @@ pub fn refine_constructor(
                 }
                 Ok(_) { refine_constructor_checked(fuel, globals, enum_name, index, params, ctx) }
         }
-        Some(EnumInfo::FnData(_, _, _)) { Err(KernelError::UnknownEnum) }
-        None { Err(KernelError::UnknownEnum) }
+        _ { Err(KernelError::UnknownEnum) }
 }
 
 fn refine_constructor_checked(
@@ -808,6 +692,5 @@ fn refine_constructor_checked(
                 }
                 None { Err(KernelError::UnknownCtor) }
         }
-        Some(EnumInfo::FnData(_, _, _)) { Err(KernelError::UnknownEnum) }
-        None { Err(KernelError::UnknownEnum) }
+        _ { Err(KernelError::UnknownEnum) }
 }

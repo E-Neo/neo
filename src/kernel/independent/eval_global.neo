@@ -2,10 +2,12 @@
 // match scrutininee that itself calls a top-level function.  Global unfolding
 // and evaluation are defined independently over the independent data model.
 
-use super::types::EnumInfo
-use super::types::KernelError
-use super::types::Tm
-use super::types::Val
+use super::types::{
+    EnumInfo
+    KernelError
+    Tm
+    Val
+}
 
 pub enum IGlobalSpine { GSp(Val, List[Val]) }
 
@@ -14,20 +16,26 @@ fn is_refl_value(value: Val): Bool {
         Val::VCtor(name, index, args) {
             if name == "Refl" {
                 if index == 0u32 {
-                    if args is Val::VCons(_, Val::VNil) { True } else { False }
-                } else { False }
-            } else { False }
+                    if args is
+                        Val::VCons(_, Val::VNil) { True }
+                        _ { False }
+                } else {
+                    False
+                }
+            } else {
+                False
+            }
         }
-        else { False }
+        _ { False }
 }
 
 fn nat_value(fuel: U32, count: U32, acc: Val): Val {
-    if fuel == 0u32 { acc } else if count == 0u32 { acc } else {
-        nat_value(
-            fuel - 1u32,
-            count - 1u32,
-            Val::VCtor("Nat", 1u32, Val::VCons(acc, Val::VNil))
-        )
+    if fuel == 0u32 {
+        acc
+    } else if count == 0u32 {
+        acc
+    } else {
+        nat_value(fuel - 1u32, count - 1u32, Val::VCtor("Nat", 1u32, Val::VCons(acc, Val::VNil)))
     }
 }
 
@@ -35,21 +43,27 @@ fn global_spine(fuel: U32, value: Val, acc: List[Val]): IGlobalSpine {
     if fuel == 0u32 {
         IGlobalSpine::GSp(value, acc)
     } else if value is
-        Val::VApp(f, a) { global_spine(fuel - 1u32, f, Cons(a, acc)) }
-        else { IGlobalSpine::GSp(value, acc) }
+        Val::VApp(f, a) {
+            global_spine(fuel - 1u32, f, Cons(a, acc))
+        }
+        _ { IGlobalSpine::GSp(value, acc) }
 }
 
 fn tm_pi_arity(fuel: U32, ty: Tm): U32 {
-    if fuel == 0u32 { 0u32 } else if ty is
-        Tm::Pi(_, _, cod) { 1u32 + tm_pi_arity(fuel - 1u32, cod) }
-        else { 0u32 }
+    if fuel == 0u32 {
+        0u32
+    } else if ty is
+        Tm::Pi(_, _, cod) {
+            1u32 + tm_pi_arity(fuel - 1u32, cod)
+        }
+        _ { 0u32 }
 }
 
 fn chain_list(fuel: U32, value: Val): List[Val] {
     if fuel == 0u32 { Nil } else if value is
         Val::VNil { Nil }
         Val::VCons(head, tail) { Cons(head, chain_list(fuel - 1u32, tail)) }
-        else { Nil }
+        _ { Nil }
 }
 
 fn list_len(fuel: U32, values: List[Val]): U32 {
@@ -97,11 +111,7 @@ fn chain_of_used(fuel: U32, args: List[Val], arity: U32): Val {
 }
 
 fn env_for_used(fuel: U32, args: List[Val], arity: U32): Val {
-    kernel::independent::apply::env_extend_list(
-        fuel,
-        Val::VNil,
-        chain_of_used(fuel, args, arity)
-    )
+    kernel::independent::apply::env_extend_list(fuel, Val::VNil, chain_of_used(fuel, args, arity))
 }
 
 fn apply_rest(fuel: U32, value: Val, rest: List[Val]): Val {
@@ -109,7 +119,9 @@ fn apply_rest(fuel: U32, value: Val, rest: List[Val]): Val {
         Nil { value }
         Cons(arg, more) {
             if kernel::independent::apply::apply_val(10000u32, value, arg) is
-                Ok(next) { apply_rest(fuel - 1u32, next, more) }
+                Ok(next) {
+                    apply_rest(fuel - 1u32, next, more)
+                }
                 Err(_) { value }
         }
 }
@@ -129,7 +141,12 @@ pub fn whnf_global(fuel: U32, globals: fn(String) -> Option[EnumInfo], value: Va
                                     if list_len(1000u32, args) >= arity {
                                         let rest = list_drop(1000u32, args, arity)
                                         let env = env_for_used(10000u32, args, arity)
-                                        if eval_global(fuel - 1u32, globals, env, body) is
+                                        if eval_global(
+                                            fuel - 1u32,
+                                            globals,
+                                            env,
+                                            body
+                                        ) is
                                             Ok(next) {
                                                 whnf_global(
                                                     fuel - 1u32,
@@ -156,32 +173,33 @@ pub fn whnf_global(fuel: U32, globals: fn(String) -> Option[EnumInfo], value: Va
                                                                 )
                                                             }
                                                             None { value }
-                                                    } else {
-                                                        value
                                                     }
+                                                    _ { value }
                                             }
                                     } else {
                                         value
                                     }
                                 }
-                                else { value }
+                                _ { value }
                         }
-                        else { value }
+                        _ { value }
                 }
-                else { value }
+                _ { value }
         }
         Val::VConst(name) {
             if globals(name) is
                 Some(EnumInfo::FnData(ty, body, _)) {
                     if tm_pi_arity(1000u32, ty) == 0u32 {
                         if eval_global(fuel - 1u32, globals, Val::VNil, body) is
-                            Ok(next) { whnf_global(fuel - 1u32, globals, next) }
+                            Ok(next) {
+                                whnf_global(fuel - 1u32, globals, next)
+                            }
                             Err(_) { value }
                     } else {
                         value
                     }
                 }
-                else { value }
+                _ { value }
         }
         Val::VInd(name, args) {
             if globals(name) is
@@ -204,9 +222,9 @@ pub fn whnf_global(fuel: U32, globals: fn(String) -> Option[EnumInfo], value: Va
                         value
                     }
                 }
-                else { value }
+                _ { value }
         }
-        else { value }
+        _ { value }
 }
 
 fn eval_branch(
@@ -219,34 +237,29 @@ fn eval_branch(
 ): Result[Val, KernelError] {
     if fuel == 0u32 {
         Err(KernelError::OutOfFuel)
-    } else if kernel::independent::apply::branch_at(branches, index) is
+    } else if kernel::independent::apply::branch_at(
+        branches,
+        index
+    ) is
         kernel::independent::types::BranchLookup::BSome(binders, body) {
-            if kernel::independent::apply::env_extend_fields(fuel - 1u32, env, args, binders) is
+            if kernel::independent::apply::env_extend_fields(
+                fuel - 1u32,
+                env,
+                args,
+                binders
+            ) is
                 Some(branch_env) {
                     eval_global(fuel - 1u32, globals, branch_env, body)
                 }
                 None { Err(KernelError::BadBranch) }
         }
-        else { Err(KernelError::Unsupported) }
+        _ { Err(KernelError::Unsupported) }
 }
 
-fn prim_j_value(
-    ty: Val,
-    lhs: Val,
-    rhs: Val,
-    proof: Val,
-    motive: Val,
-    refl_case: Val
-): Val {
+fn prim_j_value(ty: Val, lhs: Val, rhs: Val, proof: Val, motive: Val, refl_case: Val): Val {
     Val::VApp(
         Val::VApp(
-            Val::VApp(
-                Val::VApp(
-                    Val::VApp(Val::VApp(Val::VConst("prim:J"), ty), lhs),
-                    rhs
-                ),
-                proof
-            ),
+            Val::VApp(Val::VApp(Val::VApp(Val::VApp(Val::VConst("prim:J"), ty), lhs), rhs), proof),
             motive
         ),
         refl_case
@@ -259,9 +272,7 @@ pub fn eval_global(
     env: Val,
     tm: Tm
 ): Result[Val, KernelError] {
-    if fuel == 0u32 {
-        Err(KernelError::OutOfFuel)
-    } else if tm is
+    if fuel == 0u32 { Err(KernelError::OutOfFuel) } else if tm is
         Tm::TNil { Ok(Val::VNil) }
         Tm::TCons(head, tail) {
             if eval_global(fuel - 1u32, globals, env, head) is
@@ -314,7 +325,7 @@ pub fn eval_global(
                                 }
                         }
                         Val::VError(e) { Err(e) }
-                        else {
+                        _ {
                             if eval_global(fuel - 1u32, globals, env, arg) is
                                 Err(e) { Err(e) }
                                 Ok(value) {
@@ -337,21 +348,12 @@ pub fn eval_global(
                     let reduced = whnf_global(fuel - 1u32, globals, vscrut)
                     if reduced is
                         Val::VCtor(_, index, args) {
-                            eval_branch(
-                                fuel - 1u32,
-                                globals,
-                                env,
-                                branches,
-                                index,
-                                args
-                            )
+                            eval_branch(fuel - 1u32, globals, env, branches, index, args)
                         }
                         Val::VError(e) { Err(e) }
-                        else { Err(KernelError::Unsupported) }
+                        _ { Err(KernelError::Unsupported) }
                 }
         }
-        Tm::TBrNil { Err(KernelError::Unsupported) }
-        Tm::TBrCons(_, _, _, _) { Err(KernelError::Unsupported) }
         Tm::Eq(lhs, rhs) {
             if eval_global(fuel - 1u32, globals, env, lhs) is
                 Err(e) { Err(e) }
@@ -359,18 +361,11 @@ pub fn eval_global(
                     if eval_global(fuel - 1u32, globals, env, rhs) is
                         Err(e) { Err(e) }
                         Ok(right) {
-                            Ok(
-                                Val::VInd(
-                                    "Eq",
-                                    Val::VCons(left, Val::VCons(right, Val::VNil))
-                                )
-                            )
+                            Ok(Val::VInd("Eq", Val::VCons(left, Val::VCons(right, Val::VNil))))
                         }
                 }
         }
-        Tm::NatLit(value) {
-            Ok(nat_value(1000u32, value, Val::VCtor("Nat", 0u32, Val::VNil)))
-        }
+        Tm::NatLit(value) { Ok(nat_value(1000u32, value, Val::VCtor("Nat", 0u32, Val::VNil))) }
         Tm::ReflTm(value) {
             if eval_global(fuel - 1u32, globals, env, value) is
                 Err(e) { Err(e) }
@@ -406,7 +401,9 @@ pub fn eval_global(
                                                             env,
                                                             refl_case
                                                         ) is
-                                                            Err(e) { Err(e) }
+                                                            Err(e) {
+                                                                Err(e)
+                                                            }
                                                             Ok(vrefl) {
                                                                 Ok(
                                                                     prim_j_value(
@@ -426,4 +423,5 @@ pub fn eval_global(
                     }
                 }
         }
+        _ { Err(KernelError::Unsupported) }
 }

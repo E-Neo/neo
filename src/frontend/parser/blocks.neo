@@ -1,37 +1,63 @@
-use super::super::lexer
-use super::super::surface
-use super::super::surface::Surf
-use super::super::position
-use super::super::position::Span
 use list_reverse
-use super::ParseError
-use super::Parsed
-use super::PathResult
-use super::Tag
-use super::Source
-use super::super::lexer::Annotated
-use super::expr::is_mut_token
-use super::expr::parse_annotation
-use super::expr::parse_expr
-use super::items::parse_items_until_end
-use super::paths::parse_path
-use super::tokens::advance
-use super::tokens::at
-use super::tokens::expect
-use super::tokens::expect_ident
-use super::tokens::lexeme_span
-use super::tokens::opt_surf
-use super::tokens::peek
-use super::tokens::skip_newlines
-use super::tokens::surf_of_list
-use super::tokens::token_code
+use super::{
+    ParseError
+    Parsed
+    PathResult
+    Source
+    Tag
+    expr::{
+        is_mut_token
+        parse_annotation
+        parse_expr
+    }
+    items::parse_items_until_end
+    paths::parse_path
+    super::{
+        lexer
+        lexer::Annotated
+        position
+        position::Span
+        surface
+        surface::Surf
+    }
+    tokens::{
+        advance
+        at
+        expect
+        expect_ident
+        lexeme_span
+        opt_surf
+        peek
+        skip_newlines
+        surf_of_list
+        token_code
+    }
+}
 
 pub fn parse_pattern(fuel: Nat, tokens: List[lexer::Lexeme]): Result[Parsed[Surf], ParseError] {
     if fuel is
         Zero { Err(ParseError::OutOfFuel) }
         Succ(k) {
             if at(tokens, Tag::TUnderscore) {
-                Ok(Parsed::P(Surf::SPatWild(lexeme_span(peek(tokens))), advance(tokens)))
+                let wild_span = lexeme_span(peek(tokens))
+                if at(advance(tokens), Tag::TLParen) {
+                    if parse_pattern_args(k, advance(tokens)) is
+                        Err(e) { Err(e) }
+                        Ok(Parsed::P(args, after)) {
+                            Ok(
+                                Parsed::P(
+                                    Surf::SPatCtor(
+                                        position::span_join(wild_span, surface::span_of(args)),
+                                        "_",
+                                        args
+                                    ),
+                                    after
+                                )
+                            )
+                        }
+                } else {
+                    Ok(Parsed::P(Surf::SPatWild(wild_span), advance(tokens)))
+                }
             } else if token_code(peek(tokens)) == 0u32 {
                 if parse_path(k, tokens) is
                     Err(e) { Err(e) }
@@ -374,50 +400,8 @@ enum AssertParts { AParts(Span, Surf, Surf) }
 
 fn assert_parts(value: Surf): Option[AssertParts] {
     if value is
-        Surf::SNil { None }
-        Surf::SCons(_, _) { None }
-        Surf::ONone { None }
-        Surf::OSome(_) { None }
-        Surf::SProgram(_) { None }
-        Surf::SMod(_, _, _, _) { None }
-        Surf::SUse(_, _, _, _) { None }
-        Surf::SUseName(_, _, _) { None }
-        Surf::SUseGlob(_, _) { None }
-        Surf::SUseGroup(_, _, _) { None }
-        Surf::SEnum(_, _, _, _, _, _) { None }
-        Surf::SCtor(_, _, _, _) { None }
-        Surf::SField(_, _, _) { None }
-        Surf::SFn(_, _, _, _, _, _, _, _) { None }
-        Surf::SImpl(_, _, _, _) { None }
-        Surf::STrait(_, _, _, _, _) { None }
-        Surf::SExtern(_, _, _, _, _, _, _) { None }
-        Surf::SParam(_, _, _, _, _) { None }
-        Surf::SBlock(_, _, _) { None }
-        Surf::SBinding(_, _, _, _, _) { None }
-        Surf::SBinder(_, _, _, _) { None }
-        Surf::SArm(_, _, _) { None }
-        Surf::SPatWild(_) { None }
-        Surf::SPatVar(_, _) { None }
-        Surf::SPatCtor(_, _, _) { None }
-        Surf::SVar(_, _) { None }
-        Surf::SPath(_, _) { None }
-        Surf::SNum(_, _) { None }
-        Surf::SNumU32(_, _) { None }
-        Surf::SStr(_, _) { None }
-        Surf::SBytes(_, _) { None }
-        Surf::SType(_, _) { None }
-        Surf::SProp(_) { None }
-        Surf::SFnType(_, _, _) { None }
-        Surf::SFnLam(_, _, _) { None }
-        Surf::SApp(_, _, _, _) { None }
-        Surf::SMethod(_, _, _, _, _, _) { None }
-        Surf::SBin(_, _, _, _) { None }
-        Surf::SMatch(_, _, _) { None }
-        Surf::SEq(_, _, _) { None }
-        Surf::SRefl(_) { None }
-        Surf::SAscribe(_, _, _) { None }
-        Surf::SParen(_, _) { None }
         Surf::SAssert(span, lhs, rhs) { Some(AssertParts::AParts(span, lhs, rhs)) }
+        _ { None }
 }
 
 fn chain_block(block_span: Span, statements: List[Surf], pending: List[Surf], result: Surf): Surf {
@@ -447,119 +431,7 @@ fn chain_block(block_span: Span, statements: List[Surf], pending: List[Surf], re
                         chain_block(block_span, rest, Cons(statement, pending), result)
                     }
                 }
-                Surf::SNil { chain_block(block_span, rest, Cons(statement, pending), result) }
-                Surf::SCons(_, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::ONone { chain_block(block_span, rest, Cons(statement, pending), result) }
-                Surf::OSome(_) { chain_block(block_span, rest, Cons(statement, pending), result) }
-                Surf::SProgram(_) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SMod(_, _, _, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SUse(_, _, _, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SUseName(_, _, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SUseGlob(_, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SUseGroup(_, _, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SEnum(_, _, _, _, _, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SCtor(_, _, _, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SField(_, _, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SFn(_, _, _, _, _, _, _, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SImpl(_, _, _, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::STrait(_, _, _, _, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SExtern(_, _, _, _, _, _, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SParam(_, _, _, _, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SBlock(_, _, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SBinder(_, _, _, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SArm(_, _, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SPatWild(_) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SPatVar(_, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SPatCtor(_, _, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SVar(_, _) { chain_block(block_span, rest, Cons(statement, pending), result) }
-                Surf::SPath(_, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SNum(_, _) { chain_block(block_span, rest, Cons(statement, pending), result) }
-                Surf::SNumU32(_, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SStr(_, _) { chain_block(block_span, rest, Cons(statement, pending), result) }
-                Surf::SBytes(_, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SType(_, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SProp(_) { chain_block(block_span, rest, Cons(statement, pending), result) }
-                Surf::SFnType(_, _, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SFnLam(_, _, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SApp(_, _, _, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SMethod(_, _, _, _, _, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SBin(_, _, _, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SMatch(_, _, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SEq(_, _, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SRefl(_) { chain_block(block_span, rest, Cons(statement, pending), result) }
-                Surf::SAscribe(_, _, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SParen(_, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
-                Surf::SAssert(_, _, _) {
-                    chain_block(block_span, rest, Cons(statement, pending), result)
-                }
+                _ { chain_block(block_span, rest, Cons(statement, pending), result) }
         }
 }
 

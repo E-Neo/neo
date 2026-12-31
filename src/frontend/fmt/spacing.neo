@@ -221,8 +221,6 @@ fn gap_is_hard(vec: Vec[scan::Tok], index: U32, paren: U32, bracket: U32, use_de
         False
     } else if bracket > 0u32 {
         False
-    } else if use_depth > 0u32 {
-        False
     } else {
         let prev = vec.get(index - 1u32)
         let cur = vec.get(index)
@@ -235,7 +233,12 @@ fn gap_is_hard(vec: Vec[scan::Tok], index: U32, paren: U32, bracket: U32, use_de
         } else {
             let p = scan::token_text(prev)
             let c = scan::token_text(cur)
-            if soft_pair(p, c) { False } else { True }
+            let glob_star: Bool = if p == "*" {
+                if index >= 2u32 { scan::token_text(vec.get(index - 2u32)) == "::" } else { False }
+            } else {
+                False
+            }
+            if glob_star { True } else if soft_pair(p, c) { False } else { True }
         }
     }
 }
@@ -362,19 +365,19 @@ pub fn build_hard(
                         next_hard
                     )
                 }
-            else {
-                build_hard(
-                    fuel - 1u32,
-                    vec,
-                    count,
-                    index + 1u32,
-                    paren,
-                    bracket,
-                    braces,
-                    use_depth,
-                    next_hard
-                )
-            }
+                _ {
+                    build_hard(
+                        fuel - 1u32,
+                        vec,
+                        count,
+                        index + 1u32,
+                        paren,
+                        bracket,
+                        braces,
+                        use_depth,
+                        next_hard
+                    )
+                }
         } else {
             build_hard(
                 fuel - 1u32,

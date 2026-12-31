@@ -1,14 +1,16 @@
-use super::types::BranchLookup
-use super::types::CtorInfo
-use super::types::CtorList
-use super::types::EnumInfo
-use super::types::InferState
-use super::types::KernelError
-use super::types::Refinement
-use super::types::Solution
-use super::types::Sort
-use super::types::Tm
-use super::types::Val
+use super::types::{
+    BranchLookup
+    CtorInfo
+    CtorList
+    EnumInfo
+    InferState
+    KernelError
+    Refinement
+    Solution
+    Sort
+    Tm
+    Val
+}
 
 fn prop_result_rule(
     fuel: U32,
@@ -22,32 +24,41 @@ fn prop_result_rule(
             if sort is
                 Sort::SProp {
                     if eliminable {
-                        if kernel::independent::enums::check_enum(fuel, globals, enum_name) is
-                            Ok(True) { Ok(Unit) }
+                        if kernel::independent::enums::check_enum(
+                            fuel,
+                            globals,
+                            enum_name
+                        ) is
+                            Ok(True) {
+                                Ok(Unit)
+                            }
                             Ok(False) { Err(KernelError::BadEnum) }
                             Err(e) { Err(e) }
-                    } else if kernel::independent::infer::sort::infer_sort(fuel, globals, ctx, result) is
-                        Ok(Sort::SProp) { Ok(Unit) }
+                    } else if kernel::independent::infer::sort::infer_sort(
+                        fuel,
+                        globals,
+                        ctx,
+                        result
+                    ) is
+                        Ok(Sort::SProp) {
+                            Ok(Unit)
+                        }
                         Ok(Sort::SType(_)) { Err(KernelError::LargeElimination) }
                         Err(e) { Err(e) }
                 }
                 Sort::SType(_) { Ok(Unit) }
         }
-        else { Err(KernelError::UnknownEnum) }
+        _ { Err(KernelError::UnknownEnum) }
 }
 
 fn tag_present(fuel: U32, tag: U32, seen: List[U32]): Bool {
     if fuel == 0u32 { False } else if seen is
         Nil { False }
-        Cons(head, tail) {
-            if head == tag { True } else { tag_present(fuel - 1u32, tag, tail) }
-        }
+        Cons(head, tail) { if head == tag { True } else { tag_present(fuel - 1u32, tag, tail) } }
 }
 
 fn ctor_arity(fuel: U32, ctors: CtorList, tag: U32): Option[U32] {
-    if fuel == 0u32 {
-        None
-    } else if ctors is
+    if fuel == 0u32 { None } else if ctors is
         CtorList::CNil { None }
         CtorList::CCons(CtorInfo::CtorData(_, _, index, _, fields, _), rest) {
             if index == tag { Some(fields) } else { ctor_arity(fuel - 1u32, rest, tag) }
@@ -60,15 +71,15 @@ fn branches_well_formed(
     branches: Tm,
     seen: List[U32]
 ): Result[Unit, KernelError] {
-    if fuel == 0u32 {
-        Err(KernelError::OutOfFuel)
-    } else if branches is
+    if fuel == 0u32 { Err(KernelError::OutOfFuel) } else if branches is
         Tm::TBrNil { Ok(Unit) }
         Tm::TBrCons(tag, binders, _, rest) {
             if tag_present(10000u32, tag, seen) {
                 Err(KernelError::BadBranch)
             } else if ctor_arity(10000u32, ctors, tag) is
-                None { Err(KernelError::BadBranch) }
+                None {
+                    Err(KernelError::BadBranch)
+                }
                 Some(fields) {
                     if binders == fields {
                         branches_well_formed(fuel - 1u32, ctors, rest, Cons(tag, seen))
@@ -77,7 +88,7 @@ fn branches_well_formed(
                     }
                 }
         }
-        else { Err(KernelError::BadBranch) }
+        _ { Err(KernelError::BadBranch) }
 }
 
 enum IMatchReady { MReady(String, Val, CtorList) }
@@ -89,28 +100,37 @@ fn analyze_match(
     scrut: Tm,
     branches: Tm
 ): Result[IMatchReady, KernelError] {
-    if kernel::independent::infer::infer(fuel, globals, ctx, scrut) is
+    if kernel::independent::infer::infer(
+        fuel,
+        globals,
+        ctx,
+        scrut
+    ) is
         Ok(Val::VInd(enum_name, params)) {
             if globals(enum_name) is
                 Some(EnumInfo::EnumData(_, _, _, _, ctors)) {
-                    if kernel::independent::enums::check_enum_context(fuel - 1u32, globals, enum_name) is
-                        Err(e) { Err(e) }
+                    if kernel::independent::enums::check_enum_context(
+                        fuel - 1u32,
+                        globals,
+                        enum_name
+                    ) is
+                        Err(e) {
+                            Err(e)
+                        }
                         Ok(Unit) {
                             if branches_well_formed(fuel - 1u32, ctors, branches, Nil) is
                                 Err(e) { Err(e) }
                                 Ok(Unit) { Ok(IMatchReady::MReady(enum_name, params, ctors)) }
                         }
                 }
-                else { Err(KernelError::UnknownEnum) }
+                _ { Err(KernelError::UnknownEnum) }
         }
         Ok(Val::VError(e)) { Err(e) }
         Ok(_) { Err(KernelError::Unsupported) }
         Err(e) { Err(e) }
 }
 
-enum IBranchPick {
-    BPReady(List[Val], List[Solution])
-}
+enum IBranchPick { BPReady(List[Val], List[Solution]) }
 
 fn finish_branch(
     fuel: U32,
@@ -134,7 +154,11 @@ fn finish_branch(
         solutions
     )
     let mapped_fields = kernel::independent::refine::map_solutions(fuel - 1u32, branch_sols, fields)
-    let mapped_ctx = kernel::independent::refine::map_solutions(fuel - 1u32, branch_sols, refined_ctx)
+    let mapped_ctx = kernel::independent::refine::map_solutions(
+        fuel - 1u32,
+        branch_sols,
+        refined_ctx
+    )
     Ok(IBranchPick::BPReady(mapped_fields.reverse().append(mapped_ctx), branch_sols))
 }
 
@@ -145,7 +169,13 @@ pub fn infer_match(
     scrut: Tm,
     branches: Tm
 ): Result[Val, KernelError] {
-    if analyze_match(fuel, globals, ctx, scrut, branches) is
+    if analyze_match(
+        fuel,
+        globals,
+        ctx,
+        scrut,
+        branches
+    ) is
         Ok(IMatchReady::MReady(enum_name, params, ctors)) {
             infer_ctors(
                 fuel,
@@ -190,7 +220,9 @@ pub fn infer_ctors(
                 params,
                 ctx
             ) is
-                Err(e) { Err(e) }
+                Err(e) {
+                    Err(e)
+                }
                 Ok(Refinement::RImpossible) {
                     infer_ctors(
                         fuel - 1u32,
@@ -217,9 +249,14 @@ pub fn infer_ctors(
                         fields,
                         solutions
                     ) is
-                        Err(e) { Err(e) }
+                        Err(e) {
+                            Err(e)
+                        }
                         Ok(IBranchPick::BPReady(branch_ctx, _)) {
-                            if kernel::independent::apply::branch_at(branches, index) is
+                            if kernel::independent::apply::branch_at(
+                                branches,
+                                index
+                            ) is
                                 BranchLookup::BSome(binders, body) {
                                     if binders != num_fields {
                                         Err(KernelError::BadBranch)
@@ -231,7 +268,9 @@ pub fn infer_ctors(
                                                 branch_ctx,
                                                 body
                                             ) is
-                                                Err(e) { Err(e) }
+                                                Err(e) {
+                                                    Err(e)
+                                                }
                                                 Ok(ty) {
                                                     if kernel::independent::refine::has_level_at_or_above(
                                                         fuel - 1u32,
@@ -246,7 +285,9 @@ pub fn infer_ctors(
                                                         branch_ctx,
                                                         ty
                                                     ) is
-                                                        Err(e) { Err(e) }
+                                                        Err(e) {
+                                                            Err(e)
+                                                        }
                                                         Ok(Unit) {
                                                             infer_ctors(
                                                                 fuel - 1u32,
@@ -270,7 +311,9 @@ pub fn infer_ctors(
                                                 body,
                                                 ty
                                             ) is
-                                                Err(e) { Err(e) }
+                                                Err(e) {
+                                                    Err(e)
+                                                }
                                                 Ok(Unit) {
                                                     infer_ctors(
                                                         fuel - 1u32,
@@ -300,7 +343,13 @@ pub fn check_match(
     branches: Tm,
     expected: Val
 ): Result[Unit, KernelError] {
-    if analyze_match(fuel, globals, ctx, scrut, branches) is
+    if analyze_match(
+        fuel,
+        globals,
+        ctx,
+        scrut,
+        branches
+    ) is
         Ok(IMatchReady::MReady(enum_name, params, ctors)) {
             if prop_result_rule(fuel, globals, enum_name, ctx, expected) is
                 Err(e) { Err(e) }
@@ -330,18 +379,14 @@ pub fn scrutinee_level(ctx: List[Val], tm: Tm): Option[U32] {
                 None
             }
         }
-        else { None }
+        _ { None }
 }
 
 pub fn val_chain_append(fuel: U32, front: Val, back: Val): Val {
-    if fuel == 0u32 {
-        front
-    } else if front is
+    if fuel == 0u32 { front } else if front is
         Val::VNil { back }
-        Val::VCons(head, rest) {
-            Val::VCons(head, val_chain_append(fuel - 1u32, rest, back))
-        }
-        else { front }
+        Val::VCons(head, rest) { Val::VCons(head, val_chain_append(fuel - 1u32, rest, back)) }
+        _ { front }
 }
 
 pub fn fresh_val_chain(fuel: U32, level: U32, remaining: U32): Val {
@@ -350,10 +395,7 @@ pub fn fresh_val_chain(fuel: U32, level: U32, remaining: U32): Val {
     } else if remaining == 0u32 {
         Val::VNil
     } else {
-        Val::VCons(
-            Val::VVar(level),
-            fresh_val_chain(fuel - 1u32, level + 1u32, remaining - 1u32)
-        )
+        Val::VCons(Val::VVar(level), fresh_val_chain(fuel - 1u32, level + 1u32, remaining - 1u32))
     }
 }
 
@@ -398,9 +440,7 @@ pub fn check_ctors(
     branches: Tm,
     scrut: Option[U32]
 ): Result[Unit, KernelError] {
-    if fuel == 0u32 {
-        Err(KernelError::OutOfFuel)
-    } else if ctors is
+    if fuel == 0u32 { Err(KernelError::OutOfFuel) } else if ctors is
         CtorList::CNil { Ok(Unit) }
         CtorList::CCons(CtorInfo::CtorData(_, _, index, _, num_fields, _), rest) {
             if kernel::independent::refine::refine_constructor(
@@ -411,7 +451,9 @@ pub fn check_ctors(
                 params,
                 ctx
             ) is
-                Err(e) { Err(e) }
+                Err(e) {
+                    Err(e)
+                }
                 Ok(Refinement::RImpossible) {
                     check_ctors(
                         fuel - 1u32,
@@ -438,9 +480,14 @@ pub fn check_ctors(
                         fields,
                         solutions
                     ) is
-                        Err(e) { Err(e) }
+                        Err(e) {
+                            Err(e)
+                        }
                         Ok(IBranchPick::BPReady(branch_ctx, branch_sols)) {
-                            if kernel::independent::apply::branch_at(branches, index) is
+                            if kernel::independent::apply::branch_at(
+                                branches,
+                                index
+                            ) is
                                 BranchLookup::BSome(binders, body) {
                                     if binders != num_fields {
                                         Err(KernelError::BadBranch)
@@ -455,7 +502,9 @@ pub fn check_ctors(
                                             expected
                                         )
                                     ) is
-                                        Err(e) { Err(e) }
+                                        Err(e) {
+                                            Err(e)
+                                        }
                                         Ok(Unit) {
                                             check_ctors(
                                                 fuel - 1u32,
@@ -492,7 +541,9 @@ pub fn check_infer(
                 found,
                 expected
             ) is
-                Ok(True) { Ok(Unit) }
+                Ok(True) {
+                    Ok(Unit)
+                }
                 Ok(False) { Err(KernelError::TypeMismatch) }
                 Err(e) { Err(e) }
         }

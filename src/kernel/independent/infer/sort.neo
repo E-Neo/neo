@@ -1,7 +1,9 @@
-use super::super::types::EnumInfo
-use super::super::types::KernelError
-use super::super::types::Sort
-use super::super::types::Val
+use super::super::types::{
+    EnumInfo
+    KernelError
+    Sort
+    Val
+}
 
 fn count_spine_prefix(fuel: U32, value: Val, want: U32): Bool {
     if fuel == 0u32 {
@@ -9,10 +11,12 @@ fn count_spine_prefix(fuel: U32, value: Val, want: U32): Bool {
     } else if want == 0u32 {
         if value is
             Val::VNil { True }
-            else { False }
+            _ { False }
     } else if value is
-        Val::VCons(_, rest) { count_spine_prefix(fuel - 1u32, rest, want - 1u32) }
-        else { False }
+        Val::VCons(_, rest) {
+            count_spine_prefix(fuel - 1u32, rest, want - 1u32)
+        }
+        _ { False }
 }
 
 fn is_nullary_builtin(name: String): Bool {
@@ -40,7 +44,9 @@ pub fn infer_value_type(
         kernel::independent::apply::ctx_len(ctx),
         value
     ) is
-        Err(e) { Err(e) }
+        Err(e) {
+            Err(e)
+        }
         Ok(tm) { kernel::independent::infer::infer(fuel - 1u32, globals, ctx, tm) }
 }
 
@@ -58,7 +64,9 @@ fn check_quoted_value(
         kernel::independent::apply::ctx_len(ctx),
         value
     ) is
-        Err(e) { Err(e) }
+        Err(e) {
+            Err(e)
+        }
         Ok(tm) { kernel::independent::check::check(fuel - 1u32, globals, ctx, tm, expected) }
 }
 
@@ -70,10 +78,12 @@ fn whnf_sort_of_type(
     if fuel == 0u32 {
         Err(KernelError::OutOfFuel)
     } else if kernel::independent::eval::whnf(fuel - 1u32, globals, ty) is
-        Val::VType(level) { Ok(Sort::SType(level)) }
+        Val::VType(level) {
+            Ok(Sort::SType(level))
+        }
         Val::VProp { Ok(Sort::SProp) }
         Val::VError(e) { Err(e) }
-        else { Err(KernelError::NotType) }
+        _ { Err(KernelError::NotType) }
 }
 
 fn simple_sort(value: Val): Option[Result[Sort, KernelError]] {
@@ -81,7 +91,7 @@ fn simple_sort(value: Val): Option[Result[Sort, KernelError]] {
         Val::VProp { Some(Ok(Sort::SProp)) }
         Val::VType(level) { Some(Ok(Sort::SType(level + 1u32))) }
         Val::VError(e) { Some(Err(e)) }
-        else { None }
+        _ { None }
 }
 
 fn infer_sort_body(
@@ -94,7 +104,9 @@ fn infer_sort_body(
     if fuel == 0u32 {
         Err(KernelError::OutOfFuel)
     } else if simple_sort(value) is
-        Some(result) { result }
+        Some(result) {
+            result
+        }
         None {
             if value is
                 Val::VVar(level) {
@@ -107,11 +119,19 @@ fn infer_sort_body(
                         if count_spine_prefix(fuel - 1u32, args, 1u32) {
                             if args is
                                 Val::VCons(elem, _) {
-                                    if infer_sort_body(fuel - 1u32, globals, ctx, elem, deep) is
-                                        Err(e) { Err(e) }
+                                    if infer_sort_body(
+                                        fuel - 1u32,
+                                        globals,
+                                        ctx,
+                                        elem,
+                                        deep
+                                    ) is
+                                        Err(e) {
+                                            Err(e)
+                                        }
                                         Ok(_) { Ok(Sort::SType(0u32)) }
                                 }
-                                else { Err(KernelError::TypeMismatch) }
+                                _ { Err(KernelError::TypeMismatch) }
                         } else {
                             Err(KernelError::TypeMismatch)
                         }
@@ -128,7 +148,9 @@ fn infer_sort_body(
                                                 elem,
                                                 deep
                                             ) is
-                                                Err(e) { Err(e) }
+                                                Err(e) {
+                                                    Err(e)
+                                                }
                                                 Ok(_) {
                                                     if deep {
                                                         if check_quoted_value(
@@ -138,18 +160,18 @@ fn infer_sort_body(
                                                             index,
                                                             Val::VInd("Nat", Val::VNil)
                                                         ) is
-                                                            Err(e) { Err(e) }
-                                                            Ok(Unit) {
-                                                                Ok(Sort::SType(0u32))
+                                                            Err(e) {
+                                                                Err(e)
                                                             }
+                                                            Ok(Unit) { Ok(Sort::SType(0u32)) }
                                                     } else {
                                                         Ok(Sort::SType(0u32))
                                                     }
                                                 }
                                         }
-                                        else { Err(KernelError::TypeMismatch) }
+                                        _ { Err(KernelError::TypeMismatch) }
                                 }
-                                else { Err(KernelError::TypeMismatch) }
+                                _ { Err(KernelError::TypeMismatch) }
                         } else {
                             Err(KernelError::TypeMismatch)
                         }
@@ -166,7 +188,9 @@ fn infer_sort_body(
                                                     ctx,
                                                     lhs
                                                 ) is
-                                                    Err(e) { Err(e) }
+                                                    Err(e) {
+                                                        Err(e)
+                                                    }
                                                     Ok(lhs_ty) {
                                                         if check_quoted_value(
                                                             fuel - 1u32,
@@ -175,16 +199,18 @@ fn infer_sort_body(
                                                             rhs,
                                                             lhs_ty
                                                         ) is
-                                                            Err(e) { Err(e) }
+                                                            Err(e) {
+                                                                Err(e)
+                                                            }
                                                             Ok(Unit) { Ok(Sort::SProp) }
                                                     }
                                             } else {
                                                 Ok(Sort::SProp)
                                             }
                                         }
-                                        else { Err(KernelError::TypeMismatch) }
+                                        _ { Err(KernelError::TypeMismatch) }
                                 }
-                                else { Err(KernelError::TypeMismatch) }
+                                _ { Err(KernelError::TypeMismatch) }
                         } else {
                             Err(KernelError::TypeMismatch)
                         }
@@ -194,7 +220,9 @@ fn infer_sort_body(
                         } else {
                             Err(KernelError::TypeMismatch)
                         }
-                    } else if globals(name) is
+                    } else if globals(
+                        name
+                    ) is
                         Some(EnumInfo::EnumData(stored_name, num_params, sort, _, ctors)) {
                             if kernel::independent::enums::synthetic_entry_type(
                                 name,
@@ -209,18 +237,18 @@ fn infer_sort_body(
                                         value
                                     ) is
                                         Err(e) { Err(e) }
-                                        Ok(ty) {
-                                            whnf_sort_of_type(fuel - 1u32, globals, ty)
-                                        }
+                                        Ok(ty) { whnf_sort_of_type(fuel - 1u32, globals, ty) }
                                 }
-                                else {
+                                _ {
                                     if deep {
                                         if kernel::independent::enums::check_enum(
                                             fuel - 1u32,
                                             globals,
                                             name
                                         ) is
-                                            Err(e) { Err(e) }
+                                            Err(e) {
+                                                Err(e)
+                                            }
                                             Ok(_) {
                                                 if count_spine_prefix(
                                                     fuel - 1u32,
@@ -232,11 +260,7 @@ fn infer_sort_body(
                                                     Err(KernelError::TypeMismatch)
                                                 }
                                             }
-                                    } else if count_spine_prefix(
-                                        fuel - 1u32,
-                                        args,
-                                        num_params
-                                    ) {
+                                    } else if count_spine_prefix(fuel - 1u32, args, num_params) {
                                         Ok(sort)
                                     } else {
                                         Err(KernelError::TypeMismatch)
@@ -262,7 +286,9 @@ fn infer_sort_body(
                                 ),
                                 cod
                             ) is
-                                Err(e) { Err(e) }
+                                Err(e) {
+                                    Err(e)
+                                }
                                 Ok(vcod) {
                                     if infer_sort_body(
                                         fuel - 1u32,
@@ -271,7 +297,9 @@ fn infer_sort_body(
                                         vcod,
                                         deep
                                     ) is
-                                        Err(e) { Err(e) }
+                                        Err(e) {
+                                            Err(e)
+                                        }
                                         Ok(scod) {
                                             Ok(kernel::independent::apply::sort_max(sdom, scod))
                                         }
@@ -287,7 +315,7 @@ fn infer_sort_body(
                         Err(KernelError::NotType)
                     }
                 }
-                else { Err(KernelError::NotType) }
+                _ { Err(KernelError::NotType) }
         }
 }
 

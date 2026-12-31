@@ -1,29 +1,25 @@
-use super::super::frontend::entry
-use super::super::frontend::position::Span
-use super::super::frontend::surface
-use super::super::frontend::surface::Surf
-use super::super::frontend::resolve
-use super::super::kernel::core
 use list_reverse
-use super::CtorSig
-use super::ElabError
-use super::MatCol
-use super::MatRow
+use super::{
+    CtorSig
+    ElabError
+    MatCol
+    MatRow
+    super::{
+        frontend::{
+            entry
+            position::Span
+            resolve
+            surface
+            surface::Surf
+        }
+        kernel::core
+    }
+}
 
 pub fn enum_name_of(ty: core::Val): String {
     if ty is
         core::Val::VInd(name, _) { name }
-        core::Val::VNil { "" }
-        core::Val::VCons(_, _) { "" }
-        core::Val::VVar(_) { "" }
-        core::Val::VConst(_) { "" }
-        core::Val::VType(_) { "" }
-        core::Val::VProp { "" }
-        core::Val::VCtor(_, _, _) { "" }
-        core::Val::VPi(_, _, _, _) { "" }
-        core::Val::VLam(_, _, _, _) { "" }
-        core::Val::VApp(_, _) { "" }
-        core::Val::VError(_) { "" }
+        _ { "" }
 }
 
 pub fn scrut_level(ctx: List[core::Val], tm: core::Tm): Option[U32] {
@@ -35,23 +31,7 @@ pub fn scrut_level(ctx: List[core::Val], tm: core::Tm): Option[U32] {
                 None
             }
         }
-        core::Tm::TNil { None }
-        core::Tm::TCons(_, _) { None }
-        core::Tm::Const(_) { None }
-        core::Tm::Ty(_) { None }
-        core::Tm::PropTy { None }
-        core::Tm::Ind(_, _) { None }
-        core::Tm::Ctor(_, _, _) { None }
-        core::Tm::Pi(_, _, _) { None }
-        core::Tm::Lam(_, _, _) { None }
-        core::Tm::App(_, _) { None }
-        core::Tm::Match(_, _) { None }
-        core::Tm::TBrNil { None }
-        core::Tm::TBrCons(_, _, _, _) { None }
-        core::Tm::Eq(_, _) { None }
-        core::Tm::ReflTm(_) { None }
-        core::Tm::J(_, _, _, _, _, _) { None }
-        core::Tm::NatLit(_) { None }
+        _ { None }
 }
 
 pub fn val_append_list(fuel: U32, front: core::Val, back: List[core::Val]): core::Val {
@@ -63,16 +43,7 @@ pub fn val_append_list(fuel: U32, front: core::Val, back: List[core::Val]): core
             core::Val::VCons(head, rest) {
                 core::Val::VCons(head, val_append_list(fuel - 1u32, rest, back))
             }
-            core::Val::VVar(_) { front }
-            core::Val::VConst(_) { front }
-            core::Val::VType(_) { front }
-            core::Val::VProp { front }
-            core::Val::VInd(_, _) { front }
-            core::Val::VCtor(_, _, _) { front }
-            core::Val::VPi(_, _, _, _) { front }
-            core::Val::VLam(_, _, _, _) { front }
-            core::Val::VApp(_, _) { front }
-            core::Val::VError(_) { front }
+            _ { front }
     }
 }
 
@@ -218,7 +189,7 @@ pub fn compile_cols_head(
                         expected
                     )
                 }
-                Some(core::EnumInfo::FnData(_, _, _)) {
+                _ {
                     compile_cols_drop(
                         fuel,
                         globals,
@@ -231,51 +202,9 @@ pub fn compile_cols_head(
                         expected
                     )
                 }
-                None {
-                    compile_cols_drop(
-                        fuel,
-                        globals,
-                        ctor_sigs,
-                        ctx,
-                        own,
-                        index,
-                        rest,
-                        rows,
-                        expected
-                    )
-                }
-        }
-        core::Val::VNil {
-            compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected)
-        }
-        core::Val::VCons(_, _) {
-            compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected)
-        }
-        core::Val::VVar(_) {
-            compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected)
-        }
-        core::Val::VConst(_) {
-            compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected)
-        }
-        core::Val::VType(_) {
-            compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected)
-        }
-        core::Val::VProp {
-            compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected)
-        }
-        core::Val::VCtor(_, _, _) {
-            compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected)
-        }
-        core::Val::VPi(_, _, _, _) {
-            compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected)
-        }
-        core::Val::VLam(_, _, _, _) {
-            compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected)
-        }
-        core::Val::VApp(_, _) {
-            compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected)
         }
         core::Val::VError(e) { Err(ElabError::Kernel(e)) }
+        _ { compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected) }
 }
 
 pub fn compile_cols_drop(
@@ -315,30 +244,44 @@ pub fn compile_cols_enum(
     rows: List[MatRow],
     expected: Option[core::Val]
 ): Result[core::Tm, ElabError] {
-    if elab::patterns::any_ctor_pattern(1000, rows, infos) {
-        if branches_for_ctors(
-            fuel,
-            globals,
-            enum_name,
-            ctor_sigs,
-            ctx,
-            own,
-            rest,
-            index,
-            params,
-            infos,
-            infos,
-            rows,
-            expected,
-            scrut_level(ctx, core::Tm::Var(index))
-        ) is
-            Err(e) {
-                Err(e)
+    if elab::anon_patterns::validate_anon_rows(
+        10000u32,
+        globals,
+        ctx,
+        params,
+        enum_name,
+        infos,
+        rows
+    ) is
+        Err(e) {
+            Err(e)
+        }
+        Ok(Unit) {
+            if elab::patterns::any_ctor_pattern(1000, rows, infos) {
+                if branches_for_ctors(
+                    fuel,
+                    globals,
+                    enum_name,
+                    ctor_sigs,
+                    ctx,
+                    own,
+                    rest,
+                    index,
+                    params,
+                    infos,
+                    infos,
+                    rows,
+                    expected,
+                    scrut_level(ctx, core::Tm::Var(index))
+                ) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(branches) { Ok(core::Tm::Match(core::Tm::Var(index), branches)) }
+            } else {
+                compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected)
             }
-            Ok(branches) { Ok(core::Tm::Match(core::Tm::Var(index), branches)) }
-    } else {
-        compile_cols_drop(fuel, globals, ctor_sigs, ctx, own, index, rest, rows, expected)
-    }
+        }
 }
 
 pub fn branches_for_ctors(
@@ -482,6 +425,8 @@ fn collect_missing_names(
                             )
                         }
                         Err(_) {
+                            let __dup_tag = 0u32
+
                             collect_missing_names(
                                 fuel - 1u32,
                                 globals,
@@ -619,7 +564,7 @@ pub fn branches_one(
                             )
                             let noun = if missing is
                                 Cons(_, Nil) { "constructor " }
-                            else { "constructors " }
+                                _ { "constructors " }
                             Err(
                                 ElabError::Message(
                                     "conditional is not exhaustive: missing "
@@ -726,13 +671,7 @@ pub fn branches_live(
             let next_ctx = list_reverse[core::Val](branch_fields, branch_context)
             let next_cols = elab::patterns::cols_append(
                 1000,
-                elab::patterns::field_cols(
-                    1000,
-                    branch_fields,
-                    num_fields,
-                    0u32,
-                    Nil
-                ),
+                elab::patterns::field_cols(1000, branch_fields, num_fields, 0u32, Nil),
                 elab::patterns::cols_shift(1000, rest, num_fields)
             )
             if compile_cols(
@@ -835,49 +774,7 @@ pub fn normalize_top_pat(infos: List[core::CtorInfo], pat: Surf): Surf {
                 pat
             }
         }
-        Surf::SPatCtor(_, _, _) { pat }
-        Surf::SNil { pat }
-        Surf::SCons(_, _) { pat }
-        Surf::ONone { pat }
-        Surf::OSome(_) { pat }
-        Surf::SProgram(_) { pat }
-        Surf::SMod(_, _, _, _) { pat }
-        Surf::SUse(_, _, _, _) { pat }
-        Surf::SUseName(_, _, _) { pat }
-        Surf::SUseGlob(_, _) { pat }
-        Surf::SUseGroup(_, _, _) { pat }
-        Surf::SEnum(_, _, _, _, _, _) { pat }
-        Surf::SCtor(_, _, _, _) { pat }
-        Surf::SField(_, _, _) { pat }
-        Surf::SFn(_, _, _, _, _, _, _, _) { pat }
-        Surf::SImpl(_, _, _, _) { pat }
-        Surf::STrait(_, _, _, _, _) { pat }
-        Surf::SExtern(_, _, _, _, _, _, _) { pat }
-        Surf::SParam(_, _, _, _, _) { pat }
-        Surf::SBlock(_, _, _) { pat }
-        Surf::SBinding(_, _, _, _, _) { pat }
-        Surf::SBinder(_, _, _, _) { pat }
-        Surf::SArm(_, _, _) { pat }
-        Surf::SPatWild(_) { pat }
-        Surf::SVar(_, _) { pat }
-        Surf::SPath(_, _) { pat }
-        Surf::SNum(_, _) { pat }
-        Surf::SNumU32(_, _) { pat }
-        Surf::SStr(_, _) { pat }
-        Surf::SBytes(_, _) { pat }
-        Surf::SType(_, _) { pat }
-        Surf::SProp(_) { pat }
-        Surf::SFnType(_, _, _) { pat }
-        Surf::SFnLam(_, _, _) { pat }
-        Surf::SApp(_, _, _, _) { pat }
-        Surf::SMethod(_, _, _, _, _, _) { pat }
-        Surf::SBin(_, _, _, _) { pat }
-        Surf::SMatch(_, _, _) { pat }
-        Surf::SEq(_, _, _) { pat }
-        Surf::SRefl(_) { pat }
-        Surf::SAscribe(_, _, _) { pat }
-        Surf::SParen(_, _) { pat }
-        Surf::SAssert(_, _, _) { pat }
+        _ { pat }
 }
 
 pub fn arms_to_rows(

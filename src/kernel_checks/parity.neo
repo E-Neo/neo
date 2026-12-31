@@ -4,22 +4,28 @@
 // termination, and all primitive branches.  Results must agree after
 // normalizing values to terms and mapping failures to stable error tags.
 
-use kernel::core
-use kernel::core::CtorInfo
-use kernel::core::CtorList
-use kernel::core::EnumInfo
-use kernel::core::FnInfo
-use kernel::core::FnList
-use kernel::core::KernelError
-use kernel::core::PositivityError
-use kernel::core::Sort
-use kernel::core::Tm
-use kernel::core::Val
-use kernel::core::apply::bool_globals
-use kernel::core::apply::empty_globals
-use kernel::bridge
-use kernel::independent
-use kernel::independent::types
+use kernel::{
+    bridge
+    core
+    core::{
+        CtorInfo
+        CtorList
+        EnumInfo
+        FnInfo
+        FnList
+        KernelError
+        PositivityError
+        Sort
+        Tm
+        Val
+        apply::{
+            bool_globals
+            empty_globals
+        }
+    }
+    independent
+    independent::types
+}
 use super::support
 
 fn core_err_tag(e: KernelError): U32 {
@@ -54,9 +60,7 @@ fn ind_err_tag(e: types::KernelError): U32 {
         types::KernelError::LargeElimination { 12u32 }
 }
 
-pub fn ind_globals(
-    g: fn(String) -> Option[EnumInfo]
-): fn(String) -> Option[types::EnumInfo] {
+pub fn ind_globals(g: fn(String) -> Option[EnumInfo]): fn(String) -> Option[types::EnumInfo] {
     fn(name: String) => if g(name) is
         Some(info) { Some(bridge::translate_enum(100000u32, info)) }
         None { None }
@@ -66,10 +70,7 @@ pub fn translate_ctx(fuel: U32, ctx: List[Val]): List[types::Val] {
     if fuel == 0u32 { Nil } else if ctx is
         Nil { Nil }
         Cons(head, tail) {
-            Cons(
-                bridge::translate_val(100000u32, head),
-                translate_ctx(fuel - 1u32, tail)
-            )
+            Cons(bridge::translate_val(100000u32, head), translate_ctx(fuel - 1u32, tail))
         }
 }
 
@@ -97,13 +98,7 @@ pub fn value_parity(
     label: U32,
     core_r: Result[Val, KernelError],
     ind_r: Result[types::Val, types::KernelError]
-): U32 {
-    if core_val_key(core_r) == ind_val_key(ind_r) {
-        label
-    } else {
-        100000u32 + label
-    }
-}
+): U32 { if core_val_key(core_r) == ind_val_key(ind_r) { label } else { 100000u32 + label } }
 
 pub fn check_parity(
     fuel: U32,
@@ -121,7 +116,9 @@ pub fn check_parity(
     let ir = independent::check::check(fuel, ig, ictx, itm, iexp)
     if cr is
         Ok(Unit) {
-            if ir is Ok(Unit) { label } else { 100000u32 + label }
+            if ir is
+                Ok(Unit) { label }
+                _ { 100000u32 + label }
         }
         Err(ce) {
             if ir is
@@ -163,21 +160,12 @@ fn ind_sort_key(r: Result[types::Sort, types::KernelError]): U32 {
         Err(e) { 100u32 + ind_err_tag(e) }
 }
 
-pub fn sort_parity(
-    label: U32,
-    g: fn(String) -> Option[EnumInfo],
-    ctx: List[Val],
-    value: Val
-): U32 {
+pub fn sort_parity(label: U32, g: fn(String) -> Option[EnumInfo], ctx: List[Val], value: Val): U32 {
     let ig = ind_globals(g)
     let ictx = translate_ctx(100000u32, ctx)
     let ivalue = bridge::translate_val(100000u32, value)
-    let ck = core_sort_key(
-        core::infer::sort::infer_sort(100u32, g, ctx, value)
-    )
-    let ik = ind_sort_key(
-        independent::infer::sort::infer_sort(100u32, ig, ictx, ivalue)
-    )
+    let ck = core_sort_key(core::infer::sort::infer_sort(100u32, g, ctx, value))
+    let ik = ind_sort_key(independent::infer::sort::infer_sort(100u32, ig, ictx, ivalue))
     if ck == ik { label } else { 100000u32 + label }
 }
 
@@ -188,9 +176,7 @@ pub fn enum_parity(label: U32, g: fn(String) -> Option[EnumInfo], name: String):
     if cr is
         Ok(cb) {
             if ir is
-                Ok(ib) {
-                    if cb == ib { label } else { 100000u32 + label }
-                }
+                Ok(ib) { if cb == ib { label } else { 100000u32 + label } }
                 Err(_) { 100000u32 + label }
         }
         Err(ce) {
@@ -218,11 +204,7 @@ fn pos_key_ind(r: Result[Unit, types::PositivityError]): U32 {
         Err(types::PositivityError::Unknown) { 4u32 }
 }
 
-pub fn positivity_parity(
-    label: U32,
-    g: fn(String) -> Option[EnumInfo],
-    name: String
-): U32 {
+pub fn positivity_parity(label: U32, g: fn(String) -> Option[EnumInfo], name: String): U32 {
     let ig = ind_globals(g)
     let ck = pos_key_core(core::positivity::check_positivity(g, name))
     let ik = pos_key_ind(independent::positivity::check_positivity(ig, name))
@@ -253,9 +235,7 @@ fn sol_len_ind(fuel: U32, values: List[types::Solution]): U32 {
         Cons(_, rest) { 1u32 + sol_len_ind(fuel - 1u32, rest) }
 }
 
-fn refine_key_core(
-    r: Result[core::Refinement, KernelError]
-): U32 {
+fn refine_key_core(r: Result[core::Refinement, KernelError]): U32 {
     if r is
         Ok(core::Refinement::RImpossible) { 1u32 }
         Ok(core::Refinement::RPossible(ctx, fields, sols)) {
@@ -267,9 +247,7 @@ fn refine_key_core(
         Err(e) { 200u32 + core_err_tag(e) }
 }
 
-fn refine_key_ind(
-    r: Result[types::Refinement, types::KernelError]
-): U32 {
+fn refine_key_ind(r: Result[types::Refinement, types::KernelError]): U32 {
     if r is
         Ok(types::Refinement::RImpossible) { 1u32 }
         Ok(types::Refinement::RPossible(ctx, fields, sols)) {
@@ -296,14 +274,7 @@ fn refine_parity(
         core::refine::refine_constructor(200u32, g, enum_name, index, params, ctx)
     )
     let ik = refine_key_ind(
-        independent::refine::refine_constructor(
-            200u32,
-            ig,
-            enum_name,
-            index,
-            iparams,
-            ictx
-        )
+        independent::refine::refine_constructor(200u32, ig, enum_name, index, iparams, ictx)
     )
     if ck == ik { label } else { 100000u32 + label }
 }
@@ -351,14 +322,10 @@ fn eval_pair_parity(tm: Tm): Bool {
 fn u32_const(value: U32): Tm { Tm::Ctor("U32", value, Tm::TNil) }
 
 fn prim_binop_parity(name: String, a: U32, b: U32): Bool {
-    eval_pair_parity(
-        Tm::App(Tm::App(Tm::Const(name), u32_const(a)), u32_const(b))
-    )
+    eval_pair_parity(Tm::App(Tm::App(Tm::Const(name), u32_const(a)), u32_const(b)))
 }
 
-fn prim_unop_parity(name: String, arg: Tm): Bool {
-    eval_pair_parity(Tm::App(Tm::Const(name), arg))
-}
+fn prim_unop_parity(name: String, arg: Tm): Bool { eval_pair_parity(Tm::App(Tm::Const(name), arg)) }
 
 fn prim_parity(): U32 {
     let bytes = Tm::Const("Bytes:6e656f")
@@ -368,14 +335,9 @@ fn prim_parity(): U32 {
     let ok3 = prim_binop_parity("u32_shl", 1u32, 33u32)
     let ok4 = prim_unop_parity("bytes_length", bytes)
     let ok5 = prim_binop_parity("str_ne", 0u32, 0u32)
-    let ok6 = eval_pair_parity(
-        Tm::App(Tm::App(Tm::Const("bytes_get"), bytes), u32_const(1u32))
-    )
+    let ok6 = eval_pair_parity(Tm::App(Tm::App(Tm::Const("bytes_get"), bytes), u32_const(1u32)))
     let ok7 = eval_pair_parity(
-        Tm::App(
-            Tm::App(Tm::App(Tm::Const("bytes_slice"), bytes), u32_const(1u32)),
-            u32_const(9u32)
-        )
+        Tm::App(Tm::App(Tm::App(Tm::Const("bytes_slice"), bytes), u32_const(1u32)), u32_const(9u32))
     )
     let ok8 = eval_pair_parity(
         Tm::App(Tm::App(Tm::Const("bytes_concat"), bytes), Tm::Const("Bytes:21"))
@@ -394,10 +356,7 @@ fn prim_parity(): U32 {
         Tm::App(Tm::App(Tm::Const("str_concat"), text), Tm::Const("String:!"))
     )
     let ok16 = eval_pair_parity(
-        Tm::App(
-            Tm::App(Tm::App(Tm::Const("str_slice"), text), u32_const(1u32)),
-            u32_const(2u32)
-        )
+        Tm::App(Tm::App(Tm::App(Tm::Const("str_slice"), text), u32_const(1u32)), u32_const(2u32))
     )
     let ok17 = prim_unop_parity("str_to_bytes", text)
     let ok18 = prim_unop_parity("str_from_bytes", Tm::Const("Bytes:6e656f"))
@@ -420,24 +379,62 @@ fn prim_parity(): U32 {
                                                                 if ok16 {
                                                                     if ok17 {
                                                                         if ok18 {
-                                                                            if ok19 { 1u32 } else { 19u32 }
-                                                                        } else { 18u32 }
-                                                                    } else { 17u32 }
-                                                                } else { 16u32 }
-                                                            } else { 15u32 }
-                                                        } else { 14u32 }
-                                                    } else { 13u32 }
-                                                } else { 12u32 }
-                                            } else { 11u32 }
-                                        } else { 10u32 }
-                                    } else { 9u32 }
-                                } else { 8u32 }
-                            } else { 7u32 }
-                        } else { 6u32 }
-                    } else { 5u32 }
-                } else { 4u32 }
-            } else { 3u32 }
-        } else { 2u32 }
+                                                                            if ok19 {
+                                                                                1u32
+                                                                            } else {
+                                                                                19u32
+                                                                            }
+                                                                        } else {
+                                                                            18u32
+                                                                        }
+                                                                    } else {
+                                                                        17u32
+                                                                    }
+                                                                } else {
+                                                                    16u32
+                                                                }
+                                                            } else {
+                                                                15u32
+                                                            }
+                                                        } else {
+                                                            14u32
+                                                        }
+                                                    } else {
+                                                        13u32
+                                                    }
+                                                } else {
+                                                    12u32
+                                                }
+                                            } else {
+                                                11u32
+                                            }
+                                        } else {
+                                            10u32
+                                        }
+                                    } else {
+                                        9u32
+                                    }
+                                } else {
+                                    8u32
+                                }
+                            } else {
+                                7u32
+                            }
+                        } else {
+                            6u32
+                        }
+                    } else {
+                        5u32
+                    }
+                } else {
+                    4u32
+                }
+            } else {
+                3u32
+            }
+        } else {
+            2u32
+        }
     } else {
         1u32
     }
@@ -459,12 +456,7 @@ pub fn parity_dependent(): U32 {
             1u32,
             0u32,
             Tm::Ty(0u32),
-            Tm::TBrCons(
-                0u32,
-                0u32,
-                Tm::Ty(0u32),
-                Tm::TBrCons(1u32, 0u32, Tm::Ty(0u32), Tm::TBrNil)
-            )
+            Tm::TBrCons(0u32, 0u32, Tm::Ty(0u32), Tm::TBrCons(1u32, 0u32, Tm::Ty(0u32), Tm::TBrNil))
         )
     )
     let bad_tail = Tm::Match(Tm::Ctor("Bool", 1u32, Tm::TNil), Tm::Var(0u32))
@@ -510,7 +502,13 @@ pub fn parity_dependent(): U32 {
     let v7 = check_parity(200u32, 7u32, empty_globals, Nil, j_ok, Val::VType(1u32))
     let v8 = check_parity(200u32, 8u32, empty_globals, Nil, j_bad_proof, Val::VType(1u32))
     let v9 = check_parity(200u32, 9u32, empty_globals, Nil, j_bad_branch, Val::VType(1u32))
-    let v10 = infer_parity(200u32, 10u32, empty_globals, Nil, Tm::Pi("x", Tm::Ty(0u32), Tm::Ty(1u32)))
+    let v10 = infer_parity(
+        200u32,
+        10u32,
+        empty_globals,
+        Nil,
+        Tm::Pi("x", Tm::Ty(0u32), Tm::Ty(1u32))
+    )
     let v11 = infer_parity(200u32, 11u32, empty_globals, Nil, lam)
     let v12 = infer_parity(200u32, 12u32, empty_globals, Nil, Tm::Var(0u32))
     let v13 = infer_parity(200u32, 13u32, bool_globals, Nil, Tm::Ind("Bool", Tm::TNil))
@@ -543,34 +541,63 @@ pub fn parity_dependent(): U32 {
     let v25 = infer_parity(200u32, 25u32, support::idx_globals, Nil, Tm::Ind("Idx", Tm::TNil))
     let v26 = check_parity(200u32, 26u32, empty_globals, Nil, Tm::PropTy, Val::VType(1u32))
     let v27 = check_parity(200u32, 27u32, empty_globals, Nil, Tm::Ty(0u32), Val::VType(0u32))
-    if v1 != 1u32 { 1u32 }
-    else if v2 != 2u32 { 2u32 }
-    else if v3 != 3u32 { 3u32 }
-    else if v4 != 4u32 { 4u32 }
-    else if v5 != 5u32 { 5u32 }
-    else if v6 != 6u32 { 6u32 }
-    else if v7 != 7u32 { 7u32 }
-    else if v8 != 8u32 { 8u32 }
-    else if v9 != 9u32 { 9u32 }
-    else if v10 != 10u32 { 10u32 }
-    else if v11 != 11u32 { 11u32 }
-    else if v12 != 12u32 { 12u32 }
-    else if v13 != 13u32 { 13u32 }
-    else if v14 != 14u32 { 14u32 }
-    else if v15 != 15u32 { 15u32 }
-    else if v16 != 16u32 { 16u32 }
-    else if v17 != 17u32 { 17u32 }
-    else if v18 != 18u32 { 18u32 }
-    else if v19 != 19u32 { 19u32 }
-    else if v20 != 20u32 { 20u32 }
-    else if v21 != 21u32 { 21u32 }
-    else if v22 != 22u32 { 22u32 }
-    else if v23 != 23u32 { 23u32 }
-    else if v24 != 24u32 { 24u32 }
-    else if v25 != 25u32 { 25u32 }
-    else if v26 != 26u32 { 26u32 }
-    else if v27 != 27u32 { 27u32 }
-    else { 1u32 }
+    if v1 != 1u32 {
+        1u32
+    } else if v2 != 2u32 {
+        2u32
+    } else if v3 != 3u32 {
+        3u32
+    } else if v4 != 4u32 {
+        4u32
+    } else if v5 != 5u32 {
+        5u32
+    } else if v6 != 6u32 {
+        6u32
+    } else if v7 != 7u32 {
+        7u32
+    } else if v8 != 8u32 {
+        8u32
+    } else if v9 != 9u32 {
+        9u32
+    } else if v10 != 10u32 {
+        10u32
+    } else if v11 != 11u32 {
+        11u32
+    } else if v12 != 12u32 {
+        12u32
+    } else if v13 != 13u32 {
+        13u32
+    } else if v14 != 14u32 {
+        14u32
+    } else if v15 != 15u32 {
+        15u32
+    } else if v16 != 16u32 {
+        16u32
+    } else if v17 != 17u32 {
+        17u32
+    } else if v18 != 18u32 {
+        18u32
+    } else if v19 != 19u32 {
+        19u32
+    } else if v20 != 20u32 {
+        20u32
+    } else if v21 != 21u32 {
+        21u32
+    } else if v22 != 22u32 {
+        22u32
+    } else if v23 != 23u32 {
+        23u32
+    } else if v24 != 24u32 {
+        24u32
+    } else if v25 != 25u32 {
+        25u32
+    } else if v26 != 26u32 {
+        26u32
+    } else if v27 != 27u32 {
+        27u32
+    } else {
+        1u32
+    }
 }
 
 pub fn parity_metadata(): U32 {
@@ -589,85 +616,77 @@ pub fn parity_metadata(): U32 {
     let v13 = sort_parity(13u32, empty_globals, Nil, Val::VProp)
     let v14 = sort_parity(14u32, empty_globals, Nil, Val::VInd("U32", Val::VNil))
     let v15 = sort_parity(15u32, bool_globals, Nil, Val::VInd("Bool", Val::VNil))
-    let v16 = sort_parity(
-        16u32,
-        empty_globals,
-        Cons(Val::VType(0u32), Nil),
-        Val::VVar(0u32)
-    )
+    let v16 = sort_parity(16u32, empty_globals, Cons(Val::VType(0u32), Nil), Val::VVar(0u32))
     let v17 = sort_parity(17u32, empty_globals, Nil, Val::VVar(0u32))
     let v18 = sort_parity(
         18u32,
         empty_globals,
         Nil,
-        Val::VPi(
-            "x",
-            Val::VType(0u32),
-            Tm::PropTy,
-            Val::VNil
-        )
+        Val::VPi("x", Val::VType(0u32), Tm::PropTy, Val::VNil)
     )
     let v19 = sort_parity(
         19u32,
         empty_globals,
         Nil,
-        Val::VInd(
-            "Eq",
-            Val::VCons(Val::VType(0u32), Val::VCons(Val::VType(0u32), Val::VNil))
-        )
+        Val::VInd("Eq", Val::VCons(Val::VType(0u32), Val::VCons(Val::VType(0u32), Val::VNil)))
     )
     let v20 = sort_parity(
         20u32,
         empty_globals,
         Nil,
-        Val::VInd(
-            "Array",
-            Val::VCons(Val::VType(0u32), Val::VCons(Val::VType(0u32), Val::VNil))
-        )
+        Val::VInd("Array", Val::VCons(Val::VType(0u32), Val::VCons(Val::VType(0u32), Val::VNil)))
     )
-    if v1 != 1u32 { 1u32 }
-    else if v2 != 2u32 { 2u32 }
-    else if v3 != 3u32 { 3u32 }
-    else if v4 != 4u32 { 4u32 }
-    else if v5 != 5u32 { 5u32 }
-    else if v6 != 6u32 { 6u32 }
-    else if v7 != 7u32 { 7u32 }
-    else if v8 != 8u32 { 8u32 }
-    else if v9 != 9u32 { 9u32 }
-    else if v10 != 10u32 { 10u32 }
-    else if v11 != 11u32 { 11u32 }
-    else if v12 != 12u32 { 12u32 }
-    else if v13 != 13u32 { 13u32 }
-    else if v14 != 14u32 { 14u32 }
-    else if v15 != 15u32 { 15u32 }
-    else if v16 != 16u32 { 16u32 }
-    else if v17 != 17u32 { 17u32 }
-    else if v18 != 18u32 { 18u32 }
-    else if v19 != 19u32 { 19u32 }
-    else if v20 != 20u32 { 20u32 }
-    else { 1u32 }
+    if v1 != 1u32 {
+        1u32
+    } else if v2 != 2u32 {
+        2u32
+    } else if v3 != 3u32 {
+        3u32
+    } else if v4 != 4u32 {
+        4u32
+    } else if v5 != 5u32 {
+        5u32
+    } else if v6 != 6u32 {
+        6u32
+    } else if v7 != 7u32 {
+        7u32
+    } else if v8 != 8u32 {
+        8u32
+    } else if v9 != 9u32 {
+        9u32
+    } else if v10 != 10u32 {
+        10u32
+    } else if v11 != 11u32 {
+        11u32
+    } else if v12 != 12u32 {
+        12u32
+    } else if v13 != 13u32 {
+        13u32
+    } else if v14 != 14u32 {
+        14u32
+    } else if v15 != 15u32 {
+        15u32
+    } else if v16 != 16u32 {
+        16u32
+    } else if v17 != 17u32 {
+        17u32
+    } else if v18 != 18u32 {
+        18u32
+    } else if v19 != 19u32 {
+        19u32
+    } else if v20 != 20u32 {
+        20u32
+    } else {
+        1u32
+    }
 }
 
 pub fn parity_refinement_termination(): U32 {
     let v1 = refine_parity(1u32, bool_globals, "Bool", 0u32, Val::VNil, Nil)
     let v2 = refine_parity(2u32, bool_globals, "Bool", 1u32, Val::VNil, Nil)
     let v3 = refine_parity(3u32, bool_globals, "Bool", 2u32, Val::VNil, Nil)
-    let v4 = refine_parity(
-        4u32,
-        support::maybe_globals,
-        "Maybe",
-        0u32,
-        Val::VNil,
-        Nil
-    )
-    let v5 = refine_parity(
-        5u32,
-        support::maybe_globals,
-        "Maybe",
-        1u32,
-        Val::VNil,
-        Nil
-    )
+    let v4 = refine_parity(4u32, support::maybe_globals, "Maybe", 0u32, Val::VNil, Nil)
+    let v5 = refine_parity(5u32, support::maybe_globals, "Maybe", 1u32, Val::VNil, Nil)
     let v6 = refine_parity(
         6u32,
         support::idx_globals,
@@ -684,26 +703,40 @@ pub fn parity_refinement_termination(): U32 {
     let v12 = termination_parity(12u32, support::unguarded_decrement_fns())
     let v13 = termination_parity(13u32, support::good_mutual_fns())
     let v14 = termination_parity(14u32, support::bad_mutual_fns())
-    if v1 != 1u32 { 1u32 }
-    else if v2 != 2u32 { 2u32 }
-    else if v3 != 3u32 { 3u32 }
-    else if v4 != 4u32 { 4u32 }
-    else if v5 != 5u32 { 5u32 }
-    else if v6 != 6u32 { 6u32 }
-    else if v7 != 7u32 { 7u32 }
-    else if v8 != 8u32 { 8u32 }
-    else if v9 != 9u32 { 9u32 }
-    else if v10 != 10u32 { 10u32 }
-    else if v11 != 11u32 { 11u32 }
-    else if v12 != 12u32 { 12u32 }
-    else if v13 != 13u32 { 13u32 }
-    else if v14 != 14u32 { 14u32 }
-    else { 1u32 }
+    if v1 != 1u32 {
+        1u32
+    } else if v2 != 2u32 {
+        2u32
+    } else if v3 != 3u32 {
+        3u32
+    } else if v4 != 4u32 {
+        4u32
+    } else if v5 != 5u32 {
+        5u32
+    } else if v6 != 6u32 {
+        6u32
+    } else if v7 != 7u32 {
+        7u32
+    } else if v8 != 8u32 {
+        8u32
+    } else if v9 != 9u32 {
+        9u32
+    } else if v10 != 10u32 {
+        10u32
+    } else if v11 != 11u32 {
+        11u32
+    } else if v12 != 12u32 {
+        12u32
+    } else if v13 != 13u32 {
+        13u32
+    } else if v14 != 14u32 {
+        14u32
+    } else {
+        1u32
+    }
 }
 
 pub fn parity_primitives(): U32 { prim_parity() }
-
-
 
 fn sweep_step(state: U32, g: fn(String) -> Option[EnumInfo]): Bool {
     let tm = super::fuzz::tm_at(3u32, state)
@@ -719,18 +752,16 @@ fn sweep_step(state: U32, g: fn(String) -> Option[EnumInfo]): Bool {
     let ok_inf = value_parity(1u32, inf_core, inf_ind) == 1u32
     let ok_check: Bool = if chk_core is
         Ok(Unit) {
-            if chk_ind is Ok(Unit) { True } else { False }
+            if chk_ind is
+                Ok(Unit) { True }
+                _ { False }
         }
         Err(ce) {
             if chk_ind is
                 Err(ie) { core_err_tag(ce) == ind_err_tag(ie) }
                 Ok(Unit) { False }
         }
-    if ok_eval {
-        if ok_inf { ok_check } else { False }
-    } else {
-        False
-    }
+    if ok_eval { if ok_inf { ok_check } else { False } } else { False }
 }
 
 fn sweep_loop(fuel: U32, state: U32, g: fn(String) -> Option[EnumInfo]): Bool {
@@ -748,11 +779,17 @@ pub fn parity_fuzz_sweep(): U32 {
         if sweep_loop(60u32, 11u32, bool_globals) {
             if sweep_loop(60u32, 13u32, support::maybe_globals) {
                 if sweep_loop(60u32, 17u32, support::idx_globals) {
-                    if sweep_loop(60u32, 19u32, support::negative_globals) {
-                        1u32
-                    } else { 5u32 }
-                } else { 4u32 }
-            } else { 3u32 }
-        } else { 2u32 }
-    } else { 1u32 }
+                    if sweep_loop(60u32, 19u32, support::negative_globals) { 1u32 } else { 5u32 }
+                } else {
+                    4u32
+                }
+            } else {
+                3u32
+            }
+        } else {
+            2u32
+        }
+    } else {
+        1u32
+    }
 }

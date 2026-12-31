@@ -1,35 +1,32 @@
 // Co-located type-elaboration checks.
 
-use super::super::kernel::core
-use super::super::kernel::core::Val
-use super::elab_program
-use super::elab_program_lowered_theorems
-use super::CtorSig
-use super::EnumSig
-use super::GlobalDef
-use super::ProgramElab
+use super::{
+    CtorSig
+    EnumSig
+    GlobalDef
+    ProgramElab
+    elab_program
+    elab_program_lowered_theorems
+    super::{
+        kernel::{
+            core
+            core::Val
+        }
+    }
+}
 
 fn family_globals(name: String): Option[core::EnumInfo] {
     if name == "F" {
         Some(
             core::EnumInfo::FnData(
-                core::Tm::Pi(
-                    "b",
-                    core::Tm::Ind("Bool", core::Tm::TNil),
-                    core::Tm::Ty(0u32)
-                ),
+                core::Tm::Pi("b", core::Tm::Ind("Bool", core::Tm::TNil), core::Tm::Ty(0u32)),
                 core::Tm::Match(
                     core::Tm::Var(0u32),
                     core::Tm::TBrCons(
                         1u32,
                         0u32,
                         core::Tm::Ty(0u32),
-                        core::Tm::TBrCons(
-                            0u32,
-                            0u32,
-                            core::Tm::Ty(1u32),
-                            core::Tm::TBrNil
-                        )
+                        core::Tm::TBrCons(0u32, 0u32, core::Tm::Ty(1u32), core::Tm::TBrNil)
                     )
                 ),
                 Nil
@@ -41,10 +38,7 @@ fn family_globals(name: String): Option[core::EnumInfo] {
                 core::Tm::Pi(
                     "b",
                     core::Tm::Ind("Bool", core::Tm::TNil),
-                    core::Tm::Ind(
-                        "F",
-                        core::Tm::TCons(core::Tm::Var(0u32), core::Tm::TNil)
-                    )
+                    core::Tm::Ind("F", core::Tm::TCons(core::Tm::Var(0u32), core::Tm::TNil))
                 ),
                 core::Tm::Const("G"),
                 Nil
@@ -59,32 +53,18 @@ fn val_family_kind(value: Val): U32 {
     if value is
         Val::VType(level) { if level == 0u32 { 1u32 } else { 0u32 } }
         Val::VInd(name, _) { if name == "F" { 2u32 } else { 0u32 } }
-        Val::VNil { 0u32 }
-        Val::VCons(_, _) { 0u32 }
-        Val::VVar(_) { 0u32 }
-        Val::VConst(_) { 0u32 }
-        Val::VProp { 0u32 }
-        Val::VCtor(_, _, _) { 0u32 }
-        Val::VPi(_, _, _, _) { 0u32 }
-        Val::VLam(_, _, _, _) { 0u32 }
-        Val::VApp(_, _) { 0u32 }
-        Val::VError(_) { 0u32 }
+        _ { 0u32 }
 }
 
 fn hidden_negative_field(): core::Tm {
     core::Tm::Ind(
         "Neg",
-        core::Tm::TCons(
-            core::Tm::Ctor("Bool", 1u32, core::Tm::TNil),
-            core::Tm::TNil
-        )
+        core::Tm::TCons(core::Tm::Ctor("Bool", 1u32, core::Tm::TNil), core::Tm::TNil)
     )
 }
 
 fn corrupt_bad_enum_ctors(fuel: U32, ctors: core::CtorList): core::CtorList {
-    if fuel == 0u32 {
-        ctors
-    } else if ctors is
+    if fuel == 0u32 { ctors } else if ctors is
         core::CtorList::CNil { core::CtorList::CNil }
         core::CtorList::CCons(
             core::CtorInfo::CtorData(name, owner, index, params, fields, ty),
@@ -116,9 +96,7 @@ fn corrupt_bad_enum_ctors(fuel: U32, ctors: core::CtorList): core::CtorList {
 }
 
 fn corrupt_bad_enums(fuel: U32, enums: List[EnumSig]): List[EnumSig] {
-    if fuel == 0u32 {
-        enums
-    } else if enums is
+    if fuel == 0u32 { enums } else if enums is
         Nil { Nil }
         Cons(EnumSig::ESig(name, info), rest) {
             if name == "Bad" {
@@ -138,20 +116,15 @@ fn corrupt_bad_enums(fuel: U32, enums: List[EnumSig]): List[EnumSig] {
                             rest
                         )
                     }
-                    else { enums }
+                    _ { enums }
             } else {
-                Cons(
-                    EnumSig::ESig(name, info),
-                    corrupt_bad_enums(fuel - 1u32, rest)
-                )
+                Cons(EnumSig::ESig(name, info), corrupt_bad_enums(fuel - 1u32, rest))
             }
         }
 }
 
 fn corrupt_bad_ctor_sigs(fuel: U32, ctors: List[CtorSig]): List[CtorSig] {
-    if fuel == 0u32 {
-        ctors
-    } else if ctors is
+    if fuel == 0u32 { ctors } else if ctors is
         Nil { Nil }
         Cons(CtorSig::CSig(name, owner, index, params, fields, ty), rest) {
             if owner == "Bad" {
@@ -180,9 +153,7 @@ fn corrupt_bad_ctor_sigs(fuel: U32, ctors: List[CtorSig]): List[CtorSig] {
 }
 
 fn corrupt_helper_body(fuel: U32, defs: List[GlobalDef]): List[GlobalDef] {
-    if fuel == 0u32 {
-        defs
-    } else if defs is
+    if fuel == 0u32 { defs } else if defs is
         Nil { Nil }
         Cons(GlobalDef::GDef(name, ty, body, modes), rest) {
             if name == "helper" {
@@ -190,27 +161,19 @@ fn corrupt_helper_body(fuel: U32, defs: List[GlobalDef]): List[GlobalDef] {
                     GlobalDef::GDef(
                         name,
                         ty,
-                        core::Tm::App(
-                            core::Tm::Const("helper"),
-                            core::Tm::Var(0u32)
-                        ),
+                        core::Tm::App(core::Tm::Const("helper"), core::Tm::Var(0u32)),
                         modes
                     ),
                     rest
                 )
             } else {
-                Cons(
-                    GlobalDef::GDef(name, ty, body, modes),
-                    corrupt_helper_body(fuel - 1u32, rest)
-                )
+                Cons(GlobalDef::GDef(name, ty, body, modes), corrupt_helper_body(fuel - 1u32, rest))
             }
         }
 }
 
 fn remove_enum_ctors(fuel: U32, ctors: List[CtorSig]): List[CtorSig] {
-    if fuel == 0u32 {
-        ctors
-    } else if ctors is
+    if fuel == 0u32 { ctors } else if ctors is
         Nil { Nil }
         Cons(CtorSig::CSig(name, owner, index, params, fields, ty), rest) {
             if owner == "E" {
@@ -225,9 +188,7 @@ fn remove_enum_ctors(fuel: U32, ctors: List[CtorSig]): List[CtorSig] {
 }
 
 fn corrupt_enum_ctor_type(fuel: U32, ctors: List[CtorSig]): List[CtorSig] {
-    if fuel == 0u32 {
-        ctors
-    } else if ctors is
+    if fuel == 0u32 { ctors } else if ctors is
         Nil { Nil }
         Cons(CtorSig::CSig(name, owner, index, num_params, num_fields, ty), rest) {
             if owner == "E" {
@@ -256,7 +217,7 @@ fn check_bound_type_application(): Result[Unit, TestFailure] {
     let source = (b"fn apply[T: Type, P: fn(x: T) -> Prop](x: T, p: P(x)): P(x) {\n    p\n}\n")
     let ok: U32 = if elab_program(source) is
         Ok(_) { 1u32 }
-    else { 0u32 }
+        _ { 0u32 }
     assert_eq(ok, 1u32)
 }
 
@@ -267,7 +228,7 @@ fn check_exists_predicate_enum(): Result[Unit, TestFailure] {
     )
     let ok: U32 = if elab_program(source) is
         Ok(_) { 1u32 }
-    else { 0u32 }
+        _ { 0u32 }
     assert_eq(ok, 1u32)
 }
 
@@ -278,7 +239,7 @@ fn check_parameterized_prop_enum_elimination(): Result[Unit, TestFailure] {
     )
     let ok: U32 = if elab_program(source) is
         Ok(_) { 1u32 }
-    else { 0u32 }
+        _ { 0u32 }
     assert_eq(ok, 1u32)
 }
 
@@ -289,7 +250,7 @@ fn check_nested_constructor_field_match(): Result[Unit, TestFailure] {
     )
     let ok: U32 = if elab_program(source) is
         Ok(_) { 1u32 }
-    else { 0u32 }
+        _ { 0u32 }
     assert_eq(ok, 1u32)
 }
 
@@ -300,7 +261,7 @@ fn check_dependent_match_expected_type_normalization(): Result[Unit, TestFailure
     )
     let ok: U32 = if elab_program(source) is
         Ok(_) { 1u32 }
-    else { 0u32 }
+        _ { 0u32 }
     assert_eq(ok, 1u32)
 }
 
@@ -311,7 +272,7 @@ fn check_type_family_dependent_application(): Result[Unit, TestFailure] {
     )
     let ok: U32 = if elab_program(source) is
         Ok(_) { 1u32 }
-    else { 0u32 }
+        _ { 0u32 }
     assert_eq(ok, 1u32)
 }
 
@@ -322,7 +283,7 @@ fn check_type_family_wrong_argument_rejects(): Result[Unit, TestFailure] {
     )
     let rejected: U32 = if elab_program(source) is
         Err(_) { 1u32 }
-    else { 0u32 }
+        _ { 0u32 }
     assert_eq(rejected, 1u32)
 }
 
@@ -333,7 +294,7 @@ fn check_type_family_prop_predicate(): Result[Unit, TestFailure] {
     )
     let ok: U32 = if elab_program(source) is
         Ok(_) { 1u32 }
-    else { 0u32 }
+        _ { 0u32 }
     assert_eq(ok, 1u32)
 }
 
@@ -344,7 +305,7 @@ fn check_type_family_multi_branch_enums(): Result[Unit, TestFailure] {
     )
     let ok: U32 = if elab_program(source) is
         Ok(_) { 1u32 }
-    else { 0u32 }
+        _ { 0u32 }
     assert_eq(ok, 1u32)
 }
 
@@ -355,7 +316,7 @@ fn check_type_family_enum_field(): Result[Unit, TestFailure] {
     )
     let ok: U32 = if elab_program(source) is
         Ok(_) { 1u32 }
-    else { 0u32 }
+        _ { 0u32 }
     assert_eq(ok, 1u32)
 }
 
@@ -366,7 +327,7 @@ fn check_type_family_nested_and_recursive(): Result[Unit, TestFailure] {
     )
     let ok: U32 = if elab_program(source) is
         Ok(_) { 1u32 }
-    else { 0u32 }
+        _ { 0u32 }
     assert_eq(ok, 1u32)
 }
 
@@ -377,7 +338,7 @@ fn check_type_family_nested_conversion_unfolds(): Result[Unit, TestFailure] {
     )
     let ok: U32 = if elab_program(source) is
         Ok(_) { 1u32 }
-    else { 0u32 }
+        _ { 0u32 }
     assert_eq(ok, 1u32)
 }
 
@@ -388,50 +349,36 @@ fn check_value_function_with_type_family_codomain_not_type_valued(): Result[Unit
         family_globals,
         "F"
     ) is
-        Some(_) { 1u32 } else { 0u32 }
+        Some(_) { 1u32 }
+        _ { 0u32 }
     let value_function = if core::type_sort::function_result_sort(
         1000u32,
         family_globals,
         "G"
     ) is
-        None { 1u32 } else { 0u32 }
+        None { 1u32 }
+        _ { 0u32 }
     assert_eq(type_family + value_function * 10u32, 11u32)
 }
 
 #[test]
 fn check_whnf_global_type_family_ind(): Result[Unit, TestFailure] {
-    let args = core::Val::VCons(
-        core::Val::VCtor("Bool", 1u32, core::Val::VNil),
-        core::Val::VNil
-    )
-    let reduced = core::eval_global::whnf_global(
-        100u32,
-        family_globals,
-        core::Val::VInd("F", args)
-    )
+    let args = core::Val::VCons(core::Val::VCtor("Bool", 1u32, core::Val::VNil), core::Val::VNil)
+    let reduced = core::eval_global::whnf_global(100u32, family_globals, core::Val::VInd("F", args))
     let stuck_app = core::eval_global::whnf_global(
         100u32,
         family_globals,
-        core::Val::VApp(
-            core::Val::VConst("F"),
-            core::Val::VVar(0u32)
-        )
+        core::Val::VApp(core::Val::VConst("F"), core::Val::VVar(0u32))
     )
     let stuck_ind = core::eval_global::whnf_global(
         100u32,
         family_globals,
-        core::Val::VInd(
-            "F",
-            core::Val::VCons(core::Val::VVar(0u32), core::Val::VNil)
-        )
+        core::Val::VInd("F", core::Val::VCons(core::Val::VVar(0u32), core::Val::VNil))
     )
     let reduced_kind = val_family_kind(reduced)
     let stuck_app_kind = val_family_kind(stuck_app)
     let stuck_ind_kind = val_family_kind(stuck_ind)
-    assert_eq(
-        reduced_kind + stuck_app_kind * 10u32 + stuck_ind_kind * 100u32,
-        221u32
-    )
+    assert_eq(reduced_kind + stuck_app_kind * 10u32 + stuck_ind_kind * 100u32, 221u32)
 }
 
 #[test]
@@ -441,7 +388,7 @@ fn check_type_family_hidden_negative_rejects(): Result[Unit, TestFailure] {
     )
     let rejected: U32 = if elab_program(source) is
         Err(_) { 1u32 }
-    else { 0u32 }
+        _ { 0u32 }
     assert_eq(rejected, 1u32)
 }
 
@@ -452,7 +399,7 @@ fn check_type_family_stuck_positivity_rejects(): Result[Unit, TestFailure] {
     )
     let rejected: U32 = if elab_program(source) is
         Err(_) { 1u32 }
-    else { 0u32 }
+        _ { 0u32 }
     assert_eq(rejected, 1u32)
 }
 
@@ -463,7 +410,7 @@ fn check_type_family_positive_positivity_unfolds(): Result[Unit, TestFailure] {
     )
     let ok: U32 = if elab_program(source) is
         Ok(_) { 1u32 }
-    else { 0u32 }
+        _ { 0u32 }
     assert_eq(ok, 1u32)
 }
 
@@ -481,22 +428,21 @@ fn check_recheck_hidden_negative_enum_rejects(): Result[Unit, TestFailure] {
             if super::recheck::recheck(
                 ProgramElab::PElab(sigs, reduced, defs, bad_ctors, bad_enums)
             ) is
-                Err(_) { 1u32 } else { 0u32 }
+                Err(_) {
+                    1u32
+                }
+                _ { 0u32 }
         }
-    else {
-        0u32
-    }
+        _ { 0u32 }
     assert_eq(rejected, 1u32)
 }
 
 #[test]
 fn check_theorem_reflexivity_distinct_vars_rejects(): Result[Unit, TestFailure] {
-    let source = (
-        b"#[theorem]\nfn bad(x: U32, y: U32): x = y {\n    Refl\n}\n"
-    )
+    let source = (b"#[theorem]\nfn bad(x: U32, y: U32): x = y {\n    Refl\n}\n")
     let rejected: U32 = if elab_program(source) is
         Err(_) { 1u32 }
-    else { 0u32 }
+        _ { 0u32 }
     assert_eq(rejected, 1u32)
 }
 
@@ -510,19 +456,14 @@ fn check_recheck_nonterminating_def_rejects(): Result[Unit, TestFailure] {
     ) is
         Ok(ProgramElab::PElab(sigs, reduced, defs, ctors, enums)) {
             if super::recheck::recheck(
-                ProgramElab::PElab(
-                    sigs,
-                    reduced,
-                    corrupt_helper_body(1000u32, defs),
-                    ctors,
-                    enums
-                )
+                ProgramElab::PElab(sigs, reduced, corrupt_helper_body(1000u32, defs), ctors, enums)
             ) is
-                Err(_) { 1u32 } else { 0u32 }
+                Err(_) {
+                    1u32
+                }
+                _ { 0u32 }
         }
-    else {
-        0u32
-    }
+        _ { 0u32 }
     assert_eq(rejected, 1u32)
 }
 
@@ -533,7 +474,7 @@ fn check_theorem_type_family_stuck_rejects(): Result[Unit, TestFailure] {
     )
     let rejected: U32 = if elab_program(source) is
         Err(_) { 1u32 }
-    else { 0u32 }
+        _ { 0u32 }
     assert_eq(rejected, 1u32)
 }
 
@@ -546,11 +487,9 @@ fn check_theorem_type_family_concrete_refl_rechecks(): Result[Unit, TestFailure]
         Ok(program) {
             if super::recheck::recheck(program) is
                 Ok(_) { 1u32 }
-            else { 0u32 }
+                _ { 0u32 }
         }
-    else {
-        0u32
-    }
+        _ { 0u32 }
     assert_eq(ok, 1u32)
 }
 
@@ -561,7 +500,7 @@ fn check_type_family_recursive_dependent(): Result[Unit, TestFailure] {
     )
     let ok: U32 = if elab_program(source) is
         Ok(_) { 1u32 }
-    else { 0u32 }
+        _ { 0u32 }
     assert_eq(ok, 1u32)
 }
 
@@ -574,11 +513,9 @@ fn check_type_family_recursive_dependent_recheck(): Result[Unit, TestFailure] {
         Ok(program) {
             if super::recheck::recheck(program) is
                 Ok(_) { 1u32 }
-            else { 0u32 }
+                _ { 0u32 }
         }
-    else {
-        0u32
-    }
+        _ { 0u32 }
     assert_eq(ok, 1u32)
 }
 
@@ -589,7 +526,7 @@ fn check_type_family_symbolic_stuck_rejects(): Result[Unit, TestFailure] {
     )
     let rejected: U32 = if elab_program(source) is
         Err(_) { 1u32 }
-    else { 0u32 }
+        _ { 0u32 }
     assert_eq(rejected, 1u32)
 }
 
@@ -600,7 +537,7 @@ fn check_type_family_branch_stuck_rejects(): Result[Unit, TestFailure] {
     )
     let rejected: U32 = if elab_program(source) is
         Err(_) { 1u32 }
-    else { 0u32 }
+        _ { 0u32 }
     assert_eq(rejected, 1u32)
 }
 
@@ -611,11 +548,9 @@ fn check_recheck_accepts_valid_theorem(): Result[Unit, TestFailure] {
         Ok(program) {
             if super::recheck::recheck(program) is
                 Ok(_) { 1u32 }
-            else { 0u32 }
+                _ { 0u32 }
         }
-    else {
-        0u32
-    }
+        _ { 0u32 }
     assert_eq(ok, 1u32)
 }
 
@@ -654,13 +589,9 @@ fn check_recheck_rejects_missing_definition(): Result[Unit, TestFailure] {
                 Err(_) {
                     1u32
                 }
-            else {
-                0u32
-            }
+                _ { 0u32 }
         }
-    else {
-        0u32
-    }
+        _ { 0u32 }
     assert_eq(rejected, 1u32)
 }
 
@@ -677,13 +608,9 @@ fn check_recheck_duplicate_def_rejects(): Result[Unit, TestFailure] {
                 Err(_) {
                     1u32
                 }
-            else {
-                0u32
-            }
+                _ { 0u32 }
         }
-    else {
-        0u32
-    }
+        _ { 0u32 }
     assert_eq(rejected, 1u32)
 }
 
@@ -697,11 +624,12 @@ fn check_recheck_duplicate_enum_rejects(): Result[Unit, TestFailure] {
             if super::recheck::recheck(
                 ProgramElab::PElab(sigs, reduced, defs, ctors, enums.append(enums))
             ) is
-                Err(_) { 1u32 } else { 0u32 }
+                Err(_) {
+                    1u32
+                }
+                _ { 0u32 }
         }
-    else {
-        0u32
-    }
+        _ { 0u32 }
     assert_eq(rejected, 1u32)
 }
 
@@ -715,11 +643,12 @@ fn check_recheck_duplicate_ctor_rejects(): Result[Unit, TestFailure] {
             if super::recheck::recheck(
                 ProgramElab::PElab(sigs, reduced, defs, ctors.append(ctors), enums)
             ) is
-                Err(_) { 1u32 } else { 0u32 }
+                Err(_) {
+                    1u32
+                }
+                _ { 0u32 }
         }
-    else {
-        0u32
-    }
+        _ { 0u32 }
     assert_eq(rejected, 1u32)
 }
 
@@ -739,11 +668,12 @@ fn check_recheck_ctor_metadata_mismatch_rejects(): Result[Unit, TestFailure] {
                     enums
                 )
             ) is
-                Err(_) { 1u32 } else { 0u32 }
+                Err(_) {
+                    1u32
+                }
+                _ { 0u32 }
         }
-    else {
-        0u32
-    }
+        _ { 0u32 }
     assert_eq(rejected, 1u32)
 }
 
@@ -769,15 +699,14 @@ fn check_recheck_enum_flag_mismatch_rejects(): Result[Unit, TestFailure] {
                     if super::recheck::recheck(
                         ProgramElab::PElab(sigs, reduced, defs, ctors, bad)
                     ) is
-                        Err(_) { 1u32 } else { 0u32 }
+                        Err(_) {
+                            1u32
+                        }
+                        _ { 0u32 }
                 }
-                else {
-                    0u32
-                }
+                _ { 0u32 }
         }
-    else {
-        0u32
-    }
+        _ { 0u32 }
     assert_eq(rejected, 1u32)
 }
 
@@ -792,11 +721,12 @@ fn check_recheck_missing_ctor_metadata_rejects(): Result[Unit, TestFailure] {
             if super::recheck::recheck(
                 ProgramElab::PElab(sigs, reduced, defs, filtered, enums)
             ) is
-                Err(_) { 1u32 } else { 0u32 }
+                Err(_) {
+                    1u32
+                }
+                _ { 0u32 }
         }
-    else {
-        0u32
-    }
+        _ { 0u32 }
     assert_eq(rejected, 1u32)
 }
 
@@ -807,7 +737,7 @@ fn check_u32_distinct_cmp_rejects(): Result[Unit, TestFailure] {
     )
     let rejected: U32 = if elab_program_lowered_theorems(source) is
         Err(_) { 1u32 }
-    else { 0u32 }
+        _ { 0u32 }
     assert_eq(rejected, 1u32)
 }
 
@@ -816,15 +746,11 @@ fn check_recheck_theorem_root_accepts(): Result[Unit, TestFailure] {
     let source = b"#[theorem]\nfn goal(x: U32): x = x {\n    Refl\n}\n"
     let ok: U32 = if elab_program_lowered_theorems(source) is
         Ok(program) {
-            if super::recheck::recheck_with_theorems(
-                program,
-                Cons("goal", Nil)
-            ) is
-                Ok(_) { 1u32 } else { 0u32 }
+            if super::recheck::recheck_with_theorems(program, Cons("goal", Nil)) is
+                Ok(_) { 1u32 }
+                _ { 0u32 }
         }
-    else {
-        0u32
-    }
+        _ { 0u32 }
     assert_eq(ok, 1u32)
 }
 
@@ -833,15 +759,11 @@ fn check_recheck_missing_theorem_root_rejects(): Result[Unit, TestFailure] {
     let source = b"#[theorem]\nfn goal(x: U32): x = x {\n    Refl\n}\n"
     let rejected: U32 = if elab_program_lowered_theorems(source) is
         Ok(program) {
-            if super::recheck::recheck_with_theorems(
-                program,
-                Cons("missing", Nil)
-            ) is
-                Err(_) { 1u32 } else { 0u32 }
+            if super::recheck::recheck_with_theorems(program, Cons("missing", Nil)) is
+                Err(_) { 1u32 }
+                _ { 0u32 }
         }
-    else {
-        0u32
-    }
+        _ { 0u32 }
     assert_eq(rejected, 1u32)
 }
 
@@ -852,15 +774,11 @@ fn check_recheck_non_prop_theorem_root_rejects(): Result[Unit, TestFailure] {
     )
     let rejected: U32 = if elab_program_lowered_theorems(source) is
         Ok(program) {
-            if super::recheck::recheck_with_theorems(
-                program,
-                Cons("helper", Nil)
-            ) is
-                Err(_) { 1u32 } else { 0u32 }
+            if super::recheck::recheck_with_theorems(program, Cons("helper", Nil)) is
+                Err(_) { 1u32 }
+                _ { 0u32 }
         }
-    else {
-        0u32
-    }
+        _ { 0u32 }
     assert_eq(rejected, 1u32)
 }
 
@@ -877,16 +795,11 @@ fn check_recheck_dup_sig_rejects(): Result[Unit, TestFailure] {
                 Err(_) {
                     1u32
                 }
-            else {
-                0u32
-            }
+                _ { 0u32 }
         }
-    else {
-        0u32
-    }
+        _ { 0u32 }
     assert_eq(rejected, 1u32)
 }
-
 
 #[test]
 fn check_independent_recheck_hidden_negative_enum_rejects(): Result[Unit, TestFailure] {
@@ -902,11 +815,12 @@ fn check_independent_recheck_hidden_negative_enum_rejects(): Result[Unit, TestFa
             if super::recheck_independent::recheck(
                 ProgramElab::PElab(sigs, reduced, defs, bad_ctors, bad_enums)
             ) is
-                Err(_) { 1u32 } else { 0u32 }
+                Err(_) {
+                    1u32
+                }
+                _ { 0u32 }
         }
-    else {
-        0u32
-    }
+        _ { 0u32 }
     assert_eq(rejected, 1u32)
 }
 
@@ -920,18 +834,13 @@ fn check_independent_recheck_nonterminating_def_rejects(): Result[Unit, TestFail
     ) is
         Ok(ProgramElab::PElab(sigs, reduced, defs, ctors, enums)) {
             if super::recheck_independent::recheck(
-                ProgramElab::PElab(
-                    sigs,
-                    reduced,
-                    corrupt_helper_body(1000u32, defs),
-                    ctors,
-                    enums
-                )
+                ProgramElab::PElab(sigs, reduced, corrupt_helper_body(1000u32, defs), ctors, enums)
             ) is
-                Err(_) { 1u32 } else { 0u32 }
+                Err(_) {
+                    1u32
+                }
+                _ { 0u32 }
         }
-    else {
-        0u32
-    }
+        _ { 0u32 }
     assert_eq(rejected, 1u32)
 }

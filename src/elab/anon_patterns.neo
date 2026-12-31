@@ -1,0 +1,240 @@
+use list_reverse
+use super::{
+    ElabError
+    MatRow
+    patterns::{
+        ctor_fields_of
+        field_matches_ctor
+    }
+    super::{
+        frontend::{
+            surface
+            surface::Surf
+        }
+        kernel::core
+    }
+}
+
+pub fn pattern_matches_ctor(
+    pat: Surf,
+    ctor_name: String,
+    num_fields: U32,
+    ctors: List[core::CtorInfo]
+): Bool {
+    if pat is
+        Surf::SPatCtor(_, name, args) {
+            if name == "_" {
+                surface::slen(1000, args) == num_fields
+            } else {
+                elab::enums::ctor_name_matches(name, ctor_name)
+            }
+        }
+        _ { field_matches_ctor(pat, ctor_name, ctors) }
+}
+
+fn same_domain_pair(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    level: U32,
+    left: List[core::Val],
+    right: List[core::Val]
+): Bool {
+    if fuel == 0u32 { False } else if left is
+        Nil {
+            if right is
+                Nil { True }
+                _ { False }
+        }
+        Cons(a, rest) {
+            if right is
+                Cons(b, more) {
+                    if core::eval::conv(1000u32, globals, level, a, b) is
+                        Ok(True) {
+                            same_domain_pair(fuel - 1u32, globals, level, rest, more)
+                        }
+                        _ { False }
+                }
+                Nil { False }
+        }
+}
+
+fn type_matches_first(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    level: U32,
+    first_fields: List[core::Val],
+    fields_list: List[List[core::Val]]
+): Bool {
+    if fuel == 0u32 { False } else if fields_list is
+        Nil { True }
+        Cons(fields, rest) {
+            if same_domain_pair(1000u32, globals, level, first_fields, fields) {
+                type_matches_first(fuel - 1u32, globals, level, first_fields, rest)
+            } else {
+                False
+            }
+        }
+}
+
+fn validate_one_anon(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    ctx: List[core::Val],
+    params: core::Val,
+    infos: List[core::CtorInfo],
+    arity: U32
+): Result[List[List[core::Val]], ElabError] {
+    if fuel == 0u32 { Err(ElabError::Trace("validate_one_anon")) } else if infos is
+        Nil { Ok(Nil) }
+        Cons(info, rest) {
+            if info is
+                core::CtorInfo::CtorData(_, _, _, _, num_fields, ctor_ty) {
+                    if num_fields == arity {
+                        if ctor_fields_of(1000u32, ctor_ty, params, ctx, num_fields) is
+                            Err(e) { Err(e) }
+                            Ok(fields) {
+                                if validate_one_anon(
+                                    fuel - 1u32,
+                                    globals,
+                                    ctx,
+                                    params,
+                                    rest,
+                                    arity
+                                ) is
+                                    Err(e) {
+                                        Err(e)
+                                    }
+                                    Ok(more) { Ok(Cons(fields, more)) }
+                            }
+                    } else {
+                        validate_one_anon(fuel - 1u32, globals, ctx, params, rest, arity)
+                    }
+                }
+        }
+}
+
+fn validate_anon_pattern(
+    globals: fn(String) -> Option[core::EnumInfo],
+    ctx: List[core::Val],
+    params: core::Val,
+    enum_name: String,
+    infos: List[core::CtorInfo],
+    arity: U32
+): Result[Unit, ElabError] {
+    if validate_one_anon(1000u32, globals, ctx, params, infos, arity) is
+        Err(e) { Err(e) }
+        Ok(types) {
+            if types is
+                Nil {
+                    Err(
+                        ElabError::Message(
+                            "anonymous constructor pattern `_(...)` matches no constructors of `"
+                                .concat(short_enum_name(enum_name))
+                                .concat("`")
+                        )
+                    )
+                }
+                Cons(first, rest) {
+                    let level = core::apply::ctx_len(ctx)
+                    if types_match_rest(1000u32, globals, level, first, rest) {
+                        Ok(Unit)
+                    } else {
+                        Err(
+                            ElabError::Message(
+                                "anonymous constructor pattern `_(...)` requires matching field types across constructors"
+                            )
+                        )
+                    }
+                }
+        }
+}
+
+fn types_match_rest(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    level: U32,
+    first: List[core::Val],
+    rest: List[List[core::Val]]
+): Bool {
+    if fuel == 0u32 { False } else if rest is
+        Nil { True }
+        Cons(fields, more) {
+            if same_domain_pair(1000u32, globals, level, first, fields) {
+                types_match_rest(fuel - 1u32, globals, level, first, more)
+            } else {
+                False
+            }
+        }
+}
+
+fn short_enum_name(name: String): String { elab::enums::path_short(name) }
+
+pub fn validate_anon_rows(
+    fuel: U32,
+    globals: fn(String) -> Option[core::EnumInfo],
+    ctx: List[core::Val],
+    params: core::Val,
+    enum_name: String,
+    infos: List[core::CtorInfo],
+    rows: List[MatRow]
+): Result[Unit, ElabError] {
+    if fuel == 0u32 { Err(ElabError::Trace("validate_anon_rows")) } else if rows is
+        Nil { Ok(Unit) }
+        Cons(MatRow::PatRow(pats, _, _), rest) {
+            if pats is
+                Nil {
+                    validate_anon_rows(fuel - 1u32, globals, ctx, params, enum_name, infos, rest)
+                }
+                Cons(pat, _) {
+                    if pat is
+                        Surf::SPatCtor(_, name, args) {
+                            if name == "_" {
+                                let arity = surface::slen(1000, args)
+                                if validate_anon_pattern(
+                                    globals,
+                                    ctx,
+                                    params,
+                                    enum_name,
+                                    infos,
+                                    arity
+                                ) is
+                                    Err(e) {
+                                        Err(e)
+                                    }
+                                    Ok(Unit) {
+                                        validate_anon_rows(
+                                            fuel - 1u32,
+                                            globals,
+                                            ctx,
+                                            params,
+                                            enum_name,
+                                            infos,
+                                            rest
+                                        )
+                                    }
+                            } else {
+                                validate_anon_rows(
+                                    fuel - 1u32,
+                                    globals,
+                                    ctx,
+                                    params,
+                                    enum_name,
+                                    infos,
+                                    rest
+                                )
+                            }
+                        }
+                        _ {
+                            validate_anon_rows(
+                                fuel - 1u32,
+                                globals,
+                                ctx,
+                                params,
+                                enum_name,
+                                infos,
+                                rest
+                            )
+                        }
+                }
+        }
+}

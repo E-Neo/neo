@@ -1,10 +1,14 @@
-use super::types::BranchLookup
-use super::types::EnumInfo
-use super::types::KernelError
-use super::types::Tm
-use super::types::Val
-use super::types::ValSpine
-use super::eval_global
+use super::{
+    eval_global
+    types::{
+        BranchLookup
+        EnumInfo
+        KernelError
+        Tm
+        Val
+        ValSpine
+    }
+}
 
 pub fn is_refl_value(value: Val): Bool {
     if value is
@@ -13,7 +17,7 @@ pub fn is_refl_value(value: Val): Bool {
                 if index == 0u32 {
                     if args is
                         Val::VCons(_, Val::VNil) { True }
-                    else { False }
+                        _ { False }
                 } else {
                     False
                 }
@@ -21,17 +25,7 @@ pub fn is_refl_value(value: Val): Bool {
                 False
             }
         }
-        Val::VNil { False }
-        Val::VCons(_, _) { False }
-        Val::VVar(_) { False }
-        Val::VConst(_) { False }
-        Val::VType(_) { False }
-        Val::VProp { False }
-        Val::VInd(_, _) { False }
-        Val::VPi(_, _, _, _) { False }
-        Val::VLam(_, _, _, _) { False }
-        Val::VApp(_, _) { False }
-        Val::VError(_) { False }
+        _ { False }
 }
 
 pub fn j_stuck(
@@ -84,16 +78,7 @@ pub fn j_spine(fuel: U32, value: Val, acc: List[Val]): Option[List[Val]] {
         if value is
             Val::VApp(f, a) { j_spine(fuel - 1u32, f, Cons(a, acc)) }
             Val::VConst(name) { if name == "prim:J" { Some(acc) } else { None } }
-            Val::VNil { None }
-            Val::VCons(_, _) { None }
-            Val::VVar(_) { None }
-            Val::VType(_) { None }
-            Val::VProp { None }
-            Val::VInd(_, _) { None }
-            Val::VCtor(_, _, _) { None }
-            Val::VPi(_, _, _, _) { None }
-            Val::VLam(_, _, _, _) { None }
-            Val::VError(_) { None }
+            _ { None }
     }
 }
 
@@ -114,18 +99,7 @@ pub fn quote_j_args(fuel: U32, level: U32, args: List[Val]): Result[Option[Tm], 
                                                 Ok(t5) {
                                                     if quote(fuel - 1u32, level, a6) is
                                                         Ok(t6) {
-                                                            Ok(
-                                                                Some(
-                                                                    Tm::J(
-                                                                        t1,
-                                                                        t2,
-                                                                        t3,
-                                                                        t4,
-                                                                        t5,
-                                                                        t6
-                                                                    )
-                                                                )
-                                                            )
+                                                            Ok(Some(Tm::J(t1, t2, t3, t4, t5, t6)))
                                                         }
                                                         Err(e) { Err(e) }
                                                 }
@@ -139,7 +113,7 @@ pub fn quote_j_args(fuel: U32, level: U32, args: List[Val]): Result[Option[Tm], 
                 }
                 Err(e) { Err(e) }
         }
-        else { Ok(None) }
+        _ { Ok(None) }
 }
 
 pub fn quote_app(fuel: U32, level: U32, f: Val, a: Val): Result[Tm, KernelError] {
@@ -187,20 +161,12 @@ enum EvalFrame {
     EFLam(String, Tm, Val)
 }
 
-fn resume(
-    fuel: U32,
-    stack: List[EvalFrame],
-    value: Val
-): Result[Val, KernelError] {
-    if fuel == 0u32 {
-        Err(KernelError::OutOfFuel)
-    } else if stack is
+fn resume(fuel: U32, stack: List[EvalFrame], value: Val): Result[Val, KernelError] {
+    if fuel == 0u32 { Err(KernelError::OutOfFuel) } else if stack is
         Nil { Ok(value) }
         Cons(frame, rest) {
             if frame is
-                EFConsTail(head) {
-                    resume(fuel - 1u32, rest, Val::VCons(head, value))
-                }
+                EFConsTail(head) { resume(fuel - 1u32, rest, Val::VCons(head, value)) }
                 EFConsHead(tail, env) {
                     run_eval(fuel - 1u32, env, tail, Cons(EFConsTail(value), rest))
                 }
@@ -215,16 +181,7 @@ fn resume(
                             )
                         }
                         Val::VError(e) { Err(e) }
-                        Val::VNil { run_eval(fuel - 1u32, env, arg, Cons(EFAppNeutral(value), rest)) }
-                        Val::VCons(_, _) { run_eval(fuel - 1u32, env, arg, Cons(EFAppNeutral(value), rest)) }
-                        Val::VVar(_) { run_eval(fuel - 1u32, env, arg, Cons(EFAppNeutral(value), rest)) }
-                        Val::VConst(_) { run_eval(fuel - 1u32, env, arg, Cons(EFAppNeutral(value), rest)) }
-                        Val::VType(_) { run_eval(fuel - 1u32, env, arg, Cons(EFAppNeutral(value), rest)) }
-                        Val::VProp { run_eval(fuel - 1u32, env, arg, Cons(EFAppNeutral(value), rest)) }
-                        Val::VInd(_, _) { run_eval(fuel - 1u32, env, arg, Cons(EFAppNeutral(value), rest)) }
-                        Val::VCtor(_, _, _) { run_eval(fuel - 1u32, env, arg, Cons(EFAppNeutral(value), rest)) }
-                        Val::VPi(_, _, _, _) { run_eval(fuel - 1u32, env, arg, Cons(EFAppNeutral(value), rest)) }
-                        Val::VApp(_, _) { run_eval(fuel - 1u32, env, arg, Cons(EFAppNeutral(value), rest)) }
+                        _ { run_eval(fuel - 1u32, env, arg, Cons(EFAppNeutral(value), rest)) }
                 }
                 EFAppBeta(body, closure_env) {
                     run_eval(
@@ -244,7 +201,10 @@ fn resume(
                 EFMatch(branches, env) {
                     if value is
                         Val::VCtor(name, index, args) {
-                            if kernel::independent::apply::branch_at(branches, index) is
+                            if kernel::independent::apply::branch_at(
+                                branches,
+                                index
+                            ) is
                                 kernel::independent::types::BranchLookup::BSome(binders, body) {
                                     if kernel::independent::apply::env_extend_fields(
                                         fuel - 1u32,
@@ -262,16 +222,7 @@ fn resume(
                                 }
                         }
                         Val::VError(e) { Err(e) }
-                        Val::VNil { Err(KernelError::Unsupported) }
-                        Val::VCons(_, _) { Err(KernelError::Unsupported) }
-                        Val::VVar(_) { Err(KernelError::Unsupported) }
-                        Val::VConst(_) { Err(KernelError::Unsupported) }
-                        Val::VType(_) { Err(KernelError::Unsupported) }
-                        Val::VProp { Err(KernelError::Unsupported) }
-                        Val::VInd(_, _) { Err(KernelError::Unsupported) }
-                        Val::VPi(_, _, _, _) { Err(KernelError::Unsupported) }
-                        Val::VLam(_, _, _, _) { Err(KernelError::Unsupported) }
-                        Val::VApp(_, _) { Err(KernelError::Unsupported) }
+                        _ { Err(KernelError::Unsupported) }
                 }
                 EFJProof(ty, lhs, rhs, motive, refl_case, env) {
                     if is_refl_value(value) {
@@ -286,12 +237,12 @@ fn resume(
                         motive,
                         refl_case
                     ) is
-                        Err(e) { Err(e) }
+                        Err(e) {
+                            Err(e)
+                        }
                         Ok(v) { resume(fuel - 1u32, rest, v) }
                 }
-                EFEqLhs(rhs, env) {
-                    run_eval(fuel - 1u32, env, rhs, Cons(EFEqRhs(value), rest))
-                }
+                EFEqLhs(rhs, env) { run_eval(fuel - 1u32, env, rhs, Cons(EFEqRhs(value), rest)) }
                 EFEqRhs(lhs) {
                     resume(
                         fuel - 1u32,
@@ -306,25 +257,20 @@ fn resume(
                         Val::VCtor("Refl", 0u32, Val::VCons(value, Val::VNil))
                     )
                 }
-                EFPi(name, cod, env) {
-                    resume(fuel - 1u32, rest, Val::VPi(name, value, cod, env))
-                }
+                EFPi(name, cod, env) { resume(fuel - 1u32, rest, Val::VPi(name, value, cod, env)) }
                 EFLam(name, body, env) {
                     resume(fuel - 1u32, rest, Val::VLam(name, value, body, env))
                 }
         }
 }
 
-fn run_eval(
-    fuel: U32,
-    env: Val,
-    tm: Tm,
-    stack: List[EvalFrame]
-): Result[Val, KernelError] {
+fn run_eval(fuel: U32, env: Val, tm: Tm, stack: List[EvalFrame]): Result[Val, KernelError] {
     if fuel == 0u32 {
         Err(KernelError::OutOfFuel)
     } else if tm is
-        Tm::TNil { resume(fuel - 1u32, stack, Val::VNil) }
+        Tm::TNil {
+            resume(fuel - 1u32, stack, Val::VNil)
+        }
         Tm::TCons(head, tail) {
             run_eval(fuel - 1u32, env, head, Cons(EFConsHead(tail, env), stack))
         }
@@ -354,18 +300,12 @@ fn run_eval(
         Tm::Lam(name, dom, body) {
             run_eval(fuel - 1u32, env, dom, Cons(EFLam(name, body, env), stack))
         }
-        Tm::App(f, a) {
-            run_eval(fuel - 1u32, env, f, Cons(EFAppFun(a, env), stack))
-        }
+        Tm::App(f, a) { run_eval(fuel - 1u32, env, f, Cons(EFAppFun(a, env), stack)) }
         Tm::Match(scrut, branches) {
             run_eval(fuel - 1u32, env, scrut, Cons(EFMatch(branches, env), stack))
         }
-        Tm::Eq(lhs, rhs) {
-            run_eval(fuel - 1u32, env, lhs, Cons(EFEqLhs(rhs, env), stack))
-        }
-        Tm::ReflTm(value) {
-            run_eval(fuel - 1u32, env, value, Cons(EFRefl, stack))
-        }
+        Tm::Eq(lhs, rhs) { run_eval(fuel - 1u32, env, lhs, Cons(EFEqLhs(rhs, env), stack)) }
+        Tm::ReflTm(value) { run_eval(fuel - 1u32, env, value, Cons(EFRefl, stack)) }
         Tm::J(ty, lhs, rhs, proof, motive, refl_case) {
             run_eval(
                 fuel - 1u32,
@@ -374,27 +314,13 @@ fn run_eval(
                 Cons(EFJProof(ty, lhs, rhs, motive, refl_case, env), stack)
             )
         }
-        Tm::NatLit(value) {
-            resume(fuel - 1u32, stack, nat_value(value))
-        }
-        Tm::TBrNil { Err(KernelError::Unsupported) }
-        Tm::TBrCons(_, _, _, _) { Err(KernelError::Unsupported) }
+        Tm::NatLit(value) { resume(fuel - 1u32, stack, nat_value(value)) }
+        _ { Err(KernelError::Unsupported) }
 }
 
-pub fn eval(
-    fuel: U32,
-    env: Val,
-    tm: Tm
-): Result[Val, KernelError] {
-    run_eval(fuel, env, tm, Nil)
-}
+pub fn eval(fuel: U32, env: Val, tm: Tm): Result[Val, KernelError] { run_eval(fuel, env, tm, Nil) }
 
-fn quote_cons(
-    fuel: U32,
-    level: U32,
-    head: Val,
-    tail: Val
-): Result[Tm, KernelError] {
+fn quote_cons(fuel: U32, level: U32, head: Val, tail: Val): Result[Tm, KernelError] {
     if fuel == 0u32 {
         Err(KernelError::OutOfFuel)
     } else if quote(fuel - 1u32, level, head) is
@@ -441,13 +367,9 @@ fn quote_binder(
 }
 
 pub fn quote(fuel: U32, level: U32, value: Val): Result[Tm, KernelError] {
-    if fuel == 0u32 {
-        Err(KernelError::OutOfFuel)
-    } else if value is
+    if fuel == 0u32 { Err(KernelError::OutOfFuel) } else if value is
         Val::VNil { Ok(Tm::TNil) }
-        Val::VCons(head, tail) {
-            quote_cons(fuel, level, head, tail)
-        }
+        Val::VCons(head, tail) { quote_cons(fuel, level, head, tail) }
         Val::VVar(index) {
             if index < level {
                 Ok(Tm::Var(level - 1u32 - index))
@@ -468,12 +390,8 @@ pub fn quote(fuel: U32, level: U32, value: Val): Result[Tm, KernelError] {
                 Ok(qargs) { Ok(Tm::Ctor(name, index, qargs)) }
                 Err(e) { Err(e) }
         }
-        Val::VPi(name, dom, cod, env) {
-            quote_binder(fuel, level, name, dom, cod, env, True)
-        }
-        Val::VLam(name, dom, body, env) {
-            quote_binder(fuel, level, name, dom, body, env, False)
-        }
+        Val::VPi(name, dom, cod, env) { quote_binder(fuel, level, name, dom, cod, env, True) }
+        Val::VLam(name, dom, body, env) { quote_binder(fuel, level, name, dom, body, env, False) }
         Val::VApp(f, a) {
             if j_spine(fuel - 1u32, value, Nil) is
                 Some(spine_args) {
@@ -496,9 +414,7 @@ pub fn normalize(fuel: U32, tm: Tm): Result[Tm, KernelError] {
 pub fn both(a: Bool, b: Bool): Bool { if a { b } else { False } }
 
 pub fn val_take(fuel: U32, values: List[Val], count: U32, acc: List[Val]): List[Val] {
-    if fuel == 0u32 {
-        acc
-    } else if values is
+    if fuel == 0u32 { acc } else if values is
         Nil { acc }
         Cons(value, rest) {
             if count == 0u32 {
@@ -510,17 +426,13 @@ pub fn val_take(fuel: U32, values: List[Val], count: U32, acc: List[Val]): List[
 }
 
 pub fn val_reverse(fuel: U32, values: List[Val], acc: List[Val]): List[Val] {
-    if fuel == 0u32 {
-        acc
-    } else if values is
+    if fuel == 0u32 { acc } else if values is
         Nil { acc }
         Cons(value, rest) { val_reverse(fuel - 1u32, rest, Cons(value, acc)) }
 }
 
 pub fn val_drop(fuel: U32, values: List[Val], count: U32): List[Val] {
-    if fuel == 0u32 {
-        values
-    } else if values is
+    if fuel == 0u32 { values } else if values is
         Nil { Nil }
         Cons(_, rest) {
             if count == 0u32 { values } else { val_drop(fuel - 1u32, rest, count - 1u32) }
@@ -531,16 +443,20 @@ pub fn val_spine(fuel: U32, value: Val, acc: List[Val]): ValSpine {
     if fuel == 0u32 {
         ValSpine::VSp(value, acc)
     } else if value is
-        Val::VApp(f, a) { val_spine(fuel - 1u32, f, Cons(a, acc)) }
-        else { ValSpine::VSp(value, acc) }
+        Val::VApp(f, a) {
+            val_spine(fuel - 1u32, f, Cons(a, acc))
+        }
+        _ { ValSpine::VSp(value, acc) }
 }
 
 pub fn tm_pi_arity(fuel: U32, ty: Tm): U32 {
     if fuel == 0u32 {
         0u32
     } else if ty is
-        Tm::Pi(_, _, cod) { 1u32 + tm_pi_arity(fuel - 1u32, cod) }
-        else { 0u32 }
+        Tm::Pi(_, _, cod) {
+            1u32 + tm_pi_arity(fuel - 1u32, cod)
+        }
+        _ { 0u32 }
 }
 
 pub fn apply_rest(
@@ -549,32 +465,30 @@ pub fn apply_rest(
     value: Val,
     rest: List[Val]
 ): Val {
-    if fuel == 0u32 {
-        value
-    } else if rest is
+    if fuel == 0u32 { value } else if rest is
         Nil { value }
         Cons(arg, more) {
             if kernel::independent::apply::apply_val(10000u32, value, arg) is
-                Ok(next) { apply_rest(fuel - 1u32, globals, next, more) }
+                Ok(next) {
+                    apply_rest(fuel - 1u32, globals, next, more)
+                }
                 Err(_) { value }
         }
 }
 
 fn val_chain_list(fuel: U32, value: Val): List[Val] {
-    if fuel == 0u32 { Nil } else if value is
-        Val::VCons(head, tail) { Cons(head, val_chain_list(fuel - 1u32, tail)) }
-        Val::VNil { Nil }
-        else { Nil }
+    if fuel == 0u32 {
+        Nil
+    } else if value is
+        Val::VCons(head, tail) {
+            Cons(head, val_chain_list(fuel - 1u32, tail))
+        }
+        _ { Nil }
 }
 
 enum IPrefixSplit { ISplit(List[Val], List[Val]) }
 
-fn split_prefix(
-    fuel: U32,
-    values: List[Val],
-    count: U32,
-    rev_used: List[Val]
-): IPrefixSplit {
+fn split_prefix(fuel: U32, values: List[Val], count: U32, rev_used: List[Val]): IPrefixSplit {
     if fuel == 0u32 {
         IPrefixSplit::ISplit(rev_used, values)
     } else if count == 0u32 {
@@ -596,7 +510,7 @@ fn unfold_env(fuel: U32, args: List[Val], arity: U32): Val {
                 kernel::independent::refine::val_list_chain(fuel, used)
             )
         }
-        else { Val::VNil }
+        _ { Val::VNil }
 }
 
 fn used_chain(fuel: U32, args: List[Val], arity: U32): Val {
@@ -605,13 +519,13 @@ fn used_chain(fuel: U32, args: List[Val], arity: U32): Val {
             let used = val_reverse(fuel, rev_used, Nil)
             kernel::independent::refine::val_list_chain(fuel, used)
         }
-        else { Val::VNil }
+        _ { Val::VNil }
 }
 
 fn rest_after(fuel: U32, args: List[Val], arity: U32): List[Val] {
     if split_prefix(fuel, args, arity, Nil) is
         IPrefixSplit::ISplit(_, rest) { rest }
-        else { Nil }
+        _ { Nil }
 }
 
 /// Reduces a value whose head is a known top-level function by unfolding its
@@ -653,25 +567,20 @@ pub fn whnf(fuel: U32, globals: fn(String) -> Option[EnumInfo], value: Val): Val
                                                     Some(_) {
                                                         Val::VInd(
                                                             name,
-                                                            used_chain(
-                                                                1000u32,
-                                                                args,
-                                                                arity
-                                                            )
+                                                            used_chain(1000u32, args, arity)
                                                         )
                                                     }
                                                     None { value }
-                                            } else {
-                                                value
                                             }
+                                            _ { value }
                                     }
                             } else {
                                 value
                             }
                         }
-                        else { value }
+                        _ { value }
                 }
-                else { value }
+                _ { value }
         }
         Val::VConst(name) {
             if globals(name) is
@@ -683,13 +592,15 @@ pub fn whnf(fuel: U32, globals: fn(String) -> Option[EnumInfo], value: Val): Val
                             Val::VNil,
                             body
                         ) is
-                            Ok(next) { whnf(fuel - 1u32, globals, next) }
+                            Ok(next) {
+                                whnf(fuel - 1u32, globals, next)
+                            }
                             Err(_) { value }
                     } else {
                         value
                     }
                 }
-                else { value }
+                _ { value }
         }
         Val::VInd(name, args) {
             if globals(name) is
@@ -699,12 +610,7 @@ pub fn whnf(fuel: U32, globals: fn(String) -> Option[EnumInfo], value: Val): Val
                     if kernel::independent::refine::val_list_len(arg_list) >= arity {
                         let env = unfold_env(10000u32, arg_list, arity)
                         let rest = rest_after(1000u32, arg_list, arity)
-                        if eval_global::eval_global(
-                            10000u32,
-                            globals,
-                            env,
-                            body
-                        ) is
+                        if eval_global::eval_global(10000u32, globals, env, body) is
                             Ok(next) {
                                 whnf(
                                     fuel - 1u32,
@@ -717,9 +623,9 @@ pub fn whnf(fuel: U32, globals: fn(String) -> Option[EnumInfo], value: Val): Val
                         value
                     }
                 }
-                else { value }
+                _ { value }
         }
-        else { value }
+        _ { value }
 }
 
 fn norm_chain(
@@ -728,9 +634,7 @@ fn norm_chain(
     level: U32,
     args: Val
 ): Result[Tm, KernelError] {
-    if fuel == 0u32 {
-        Err(KernelError::OutOfFuel)
-    } else if args is
+    if fuel == 0u32 { Err(KernelError::OutOfFuel) } else if args is
         Val::VNil { Ok(Tm::TNil) }
         Val::VCons(head, tail) {
             if norm_val(fuel - 1u32, globals, level, head) is
@@ -741,16 +645,8 @@ fn norm_chain(
                         Ok(nt) { Ok(Tm::TCons(nh, nt)) }
                 }
         }
-        Val::VVar(_) { Err(KernelError::Unsupported) }
-        Val::VConst(_) { Err(KernelError::Unsupported) }
-        Val::VType(_) { Err(KernelError::Unsupported) }
-        Val::VProp { Err(KernelError::Unsupported) }
-        Val::VInd(_, _) { Err(KernelError::Unsupported) }
-        Val::VCtor(_, _, _) { Err(KernelError::Unsupported) }
-        Val::VPi(_, _, _, _) { Err(KernelError::Unsupported) }
-        Val::VLam(_, _, _, _) { Err(KernelError::Unsupported) }
-        Val::VApp(_, _) { Err(KernelError::Unsupported) }
         Val::VError(e) { Err(e) }
+        _ { Err(KernelError::Unsupported) }
 }
 
 fn norm_val(
@@ -803,14 +699,11 @@ fn norm_val(
                             kernel::independent::env::env_ext(env, Val::VVar(level)),
                             cod
                         ) is
-                            Err(e) { Err(e) }
+                            Err(e) {
+                                Err(e)
+                            }
                             Ok(cod_val) {
-                                if norm_val(
-                                    fuel - 1u32,
-                                    globals,
-                                    level + 1u32,
-                                    cod_val
-                                ) is
+                                if norm_val(fuel - 1u32, globals, level + 1u32, cod_val) is
                                     Err(e) { Err(e) }
                                     Ok(cod_tm) { Ok(Tm::Pi(name, dom_tm, cod_tm)) }
                             }
@@ -825,7 +718,9 @@ fn norm_val(
                             kernel::independent::env::env_ext(env, Val::VVar(level)),
                             body
                         ) is
-                            Err(e) { Err(e) }
+                            Err(e) {
+                                Err(e)
+                            }
                             Ok(body_val) {
                                 if norm_val(
                                     fuel - 1u32,
@@ -834,9 +729,7 @@ fn norm_val(
                                     body_val
                                 ) is
                                     Err(e) { Err(e) }
-                                    Ok(body_tm) {
-                                        Ok(Tm::Lam(name, dom_tm, body_tm))
-                                    }
+                                    Ok(body_tm) { Ok(Tm::Lam(name, dom_tm, body_tm)) }
                             }
                     }
             }
@@ -868,15 +761,7 @@ pub fn conv(
             Ok(qa) {
                 if norm_val(fuel - 1u32, globals, level, b0) is
                     Err(e) { Err(e) }
-                    Ok(qb) {
-                        Ok(
-                            kernel::independent::infer::convert::same_tm(
-                                fuel - 1u32,
-                                qa,
-                                qb
-                            )
-                        )
-                    }
+                    Ok(qb) { Ok(kernel::independent::infer::convert::same_tm(fuel - 1u32, qa, qb)) }
             }
     }
 }

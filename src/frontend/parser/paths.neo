@@ -1,25 +1,33 @@
-use super::super::lexer
-use super::super::position
-use super::super::position::Span
-use super::super::surface
-use super::super::surface::Surf
 use list_reverse
-use super::ParseError
-use super::Parsed
-use super::PathResult
-use super::Tag
-use super::expr::is_mut_token
-use super::expr::parse_type_expr
-use super::tokens::advance
-use super::tokens::append_seg
-use super::tokens::at
-use super::tokens::expect
-use super::tokens::expect_ident
-use super::tokens::lexeme_span
-use super::tokens::peek
-use super::tokens::named_field
-use super::tokens::skip_newlines
-use super::tokens::surf_of_list
+use super::{
+    ParseError
+    Parsed
+    PathResult
+    Tag
+    expr::{
+        is_mut_token
+        parse_type_expr
+    }
+    super::{
+        lexer
+        position
+        position::Span
+        surface
+        surface::Surf
+    }
+    tokens::{
+        advance
+        append_seg
+        at
+        expect
+        expect_ident
+        lexeme_span
+        named_field
+        peek
+        skip_newlines
+        surf_of_list
+    }
+}
 
 pub fn parse_path_tail(
     fuel: Nat,
@@ -319,23 +327,27 @@ pub fn parse_use_group(
     if fuel is
         Zero { Err(ParseError::OutOfFuel) }
         Succ(k) {
-            if at(tokens, Tag::TRBrace) {
-                Ok(
-                    Parsed::P(
-                        Surf::SUseGroup(span, prefix, surf_of_list(list_reverse[Surf](acc, Nil))),
-                        advance(tokens)
-                    )
-                )
-            } else {
-                if parse_use_tree(k, tokens) is
-                    Err(e) { Err(e) }
-                    Ok(Parsed::P(tree, rest)) {
-                        if at(rest, Tag::TComma) {
-                            parse_use_group(k, skip_commas(k, rest), span, prefix, Cons(tree, acc))
-                        } else {
-                            if expect(rest, Tag::TRBrace) is
-                                Err(e) { Err(e) }
-                                Ok(after) {
+            if skip_newlines(k, tokens) is
+                Err(e) { Err(e) }
+                Ok(after_newlines) {
+                    if at(after_newlines, Tag::TRBrace) {
+                        Ok(
+                            Parsed::P(
+                                Surf::SUseGroup(
+                                    span,
+                                    prefix,
+                                    surf_of_list(list_reverse[Surf](acc, Nil))
+                                ),
+                                advance(after_newlines)
+                            )
+                        )
+                    } else {
+                        if parse_use_tree(k, after_newlines) is
+                            Err(e) { Err(e) }
+                            Ok(Parsed::P(tree, rest)) {
+                                if at(rest, Tag::TNewline) {
+                                    parse_use_group(k, rest, span, prefix, Cons(tree, acc))
+                                } else if at(rest, Tag::TRBrace) {
                                     Ok(
                                         Parsed::P(
                                             Surf::SUseGroup(
@@ -345,26 +357,14 @@ pub fn parse_use_group(
                                                     list_reverse[Surf](Cons(tree, acc), Nil)
                                                 )
                                             ),
-                                            after
+                                            advance(rest)
                                         )
                                     )
+                                } else {
+                                    Err(ParseError::Unexpected)
                                 }
-                        }
+                            }
                     }
-            }
-        }
-}
-
-pub fn skip_commas(fuel: Nat, tokens: List[lexer::Lexeme]): List[lexer::Lexeme] {
-    if fuel is
-        Zero { tokens }
-        Succ(k) {
-            if at(tokens, Tag::TComma) {
-                skip_commas(k, advance(tokens))
-            } else if at(tokens, Tag::TNewline) {
-                skip_commas(k, advance(tokens))
-            } else {
-                tokens
-            }
+                }
         }
 }

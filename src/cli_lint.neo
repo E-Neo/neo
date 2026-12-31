@@ -1,7 +1,7 @@
 // Lint CLI helpers.
 
-use list_reverse
 use cli_fs::expand_paths
+use list_reverse
 
 fn stop(message: String): IO[Result[U32, IoError]] {
     IO::bind(
@@ -20,7 +20,7 @@ fn take_path_args(args: List[String], acc: List[String]): List[String] {
     if args is
         Nil { acc }
         Cons(arg, rest) { take_path_args(rest, Cons(arg, acc)) }
-    else { acc }
+        _ { acc }
 }
 
 fn lint_parse_report(source: String, bytes: Bytes, e: frontend::parser::ParseError): String {
@@ -49,13 +49,9 @@ fn finding_text(source: String, bytes: Bytes, f: frontend::fmt::lint::Finding): 
                         ).concat("\n")
                     )
                 }
-            else {
-                ""
-            }
+                _ { "" }
         }
-    else {
-        ""
-    }
+        _ { "" }
 }
 
 fn findings_text(
@@ -77,15 +73,13 @@ fn after_lint_scan(
         Err(e) { fail(source.concat(": ").concat(e)) }
         Ok(findings) {
             if findings is
-                Nil {
-                    IO::pure(Ok(0u32))
+                Nil { IO::pure(Ok(0u32)) }
+                _ {
+                    IO::bind(
+                        stderr::write(findings_text(source, bytes, findings)),
+                        fn(_done: Result[Unit, IoError]) => IO::pure(Ok(1u32))
+                    )
                 }
-            else {
-                IO::bind(
-                    stderr::write(findings_text(source, bytes, findings)),
-                    fn(_done: Result[Unit, IoError]) => IO::pure(Ok(1u32))
-                )
-            }
         }
 }
 
@@ -174,15 +168,13 @@ fn lint_args_loop(args: List[String], paths: List[String]): IO[Result[U32, IoErr
     if args is
         Nil {
             if paths is
-                Nil {
-                    lint_usage()
+                Nil { lint_usage() }
+                _ {
+                    IO::bind(
+                        expand_paths(1000000u32, list_reverse[String](paths, Nil), Nil),
+                        after_lint_paths
+                    )
                 }
-            else {
-                IO::bind(
-                    expand_paths(1000000u32, list_reverse[String](paths, Nil), Nil),
-                    after_lint_paths
-                )
-            }
         }
         Cons(arg, tail) {
             if arg == "--" {
@@ -195,12 +187,8 @@ fn lint_args_loop(args: List[String], paths: List[String]): IO[Result[U32, IoErr
 
 fn after_path_list(paths: List[String]): IO[Result[U32, IoError]] {
     if paths is
-        Nil {
-            lint_usage()
-        }
-    else {
-        IO::bind(expand_paths(1000000u32, paths, Nil), after_lint_paths)
-    }
+        Nil { lint_usage() }
+        _ { IO::bind(expand_paths(1000000u32, paths, Nil), after_lint_paths) }
 }
 
 pub fn lint_args(rest: List[String]): IO[Result[U32, IoError]] { lint_args_loop(rest, Nil) }

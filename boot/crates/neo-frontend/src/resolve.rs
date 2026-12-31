@@ -1484,10 +1484,12 @@ impl Tree<'_> {
                 }
             }
             Pattern::Ctor(name, subpats, span) => {
-                let segments: Vec<String> = name.split("::").map(str::to_string).collect();
-                let key = self.resolve_ctor_path(module, &segments, *span)?;
-                self.record_dep(&key, deps);
-                *name = key;
+                if name != "_" {
+                    let segments: Vec<String> = name.split("::").map(str::to_string).collect();
+                    let key = self.resolve_ctor_path(module, &segments, *span)?;
+                    self.record_dep(&key, deps);
+                    *name = key;
+                }
                 for subpat in subpats.iter_mut() {
                     self.resolve_pattern(module, subpat, binders, deps)?;
                 }

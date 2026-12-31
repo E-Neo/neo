@@ -1,37 +1,45 @@
 // Structural rendering for the canonical layout pass.
-use super::scan
-use super::spacing
-use super::layout_support::Frame
-use super::layout_plain::render_plain
-use super::layout_support::LineOut
-use super::layout_scan::brace_chain_end
-use super::layout_scan::chain_expired
-use super::layout_scan::chain_start
-use super::layout_support::chunk_stop
-use super::layout_support::breaks_before_op
-use super::layout_support::can_wrap
-use super::layout_support::comments_inside
-use super::layout_scan::dot_end
-use super::layout_support::delim_fits
-use super::layout_support::flat_width
-use super::layout_support::frame_base_indent
-use super::layout_support::frame_need_close
-use super::layout_support::hard_break_out
-use super::layout_support::hard_inside
-use super::layout_support::inside_paren_bracket
-use super::layout_support::is_item_frame
-use super::layout_scan::mark_opens_from
-use super::layout_scan::normalize_frames
-use super::layout_support::other_use
-use super::layout_support::pop_frame
-use super::layout_support::record_like
-use super::layout_support::spaces
-use super::layout_support::indent_cols
-use super::layout_support::is_false
-use super::layout_pattern::pattern_arm_break
-use super::layout_pattern::pattern_base
-use super::layout_pattern::pattern_expired
-use super::layout_pattern::split_head_end
+use super::{
+    layout_pattern::{
+        pattern_arm_break
+        pattern_base
+        pattern_expired
+        split_head_end
+    }
+    layout_plain::render_plain
+    layout_scan::{
+        brace_chain_end
+        chain_expired
+        chain_start
+        dot_end
+        mark_opens_from
+        normalize_frames
+    }
+    layout_support::{
+        Frame
+        LineOut
+        breaks_before_op
+        can_wrap
+        chunk_stop
+        comments_inside
+        delim_fits
+        flat_width
+        frame_base_indent
+        frame_need_close
+        hard_break_out
+        hard_inside
+        indent_cols
+        inside_paren_bracket
+        is_false
+        is_item_frame
+        other_use
+        pop_frame
+        record_like
+        spaces
+    }
+    scan
+    spacing
+}
 
 pub fn render(
     fuel: U32,
@@ -358,9 +366,7 @@ pub fn render(
                     }
                 }
             }
-        else {
-            out
-        }
+            _ { out }
     }
 }
 
@@ -549,39 +555,39 @@ fn render_close_delim(
                     out1
                 )
             }
-        else {
-            let gap = if line == "" { 0u32 } else { spacing::gap_space(vec, index) }
-            let line2 = if line == "" {
-                spaces(1000u32, indent_cols(indent), "").concat(text)
-            } else if gap == 1u32 {
-                line.concat(" ").concat(text)
-            } else {
-                line.concat(text)
+            _ {
+                let gap = if line == "" { 0u32 } else { spacing::gap_space(vec, index) }
+                let line2 = if line == "" {
+                    spaces(1000u32, indent_cols(indent), "").concat(text)
+                } else if gap == 1u32 {
+                    line.concat(" ").concat(text)
+                } else {
+                    line.concat(text)
+                }
+                let len2 = if line == "" {
+                    indent_cols(indent) + text.length()
+                } else {
+                    line_len + gap + text.length()
+                }
+                let rest = pop_frame(frames)
+                render(
+                    fuel - 1u32,
+                    vec,
+                    count,
+                    matches,
+                    expands,
+                    hard_pref,
+                    comm_pref,
+                    cum,
+                    hard,
+                    index + 1u32,
+                    indent,
+                    rest,
+                    line2,
+                    len2,
+                    out
+                )
             }
-            let len2 = if line == "" {
-                indent_cols(indent) + text.length()
-            } else {
-                line_len + gap + text.length()
-            }
-            let rest = pop_frame(frames)
-            render(
-                fuel - 1u32,
-                vec,
-                count,
-                matches,
-                expands,
-                hard_pref,
-                comm_pref,
-                cum,
-                hard,
-                index + 1u32,
-                indent,
-                rest,
-                line2,
-                len2,
-                out
-            )
-        }
     }
 }
 
@@ -661,10 +667,10 @@ fn render_brace_open(
             } else {
                 expands
             }
-            let expand: Bool = if use_group {
+            let expand: Bool = if empty {
                 False
-            } else if empty {
-                False
+            } else if use_group {
+                if inside_hard > 0u32 { True } else if inside_comm > 0u32 { True } else { False }
             } else if inside_hard > 0u32 {
                 True
             } else if inside_comm > 0u32 {
@@ -679,7 +685,9 @@ fn render_brace_open(
 
             if expand {
                 let out1: List[String] = Cons(line_open, out)
-                let frame = if record_like(vec, index, close) {
+                let frame = if use_group {
+                    Frame::FMulti
+                } else if record_like(vec, index, close) {
                     Frame::FRecord
                 } else {
                     Frame::FMulti
@@ -792,46 +800,50 @@ fn render_brace_close(
                     out1
                 )
             }
-        else {
-            let use_ctx = other_use(frames)
-            let gap = if line == "" {
-                0u32
-            } else if use_ctx {
-                if frames is
-                    Cons(Frame::FUse, _) { 0u32 }
-                else { spacing::gap_space(vec, index) }
-            } else {
-                spacing::gap_space(vec, index)
-            }
+            _ {
+                let use_ctx = other_use(frames)
+                let gap = if line == "" {
+                    0u32
+                } else if use_ctx {
+                    if frames is
+                        Cons(Frame::FUse, _) { 0u32 }
+                        _ { spacing::gap_space(vec, index) }
+                } else {
+                    spacing::gap_space(vec, index)
+                }
 
-            let line2 = if line == "" {
-                spaces(1000u32, indent_cols(indent), "").concat("}")
-            } else if gap == 1u32 {
-                line.concat(" }")
-            } else {
-                line.concat("}")
-            }
+                let line2 = if line == "" {
+                    spaces(1000u32, indent_cols(indent), "").concat("}")
+                } else if gap == 1u32 {
+                    line.concat(" }")
+                } else {
+                    line.concat("}")
+                }
 
-            let len2 = if line == "" { indent_cols(indent) + 1u32 } else { line_len + gap + 1u32 }
-            let rest = pop_frame(frames)
-            render(
-                fuel - 1u32,
-                vec,
-                count,
-                matches,
-                expands,
-                hard_pref,
-                comm_pref,
-                cum,
-                hard,
-                index + 1u32,
-                indent,
-                rest,
-                line2,
-                len2,
-                out
-            )
-        }
+                let len2 = if line == "" {
+                    indent_cols(indent) + 1u32
+                } else {
+                    line_len + gap + 1u32
+                }
+                let rest = pop_frame(frames)
+                render(
+                    fuel - 1u32,
+                    vec,
+                    count,
+                    matches,
+                    expands,
+                    hard_pref,
+                    comm_pref,
+                    cum,
+                    hard,
+                    index + 1u32,
+                    indent,
+                    rest,
+                    line2,
+                    len2,
+                    out
+                )
+            }
     }
 }
 

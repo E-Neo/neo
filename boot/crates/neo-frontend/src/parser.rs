@@ -209,14 +209,19 @@ impl Parser {
                 if !self.at(&Tok::RBrace) {
                     loop {
                         items.push(self.parse_use_tree()?);
-                        if self.at(&Tok::Comma) {
-                            self.advance();
+                        if self.at(&Tok::Newline) {
                             self.skip_newlines();
                             if self.at(&Tok::RBrace) {
                                 self.advance();
                                 break;
                             }
                             continue;
+                        }
+                        if self.at(&Tok::Comma) {
+                            return Err(Error::at(
+                                self.peek().span,
+                                "commas are not allowed in a `use` group; use newlines",
+                            ));
                         }
                         self.expect(&Tok::RBrace, "expected `}` in a `use` group")?;
                         break;
@@ -389,10 +394,14 @@ impl Parser {
                 span,
             });
             if self.at(&Tok::Comma) {
-                self.advance();
+                return Err(Error::at(
+                    self.peek().span,
+                    "commas are not allowed between struct fields; use newlines",
+                ));
+            }
+            if self.at(&Tok::Newline) {
                 continue;
             }
-            self.skip_newlines();
             self.expect(&Tok::RBrace, "expected `}` after struct fields")?;
             break;
         }
@@ -695,9 +704,13 @@ impl Parser {
             self.skip_newlines();
             let value = self.parse_expr()?;
             fields.push((field, value));
-            self.skip_newlines();
             if self.at(&Tok::Comma) {
-                self.advance();
+                return Err(Error::at(
+                    self.peek().span,
+                    "commas are not allowed between record fields; use newlines",
+                ));
+            }
+            if self.at(&Tok::Newline) {
                 continue;
             }
             self.expect(&Tok::RBrace, "expected `}` after record fields")?;
@@ -1420,7 +1433,7 @@ impl Parser {
                 return Ok(None);
             }
         };
-        if is_irrefutable_pattern(&pattern) {
+        if is_binding_pattern(&pattern) {
             self.pos = saved;
             return Ok(None);
         }
@@ -1565,7 +1578,26 @@ impl Parser {
         match self.peek().tok.clone() {
             Tok::Underscore => {
                 self.advance();
-                Ok(Pattern::Wild(span))
+                if self.at(&Tok::LParen) {
+                    self.advance();
+                    let mut pats = Vec::new();
+                    if self.at(&Tok::RParen) {
+                        self.advance();
+                    } else {
+                        loop {
+                            pats.push(self.parse_pattern()?);
+                            if self.at(&Tok::Comma) {
+                                self.advance();
+                                continue;
+                            }
+                            self.expect(&Tok::RParen, "expected `)` after pattern")?;
+                            break;
+                        }
+                    }
+                    Ok(Pattern::Ctor("_".to_string(), pats, span))
+                } else {
+                    Ok(Pattern::Wild(span))
+                }
             }
             Tok::LParen => {
                 self.advance();
@@ -1702,6 +1734,17 @@ struct Clause {
     pattern: Pattern,
     guard: Option<Cond>,
     body: Expr,
+}
+
+fn is_binding_pattern(pattern: &Pattern) -> bool {
+    match pattern {
+        Pattern::Var(name, _) => !name
+            .chars()
+            .next()
+            .map(|c| c.is_uppercase())
+            .unwrap_or(false),
+        _ => false,
+    }
 }
 
 fn is_irrefutable_pattern(pattern: &Pattern) -> bool {

@@ -1,7 +1,9 @@
-use super::super::EnumInfo
-use super::super::KernelError
-use super::super::Sort
-use super::super::Val
+use super::super::{
+    EnumInfo
+    KernelError
+    Sort
+    Val
+}
 
 fn val_spine_ok(fuel: U32, value: Val, expected: U32): Bool {
     if fuel == 0u32 {
@@ -9,14 +11,12 @@ fn val_spine_ok(fuel: U32, value: Val, expected: U32): Bool {
     } else if expected == 0u32 {
         if value is
             Val::VNil { True }
-        else { False }
+            _ { False }
     } else if value is
         Val::VCons(_, rest) {
             val_spine_ok(fuel - 1u32, rest, expected - 1u32)
         }
-    else {
-        False
-    }
+        _ { False }
 }
 
 pub fn infer_value_type(
@@ -71,7 +71,7 @@ fn sort_of_type_value(
         }
         Val::VProp { Ok(Sort::SProp) }
         Val::VError(e) { Err(e) }
-    else { Err(KernelError::NotType) }
+        _ { Err(KernelError::NotType) }
 }
 
 fn infer_sort_go(
@@ -88,14 +88,11 @@ fn infer_sort_go(
             Val::VProp { Ok(Sort::SProp) }
             Val::VType(level) { Ok(Sort::SType(level + 1u32)) }
             Val::VError(e) { Err(e) }
-            Val::VNil { Err(KernelError::NotType) }
-            Val::VCons(_, _) { Err(KernelError::NotType) }
             Val::VVar(level) {
                 if kernel::core::apply::ctx_type_of(fuel - 1u32, ctx, level) is
                     Err(e) { Err(e) }
                     Ok(ty) { sort_of_type_value(fuel - 1u32, globals, ty) }
             }
-            Val::VConst(_) { Err(KernelError::NotType) }
             Val::VInd(name, args) {
                 if name == "Vec" {
                     if val_spine_ok(fuel - 1u32, args, 1u32) {
@@ -105,9 +102,7 @@ fn infer_sort_go(
                                     Err(e) { Err(e) }
                                     Ok(_) { Ok(Sort::SType(0u32)) }
                             }
-                        else {
-                            Err(KernelError::TypeMismatch)
-                        }
+                            _ { Err(KernelError::TypeMismatch) }
                     } else {
                         Err(KernelError::TypeMismatch)
                     }
@@ -145,13 +140,9 @@ fn infer_sort_go(
                                                 }
                                             }
                                     }
-                                else {
-                                    Err(KernelError::TypeMismatch)
-                                }
+                                    _ { Err(KernelError::TypeMismatch) }
                             }
-                        else {
-                            Err(KernelError::TypeMismatch)
-                        }
+                            _ { Err(KernelError::TypeMismatch) }
                     } else {
                         Err(KernelError::TypeMismatch)
                     }
@@ -188,13 +179,9 @@ fn infer_sort_go(
                                             Ok(Sort::SProp)
                                         }
                                     }
-                                else {
-                                    Err(KernelError::TypeMismatch)
-                                }
+                                    _ { Err(KernelError::TypeMismatch) }
                             }
-                        else {
-                            Err(KernelError::TypeMismatch)
-                        }
+                            _ { Err(KernelError::TypeMismatch) }
                     } else {
                         Err(KernelError::TypeMismatch)
                     }
@@ -242,30 +229,30 @@ fn infer_sort_go(
                                         Err(e) { Err(e) }
                                         Ok(ty) { sort_of_type_value(fuel - 1u32, globals, ty) }
                                 }
-                            else {
-                                let checked: Result[Unit, KernelError] = if deep {
-                                    if kernel::core::enums::check_enum(
-                                        fuel - 1u32,
-                                        globals,
-                                        name
-                                    ) is
-                                        Ok(_) {
-                                            Ok(Unit)
-                                        }
-                                        Err(e) { Err(e) }
-                                } else {
-                                    Ok(Unit)
-                                }
-                                if checked is
-                                    Err(e) { Err(e) }
-                                    Ok(Unit) {
-                                        if val_spine_ok(fuel - 1u32, args, num_params) {
-                                            Ok(sort)
-                                        } else {
-                                            Err(KernelError::TypeMismatch)
-                                        }
+                                _ {
+                                    let checked: Result[Unit, KernelError] = if deep {
+                                        if kernel::core::enums::check_enum(
+                                            fuel - 1u32,
+                                            globals,
+                                            name
+                                        ) is
+                                            Ok(_) {
+                                                Ok(Unit)
+                                            }
+                                            Err(e) { Err(e) }
+                                    } else {
+                                        Ok(Unit)
                                     }
-                            }
+                                    if checked is
+                                        Err(e) { Err(e) }
+                                        Ok(Unit) {
+                                            if val_spine_ok(fuel - 1u32, args, num_params) {
+                                                Ok(sort)
+                                            } else {
+                                                Err(KernelError::TypeMismatch)
+                                            }
+                                        }
+                                }
                         }
                         Some(EnumInfo::FnData(_, _, _)) {
                             if infer_value_type(fuel - 1u32, globals, ctx, value) is
@@ -275,7 +262,6 @@ fn infer_sort_go(
                         None { Err(KernelError::NotType) }
                 }
             }
-            Val::VCtor(_, _, _) { Err(KernelError::NotType) }
             Val::VPi(_, dom, cod, env) {
                 if infer_sort_go(fuel - 1u32, globals, ctx, dom, deep) is
                     Err(e) { Err(e) }
@@ -306,7 +292,6 @@ fn infer_sort_go(
                             }
                     }
             }
-            Val::VLam(_, _, _, _) { Err(KernelError::NotType) }
             Val::VApp(_, _) {
                 if deep {
                     if infer_value_type(fuel - 1u32, globals, ctx, value) is
@@ -316,6 +301,7 @@ fn infer_sort_go(
                     Err(KernelError::NotType)
                 }
             }
+            _ { Err(KernelError::NotType) }
     }
 }
 

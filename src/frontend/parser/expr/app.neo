@@ -1,34 +1,44 @@
-use super::super::super::lexer
-use super::super::super::position
-use super::super::super::position::Span
-use super::super::super::surface
-use super::super::super::surface::Surf
 use list_reverse
-use super::super::ParseError
-use super::super::Parsed
-use super::super::PathResult
-use super::super::Payload
-use super::super::Tag
-use super::super::sites
-use super::super::cond
-use super::super::blocks::parse_block
-use super::super::blocks::parse_pattern
-use super::super::paths::parse_path
-use super::super::tokens::advance
-use super::super::tokens::at
-use super::super::tokens::expect
-use super::super::tokens::expect_ident
-use super::super::tokens::named_field
-use super::super::tokens::payload
-use super::super::tokens::peek
-use super::super::tokens::skip_newlines
-use super::super::tokens::surf_of_list
-use super::super::tokens::token_code
-use super::super::tokens::lexeme_span
-use super::super::located
-use super::core::parse_fn_expr
-use super::parse_expr
-use super::parse_type_expr
+use super::{
+    core::parse_fn_expr
+    parse_expr
+    parse_type_expr
+    super::{
+        ParseError
+        Parsed
+        PathResult
+        Payload
+        Tag
+        blocks::{
+            parse_block
+            parse_pattern
+        }
+        cond
+        located
+        paths::parse_path
+        sites
+        super::{
+            lexer
+            position
+            position::Span
+            surface
+            surface::Surf
+        }
+        tokens::{
+            advance
+            at
+            expect
+            expect_ident
+            lexeme_span
+            named_field
+            payload
+            peek
+            skip_newlines
+            surf_of_list
+            token_code
+        }
+    }
+}
 
 pub fn parse_app(
     fuel: Nat,
@@ -223,10 +233,7 @@ pub fn parse_app_loop(
                                 }
                             }
                     }
-                    Payload::PNumU32(_) { Err(ParseError::Unexpected) }
-                    Payload::PStr(_) { Err(ParseError::Unexpected) }
-                    Payload::PBytes(_) { Err(ParseError::Unexpected) }
-                    Payload::PNone { Err(ParseError::Unexpected) }
+                    _ { Err(ParseError::Unexpected) }
             } else if at(tokens, Tag::TLBrace) {
                 if sites::brace_starts_record(tokens, in_type) {
                     if sites::record_head(f) {
@@ -315,23 +322,12 @@ pub fn finish_record_arg(
     if fuel is
         Zero { Err(ParseError::OutOfFuel) }
         Succ(k) {
-            if at(tokens, Tag::TComma) {
-                parse_record_args(k, advance(tokens), Cons(field, acc))
+            if at(tokens, Tag::TNewline) {
+                parse_record_args(k, tokens, Cons(field, acc))
+            } else if at(tokens, Tag::TRBrace) {
+                Ok(Parsed::P(list_reverse[Surf](Cons(field, acc), Nil), advance(tokens)))
             } else {
-                if skip_newlines(k, tokens) is
-                    Err(e) { Err(e) }
-                    Ok(after_newlines) {
-                        if at(after_newlines, Tag::TRBrace) {
-                            Ok(
-                                Parsed::P(
-                                    list_reverse[Surf](Cons(field, acc), Nil),
-                                    advance(after_newlines)
-                                )
-                            )
-                        } else {
-                            Err(ParseError::Unexpected)
-                        }
-                    }
+                Err(ParseError::Unexpected)
             }
         }
 }
@@ -483,31 +479,19 @@ pub fn parse_atom(
                     Payload::PNum(n) {
                         Ok(Parsed::P(Surf::SNum(lexeme_span(peek(tokens)), n), advance(tokens)))
                     }
-                    Payload::PIdent(_) { Err(ParseError::Unexpected) }
-                    Payload::PNumU32(_) { Err(ParseError::Unexpected) }
-                    Payload::PStr(_) { Err(ParseError::Unexpected) }
-                    Payload::PBytes(_) { Err(ParseError::Unexpected) }
-                    Payload::PNone { Err(ParseError::Unexpected) }
+                    _ { Err(ParseError::Unexpected) }
             } else if token_code(peek(tokens)) == 2u32 {
                 if payload(peek(tokens)) is
                     Payload::PNumU32(n) {
                         Ok(Parsed::P(Surf::SNumU32(lexeme_span(peek(tokens)), n), advance(tokens)))
                     }
-                    Payload::PIdent(_) { Err(ParseError::Unexpected) }
-                    Payload::PNum(_) { Err(ParseError::Unexpected) }
-                    Payload::PStr(_) { Err(ParseError::Unexpected) }
-                    Payload::PBytes(_) { Err(ParseError::Unexpected) }
-                    Payload::PNone { Err(ParseError::Unexpected) }
+                    _ { Err(ParseError::Unexpected) }
             } else if token_code(peek(tokens)) == 3u32 {
                 if payload(peek(tokens)) is
                     Payload::PStr(bytes) {
                         Ok(Parsed::P(Surf::SStr(lexeme_span(peek(tokens)), bytes), advance(tokens)))
                     }
-                    Payload::PIdent(_) { Err(ParseError::Unexpected) }
-                    Payload::PNum(_) { Err(ParseError::Unexpected) }
-                    Payload::PNumU32(_) { Err(ParseError::Unexpected) }
-                    Payload::PBytes(_) { Err(ParseError::Unexpected) }
-                    Payload::PNone { Err(ParseError::Unexpected) }
+                    _ { Err(ParseError::Unexpected) }
             } else if token_code(peek(tokens)) == 4u32 {
                 if payload(peek(tokens)) is
                     Payload::PBytes(bytes) {
@@ -518,11 +502,7 @@ pub fn parse_atom(
                             )
                         )
                     }
-                    Payload::PIdent(_) { Err(ParseError::Unexpected) }
-                    Payload::PNum(_) { Err(ParseError::Unexpected) }
-                    Payload::PNumU32(_) { Err(ParseError::Unexpected) }
-                    Payload::PStr(_) { Err(ParseError::Unexpected) }
-                    Payload::PNone { Err(ParseError::Unexpected) }
+                    _ { Err(ParseError::Unexpected) }
             } else if token_code(peek(tokens)) == 15u32 {
                 let after_type = advance(tokens)
                 if payload(peek(after_type)) is
@@ -535,18 +515,7 @@ pub fn parse_atom(
                         )
                     }
                     Payload::PNumU32(_) { Err(ParseError::Unexpected) }
-                    Payload::PIdent(_) {
-                        Ok(Parsed::P(Surf::SType(lexeme_span(peek(tokens)), 0u32), after_type))
-                    }
-                    Payload::PStr(_) {
-                        Ok(Parsed::P(Surf::SType(lexeme_span(peek(tokens)), 0u32), after_type))
-                    }
-                    Payload::PBytes(_) {
-                        Ok(Parsed::P(Surf::SType(lexeme_span(peek(tokens)), 0u32), after_type))
-                    }
-                    Payload::PNone {
-                        Ok(Parsed::P(Surf::SType(lexeme_span(peek(tokens)), 0u32), after_type))
-                    }
+                    _ { Ok(Parsed::P(Surf::SType(lexeme_span(peek(tokens)), 0u32), after_type)) }
             } else if token_code(peek(tokens)) == 13u32 {
                 Ok(Parsed::P(Surf::SProp(lexeme_span(peek(tokens))), advance(tokens)))
             } else if token_code(peek(tokens)) == 36u32 {

@@ -47,36 +47,91 @@ fn describe(failure: TestFailure): String {
         }
 }
 
-fn run_one(entry: TestEntry, failures: U32): IO[U32] {
-    if entry is
-        TestEntry::E(name, body) {
-            if body(Unit) is
-                Ok(_) {
-                    IO::bind(
-                        stdout::write("test ".concat(name).concat(" ... ok\n")),
-                        fn(_written: Result[Unit, IoError]) => IO::pure(failures)
-                    )
-                }
-                Err(failure) {
-                    IO::bind(
-                        stderr::write(
-                            "test "
-                                .concat(name)
-                                .concat(" ... FAILED at ")
-                                .concat(describe(failure))
-                                .concat("\n")
-                        ),
-                        fn(_written: Result[Unit, IoError]) => IO::pure(failures + 1u32)
-                    )
-                }
+enum Chunk { C(List[TestEntry], U32, String, String) }
+
+fn run_chunk(
+    fuel: U32,
+    entries: List[TestEntry],
+    failures: U32,
+    ok_text: String,
+    fail_text: String
+): Chunk {
+    if fuel == 0u32 {
+        Chunk::C(entries, failures, ok_text, fail_text)
+    } else if entries is
+        Nil {
+            Chunk::C(Nil, failures, ok_text, fail_text)
         }
+        Cons(entry, rest) {
+            if entry is
+                TestEntry::E(name, body) {
+                    let label = "test ".concat(name)
+                    if body(Unit) is
+                        Ok(_) {
+                            run_chunk(
+                                fuel - 1u32,
+                                rest,
+                                failures,
+                                ok_text.concat(label).concat(" ... ok\n"),
+                                fail_text
+                            )
+                        }
+                        Err(failure) {
+                            run_chunk(
+                                fuel - 1u32,
+                                rest,
+                                failures + 1u32,
+                                ok_text,
+                                fail_text
+                                    .concat(label)
+                                    .concat(" ... FAILED at ")
+                                    .concat(describe(failure))
+                                    .concat("\n")
+                            )
+                        }
+                }
+                _ { Chunk::C(rest, failures, ok_text, fail_text) }
+        }
+        _ { Chunk::C(Nil, failures, ok_text, fail_text) }
 }
 
-fn run_all(entries: List[TestEntry], failures: U32): IO[U32] {
-    if entries is
+fn io_unit(): IO[Result[Unit, IoError]] { IO::pure(Ok(Unit)) }
+
+fn run_all(fuel: U32, entries: List[TestEntry], failures: U32): IO[U32] {
+    if fuel == 0u32 { IO::pure(failures) } else if entries is
         Nil { IO::pure(failures) }
-        Cons(entry, rest) {
-            IO::bind(run_one(entry, failures), fn(next: U32) => run_all(rest, next))
+        _ {
+            if run_chunk(
+                20u32,
+                entries,
+                failures,
+                "",
+                ""
+            ) is
+                Chunk::C(rest, next_failures, ok_text, fail_text) {
+                    let ok_io: IO[Result[Unit, IoError]] = if ok_text == "" {
+                        io_unit()
+                    } else {
+                        stdout::write(ok_text)
+                    }
+                    let fail_io: IO[Result[Unit, IoError]] = if fail_text == "" {
+                        io_unit()
+                    } else {
+                        stderr::write(fail_text)
+                    }
+                    IO::bind(
+                        ok_io,
+                        fn(_written_ok: Result[Unit, IoError]) => IO::bind(
+                            fail_io,
+                            fn(_written_fail: Result[Unit, IoError]) => run_all(
+                                fuel - 1u32,
+                                rest,
+                                next_failures
+                            )
+                        )
+                    )
+                }
+                _ { IO::pure(failures) }
         }
 }
 
@@ -85,4 +140,4 @@ fn after_tests(failures: U32): IO[U32] {
     IO::pure(code)
 }
 
-fn __neo_main(): IO[U32] { IO::bind(run_all(__neo_tests(), 0u32), after_tests) }
+fn __neo_main(): IO[U32] { IO::bind(run_all(1000000u32, __neo_tests(), 0u32), after_tests) }

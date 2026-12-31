@@ -1,0 +1,239 @@
+use super::{
+    lint::Finding
+    proof_canon
+    super::{
+        surface
+        surface::Surf
+    }
+}
+
+pub enum SeenBody { SB(String, String, Bool) }
+
+fn pat_list_binders(fuel: U32, pats: Surf, acc: List[String]): List[String] {
+    if fuel == 0u32 { acc } else if pats is
+        Surf::SNil { acc }
+        Surf::SCons(head, tail) {
+            pat_list_binders(fuel - 1u32, tail, pat_binders(fuel - 1u32, head, acc))
+        }
+        Surf::OSome(inner) { pat_binders(fuel - 1u32, inner, acc) }
+        _ { acc }
+}
+
+fn pat_binders(fuel: U32, pat: Surf, acc: List[String]): List[String] {
+    if fuel == 0u32 { acc } else if pat is
+        Surf::SPatVar(_, name) { Cons(name, acc) }
+        Surf::SPatCtor(_, _, args) { pat_list_binders(fuel - 1u32, args, acc) }
+        _ { acc }
+}
+
+fn list_has_name(fuel: U32, name: String, names: List[String]): Bool {
+    if fuel == 0u32 { False } else if names is
+        Nil { False }
+        Cons(other, rest) {
+            if other == name { True } else { list_has_name(fuel - 1u32, name, rest) }
+        }
+        _ { False }
+}
+
+fn refs_use_binders(fuel: U32, binders: List[String], refs: List[String]): Bool {
+    if fuel == 0u32 { False } else if binders is
+        Nil { False }
+        Cons(name, rest) {
+            if list_has_name(1000u32, name, refs) {
+                True
+            } else {
+                refs_use_binders(fuel - 1u32, rest, refs)
+            }
+        }
+        _ { False }
+}
+
+fn body_uses_binder(pat: Surf, body: Surf): Bool {
+    let binders = pat_binders(1000u32, pat, Nil)
+    if binders is
+        Nil { False }
+        Cons(_, _) {
+            let refs = super::lint::collect_refs(10000u32, body, Nil)
+            refs_use_binders(1000u32, binders, refs)
+        }
+        _ { False }
+}
+
+fn pat_shape(pat: Surf): String {
+    if pat is
+        Surf::SPatCtor(_, _, args) { proof_canon::canon_surf(1000u32, Nil, args) }
+        _ { "" }
+}
+
+fn body_seen_mergeable(
+    fuel: U32,
+    key: String,
+    shape: String,
+    used: Bool,
+    seen: List[SeenBody]
+): Bool {
+    if fuel == 0u32 { False } else if seen is
+        Nil { False }
+        Cons(SeenBody::SB(other, other_shape, other_used), rest) {
+            if other != key {
+                body_seen_mergeable(fuel - 1u32, key, shape, used, rest)
+            } else if other_shape == shape {
+                True
+            } else if other_used {
+                False
+            } else if used {
+                False
+            } else {
+                True
+            }
+        }
+        _ { False }
+}
+
+fn named_ctor_pattern(pat: Surf): Bool {
+    if pat is
+        Surf::SPatCtor(_, name, _) { name != "_" }
+        _ { False }
+}
+
+fn scan_if_arms(
+    fuel: U32,
+    branches: Surf,
+    seen: List[SeenBody],
+    acc: List[Finding]
+): List[Finding] {
+    if fuel == 0u32 { acc } else if branches is
+        Surf::SNil { acc }
+        Surf::SCons(arm, rest) {
+            if arm is
+                Surf::SArm(_, pat, body) {
+                    let body_acc = if_dup_surf(fuel - 1u32, body, acc)
+                    if named_ctor_pattern(pat) {
+                        let key = proof_canon::canon_surf(1000u32, Nil, body)
+                        let shape = pat_shape(pat)
+                        let used = body_uses_binder(pat, body)
+                        let hit = body_seen_mergeable(1000u32, key, shape, used, seen)
+                        let next_seen: List[SeenBody] = Cons(SeenBody::SB(key, shape, used), seen)
+                        if hit {
+                            let finding = Finding::FndSpan(
+                                surface::span_of(pat),
+                                "duplicate-if-body: arms have the same body; merge them with `_` or `_(...)`"
+                            )
+                            scan_if_arms(fuel - 1u32, rest, next_seen, Cons(finding, body_acc))
+                        } else {
+                            scan_if_arms(fuel - 1u32, rest, next_seen, body_acc)
+                        }
+                    } else {
+                        scan_if_arms(fuel - 1u32, rest, seen, body_acc)
+                    }
+                }
+                _ { scan_if_arms(fuel - 1u32, rest, seen, if_dup_surf(fuel - 1u32, arm, acc)) }
+        }
+        _ { acc }
+}
+
+pub fn if_dup_surf(fuel: U32, sf: Surf, acc: List[Finding]): List[Finding] {
+    if fuel == 0u32 {
+        acc
+    } else if sf is
+        Surf::SCons(head, tail) {
+            let a = if_dup_surf(fuel - 1u32, head, acc)
+            if_dup_surf(fuel - 1u32, tail, a)
+        }
+        Surf::OSome(inner) { if_dup_surf(fuel - 1u32, inner, acc) }
+        Surf::SProgram(inner) {
+            let __dup_tag = 0u32
+            if_dup_surf(fuel - 1u32, inner, acc)
+        }
+        Surf::SMod(_, _, _, inner) { if_dup_surf(fuel - 1u32, inner, acc) }
+        Surf::SUse(_, _, _, inner) {
+            let __dup_tag = 1u32
+            if_dup_surf(fuel - 1u32, inner, acc)
+        }
+        Surf::SUseGroup(_, _, inner) { if_dup_surf(fuel - 1u32, inner, acc) }
+        Surf::SEnum(_, _, _, params, sort, ctors) {
+            let a = if_dup_surf(fuel - 1u32, params, acc)
+            let b = if_dup_surf(fuel - 1u32, sort, a)
+            if_dup_surf(fuel - 1u32, ctors, b)
+        }
+        Surf::SCtor(_, _, fields, result) {
+            let a = if_dup_surf(fuel - 1u32, fields, acc)
+            if_dup_surf(fuel - 1u32, result, a)
+        }
+        Surf::SField(_, _, ty) { if_dup_surf(fuel - 1u32, ty, acc) }
+        Surf::SFn(_, _, _, _, _, params, ret, body) {
+            let a = if_dup_surf(fuel - 1u32, params, acc)
+            let b = if_dup_surf(fuel - 1u32, ret, a)
+            if_dup_surf(fuel - 1u32, body, b)
+        }
+        Surf::SImpl(_, params, target, methods) {
+            let a = if_dup_surf(fuel - 1u32, params, acc)
+            let b = if_dup_surf(fuel - 1u32, target, a)
+            if_dup_surf(fuel - 1u32, methods, b)
+        }
+        Surf::STrait(_, _, _, params, methods) {
+            let a = if_dup_surf(fuel - 1u32, params, acc)
+            if_dup_surf(fuel - 1u32, methods, a)
+        }
+        Surf::SExtern(_, _, _, _, params, ret, _) {
+            let a = if_dup_surf(fuel - 1u32, params, acc)
+            if_dup_surf(fuel - 1u32, ret, a)
+        }
+        Surf::SParam(_, _, ty, _, _) { if_dup_surf(fuel - 1u32, ty, acc) }
+        Surf::SBlock(_, bindings, tail) {
+            let a = if_dup_surf(fuel - 1u32, bindings, acc)
+            if_dup_surf(fuel - 1u32, tail, a)
+        }
+        Surf::SBinding(_, _, _, ty, value) {
+            let a = if_dup_surf(fuel - 1u32, ty, acc)
+            if_dup_surf(fuel - 1u32, value, a)
+        }
+        Surf::SBinder(_, _, ty, _) { if_dup_surf(fuel - 1u32, ty, acc) }
+        Surf::SArm(_, pat, body) {
+            let a = if_dup_surf(fuel - 1u32, pat, acc)
+            if_dup_surf(fuel - 1u32, body, a)
+        }
+        Surf::SPatCtor(_, _, args) { if_dup_surf(fuel - 1u32, args, acc) }
+        Surf::SFnType(_, params, ret) {
+            let a = if_dup_surf(fuel - 1u32, params, acc)
+            if_dup_surf(fuel - 1u32, ret, a)
+        }
+        Surf::SFnLam(_, params, body) {
+            let a = if_dup_surf(fuel - 1u32, params, acc)
+            if_dup_surf(fuel - 1u32, body, a)
+        }
+        Surf::SApp(_, head, implicit, args) {
+            let a = if_dup_surf(fuel - 1u32, head, acc)
+            let b = if_dup_surf(fuel - 1u32, implicit, a)
+            if_dup_surf(fuel - 1u32, args, b)
+        }
+        Surf::SMethod(_, receiver, _, _, implicit, args) {
+            let a = if_dup_surf(fuel - 1u32, receiver, acc)
+            let b = if_dup_surf(fuel - 1u32, implicit, a)
+            if_dup_surf(fuel - 1u32, args, b)
+        }
+        Surf::SBin(_, _, lhs, rhs) {
+            let a = if_dup_surf(fuel - 1u32, lhs, acc)
+            if_dup_surf(fuel - 1u32, rhs, a)
+        }
+        Surf::SMatch(_, scrut, branches) {
+            let a = if_dup_surf(fuel - 1u32, scrut, acc)
+            scan_if_arms(fuel - 1u32, branches, Nil, a)
+        }
+        Surf::SEq(_, lhs, rhs) {
+            let a = if_dup_surf(fuel - 1u32, lhs, acc)
+            if_dup_surf(fuel - 1u32, rhs, a)
+        }
+        Surf::SAscribe(_, expr, ty) {
+            let a = if_dup_surf(fuel - 1u32, expr, acc)
+            if_dup_surf(fuel - 1u32, ty, a)
+        }
+        Surf::SParen(_, inner) { if_dup_surf(fuel - 1u32, inner, acc) }
+        Surf::SAssert(_, lhs, rhs) {
+            let __dup_tag = 2u32
+
+            let a = if_dup_surf(fuel - 1u32, lhs, acc)
+            if_dup_surf(fuel - 1u32, rhs, a)
+        }
+        _ { acc }
+}

@@ -1,22 +1,28 @@
-use super::super::lexer
-use super::super::surface
-use super::super::surface::Surf
 use list_reverse
-use super::BasePath
-use super::ParseError
-use super::Parsed
-use super::Tag
-use super::items::parse_items_until_brace
-use super::paths::parse_use_tree
-use super::tokens::advance
-use super::tokens::at
-use super::tokens::at_terminator
-use super::tokens::expect
-use super::tokens::expect_ident
-use super::tokens::join_module
-use super::tokens::surf_of_list
-use super::tokens::lexeme_span
-use super::tokens::peek
+use super::{
+    BasePath
+    ParseError
+    Parsed
+    Tag
+    items::parse_items_until_brace
+    paths::parse_use_tree
+    super::{
+        lexer
+        surface
+        surface::Surf
+    }
+    tokens::{
+        advance
+        at
+        at_terminator
+        expect
+        expect_ident
+        join_module
+        lexeme_span
+        peek
+        surf_of_list
+    }
+}
 
 pub fn parse_mod(
     fuel: Nat,
@@ -133,72 +139,57 @@ pub fn abs_use_path(fuel: Nat, prefix: String, path: String): String {
     }
 }
 
-pub fn abs_use_tree(fuel: Nat, prefix: String, tree: Surf): Surf {
+fn abs_use_tree_raw(fuel: Nat, module_prefix: String, raw_prefix: String, tree: Surf): Surf {
     if tree is
         Surf::SUseName(span, path, alias) {
-            Surf::SUseName(span, abs_use_path(fuel, prefix, path), alias)
+            let raw = join_module(raw_prefix, path)
+            Surf::SUseName(span, abs_use_path(1000, module_prefix, raw), alias)
         }
-        Surf::SUseGlob(span, path) { Surf::SUseGlob(span, abs_use_path(fuel, prefix, path)) }
+        Surf::SUseGlob(span, path) {
+            let raw = join_module(raw_prefix, path)
+            Surf::SUseGlob(span, abs_use_path(1000, module_prefix, raw))
+        }
         Surf::SUseGroup(span, base, trees) {
+            let next = join_module(raw_prefix, base)
             Surf::SUseGroup(
                 span,
-                abs_use_path(fuel, prefix, base),
-                abs_use_trees(fuel, prefix, surface::to_list(1000, trees), Nil)
+                "",
+                abs_use_trees_raw(fuel, module_prefix, next, surface::to_list(1000, trees), Nil)
             )
         }
-        Surf::SNil { tree }
-        Surf::SCons(_, _) { tree }
-        Surf::ONone { tree }
-        Surf::OSome(_) { tree }
-        Surf::SProgram(_) { tree }
-        Surf::SMod(_, _, _, _) { tree }
-        Surf::SUse(_, _, _, _) { tree }
-        Surf::SEnum(_, _, _, _, _, _) { tree }
-        Surf::SCtor(_, _, _, _) { tree }
-        Surf::SField(_, _, _) { tree }
-        Surf::SFn(_, _, _, _, _, _, _, _) { tree }
-        Surf::SImpl(_, _, _, _) { tree }
-        Surf::STrait(_, _, _, _, _) { tree }
-        Surf::SExtern(_, _, _, _, _, _, _) { tree }
-        Surf::SParam(_, _, _, _, _) { tree }
-        Surf::SBlock(_, _, _) { tree }
-        Surf::SBinding(_, _, _, _, _) { tree }
-        Surf::SBinder(_, _, _, _) { tree }
-        Surf::SArm(_, _, _) { tree }
-        Surf::SPatWild(_) { tree }
-        Surf::SPatVar(_, _) { tree }
-        Surf::SPatCtor(_, _, _) { tree }
-        Surf::SVar(_, _) { tree }
-        Surf::SPath(_, _) { tree }
-        Surf::SNum(_, _) { tree }
-        Surf::SNumU32(_, _) { tree }
-        Surf::SStr(_, _) { tree }
-        Surf::SBytes(_, _) { tree }
-        Surf::SType(_, _) { tree }
-        Surf::SProp(_) { tree }
-        Surf::SFnType(_, _, _) { tree }
-        Surf::SFnLam(_, _, _) { tree }
-        Surf::SApp(_, _, _, _) { tree }
-        Surf::SMethod(_, _, _, _, _, _) { tree }
-        Surf::SBin(_, _, _, _) { tree }
-        Surf::SMatch(_, _, _) { tree }
-        Surf::SEq(_, _, _) { tree }
-        Surf::SRefl(_) { tree }
-        Surf::SAscribe(_, _, _) { tree }
-        Surf::SParen(_, _) { tree }
-        Surf::SAssert(_, _, _) { tree }
+        _ { tree }
 }
 
-pub fn abs_use_trees(fuel: Nat, prefix: String, trees: List[Surf], acc: List[Surf]): Surf {
+fn abs_use_trees_raw(
+    fuel: Nat,
+    module_prefix: String,
+    raw_prefix: String,
+    trees: List[Surf],
+    acc: List[Surf]
+): Surf {
     if fuel is
         Zero { surf_of_list(list_reverse[Surf](acc, Nil)) }
         Succ(k) {
             if trees is
                 Nil { surf_of_list(list_reverse[Surf](acc, Nil)) }
                 Cons(tree, rest) {
-                    abs_use_trees(k, prefix, rest, Cons(abs_use_tree(k, prefix, tree), acc))
+                    abs_use_trees_raw(
+                        k,
+                        module_prefix,
+                        raw_prefix,
+                        rest,
+                        Cons(abs_use_tree_raw(k, module_prefix, raw_prefix, tree), acc)
+                    )
                 }
         }
+}
+
+pub fn abs_use_tree(fuel: Nat, prefix: String, tree: Surf): Surf {
+    abs_use_tree_raw(fuel, prefix, "", tree)
+}
+
+pub fn abs_use_trees(fuel: Nat, prefix: String, trees: List[Surf], acc: List[Surf]): Surf {
+    abs_use_trees_raw(fuel, prefix, "", trees, acc)
 }
 
 pub fn parse_use(

@@ -1,16 +1,26 @@
-use super::super::kernel::independent::types
-use super::super::kernel::independent::verify
-use super::ElabError
-use super::ProgramElab
-use super::independent_program
-use super::independent_program::ICtorSig
-use super::independent_program::IEnumSig
-use super::independent_program::IGlobalDef
-use super::independent_program::IGlobalSig
-use super::independent_program::IParamCtx
-use super::independent_program::IParamInfo
-use super::independent_program::IProgram
-use super::independent_program::Translated
+use super::{
+    ElabError
+    ProgramElab
+    independent_program
+    independent_program::{
+        ICtorSig
+        IEnumSig
+        IGlobalDef
+        IGlobalSig
+        IParamCtx
+        IParamInfo
+        IProgram
+        Translated
+    }
+    super::{
+        kernel::{
+            independent::{
+                types
+                verify
+            }
+        }
+    }
+}
 
 fn ind_err(e: types::KernelError): ElabError {
     if e is
@@ -72,11 +82,7 @@ fn defs_list_globals_i(
         None { base(name) }
 }
 
-fn def_list_lookup_i(
-    fuel: U32,
-    defs: List[IGlobalDef],
-    name: String
-): Option[IGlobalDef] {
+fn def_list_lookup_i(fuel: U32, defs: List[IGlobalDef], name: String): Option[IGlobalDef] {
     if fuel == 0u32 { None } else if defs is
         Nil { None }
         Cons(IGlobalDef::IGDef(other, ty, body, modes), rest) {
@@ -100,35 +106,19 @@ fn defs_to_fns_i(fuel: U32, defs: List[IGlobalDef]): types::FnList {
 }
 
 fn pi_arity_i(fuel: U32, ty: types::Tm): U32 {
-    if fuel == 0u32 { 0u32 } else if ty is
-        types::Tm::Pi(_, _, cod) { 1u32 + pi_arity_i(fuel - 1u32, cod) }
-        types::Tm::TNil { 0u32 }
-        types::Tm::TCons(_, _) { 0u32 }
-        types::Tm::Var(_) { 0u32 }
-        types::Tm::Const(_) { 0u32 }
-        types::Tm::Ty(_) { 0u32 }
-        types::Tm::PropTy { 0u32 }
-        types::Tm::Ind(_, _) { 0u32 }
-        types::Tm::Ctor(_, _, _) { 0u32 }
-        types::Tm::Lam(_, _, _) { 0u32 }
-        types::Tm::App(_, _) { 0u32 }
-        types::Tm::Match(_, _) { 0u32 }
-        types::Tm::TBrNil { 0u32 }
-        types::Tm::TBrCons(_, _, _, _) { 0u32 }
-        types::Tm::Eq(_, _) { 0u32 }
-        types::Tm::ReflTm(_) { 0u32 }
-        types::Tm::J(_, _, _, _, _, _) { 0u32 }
-        types::Tm::NatLit(_) { 0u32 }
+    if fuel == 0u32 {
+        0u32
+    } else if ty is
+        types::Tm::Pi(_, _, cod) {
+            1u32 + pi_arity_i(fuel - 1u32, cod)
+        }
+        _ { 0u32 }
 }
 
 fn def_hash(name: String): U32 {
     let bytes = name.to_bytes()
     let len = bytes.length()
-    if len == 0u32 {
-        0u32
-    } else {
-        ((bytes.get(0u32) * 31u32 + bytes.get(len - 1u32)) % 256u32)
-    }
+    if len == 0u32 { 0u32 } else { ((bytes.get(0u32) * 31u32 + bytes.get(len - 1u32)) % 256u32) }
 }
 
 fn def_empty_buckets_i(): Vec[List[IGlobalDef]] {
@@ -137,7 +127,11 @@ fn def_empty_buckets_i(): Vec[List[IGlobalDef]] {
 }
 
 fn def_bucket_list_i(fuel: U32, count: U32, acc: Vec[List[IGlobalDef]]): Vec[List[IGlobalDef]] {
-    if fuel == 0u32 { acc } else if count == 0u32 { acc } else {
+    if fuel == 0u32 {
+        acc
+    } else if count == 0u32 {
+        acc
+    } else {
         let mut table = acc
         table.push(Nil)
         def_bucket_list_i(fuel - 1u32, count - 1u32, table)
@@ -221,9 +215,7 @@ fn check_enums(
             if info is
                 types::EnumInfo::EnumData(_, _, _, eliminable, _) {
                     if verify::check_enum(globals, name) is
-                        Err(e) {
-                            Err(ind_err(e))
-                        }
+                        Err(e) { Err(ind_err(e)) }
                         Ok(actual) {
                             if actual == eliminable {
                                 check_enums(fuel - 1u32, globals, rest)
@@ -328,7 +320,10 @@ fn check_ctor_sig(
                 Some(types::EnumInfo::EnumData(stored, meta_params, _, _, ctors)) {
                     if stored == enum_name {
                         if meta_params == num_params {
-                            if verify::ctor_at(ctors, index) is
+                            if verify::ctor_at(
+                                ctors,
+                                index
+                            ) is
                                 Some(
                                     types::CtorInfo::CtorData(
                                         meta_name,
@@ -440,13 +435,12 @@ fn check_sigs(
                     Ok(ty_ty) {
                         if ty_ty is
                             types::Val::VType(_) { check_sigs(fuel - 1u32, globals, rest) }
-                            types::Val::VProp { check_sigs(fuel - 1u32, globals, rest) }
-                            types::Val::VError(e) {
-                                Err(ind_err(e))
+                            types::Val::VProp {
+                                let __dup_tag = 0u32
+                                check_sigs(fuel - 1u32, globals, rest)
                             }
-                        else {
-                            Err(ind_err(types::KernelError::NotType))
-                        }
+                            types::Val::VError(e) { Err(ind_err(e)) }
+                            _ { Err(ind_err(types::KernelError::NotType)) }
                     }
             } else {
                 Err(ElabError::Trace("recheck signature type mismatch"))
@@ -463,9 +457,7 @@ fn rebuild_ctx(
         Nil { Ok(ctx) }
         Cons(IParamInfo::IPInfo(_, dom, _, _), rest) {
             if verify::eval_in_ctx(ctx, dom) is
-                Err(e) {
-                    Err(ind_err(e))
-                }
+                Err(e) { Err(ind_err(e)) }
                 Ok(dom_val) { rebuild_ctx(fuel - 1u32, rest, Cons(dom_val, ctx)) }
         }
 }
@@ -475,32 +467,24 @@ fn canonicalize_defs(
     sigs: List[IGlobalSig],
     defs: List[IGlobalDef]
 ): Result[List[IGlobalDef], ElabError] {
-    if fuel == 0u32 { Err(ElabError::Trace("recheck canonicalize_defs")) } else if defs is
-        Nil { Ok(Nil) }
+    if fuel == 0u32 {
+        Err(ElabError::Trace("recheck canonicalize_defs"))
+    } else if defs is
+        Nil {
+            Ok(Nil)
+        }
         Cons(IGlobalDef::IGDef(name, _, body, modes), rest) {
             if find_sig_i(
                 name,
                 sigs
             ) is
-                Some(
-                    IGlobalSig::IGSig(
-                        _,
-                        _,
-                        IParamCtx::IPParams(_, _, infos),
-                        ret_tm
-                    )
-                ) {
+                Some(IGlobalSig::IGSig(_, _, IParamCtx::IPParams(_, _, infos), ret_tm)) {
                     if canonicalize_defs(fuel - 1u32, sigs, rest) is
                         Err(e) { Err(e) }
                         Ok(more) {
                             Ok(
                                 Cons(
-                                    IGlobalDef::IGDef(
-                                        name,
-                                        pi_chain_i(infos, ret_tm),
-                                        body,
-                                        modes
-                                    ),
+                                    IGlobalDef::IGDef(name, pi_chain_i(infos, ret_tm), body, modes),
                                     more
                                 )
                             )
@@ -525,8 +509,12 @@ fn check_theorem_roots(
     lowered: List[IGlobalDef],
     roots: List[String]
 ): Result[Unit, ElabError] {
-    if fuel == 0u32 { Err(ElabError::Trace("recheck_theorem_roots")) } else if roots is
-        Nil { Ok(Unit) }
+    if fuel == 0u32 {
+        Err(ElabError::Trace("recheck_theorem_roots"))
+    } else if roots is
+        Nil {
+            Ok(Unit)
+        }
         Cons(name, rest) {
             if has_root_name(100000u32, name, rest) {
                 Err(ElabError::Trace("recheck duplicate theorem root"))
@@ -535,21 +523,18 @@ fn check_theorem_roots(
                     name,
                     sigs
                 ) is
-                    Some(
-                        IGlobalSig::IGSig(
-                            _,
-                            _,
-                            IParamCtx::IPParams(_, _, infos),
-                            ret_tm
-                        )
-                    ) {
+                    Some(IGlobalSig::IGSig(_, _, IParamCtx::IPParams(_, _, infos), ret_tm)) {
                         if rebuild_ctx(10000u32, infos, Nil) is
                             Err(e) { Err(e) }
                             Ok(ctx) {
                                 if verify::eval_in_ctx(ctx, ret_tm) is
                                     Err(e) { Err(ind_err(e)) }
                                     Ok(ret_val) {
-                                        if verify::infer_sort(globals, ctx, ret_val) is
+                                        if verify::infer_sort(
+                                            globals,
+                                            ctx,
+                                            ret_val
+                                        ) is
                                             Ok(types::Sort::SProp) {
                                                 check_theorem_roots(
                                                     fuel - 1u32,
@@ -651,16 +636,19 @@ fn check_defs(
                                     Err(e) { Err(e) }
                                     Ok(ctx) {
                                         if verify::eval_in_ctx(ctx, ret_tm) is
-                                            Err(e) {
-                                                Err(ind_err(e))
-                                            }
+                                            Err(e) { Err(ind_err(e)) }
                                             Ok(ret_val) {
                                                 let globals = fn(n: String) => defs_globals_i(
                                                     base_globals,
                                                     defs_table,
                                                     n
                                                 )
-                                                if verify::check_body(globals, ctx, body, ret_val) is
+                                                if verify::check_body(
+                                                    globals,
+                                                    ctx,
+                                                    body,
+                                                    ret_val
+                                                ) is
                                                     Err(e) {
                                                         Err(ind_err(e))
                                                     }
@@ -700,11 +688,10 @@ pub fn recheck(program: ProgramElab): Result[Unit, ElabError] {
     recheck_with_theorems(program, Nil)
 }
 
-pub fn recheck_with_theorems(
-    program: ProgramElab,
-    roots: List[String]
-): Result[Unit, ElabError] {
-    if independent_program::translate_program_with_globals(program) is
+pub fn recheck_with_theorems(program: ProgramElab, roots: List[String]): Result[Unit, ElabError] {
+    if independent_program::translate_program_with_globals(
+        program
+    ) is
         Translated::TProg(IProgram::IPElab(sigs, _, lowered, ctors, enums), base_globals) {
             let begun = region_begin()
             let globals = base_globals
@@ -779,13 +766,20 @@ pub fn recheck_with_theorems(
                                                                                         Err(e) {
                                                                                             Err(e)
                                                                                         }
-                                                                                        Ok(canonical_defs) {
-                                                                                            let full_globals = fn(n: String) => defs_list_globals_i(
+                                                                                        Ok(
+                                                                                            canonical_defs
+                                                                                        ) {
+                                                                                            let full_globals =
+                                                                                                fn(
+                                                                                                n: String
+                                                                                            ) =>
+                                                                                                defs_list_globals_i(
                                                                                                 globals,
                                                                                                 canonical_defs,
                                                                                                 n
                                                                                             )
-                                                                                            let full_empty = def_bucket_list_i(
+                                                                                            let full_empty =
+                                                                                                def_bucket_list_i(
                                                                                                 256u32,
                                                                                                 256u32,
                                                                                                 def_empty_buckets_i()
@@ -797,19 +791,31 @@ pub fn recheck_with_theorems(
                                                                                                 sigs,
                                                                                                 lowered
                                                                                             ) is
-                                                                                                Err(e) {
-                                                                                                    Err(e)
+                                                                                                Err(
+                                                                                                    e
+                                                                                                ) {
+                                                                                                    Err(
+                                                                                                        e
+                                                                                                    )
                                                                                                 }
-                                                                                                Ok(Unit) {
+                                                                                                Ok(
+                                                                                                    Unit
+                                                                                                ) {
                                                                                                     if check_enums(
                                                                                                         100000u32,
                                                                                                         full_globals,
                                                                                                         enums
                                                                                                     ) is
-                                                                                                        Err(e) {
-                                                                                                            Err(e)
+                                                                                                        Err(
+                                                                                                            e
+                                                                                                        ) {
+                                                                                                            Err(
+                                                                                                                e
+                                                                                                            )
                                                                                                         }
-                                                                                                        Ok(Unit) {
+                                                                                                        Ok(
+                                                                                                            Unit
+                                                                                                        ) {
                                                                                                             check_theorem_roots(
                                                                                                                 100000u32,
                                                                                                                 full_globals,
@@ -830,7 +836,5 @@ pub fn recheck_with_theorems(
                         }
                 }
         }
-    else {
-        Err(ElabError::Unsupported)
-    }
+        _ { Err(ElabError::Unsupported) }
 }

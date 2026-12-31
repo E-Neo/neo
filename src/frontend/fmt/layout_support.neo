@@ -1,7 +1,9 @@
 // Shared helpers for the canonical layout pass.
 use list_reverse
-use super::scan
-use super::spacing
+use super::{
+    scan
+    spacing
+}
 
 pub enum Frame {
     FParen
@@ -94,12 +96,8 @@ pub fn build_matches(
         Err("formatter ran out of fuel")
     } else if index >= count {
         if stack is
-            Nil {
-                Ok(vec_to_list(100000u32, matches, 0u32, Nil))
-            }
-        else {
-            Err("unbalanced delimiters in source")
-        }
+            Nil { Ok(vec_to_list(100000u32, matches, 0u32, Nil)) }
+            _ { Err("unbalanced delimiters in source") }
     } else {
         let text = scan::token_text(vec.get(index))
         if is_open(text) {
@@ -116,9 +114,7 @@ pub fn build_matches(
                         Err("mismatched delimiters in source")
                     }
                 }
-            else {
-                Err("unbalanced delimiters in source")
-            }
+                _ { Err("unbalanced delimiters in source") }
         } else {
             build_matches(fuel - 1u32, vec, count, index + 1u32, stack, matches)
         }
@@ -308,9 +304,18 @@ pub fn inside_paren_bracket(frames: List[Frame]): Bool {
     if frames is
         Nil { False }
         Cons(Frame::FParen, _) { True }
-        Cons(Frame::FBracket, _) { True }
-        Cons(Frame::FArgs, _) { True }
-        Cons(Frame::FClose(_, _), _) { True }
+        Cons(Frame::FBracket, _) {
+            let __dup_tag = 0u32
+            True
+        }
+        Cons(Frame::FArgs, _) {
+            let __dup_tag = 1u32
+            True
+        }
+        Cons(Frame::FClose(_, _), _) {
+            let __dup_tag = 2u32
+            True
+        }
         Cons(_, rest) { inside_paren_bracket(rest) }
 }
 
@@ -581,7 +586,7 @@ pub fn first_visible(fuel: U32, vec: Vec[scan::Tok], start: U32, stop: U32): U32
 pub fn out_has_line(out: List[String]): Bool {
     if out is
         Cons(line, _) { line != "" }
-    else { False }
+        _ { False }
 }
 
 pub fn hard_break_out(vec: Vec[scan::Tok], index: U32, line: String, out: List[String]): LineOut {
@@ -601,38 +606,34 @@ pub fn hard_break_out(vec: Vec[scan::Tok], index: U32, line: String, out: List[S
 
 pub fn is_item_frame(frames: List[Frame]): Bool {
     if frames is
-        Cons(Frame::FRecord, _) {
-            True
+        Cons(Frame::FRecord, _) { True }
+        _ {
+            if frames is
+                Cons(Frame::FArgs, _) { True }
+                _ { False }
         }
-    else {
-        if frames is
-            Cons(Frame::FArgs, _) { True }
-        else { False }
-    }
 }
 
 pub fn frame_base_indent(frames: List[Frame]): U32 {
     if frames is
-        Cons(Frame::FDot(_, _, base), _) {
-            base
+        Cons(Frame::FDot(_, _, base), _) { base }
+        _ {
+            if frames is
+                Cons(Frame::FClose(_, base), _) { base }
+                _ { 0u32 }
         }
-    else {
-        if frames is
-            Cons(Frame::FClose(_, base), _) { base }
-        else { 0u32 }
-    }
 }
 
 pub fn frame_need_close(frames: List[Frame]): Bool {
     if frames is
         Cons(Frame::FDot(_, need, _), _) { need }
-    else { True }
+        _ { True }
 }
 
 pub fn pop_frame(frames: List[Frame]): List[Frame] {
     if frames is
         Cons(_, rest) { rest }
-    else { frames }
+        _ { frames }
 }
 
 pub fn line_count(fuel: U32, lines: List[String]): U32 {

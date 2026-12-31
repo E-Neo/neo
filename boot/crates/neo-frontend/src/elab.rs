@@ -3593,6 +3593,88 @@ fn nat_literal(globals: &Globals, n: u64, span: Span) -> Result<RcTm> {
     Ok(tm)
 }
 
+fn ctor_domain_types(
+    globals: &Globals,
+    ctx: &Ctx,
+    ctor: &CtorInfo,
+    params: &[V],
+) -> Result<Vec<V>> {
+    let mut field_ty = eval(globals, &Vec::new(), &ctor.ty);
+    for p in params {
+        field_ty = apply_pi(globals, field_ty, p.clone())
+            .ok_or_else(|| Error::new("match: constructor parameter mismatch"))?;
+    }
+    let mut out = Vec::with_capacity(ctor.num_fields);
+    for j in 0..ctor.num_fields {
+        let ft = force(globals, field_ty);
+        let (dom, closure) = match &*ft {
+            Val::Pi(dom, closure, _) => (dom.clone(), closure.clone()),
+            _ => return Err(Error::new("match: constructor field mismatch")),
+        };
+        out.push(dom);
+        field_ty = eval_closure(globals, &closure, vvar(ctx.level() + j));
+    }
+    Ok(out)
+}
+
+fn validate_anon_ctor_types(
+    globals: &Globals,
+    ctx: &Ctx,
+    info: &EnumInfo,
+    params: &[V],
+    arity: usize,
+    span: Span,
+) -> Result<Vec<usize>> {
+    let mut matching = Vec::new();
+    for (i, ctor) in info.ctors.iter().enumerate() {
+        if ctor.num_fields == arity {
+            matching.push(i);
+        }
+    }
+    if matching.is_empty() {
+        return Err(Error::at(
+            span,
+            format!("anonymous constructor pattern `_(...)` matches no constructors of `{}`", info.name),
+        ));
+    }
+    let level = ctx.level() + arity;
+    let first = ctor_domain_types(globals, ctx, &info.ctors[matching[0]], params)?;
+    for &i in &matching[1..] {
+        let tys = ctor_domain_types(globals, ctx, &info.ctors[i], params)?;
+        for (a, b) in first.iter().zip(tys.iter()) {
+            if !conv(globals, level, a, b) {
+                return Err(Error::at(
+                    span,
+                    "anonymous constructor pattern `_(...)` requires matching field types across constructors",
+                ));
+            }
+        }
+    }
+    Ok(matching)
+}
+
+fn validate_anon_rows_boot(
+    globals: &Globals,
+    ctx: &Ctx,
+    col_ty: &V,
+    rows: &[MatchRow<'_>],
+) -> Result<()> {
+    let Val::Ind(enum_name, params) = &**col_ty else {
+        return Ok(());
+    };
+    let Some(info) = globals.get_enum(enum_name) else {
+        return Ok(());
+    };
+    for row in rows {
+        if let Pattern::Ctor(name, subpats, span) = &row.pats[0] {
+            if name == "_" {
+                validate_anon_ctor_types(globals, ctx, info, params, subpats.len(), *span)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn simplify_pattern(pattern: &mut Pattern) {
     if let Pattern::Ctor(name, subpats, _) = pattern {
         let simple = name.rsplit("::").next().unwrap_or(name).to_string();
@@ -3753,6 +3835,19 @@ fn elab_match(
     let mut groups: Vec<Vec<&Arm>> = vec![Vec::new(); info.ctors.len()];
     for arm in arms {
         match &arm.pattern {
+            Pattern::Ctor(cname, subpats, aspan) if cname == "_" => {
+                let matching = validate_anon_ctor_types(
+                    globals,
+                    ctx,
+                    &info,
+                    &params,
+                    subpats.len(),
+                    *aspan,
+                )?;
+                for idx in matching {
+                    groups[idx].push(arm);
+                }
+            }
             Pattern::Ctor(cname, subpats, aspan) => {
                 let idx = match info.ctors.iter().position(|c| c.name == *cname) {
                     Some(i) => i,
@@ -4165,6 +4260,7 @@ fn elab_matrix<'a>(
     let col_ty = force(globals, column.ty.clone());
     let mut rows: Vec<MatchRow<'a>> = rows.to_vec();
     normalize_pattern_column(globals, &col_ty, &mut rows)?;
+    validate_anon_rows_boot(globals, ctx, &col_ty, &rows)?;
 
     if rows
         .iter()
@@ -4291,7 +4387,7 @@ fn elab_matrix<'a>(
         let mut new_rows = Vec::new();
         for row in rows {
             match &row.pats[0] {
-                Pattern::Ctor(name, subpats, _) if name == &ctor.name => {
+                Pattern::Ctor(name, subpats, _) if name == &ctor.name || (name == "_" && subpats.len() == ctor.num_fields) => {
                     let mut pats = subpats.clone();
                     pats.extend_from_slice(&row.pats[1..]);
                     new_rows.push(MatchRow {
@@ -4568,7 +4664,7 @@ fn specialize_ctor<'a>(
     let mut new_rows = Vec::new();
     for row in rows {
         match &row.pats[0] {
-            Pattern::Ctor(name, subpats, _) if name == &ctor.name => {
+            Pattern::Ctor(name, subpats, _) if name == &ctor.name || (name == "_" && subpats.len() == ctor.num_fields) => {
                 let mut pats = subpats.clone();
                 pats.extend_from_slice(&row.pats[1..]);
                 new_rows.push(MatchRow {
@@ -4675,26 +4771,28 @@ fn normalize_pattern_column(
                     "a constructor pattern requires an enum value",
                 ));
             };
-            let ctor = info
-                .ctors
-                .iter()
-                .find(|ctor| ctor.name == *name)
-                .ok_or_else(|| {
-                    Error::at(
+            if name != "_" {
+                let ctor = info
+                    .ctors
+                    .iter()
+                    .find(|ctor| ctor.name == *name)
+                    .ok_or_else(|| {
+                        Error::at(
+                            *span,
+                            format!("`{}` is not a constructor of `{}`", name, info.name),
+                        )
+                    })?;
+                if subpats.len() != ctor.num_fields {
+                    return Err(Error::at(
                         *span,
-                        format!("`{}` is not a constructor of `{}`", name, info.name),
-                    )
-                })?;
-            if subpats.len() != ctor.num_fields {
-                return Err(Error::at(
-                    *span,
-                    format!(
-                        "constructor `{}` has {} field(s), but the pattern binds {}",
-                        name,
-                        ctor.num_fields,
-                        subpats.len()
-                    ),
-                ));
+                        format!(
+                            "constructor `{}` has {} field(s), but the pattern binds {}",
+                            name,
+                            ctor.num_fields,
+                            subpats.len()
+                        ),
+                    ));
+                }
             }
         }
     }

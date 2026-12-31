@@ -3,22 +3,30 @@
 // These cover the character-class helpers used by the ASCII subset of the
 // lexer: whitespace, digits, identifier case ranges, and decrement.
 
-use super::core::is_space
-use super::core::is_digit
-use super::core::is_upper
-use super::core::is_lower
-use super::core::is_ident_start
-use super::core::is_ident_continue
-use super::core::hex_value
-use super::core::dec
-use std::bool::select_bool
-use std::bool::and_bool
-use std::bool::or_bool
-use std::integer::eq_u32
-use std::integer::le_u32
-use std::integer::ge_u32
-use super::core::number_suffix
-use super::core::marker_end
+use std::{
+    bool::{
+        and_bool
+        or_bool
+        select_bool
+    }
+    integer::{
+        eq_u32
+        ge_u32
+        le_u32
+    }
+}
+use super::core::{
+    dec
+    hex_value
+    is_digit
+    is_ident_continue
+    is_ident_start
+    is_lower
+    is_space
+    is_upper
+    marker_end
+    number_suffix
+}
 
 #[theorem]
 fn space_32(): is_space(32u32) = Bool::True { Refl }
@@ -154,14 +162,14 @@ fn marker_end_reaches_eof(): marker_reaches_eof() = 4u32 { Refl }
 fn select_false_branch_eq(c: Bool, x: Bool): select_bool(c, x, Bool::False) = and_bool(c, x) {
     if c is
         True { Refl }
-        False { Refl }
+        _ { Refl }
 }
 
 #[theorem]
 fn select_true_branch_eq(c: Bool, x: Bool): select_bool(c, Bool::True, x) = or_bool(c, x) {
     if c is
         True { Refl }
-        False { Refl }
+        _ { Refl }
 }
 
 #[theorem]
@@ -179,7 +187,7 @@ fn select_nested_or(
                 False {
                     if c is
                         True { Refl }
-                        False { Refl }
+                        _ { Refl }
                 }
         }
 }
@@ -249,10 +257,7 @@ fn skip_space(xs: Stream): Stream {
         SStep(cls, rest) {
             if cls is
                 CByteSpace { skip_space(rest) }
-                CByteDigit { SStep(cls, rest) }
-                CByteStart { SStep(cls, rest) }
-                CByteContinue { SStep(cls, rest) }
-                CByteOther { SStep(cls, rest) }
+                _ { SStep(cls, rest) }
         }
 }
 
@@ -262,10 +267,12 @@ fn ident_tail(xs: Stream): Stream {
         SStep(cls, rest) {
             if cls is
                 CByteSpace { SStep(cls, rest) }
-                CByteDigit { ident_tail(rest) }
-                CByteStart { ident_tail(rest) }
-                CByteContinue { ident_tail(rest) }
-                CByteOther { SStep(cls, rest) }
+                CByteOther {
+                    if cls is
+                        CByteOther { SStep(cls, rest) }
+                        _ { SStep(cls, rest) }
+                }
+                _ { ident_tail(rest) }
         }
 }
 
@@ -274,11 +281,8 @@ fn scan_ident(xs: Stream): Stream {
         SEnd { SEnd }
         SStep(cls, rest) {
             if cls is
-                CByteSpace { SStep(cls, rest) }
-                CByteDigit { SStep(cls, rest) }
                 CByteStart { ident_tail(rest) }
-                CByteContinue { SStep(cls, rest) }
-                CByteOther { SStep(cls, rest) }
+                _ { SStep(cls, rest) }
         }
 }
 
@@ -395,10 +399,7 @@ fn count_space(xs: Stream): Nat {
         Stream::SStep(cls, rest) {
             if cls is
                 ByteClass::CByteSpace { Succ(count_space(rest)) }
-                ByteClass::CByteDigit { Zero }
-                ByteClass::CByteStart { Zero }
-                ByteClass::CByteContinue { Zero }
-                ByteClass::CByteOther { Zero }
+                _ { Zero }
         }
 }
 
@@ -408,10 +409,12 @@ fn count_ident_tail(xs: Stream): Nat {
         Stream::SStep(cls, rest) {
             if cls is
                 ByteClass::CByteSpace { Zero }
-                ByteClass::CByteDigit { Succ(count_ident_tail(rest)) }
-                ByteClass::CByteStart { Succ(count_ident_tail(rest)) }
-                ByteClass::CByteContinue { Succ(count_ident_tail(rest)) }
-                ByteClass::CByteOther { Zero }
+                ByteClass::CByteOther {
+                    if cls is
+                        ByteClass::CByteOther { Zero }
+                        _ { Zero }
+                }
+                _ { Succ(count_ident_tail(rest)) }
         }
 }
 
@@ -420,11 +423,8 @@ fn count_scan_ident(xs: Stream): Nat {
         Stream::SEnd { Zero }
         Stream::SStep(cls, rest) {
             if cls is
-                ByteClass::CByteSpace { Zero }
-                ByteClass::CByteDigit { Zero }
                 ByteClass::CByteStart { Succ(count_ident_tail(rest)) }
-                ByteClass::CByteContinue { Zero }
-                ByteClass::CByteOther { Zero }
+                _ { Zero }
         }
 }
 
@@ -440,10 +440,7 @@ fn skip_space_length(
                     if skip_space_length(rest) is
                         Refl { Refl }
                 }
-                ByteClass::CByteDigit { Refl }
-                ByteClass::CByteStart { Refl }
-                ByteClass::CByteContinue { Refl }
-                ByteClass::CByteOther { Refl }
+                _ { Refl }
         }
 }
 
@@ -456,19 +453,15 @@ fn ident_tail_length(
         Stream::SStep(cls, rest) {
             if cls is
                 ByteClass::CByteSpace { Refl }
-                ByteClass::CByteDigit {
+                ByteClass::CByteOther {
+                    if cls is
+                        ByteClass::CByteOther { Refl }
+                        _ { Refl }
+                }
+                _ {
                     if ident_tail_length(rest) is
                         Refl { Refl }
                 }
-                ByteClass::CByteStart {
-                    if ident_tail_length(rest) is
-                        Refl { Refl }
-                }
-                ByteClass::CByteContinue {
-                    if ident_tail_length(rest) is
-                        Refl { Refl }
-                }
-                ByteClass::CByteOther { Refl }
         }
 }
 
@@ -480,14 +473,11 @@ fn scan_ident_length(
         Stream::SEnd { Refl }
         Stream::SStep(cls, rest) {
             if cls is
-                ByteClass::CByteSpace { Refl }
-                ByteClass::CByteDigit { Refl }
                 ByteClass::CByteStart {
                     if ident_tail_length(rest) is
                         Refl { Refl }
                 }
-                ByteClass::CByteContinue { Refl }
-                ByteClass::CByteOther { Refl }
+                _ { Refl }
         }
 }
 
@@ -514,10 +504,7 @@ fn skip_space_idempotent(xs: Stream): skip_space(skip_space(xs)) = skip_space(xs
         Stream::SStep(cls, rest) {
             if cls is
                 ByteClass::CByteSpace { skip_space_idempotent(rest) }
-                ByteClass::CByteDigit { Refl }
-                ByteClass::CByteStart { Refl }
-                ByteClass::CByteContinue { Refl }
-                ByteClass::CByteOther { Refl }
+                _ { Refl }
         }
 }
 
@@ -528,9 +515,11 @@ fn ident_tail_idempotent(xs: Stream): ident_tail(ident_tail(xs)) = ident_tail(xs
         Stream::SStep(cls, rest) {
             if cls is
                 ByteClass::CByteSpace { Refl }
-                ByteClass::CByteDigit { ident_tail_idempotent(rest) }
-                ByteClass::CByteStart { ident_tail_idempotent(rest) }
-                ByteClass::CByteContinue { ident_tail_idempotent(rest) }
-                ByteClass::CByteOther { Refl }
+                ByteClass::CByteOther {
+                    if cls is
+                        ByteClass::CByteOther { Refl }
+                        _ { Refl }
+                }
+                _ { ident_tail_idempotent(rest) }
         }
 }

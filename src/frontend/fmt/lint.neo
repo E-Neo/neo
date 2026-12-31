@@ -4,14 +4,18 @@
 // one-based line and column numbers. The driver parses the source before
 // running these checks so findings only come from well-formed programs.
 
-use list_reverse
-use super::scan
-use super::flatten
-use super::proof_canon
-use super::super::position::Span
-use super::super::surface
-use super::super::surface::Surf
 use kernel::core::show::show_u32
+use list_reverse
+use super::{
+    flatten
+    proof_canon
+    scan
+    super::{
+        position::Span
+        surface
+        surface::Surf
+    }
+}
 
 pub enum Finding {
     Fnd(U32, U32, String)
@@ -89,11 +93,9 @@ fn finding_line(f: Finding): U32 {
         Finding::FndSpan(span, _) {
             if span is
                 Span::SAt(_, line, _, _, _) { line }
-            else { 0u32 }
+                _ { 0u32 }
         }
-    else {
-        0u32
-    }
+        _ { 0u32 }
 }
 
 fn finding_col(f: Finding): U32 {
@@ -102,18 +104,16 @@ fn finding_col(f: Finding): U32 {
         Finding::FndSpan(span, _) {
             if span is
                 Span::SAt(_, _, col, _, _) { col }
-            else { 0u32 }
+                _ { 0u32 }
         }
-    else {
-        0u32
-    }
+        _ { 0u32 }
 }
 
 fn finding_text(f: Finding): String {
     if f is
         Finding::Fnd(_, _, text) { text }
         Finding::FndSpan(_, text) { text }
-    else { "" }
+        _ { "" }
 }
 
 fn comes_before(a: Finding, b: Finding): Bool {
@@ -148,11 +148,87 @@ fn flat_findings(sites: List[flatten::FlatSite], acc: List[Finding]): List[Findi
                         "nested-else-if: flatten `else { if ... }` into `else if ...`"
                     )
                 }
-            else {
-                Finding::Fnd(0u32, 0u32, "")
-            }
+                _ { Finding::Fnd(0u32, 0u32, "") }
             flat_findings(rest, Cons(f, acc))
         }
+}
+
+fn collect_prefer_wildcard(
+    fuel: U32,
+    vec: Vec[scan::Tok],
+    matches: Vec[U32],
+    count: U32,
+    index: U32,
+    acc: List[Finding]
+): List[Finding] {
+    if fuel == 0u32 {
+        acc
+    } else if index >= count {
+        acc
+    } else {
+        let tok = vec.get(index)
+        if scan::is_word(tok) {
+            if scan::token_text(tok) == "else" {
+                let next = next_visible(1000u32, vec, index + 1u32, count)
+                let next_is_if: Bool = if next < count {
+                    scan::is_word(vec.get(next))
+                } else {
+                    False
+                }
+                if next_is_if {
+                    if scan::token_text(vec.get(next)) == "if" {
+                        collect_prefer_wildcard(fuel - 1u32, vec, matches, count, index + 1u32, acc)
+                    } else {
+                        let added: List[Finding] = if flatten::owner_is_split(
+                            1000u32,
+                            vec,
+                            matches,
+                            index
+                        ) {
+                            Cons(
+                                Finding::Fnd(
+                                    scan::token_line(tok),
+                                    scan::token_col(tok),
+                                    "prefer-wildcard: use a `_` arm instead of `else` in a pattern conditional"
+                                ),
+                                acc
+                            )
+                        } else {
+                            acc
+                        }
+                        collect_prefer_wildcard(
+                            fuel - 1u32,
+                            vec,
+                            matches,
+                            count,
+                            index + 1u32,
+                            added
+                        )
+                    }
+                } else if flatten::owner_is_split(1000u32, vec, matches, index) {
+                    let finding: Finding = Finding::Fnd(
+                        scan::token_line(tok),
+                        scan::token_col(tok),
+                        "prefer-wildcard: use a `_` arm instead of `else` in a pattern conditional"
+                    )
+                    collect_prefer_wildcard(
+                        fuel - 1u32,
+                        vec,
+                        matches,
+                        count,
+                        index + 1u32,
+                        Cons(finding, acc)
+                    )
+                } else {
+                    collect_prefer_wildcard(fuel - 1u32, vec, matches, count, index + 1u32, acc)
+                }
+            } else {
+                collect_prefer_wildcard(fuel - 1u32, vec, matches, count, index + 1u32, acc)
+            }
+        } else {
+            collect_prefer_wildcard(fuel - 1u32, vec, matches, count, index + 1u32, acc)
+        }
+    }
 }
 
 pub fn lint_source(bytes: Bytes): Result[List[Finding], String] {
@@ -178,7 +254,15 @@ pub fn lint_source(bytes: Bytes): Result[List[Finding], String] {
                                 Nil
                             )
                             let nested = flat_findings(sites, Nil)
-                            Ok(sort_findings(redundant.append(nested), Nil))
+                            let prefer = collect_prefer_wildcard(
+                                count * 2u32 + 100u32,
+                                vec,
+                                matches,
+                                count,
+                                0u32,
+                                Nil
+                            )
+                            Ok(sort_findings(redundant.append(nested).append(prefer), Nil))
                         }
                 }
         }
@@ -190,21 +274,26 @@ fn ref_append(fuel: U32, names: List[String], rest: List[String]): List[String] 
         Cons(name, tail) { Cons(name, ref_append(fuel - 1u32, tail, rest)) }
 }
 
-fn collect_refs(fuel: U32, sf: Surf, acc: List[String]): List[String] {
+pub fn collect_refs(fuel: U32, sf: Surf, acc: List[String]): List[String] {
     if fuel == 0u32 { acc } else if sf is
         Surf::SVar(_, name) { Cons(name, acc) }
-        Surf::SPath(_, name) { Cons(name, acc) }
+        Surf::SPath(_, name) {
+            let __dup_tag = 0u32
+            Cons(name, acc)
+        }
         Surf::SProgram(inner) { collect_refs(fuel - 1u32, inner, acc) }
-        Surf::SNil { acc }
         Surf::SCons(head, tail) {
             collect_refs(fuel - 1u32, tail, collect_refs(fuel - 1u32, head, acc))
         }
-        Surf::ONone { acc }
-        Surf::OSome(inner) { collect_refs(fuel - 1u32, inner, acc) }
+        Surf::OSome(inner) {
+            let __dup_tag = 1u32
+            collect_refs(fuel - 1u32, inner, acc)
+        }
         Surf::SMod(_, _, _, inner) { collect_refs(fuel - 1u32, inner, acc) }
-        Surf::SUse(_, _, _, inner) { collect_refs(fuel - 1u32, inner, acc) }
-        Surf::SUseName(_, _, _) { acc }
-        Surf::SUseGlob(_, _) { acc }
+        Surf::SUse(_, _, _, inner) {
+            let __dup_tag = 2u32
+            collect_refs(fuel - 1u32, inner, acc)
+        }
         Surf::SUseGroup(_, _, inner) { collect_refs(fuel - 1u32, inner, acc) }
         Surf::SEnum(_, _, _, params, sort, ctors) {
             let a = collect_refs(fuel - 1u32, params, acc)
@@ -248,15 +337,7 @@ fn collect_refs(fuel: U32, sf: Surf, acc: List[String]): List[String] {
             let a = collect_refs(fuel - 1u32, pat, acc)
             collect_refs(fuel - 1u32, body, a)
         }
-        Surf::SPatWild(_) { acc }
-        Surf::SPatVar(_, _) { acc }
         Surf::SPatCtor(_, _, args) { collect_refs(fuel - 1u32, args, acc) }
-        Surf::SNum(_, _) { acc }
-        Surf::SNumU32(_, _) { acc }
-        Surf::SStr(_, _) { acc }
-        Surf::SBytes(_, _) { acc }
-        Surf::SType(_, _) { acc }
-        Surf::SProp(_) { acc }
         Surf::SFnType(_, params, ret) {
             let a = collect_refs(fuel - 1u32, params, acc)
             collect_refs(fuel - 1u32, ret, a)
@@ -287,16 +368,18 @@ fn collect_refs(fuel: U32, sf: Surf, acc: List[String]): List[String] {
             let a = collect_refs(fuel - 1u32, lhs, acc)
             collect_refs(fuel - 1u32, rhs, a)
         }
-        Surf::SRefl(_) { acc }
         Surf::SAscribe(_, expr, ty) {
             let a = collect_refs(fuel - 1u32, expr, acc)
             collect_refs(fuel - 1u32, ty, a)
         }
         Surf::SParen(_, inner) { collect_refs(fuel - 1u32, inner, acc) }
         Surf::SAssert(_, lhs, rhs) {
+            let __dup_tag = 3u32
+
             let a = collect_refs(fuel - 1u32, lhs, acc)
             collect_refs(fuel - 1u32, rhs, a)
         }
+        _ { acc }
 }
 
 fn module_suffix(full: String, short: String): Bool {
@@ -344,9 +427,7 @@ fn param_names(fuel: U32, params: List[Surf], acc: List[String]): List[String] {
                 Surf::SParam(_, name, _, _, _) {
                     param_names(fuel - 1u32, rest, param_add(name, acc))
                 }
-            else {
-                param_names(fuel - 1u32, rest, acc)
-            }
+                _ { param_names(fuel - 1u32, rest, acc) }
         }
 }
 
@@ -362,9 +443,7 @@ fn find_sfn(fuel: U32, name: String, items: List[Surf]): Option[Surf] {
                         find_sfn(fuel - 1u32, name, rest)
                     }
                 }
-            else {
-                find_sfn(fuel - 1u32, name, rest)
-            }
+                _ { find_sfn(fuel - 1u32, name, rest) }
         }
 }
 
@@ -394,9 +473,7 @@ fn reachable_go(
                         )
                         reachable_go(fuel - 1u32, items, ref_append(1000u32, refs, rest), next_seen)
                     }
-                else {
-                    reachable_go(fuel - 1u32, items, rest, next_seen)
-                }
+                    _ { reachable_go(fuel - 1u32, items, rest, next_seen) }
             }
         }
 }
@@ -406,9 +483,7 @@ fn proof_finding(span: Span, message: String, acc: List[Finding]): List[Finding]
         Span::SAt(_, line, _, _, _) {
             if line == 0u32 { acc } else { Cons(Finding::FndSpan(span, message), acc) }
         }
-    else {
-        acc
-    }
+        _ { acc }
 }
 
 fn root_names(fuel: U32, items: List[Surf], roots: List[String]): List[String] {
@@ -426,9 +501,7 @@ fn root_names(fuel: U32, items: List[Surf], roots: List[String]): List[String] {
                     }
                     root_names(fuel - 1u32, rest, next)
                 }
-            else {
-                root_names(fuel - 1u32, rest, roots)
-            }
+                _ { root_names(fuel - 1u32, rest, roots) }
         }
 }
 
@@ -440,16 +513,18 @@ fn theorem_param_findings(fuel: U32, items: List[Surf], acc: List[Finding]): Lis
                 Surf::SFn(span, ns, _, _, _, params, ret, body) {
                     if ns == "#theorem" {
                         let names = param_names(1000u32, surface::to_list(1000, params), Nil)
-                        let refs = collect_refs(1000u32, body, collect_refs(1000u32, ret, Nil))
+                        let refs = collect_refs(
+                            1000u32,
+                            body,
+                            collect_refs(1000u32, ret, collect_refs(1000u32, params, Nil))
+                        )
                         let extra = unused_params_findings(1000u32, names, refs, span, Nil)
                         theorem_param_findings(fuel - 1u32, rest, acc.append(extra))
                     } else {
                         theorem_param_findings(fuel - 1u32, rest, acc)
                     }
                 }
-            else {
-                theorem_param_findings(fuel - 1u32, rest, acc)
-            }
+                _ { theorem_param_findings(fuel - 1u32, rest, acc) }
         }
 }
 
@@ -506,9 +581,7 @@ fn dead_proof_findings(
                         dead_proof_findings(fuel - 1u32, rest, reached, acc)
                     }
                 }
-            else {
-                dead_proof_findings(fuel - 1u32, rest, reached, acc)
-            }
+                _ { dead_proof_findings(fuel - 1u32, rest, reached, acc) }
         }
 }
 
@@ -524,13 +597,9 @@ fn lookup_seen(fuel: U32, key: String, keys: List[String], names: List[String]):
                         lookup_seen(fuel - 1u32, key, rest_keys, rest_names)
                     }
                 }
-            else {
-                ""
-            }
+                _ { "" }
         }
-    else {
-        ""
-    }
+        _ { "" }
 }
 
 fn theorem_stmt_findings(
@@ -595,9 +664,7 @@ fn theorem_stmt_findings(
                         theorem_stmt_findings(fuel - 1u32, rest, seen_keys, seen_names, acc)
                     }
                 }
-            else {
-                theorem_stmt_findings(fuel - 1u32, rest, seen_keys, seen_names, acc)
-            }
+                _ { theorem_stmt_findings(fuel - 1u32, rest, seen_keys, seen_names, acc) }
         }
 }
 
@@ -615,5 +682,8 @@ pub fn proof_lint_surf(surf: Surf): List[Finding] {
 pub fn lint_source_with_surf(bytes: Bytes, surf: Surf): Result[List[Finding], String] {
     if lint_source(bytes) is
         Err(e) { Err(e) }
-        Ok(base) { Ok(sort_findings(base.append(proof_lint_surf(surf)), Nil)) }
+        Ok(base) {
+            let duplicates = super::dup_bodies::if_dup_surf(100000u32, surf, Nil)
+            Ok(sort_findings(base.append(proof_lint_surf(surf)).append(duplicates), Nil))
+        }
 }

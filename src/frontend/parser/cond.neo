@@ -6,28 +6,38 @@
 // existing pattern-matrix compiler, and a chain without an `else` keeps the
 // full exhaustiveness guarantee.
 
-use super::super::lexer
-use super::super::position::Span
-use super::super::surface
-use super::super::surface::Surf
-use super::super::super::kernel::core
 use list_reverse
-use super::ParseError
-use super::Parsed
-use super::Tag
-use super::blocks::parse_block
-use super::blocks::parse_pattern
-use super::expr::parse_annotation
-use super::expr::parse_expr
-use super::located
-use super::tokens::advance
-use super::tokens::at
-use super::tokens::expect
-use super::tokens::expect_ident
-use super::tokens::lexeme_span
-use super::tokens::peek
-use super::tokens::skip_newlines
-use super::tokens::surf_of_list
+use super::{
+    ParseError
+    Parsed
+    Tag
+    blocks::{
+        parse_block
+        parse_pattern
+    }
+    expr::{
+        parse_annotation
+        parse_expr
+    }
+    located
+    super::{
+        lexer
+        position::Span
+        super::kernel::core
+        surface
+        surface::Surf
+    }
+    tokens::{
+        advance
+        at
+        expect
+        expect_ident
+        lexeme_span
+        peek
+        skip_newlines
+        surf_of_list
+    }
+}
 
 /// A condition atom. `CTest` is an expression optionally tested against a
 /// pattern; `CLet` binds a value for the rest of its conjunction.
@@ -157,7 +167,7 @@ fn parse_clause(
             if parse_pattern(k, tokens) is
                 Err(_) { Ok(None) }
                 Ok(Parsed::P(pattern, rest)) {
-                    if is_irrefutable_pattern(pattern) {
+                    if is_binding_pattern(pattern) {
                         Ok(None)
                     } else {
                         if skip_newlines(k, rest) is
@@ -605,6 +615,7 @@ fn cond_has_binding(cond: Cond): Bool {
             if cond_has_binding(left) { True } else { cond_has_binding(right) }
         }
         Cond::COr(left, right) {
+            let __dup_tag = 0u32
             if cond_has_binding(left) { True } else { cond_has_binding(right) }
         }
 }
@@ -621,9 +632,7 @@ fn split_head(head: Cond): Option[Head] {
                     Some(Head::H(subject, pattern, split_guard(guard, right)))
                 }
         }
-    else {
-        None
-    }
+        _ { None }
 }
 
 fn split_guard(guard: Option[Cond], right: Cond): Option[Cond] {
@@ -891,7 +900,7 @@ fn clauses_have_guard(clauses: List[Clause]): Bool {
 fn subject_is_var(subject: Surf): Bool {
     if subject is
         Surf::SVar(_, _) { True }
-    else { False }
+        _ { False }
 }
 
 fn span_number(span: Span): U32 {
@@ -901,11 +910,17 @@ fn span_number(span: Span): U32 {
         Span::SAt(_, line, col, _, _) { line * 10000u32 + col }
 }
 
+fn is_binding_pattern(pattern: Surf): Bool {
+    if pattern is
+        Surf::SPatVar(_, name) { name_starts_lower(name) }
+        _ { False }
+}
+
 fn is_irrefutable_pattern(pattern: Surf): Bool {
     if pattern is
         Surf::SPatWild(_) { True }
         Surf::SPatVar(_, name) { name_starts_lower(name) }
-    else { False }
+        _ { False }
 }
 
 fn validate_is_pattern(pattern: Surf): Result[Unit, ParseError] {
@@ -930,9 +945,7 @@ fn validate_is_pattern(pattern: Surf): Result[Unit, ParseError] {
                 Ok(Unit)
             }
         }
-    else {
-        Ok(Unit)
-    }
+        _ { Ok(Unit) }
 }
 
 fn name_starts_lower(name: String): Bool {

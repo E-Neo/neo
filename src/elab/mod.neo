@@ -1,12 +1,16 @@
-use super::frontend::entry
-use super::frontend::parser
-use super::frontend::parser::ParseError
-use super::frontend::position::Span
-use super::frontend::surface
-use super::frontend::surface::Surf
-use super::frontend::resolve
-use super::kernel::core
 use list_reverse
+use super::{
+    frontend::{
+        entry
+        parser
+        parser::ParseError
+        position::Span
+        resolve
+        surface
+        surface::Surf
+    }
+    kernel::core
+}
 
 pub mod types;
 pub mod expr;
@@ -23,6 +27,7 @@ pub mod prelude;
 pub mod methods;
 pub mod globals;
 pub mod patterns;
+pub mod anon_patterns;
 pub mod cols;
 pub mod enum_match;
 pub mod equality;
@@ -74,16 +79,19 @@ pub enum ElabError {
 pub fn locate(span: Span, e: ElabError): ElabError {
     if e is
         Located(_, _) { e }
-        InFiles(_, _) { e }
-        Parse(_) { e }
-        Diagnostic(_) { e }
-        OutOfFuel { ElabError::Located(span, e) }
-        Kernel(_) { ElabError::Located(span, e) }
-        Unsupported { ElabError::Located(span, e) }
-        Termination(_) { ElabError::Located(span, e) }
-        Positivity(_) { ElabError::Located(span, e) }
-        Trace(_) { ElabError::Located(span, e) }
-        Message(_) { ElabError::Located(span, e) }
+        InFiles(_, _) {
+            let __dup_tag = 0u32
+            e
+        }
+        Parse(_) {
+            let __dup_tag = 1u32
+            e
+        }
+        Diagnostic(_) {
+            let __dup_tag = 2u32
+            e
+        }
+        _ { ElabError::Located(span, e) }
 }
 
 pub fn type_display(ctx: List[core::Val], names: List[String], ty: core::Val): String {
@@ -113,9 +121,7 @@ pub fn check_term(
                         }
                         Err(_) { Err(ElabError::Kernel(core::KernelError::TypeMismatch)) }
                 }
-            else {
-                Err(ElabError::Kernel(e))
-            }
+                _ { Err(ElabError::Kernel(e)) }
         }
 }
 
@@ -171,17 +177,12 @@ pub fn error_position(e: ElabError): Option[Span] {
         Parse(err) { parser::parse_span(err) }
         Diagnostic(diag) {
             if frontend::diagnostic::diagnostic_span(diag) is
-                Span::SNone { None }
-                Span::SByte(_, _) { None }
-                Span::SAt(_, _, _, _, _) { Some(frontend::diagnostic::diagnostic_span(diag)) }
+                Span::SAt(_, _, _, _, _) {
+                    Some(frontend::diagnostic::diagnostic_span(diag))
+                }
+                _ { None }
         }
-        OutOfFuel { None }
-        Kernel(_) { None }
-        Unsupported { None }
-        Termination(_) { None }
-        Positivity(_) { None }
-        Trace(_) { None }
-        Message(_) { None }
+        _ { None }
 }
 
 fn file_name(fuel: U32, id: U32, files: List[String]): String {
@@ -268,8 +269,7 @@ pub fn enum_ctor_sigs(
         Some(core::EnumInfo::EnumData(_, num_params, _, _, ctors)) {
             elab::enums::ctors_to_sigs(enum_name, num_params, ctors)
         }
-        Some(core::EnumInfo::FnData(_, _, _)) { Nil }
-        None { Nil }
+        _ { Nil }
 }
 
 pub fn ctors_for_domain(
@@ -282,17 +282,7 @@ pub fn ctors_for_domain(
                 Some(_) { enum_ctor_sigs(globals, enum_name) }
                 None { elab::prelude::prelude_ctor_sigs() }
         }
-        core::Val::VNil { elab::prelude::prelude_ctor_sigs() }
-        core::Val::VCons(_, _) { elab::prelude::prelude_ctor_sigs() }
-        core::Val::VVar(_) { elab::prelude::prelude_ctor_sigs() }
-        core::Val::VConst(_) { elab::prelude::prelude_ctor_sigs() }
-        core::Val::VType(_) { elab::prelude::prelude_ctor_sigs() }
-        core::Val::VProp { elab::prelude::prelude_ctor_sigs() }
-        core::Val::VCtor(_, _, _) { elab::prelude::prelude_ctor_sigs() }
-        core::Val::VPi(_, _, _, _) { elab::prelude::prelude_ctor_sigs() }
-        core::Val::VLam(_, _, _, _) { elab::prelude::prelude_ctor_sigs() }
-        core::Val::VApp(_, _) { elab::prelude::prelude_ctor_sigs() }
-        core::Val::VError(_) { elab::prelude::prelude_ctor_sigs() }
+        _ { elab::prelude::prelude_ctor_sigs() }
 }
 
 pub fn elab_source(bytes: Bytes): Result[FnElab, ElabError] {
@@ -326,49 +316,7 @@ pub fn merge_programs(fuel: U32, programs: List[Surf], acc: List[Surf]): Surf {
                             surface::to_list(1000, items).reverse().append(acc)
                         )
                     }
-                    Surf::SNil { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SCons(_, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::ONone { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::OSome(_) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SMod(_, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SUse(_, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SUseName(_, _, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SUseGlob(_, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SUseGroup(_, _, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SEnum(_, _, _, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SCtor(_, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SField(_, _, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SFn(_, _, _, _, _, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SImpl(_, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::STrait(_, _, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SExtern(_, _, _, _, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SParam(_, _, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SBlock(_, _, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SBinding(_, _, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SBinder(_, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SArm(_, _, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SPatWild(_) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SPatVar(_, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SPatCtor(_, _, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SVar(_, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SPath(_, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SNum(_, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SNumU32(_, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SStr(_, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SBytes(_, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SType(_, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SProp(_) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SFnType(_, _, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SFnLam(_, _, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SApp(_, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SMethod(_, _, _, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SBin(_, _, _, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SMatch(_, _, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SEq(_, _, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SRefl(_) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SAscribe(_, _, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SParen(_, _) { merge_programs(fuel - 1u32, rest, acc) }
-                    Surf::SAssert(_, _, _) { merge_programs(fuel - 1u32, rest, acc) }
+                    _ { merge_programs(fuel - 1u32, rest, acc) }
             }
     }
 }
@@ -402,6 +350,12 @@ pub fn is_nat_prelude_name(name: String): Bool {
 }
 
 fn elab_from_surf(lowered: Bool, surf: Surf): Result[ProgramElab, ElabError] {
+    let result = elab_from_surf_inner(lowered, surf)
+    let done = region_begin()
+    result
+}
+
+fn elab_from_surf_inner(lowered: Bool, surf: Surf): Result[ProgramElab, ElabError] {
     let begun = region_begin()
     if elab_surf_by(lowered, surf) is
         Err(e) { Err(e) }
@@ -503,8 +457,14 @@ pub fn error_code(e: ElabError): U32 {
         Message(_) { 16u32 }
         Parse(_) { 15u32 }
         Located(_, inner) { error_code(inner) }
-        InFiles(_, inner) { error_code(inner) }
-        Diagnostic(_) { 16u32 }
+        InFiles(_, inner) {
+            let __dup_tag = 0u32
+            error_code(inner)
+        }
+        Diagnostic(_) {
+            let __dup_tag = 1u32
+            16u32
+        }
         Kernel(UnknownEnum) { 5u32 }
         Kernel(UnknownCtor) { 6u32 }
         Kernel(NotExhaustive) { 7u32 }
@@ -555,14 +515,17 @@ pub fn error_message(e: ElabError): String {
         Trace(at) { "elaboration failed in ".concat(at) }
         Message(msg) { msg }
         Parse(err) { parser::parse_message(err) }
-        Located(_, inner) { error_message(inner) }
-        InFiles(_, inner) { error_message(inner) }
         Diagnostic(diag) {
             if diag is
                 frontend::diagnostic::Diagnostic::Diag(msg, _, _) { msg }
-            else { "diagnostic" }
+                _ { "diagnostic" }
         }
         Kernel(err) { kernel_message(err) }
+        Located(_, inner) { error_message(inner) }
+        InFiles(_, inner) {
+            let __dup_tag = 0u32
+            error_message(inner)
+        }
 }
 
 /// A one-line report: `file:line:col: message` when the failure carries a
@@ -572,26 +535,15 @@ pub fn diagnostic_files(e: ElabError): List[String] {
         InFiles(files, _) { files }
         Parse(err) { parser::parse_files(err) }
         Located(_, inner) { diagnostic_files(inner) }
-        Diagnostic(_) { Nil }
-        OutOfFuel { Nil }
-        Kernel(_) { Nil }
-        Unsupported { Nil }
-        Termination(_) { Nil }
-        Positivity(_) { Nil }
-        Trace(_) { Nil }
-        Message(_) { Nil }
+        _ { Nil }
 }
 
 fn render_error_inner(source: Bytes, files: List[String], located: Span, e: ElabError): String {
     if e is
         InFiles(inner_files, inner) {
             if inner_files is
-                Nil {
-                    render_error_inner(source, files, located, inner)
-                }
-            else {
-                render_error_inner(source, inner_files, located, inner)
-            }
+                Nil { render_error_inner(source, files, located, inner) }
+                _ { render_error_inner(source, inner_files, located, inner) }
         }
         Located(span, inner) {
             let next_span = if span.is_none() { located } else { span }
@@ -609,7 +561,7 @@ fn render_error_inner(source: Bytes, files: List[String], located: Span, e: Elab
             let parse_files = parser::parse_files(err)
             let use_files = if parse_files is
                 Nil { files }
-            else { parse_files }
+                _ { parse_files }
             let message = parser::parse_message(err)
             if parser::parse_span(err) is
                 Some(span) {
@@ -617,55 +569,7 @@ fn render_error_inner(source: Bytes, files: List[String], located: Span, e: Elab
                 }
                 None { "error: ".concat(message) }
         }
-        OutOfFuel {
-            let message = error_message(e)
-            if located.is_none() {
-                "error: ".concat(message)
-            } else {
-                frontend::diagnostic::render_error(source, files, message, located)
-            }
-        }
-        Kernel(_) {
-            let message = error_message(e)
-            if located.is_none() {
-                "error: ".concat(message)
-            } else {
-                frontend::diagnostic::render_error(source, files, message, located)
-            }
-        }
-        Unsupported {
-            let message = error_message(e)
-            if located.is_none() {
-                "error: ".concat(message)
-            } else {
-                frontend::diagnostic::render_error(source, files, message, located)
-            }
-        }
-        Termination(_) {
-            let message = error_message(e)
-            if located.is_none() {
-                "error: ".concat(message)
-            } else {
-                frontend::diagnostic::render_error(source, files, message, located)
-            }
-        }
-        Positivity(_) {
-            let message = error_message(e)
-            if located.is_none() {
-                "error: ".concat(message)
-            } else {
-                frontend::diagnostic::render_error(source, files, message, located)
-            }
-        }
-        Trace(_) {
-            let message = error_message(e)
-            if located.is_none() {
-                "error: ".concat(message)
-            } else {
-                frontend::diagnostic::render_error(source, files, message, located)
-            }
-        }
-        Message(_) {
+        _ {
             let message = error_message(e)
             if located.is_none() {
                 "error: ".concat(message)

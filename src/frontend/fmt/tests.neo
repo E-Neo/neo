@@ -1,9 +1,13 @@
 // Unit tests co-located with the formatter and linter.
 
-use super::layout
-use super::lint
-use super::super::entry
-use super::super::position::Span
+use super::{
+    layout
+    lint
+    super::{
+        entry
+        position::Span
+    }
+}
 
 fn fmt_matches(source: Bytes, expected: String): U32 {
     if layout::format_source(source) is
@@ -14,7 +18,7 @@ fn fmt_matches(source: Bytes, expected: String): U32 {
 fn fmt_is_err(source: Bytes): U32 {
     if layout::format_source(source) is
         Err(_) { 1u32 }
-    else { 0u32 }
+        _ { 0u32 }
 }
 
 fn fmt_idempotent(source: Bytes): U32 {
@@ -45,11 +49,9 @@ fn finding_line_at(fuel: U32, findings: List[lint::Finding], index: U32): U32 {
                     lint::Finding::FndSpan(span, _) {
                         if span is
                             Span::SAt(_, line, _, _, _) { line }
-                        else { 0u32 }
+                            _ { 0u32 }
                     }
-                else {
-                    0u32
-                }
+                    _ { 0u32 }
             } else {
                 finding_line_at(fuel - 1u32, rest, index - 1u32)
             }
@@ -66,11 +68,9 @@ fn finding_col_at(fuel: U32, findings: List[lint::Finding], index: U32): U32 {
                     lint::Finding::FndSpan(span, _) {
                         if span is
                             Span::SAt(_, _, col, _, _) { col }
-                        else { 0u32 }
+                            _ { 0u32 }
                     }
-                else {
-                    0u32
-                }
+                    _ { 0u32 }
             } else {
                 finding_col_at(fuel - 1u32, rest, index - 1u32)
             }
@@ -85,7 +85,7 @@ fn finding_text_at(fuel: U32, findings: List[lint::Finding], index: U32): String
                 if f is
                     lint::Finding::Fnd(_, _, text) { text }
                     lint::Finding::FndSpan(_, text) { text }
-                else { "" }
+                    _ { "" }
             } else {
                 finding_text_at(fuel - 1u32, rest, index - 1u32)
             }
@@ -119,7 +119,7 @@ fn lint_text(source: Bytes, index: U32): String {
 fn lint_is_err(source: Bytes): U32 {
     if lint::lint_source(source) is
         Err(_) { 1u32 }
-    else { 0u32 }
+        _ { 0u32 }
 }
 
 #[test]
@@ -416,12 +416,15 @@ fn check_lint_reports_nested_else_if(): Result[Unit, TestFailure] {
 }
 
 #[test]
-fn check_lint_ignores_split_head_else(): Result[Unit, TestFailure] {
+fn check_lint_reports_split_head_else(): Result[Unit, TestFailure] {
+    let source = (
+        b"fn f(o: Option[U32]): U32 { if o is Some(x) { x } else { if o is None { 0u32 } else { 1u32 } } }\n"
+    )
+    assert_eq(lint_count(source), 2u32)
+    assert_eq(lint_line(source, 0u32), 1u32)
     assert_eq(
-        lint_count(
-            b"fn f(o: Option[U32]): U32 { if o is Some(x) { x } else { if o is None { 0u32 } else { 1u32 } } }\n"
-        ),
-        0u32
+        lint_text(source, 1u32),
+        "prefer-wildcard: use a `_` arm instead of `else` in a pattern conditional"
     )
 }
 
@@ -465,13 +468,9 @@ fn proof_lint_count(source: Bytes): U32 {
                 Ok(findings) {
                     finding_count_at(1000u32, findings)
                 }
-            else {
-                0u32
-            }
+                _ { 0u32 }
         }
-    else {
-        0u32
-    }
+        _ { 0u32 }
 }
 
 #[test]
@@ -488,4 +487,64 @@ fn check_lint_proof_findings(): Result[Unit, TestFailure] {
         b"#[cfg(theorem)]\nmod theorems {\n  #[theorem]\n  fn goal(x: U32): x = x { Refl }\n\n  #[theorem]\n  fn goal_again(y: U32): y = y { Refl }\n\n  fn dead_helper(y: U32): y = y { Refl }\n\n  #[theorem]\n  fn unused_arg(x: U32): 0u32 = 0u32 { Refl }\n}\n"
     )
     assert_eq(proof_lint_count(source), 6u32)
+}
+
+fn full_lint_count(source: Bytes): U32 {
+    if entry::parse_source_all_surf(source) is
+        Ok(surf) {
+            if lint::lint_source_with_surf(source, surf) is
+                Ok(findings) {
+                    finding_count_at(1000u32, findings)
+                }
+                Err(_) { 0u32 }
+        }
+        Err(_) { 0u32 }
+}
+
+#[test]
+fn check_fmt_merges_import_trees(): Result[Unit, TestFailure] {
+    let source = b"use foo::a::b\nuse foo::a::c as d\nuse foo::e\nfn f(): U32 { 0u32 }\n"
+    assert_eq(
+        fmt_matches(
+            source,
+            "use foo::{\n    a::{\n        b\n        c as d\n    }\n    e\n}\nfn f(): U32 { 0u32 }\n"
+        ),
+        1u32
+    )
+    assert_eq(fmt_idempotent(source), 1u32)
+}
+
+#[test]
+fn check_fmt_sorts_import_blocks(): Result[Unit, TestFailure] {
+    let source = (b"use z::c\nuse a::b\nuse m::{\n    z\n    a\n}\nfn f(): U32 { 0u32 }\n")
+    assert_eq(
+        fmt_matches(
+            source,
+            "use a::b\nuse m::{\n    a\n    z\n}\nuse z::c\nfn f(): U32 { 0u32 }\n"
+        ),
+        1u32
+    )
+    assert_eq(fmt_idempotent(source), 1u32)
+}
+
+#[test]
+fn check_fmt_keeps_grouped_use_multiline(): Result[Unit, TestFailure] {
+    let source = b"use foo::{\n    a\n    b\n}\nfn f(): U32 { 0u32 }\n"
+    assert_eq(fmt_idempotent(source), 1u32)
+}
+
+#[test]
+fn check_lint_reports_duplicate_if_bodies(): Result[Unit, TestFailure] {
+    let source = (
+        b"enum E {\n    A(U32)\n    B(U32)\n}\nfn f(e: E): U32 {\n    if e is\n        A(x) { x }\n        B(x) { x }\n}\n"
+    )
+    assert_eq(full_lint_count(source), 1u32)
+}
+
+#[test]
+fn check_lint_accepts_wildcard_else_replacement(): Result[Unit, TestFailure] {
+    let source = (
+        b"enum E {\n    A\n    B\n}\nfn f(e: E): U32 {\n    if e is\n        A { 1u32 }\n        _ { 2u32 }\n}\n"
+    )
+    assert_eq(full_lint_count(source), 0u32)
 }

@@ -1,10 +1,12 @@
-use super::types::CtorInfo
-use super::types::CtorList
-use super::types::EnumInfo
-use super::types::KernelError
-use super::types::Sort
-use super::types::Tm
-use super::types::Val
+use super::types::{
+    CtorInfo
+    CtorList
+    EnumInfo
+    KernelError
+    Sort
+    Tm
+    Val
+}
 
 pub enum IEnumWalk {
     EParams(List[Val], Tm)
@@ -34,12 +36,18 @@ fn head_type(
     if fuel == 0u32 {
         Err(KernelError::OutOfFuel)
     } else if value is
-        Val::VVar(level) { kernel::independent::apply::ctx_type_of(fuel - 1u32, ctx, level) }
+        Val::VVar(level) {
+            kernel::independent::apply::ctx_type_of(fuel - 1u32, ctx, level)
+        }
         Val::VApp(f, a) {
             if value_type(fuel - 1u32, globals, ctx, f) is
                 Err(e) { Err(e) }
                 Ok(ty) {
-                    if kernel::independent::eval::whnf(fuel - 1u32, globals, ty) is
+                    if kernel::independent::eval::whnf(
+                        fuel - 1u32,
+                        globals,
+                        ty
+                    ) is
                         Val::VPi(_, _, cod, env) {
                             kernel::independent::eval::eval(
                                 fuel - 1u32,
@@ -48,10 +56,10 @@ fn head_type(
                             )
                         }
                         Val::VError(e) { Err(e) }
-                        else { Err(KernelError::NotType) }
+                        _ { Err(KernelError::NotType) }
                 }
         }
-        else { Err(KernelError::NotType) }
+        _ { Err(KernelError::NotType) }
 }
 
 fn value_type(
@@ -59,9 +67,7 @@ fn value_type(
     globals: fn(String) -> Option[EnumInfo],
     ctx: List[Val],
     value: Val
-): Result[Val, KernelError] {
-    head_type(fuel, globals, ctx, value)
-}
+): Result[Val, KernelError] { head_type(fuel, globals, ctx, value) }
 
 fn primitive_type_sort(name: String): Option[Sort] {
     if name == "Eq" {
@@ -87,8 +93,14 @@ fn function_name_sort(
     globals: fn(String) -> Option[EnumInfo],
     name: String
 ): Result[Sort, KernelError] {
-    if kernel::independent::type_sort::function_result_sort(1000u32, globals, name) is
-        Some(result_sort) { Ok(result_sort) }
+    if kernel::independent::type_sort::function_result_sort(
+        1000u32,
+        globals,
+        name
+    ) is
+        Some(result_sort) {
+            Ok(result_sort)
+        }
         None { Err(KernelError::NotType) }
 }
 
@@ -107,11 +119,9 @@ fn ind_value_sort(
                         Some(_) {
                             function_name_sort(globals, name)
                         }
-                        else { Ok(sort) }
+                        _ { Ok(sort) }
                 }
-                Some(EnumInfo::FnData(_, _, _)) {
-                    function_name_sort(globals, name)
-                }
+                Some(EnumInfo::FnData(_, _, _)) { function_name_sort(globals, name) }
                 None { Err(KernelError::NotType) }
         }
 }
@@ -122,9 +132,7 @@ fn sort_of_value(
     ctx: List[Val],
     value: Val
 ): Result[Sort, KernelError] {
-    if fuel == 0u32 {
-        Err(KernelError::OutOfFuel)
-    } else if value is
+    if fuel == 0u32 { Err(KernelError::OutOfFuel) } else if value is
         Val::VProp { Ok(Sort::SProp) }
         Val::VType(level) { Ok(Sort::SType(level + 1u32)) }
         Val::VError(e) { Err(e) }
@@ -136,12 +144,10 @@ fn sort_of_value(
                         Val::VType(universe) { Ok(Sort::SType(universe)) }
                         Val::VProp { Ok(Sort::SProp) }
                         Val::VError(e) { Err(e) }
-                        else { Err(KernelError::NotType) }
+                        _ { Err(KernelError::NotType) }
                 }
         }
-        Val::VInd(name, args) {
-            ind_value_sort(fuel - 1u32, globals, name, args)
-        }
+        Val::VInd(name, args) { ind_value_sort(fuel - 1u32, globals, name, args) }
         Val::VPi(_, dom, cod, env) {
             if sort_of_value(fuel - 1u32, globals, ctx, dom) is
                 Err(e) { Err(e) }
@@ -154,7 +160,9 @@ fn sort_of_value(
                         ),
                         cod
                     ) is
-                        Err(e) { Err(e) }
+                        Err(e) {
+                            Err(e)
+                        }
                         Ok(vcod) {
                             if sort_of_value(fuel - 1u32, globals, Cons(dom, ctx), vcod) is
                                 Err(e) { Err(e) }
@@ -167,7 +175,7 @@ fn sort_of_value(
                 Err(e) { Err(e) }
                 Ok(ty) { sort_of_value(fuel - 1u32, globals, ctx, ty) }
         }
-        else { Err(KernelError::NotType) }
+        _ { Err(KernelError::NotType) }
 }
 
 fn sort_of_type_tm(
@@ -179,7 +187,9 @@ fn sort_of_type_tm(
     if fuel == 0u32 {
         Err(KernelError::OutOfFuel)
     } else if eval_in_ctx(fuel - 1u32, ctx, tm) is
-        Err(e) { Err(e) }
+        Err(e) {
+            Err(e)
+        }
         Ok(value) { sort_of_value(fuel - 1u32, globals, ctx, value) }
 }
 
@@ -215,18 +225,22 @@ fn value_sort_for_index(
                     if value is
                         Val::VCtor(name, _, _) {
                             if globals(name) is
-                                Some(EnumInfo::EnumData(_, _, sort, _, _)) {
-                                    Ok(sort)
-                                }
-                                else {
+                                Some(EnumInfo::EnumData(_, _, sort, _, _)) { Ok(sort) }
+                                _ {
                                     if data_ctor_fallback_sort(name) is
                                         Some(sort) { Ok(sort) }
                                         None { Err(KernelError::NotType) }
                                 }
                         }
                         Val::VVar(level) {
-                            if kernel::independent::apply::ctx_type_of(fuel, ctx, level) is
-                                Err(err) { Err(err) }
+                            if kernel::independent::apply::ctx_type_of(
+                                fuel,
+                                ctx,
+                                level
+                            ) is
+                                Err(err) {
+                                    Err(err)
+                                }
                                 Ok(ty) {
                                     if sort_of_value(fuel, globals, ctx, ty) is
                                         Ok(sort) { Ok(sort) }
@@ -234,9 +248,9 @@ fn value_sort_for_index(
                                 }
                         }
                         Val::VError(err) { Err(err) }
-                        else { Err(KernelError::NotType) }
+                        _ { Err(KernelError::NotType) }
                 }
-                else { Err(e) }
+                _ { Err(e) }
         }
 }
 
@@ -249,19 +263,23 @@ fn sort_of_index_tm(
     if fuel == 0u32 {
         Err(KernelError::OutOfFuel)
     } else if eval_in_ctx(fuel - 1u32, ctx, tm) is
-        Err(e) { Err(e) }
+        Err(e) {
+            Err(e)
+        }
         Ok(value) { value_sort_for_index(fuel - 1u32, globals, ctx, value) }
 }
 
 fn tm_spine_len_go(fuel: U32, tm: Tm, acc: U32): U32 {
-    if fuel == 0u32 { acc } else if tm is
-        Tm::TCons(_, rest) { tm_spine_len_go(fuel - 1u32, rest, acc + 1u32) }
-        else { acc }
+    if fuel == 0u32 {
+        acc
+    } else if tm is
+        Tm::TCons(_, rest) {
+            tm_spine_len_go(fuel - 1u32, rest, acc + 1u32)
+        }
+        _ { acc }
 }
 
-pub fn tm_spine_len(fuel: U32, tm: Tm): U32 {
-    tm_spine_len_go(fuel, tm, 0u32)
-}
+pub fn tm_spine_len(fuel: U32, tm: Tm): U32 { tm_spine_len_go(fuel, tm, 0u32) }
 
 fn walk_ctor_type(
     fuel: U32,
@@ -286,7 +304,9 @@ fn walk_ctor_type(
         Tm::Pi(_, dom, cod) {
             if in_fields {
                 if kernel::independent::positivity::check_field_domain(enum_name, dom) is
-                    Err(_) { Err(KernelError::BadEnum) }
+                    Err(_) {
+                        Err(KernelError::BadEnum)
+                    }
                     Ok(Unit) {
                         if sort_of_type_tm(fuel - 1u32, globals, ctx, dom) is
                             Err(e) { Err(e) }
@@ -302,7 +322,9 @@ fn walk_ctor_type(
                                                 ctx,
                                                 value
                                             ) is
-                                                Err(e) { Err(e) }
+                                                Err(e) {
+                                                    Err(e)
+                                                }
                                                 Ok(Unit) {
                                                     let field_prop: Bool = if field_sort is
                                                         Sort::SProp { True }
@@ -352,7 +374,7 @@ fn walk_ctor_type(
                     }
             }
         }
-        else { Err(KernelError::BadEnum) }
+        _ { Err(KernelError::BadEnum) }
 }
 
 fn check_indices(
@@ -363,13 +385,13 @@ fn check_indices(
     ctx: List[Val],
     indices: Tm
 ): Result[Unit, KernelError] {
-    if fuel == 0u32 {
-        Err(KernelError::OutOfFuel)
-    } else if indices is
+    if fuel == 0u32 { Err(KernelError::OutOfFuel) } else if indices is
         Tm::TNil { Ok(Unit) }
         Tm::TCons(index, rest) {
             if kernel::independent::positivity::check_index(enum_name, index) is
-                Err(_) { Err(KernelError::BadEnum) }
+                Err(_) {
+                    Err(KernelError::BadEnum)
+                }
                 Ok(Unit) {
                     if kernel::independent::positivity::check_normalized_index(
                         fuel - 1u32,
@@ -378,7 +400,9 @@ fn check_indices(
                         ctx,
                         index
                     ) is
-                        Err(e) { Err(e) }
+                        Err(e) {
+                            Err(e)
+                        }
                         Ok(Unit) {
                             if sort_of_index_tm(fuel - 1u32, globals, ctx, index) is
                                 Err(e) { Err(e) }
@@ -399,7 +423,7 @@ fn check_indices(
                         }
                 }
         }
-        else { Err(KernelError::BadEnum) }
+        _ { Err(KernelError::BadEnum) }
 }
 
 fn check_ctor(
@@ -423,7 +447,9 @@ fn check_ctor(
         ty,
         True
     ) is
-        Err(e) { Err(e) }
+        Err(e) {
+            Err(e)
+        }
         Ok(IEnumWalk::EParams(param_ctx, rest)) {
             if walk_ctor_type(
                 fuel,
@@ -436,7 +462,9 @@ fn check_ctor(
                 rest,
                 True
             ) is
-                Err(e) { Err(e) }
+                Err(e) {
+                    Err(e)
+                }
                 Ok(IEnumWalk::EParams(_, _)) { Err(KernelError::BadEnum) }
                 Ok(IEnumWalk::EFields(field_ctx, result, all_props)) {
                     if result is
@@ -451,7 +479,9 @@ fn check_ctor(
                                         field_ctx,
                                         args
                                     ) is
-                                        Err(e) { Err(e) }
+                                        Err(e) {
+                                            Err(e)
+                                        }
                                         Ok(Unit) { Ok(all_props) }
                                 } else {
                                     Err(KernelError::BadEnum)
@@ -460,7 +490,7 @@ fn check_ctor(
                                 Err(KernelError::BadEnum)
                             }
                         }
-                        else { Err(KernelError::BadEnum) }
+                        _ { Err(KernelError::BadEnum) }
                 }
         }
         Ok(IEnumWalk::EFields(_, _, _)) { Err(KernelError::BadEnum) }
@@ -483,7 +513,11 @@ fn check_ctor_list(
         CtorList::CNil {
             if enum_sort is
                 Sort::SProp {
-                    if count == 0u32 { Ok(True) } else if count == 1u32 { Ok(first) } else {
+                    if count == 0u32 {
+                        Ok(True)
+                    } else if count == 1u32 {
+                        Ok(first)
+                    } else {
                         Ok(False)
                     }
                 }
@@ -507,7 +541,9 @@ fn check_ctor_list(
                 num_fields,
                 ty
             ) is
-                Err(e) { Err(e) }
+                Err(e) {
+                    Err(e)
+                }
                 Ok(ctor_ok) {
                     let next_first = if count == 0u32 { ctor_ok } else { first }
                     check_ctor_list(
@@ -526,9 +562,13 @@ fn check_ctor_list(
 }
 
 fn tm_pi_count(fuel: U32, tm: Tm): U32 {
-    if fuel == 0u32 { 0u32 } else if tm is
-        Tm::Pi(_, _, cod) { 1u32 + tm_pi_count(fuel - 1u32, cod) }
-        else { 0u32 }
+    if fuel == 0u32 {
+        0u32
+    } else if tm is
+        Tm::Pi(_, _, cod) {
+            1u32 + tm_pi_count(fuel - 1u32, cod)
+        }
+        _ { 0u32 }
 }
 
 fn name_list_has(fuel: U32, name: String, names: List[String]): Bool {
@@ -552,7 +592,9 @@ fn meta_entry_ok(
 ): Bool {
     let synthetic_global: Bool = if name == enum_name {
         if ctor_params == 0u32 { num_fields == 0u32 } else { False }
-    } else { False }
+    } else {
+        False
+    }
     let fields_ok: Bool = if synthetic_global {
         True
     } else {
@@ -563,10 +605,18 @@ fn meta_entry_ok(
             if fields_ok {
                 if name != "" {
                     if name_list_has(10000u32, name, prior) { False } else { True }
-                } else { False }
-            } else { False }
-        } else { False }
-    } else { False }
+                } else {
+                    False
+                }
+            } else {
+                False
+            }
+        } else {
+            False
+        }
+    } else {
+        False
+    }
 }
 
 fn check_meta_go(
@@ -577,9 +627,7 @@ fn check_meta_go(
     index: U32,
     names: List[String]
 ): Result[Unit, KernelError] {
-    if fuel == 0u32 {
-        Err(KernelError::OutOfFuel)
-    } else if ctors is
+    if fuel == 0u32 { Err(KernelError::OutOfFuel) } else if ctors is
         CtorList::CNil { Ok(Unit) }
         CtorList::CCons(
             CtorInfo::CtorData(name, owner, ctor_index, ctor_params, num_fields, ty),
@@ -623,8 +671,10 @@ fn drop_pis(fuel: U32, count: U32, tm: Tm): Option[Tm] {
     } else if count == 0u32 {
         Some(tm)
     } else if tm is
-        Tm::Pi(_, _, cod) { drop_pis(fuel - 1u32, count - 1u32, cod) }
-        else { None }
+        Tm::Pi(_, _, cod) {
+            drop_pis(fuel - 1u32, count - 1u32, cod)
+        }
+        _ { None }
 }
 
 fn type_shape_go(
@@ -633,9 +683,7 @@ fn type_shape_go(
     num_params: U32,
     ctors: CtorList
 ): Result[Unit, KernelError] {
-    if fuel == 0u32 {
-        Err(KernelError::OutOfFuel)
-    } else if ctors is
+    if fuel == 0u32 { Err(KernelError::OutOfFuel) } else if ctors is
         CtorList::CNil { Ok(Unit) }
         CtorList::CCons(CtorInfo::CtorData(_, _, _, ctor_params, num_fields, ty), rest) {
             if drop_pis(10000u32, ctor_params + num_fields, ty) is
@@ -652,7 +700,7 @@ fn type_shape_go(
                                 Err(KernelError::BadEnum)
                             }
                         }
-                        else { Err(KernelError::BadEnum) }
+                        _ { Err(KernelError::BadEnum) }
                 }
                 None { Err(KernelError::BadEnum) }
         }
@@ -667,7 +715,9 @@ pub fn check_enum_type(
 ): Result[Unit, KernelError] {
     if stored_name == key {
         if check_meta(fuel - 1u32, key, num_params, ctors) is
-            Ok(Unit) { type_shape_go(fuel - 1u32, key, num_params, ctors) }
+            Ok(Unit) {
+                type_shape_go(fuel - 1u32, key, num_params, ctors)
+            }
             Err(e) { Err(e) }
     } else {
         Err(KernelError::BadEnum)
@@ -703,13 +753,13 @@ fn check_single_entry(
                 Err(KernelError::BadEnum)
             }
         }
-        else { Err(KernelError::BadEnum) }
+        _ { Err(KernelError::BadEnum) }
 }
 
 fn is_self_application(name: String, ty: Tm): Bool {
     if ty is
         Tm::Ind(result_name, _) { result_name == name }
-        else { False }
+        _ { False }
 }
 
 pub fn synthetic_entry_type(key: String, stored_name: String, ctors: CtorList): Option[Tm] {
@@ -736,7 +786,7 @@ pub fn synthetic_entry_type(key: String, stored_name: String, ctors: CtorList): 
                 Some(ty)
             }
         }
-        else { None }
+        _ { None }
 }
 
 pub fn check_constructor_source(
@@ -787,7 +837,7 @@ pub fn check_enum(
                 }
                 Err(e) { Err(e) }
         }
-        else { Err(KernelError::UnknownEnum) }
+        _ { Err(KernelError::UnknownEnum) }
 }
 
 pub fn check_enum_context(

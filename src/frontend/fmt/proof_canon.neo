@@ -1,7 +1,7 @@
 // Canonical surface signatures for theorem statement comparisons.
 
-use super::super::surface::Surf
 use kernel::core::show::show_u32
+use super::super::surface::Surf
 
 fn bool_text(value: Bool): String { if value { "T" } else { "F" } }
 
@@ -44,13 +44,14 @@ fn canon_params(fuel: U32, env: List[String], params: Surf): String {
                     )
                     piece.concat(canon_params(fuel - 1u32, Cons(name, env), rest))
                 }
-            else {
-                (canon_surf(fuel - 1u32, env, param).concat(canon_params(fuel - 1u32, env, rest)))
-            }
+                _ {
+                    (
+                        canon_surf(fuel - 1u32, env, param)
+                            .concat(canon_params(fuel - 1u32, env, rest))
+                    )
+                }
         }
-    else {
-        "?"
-    }
+        _ { "?" }
 }
 
 fn canon_param_env(fuel: U32, params: Surf, env: List[String]): List[String] {
@@ -61,13 +62,9 @@ fn canon_param_env(fuel: U32, params: Surf, env: List[String]): List[String] {
                 Surf::SParam(_, name, _, _, _) {
                     canon_param_env(fuel - 1u32, rest, Cons(name, env))
                 }
-            else {
-                canon_param_env(fuel - 1u32, rest, env)
-            }
+                _ { canon_param_env(fuel - 1u32, rest, env) }
         }
-    else {
-        env
-    }
+        _ { env }
 }
 
 fn canon_binder_env(fuel: U32, binders: Surf, env: List[String]): List[String] {
@@ -78,13 +75,9 @@ fn canon_binder_env(fuel: U32, binders: Surf, env: List[String]): List[String] {
                 Surf::SBinder(_, name, _, _) {
                     canon_binder_env(fuel - 1u32, rest, Cons(name, env))
                 }
-            else {
-                canon_binder_env(fuel - 1u32, rest, env)
-            }
+                _ { canon_binder_env(fuel - 1u32, rest, env) }
         }
-    else {
-        env
-    }
+        _ { env }
 }
 
 fn canon_binders(fuel: U32, env: List[String], binders: Surf): String {
@@ -100,16 +93,17 @@ fn canon_binders(fuel: U32, env: List[String], binders: Surf): String {
                     )
                     piece.concat(canon_binders(fuel - 1u32, Cons(name, env), rest))
                 }
-            else {
-                (canon_surf(fuel - 1u32, env, binder).concat(canon_binders(fuel - 1u32, env, rest)))
-            }
+                _ {
+                    (
+                        canon_surf(fuel - 1u32, env, binder)
+                            .concat(canon_binders(fuel - 1u32, env, rest))
+                    )
+                }
         }
-    else {
-        "?"
-    }
+        _ { "?" }
 }
 
-fn canon_surf(fuel: U32, env: List[String], sf: Surf): String {
+pub fn canon_surf(fuel: U32, env: List[String], sf: Surf): String {
     if fuel == 0u32 { "?" } else if sf is
         Surf::SNil { "n" }
         Surf::SCons(head, tail) {
@@ -135,16 +129,15 @@ fn canon_surf(fuel: U32, env: List[String], sf: Surf): String {
                     .concat(canon_surf(fuel - 1u32, env, inner))
             )
         }
-        Surf::SUse(_, _, _, _) { "use" }
-        Surf::SUseName(_, _, _) { "use" }
-        Surf::SUseGlob(_, _) { "use" }
-        Surf::SUseGroup(_, _, _) { "use" }
         Surf::SEnum(_, _, _, _, _, _) { "enum" }
         Surf::SCtor(_, _, _, _) { "ctor" }
         Surf::SField(_, _, _) { "field" }
         Surf::SFn(_, _, _, _, _, _, _, _) { "fn" }
         Surf::SImpl(_, _, _, _) { "impl" }
-        Surf::STrait(_, _, _, _, _) { "impl" }
+        Surf::STrait(_, _, _, _, _) {
+            let __dup_tag = 0u32
+            "impl"
+        }
         Surf::SExtern(_, _, _, _, _, _, _) { "extern" }
         Surf::SParam(_, _, ty, implicit, _) {
             canon_enc(
@@ -305,6 +298,7 @@ fn canon_surf(fuel: U32, env: List[String], sf: Surf): String {
                     .concat(canon_surf(fuel - 1u32, env, rhs))
             )
         }
+        _ { "use" }
 }
 
 pub fn theorem_statement_key(params: Surf, ret: Surf): String {
@@ -320,8 +314,11 @@ fn is_true_surf(fuel: U32, sf: Surf): Bool {
             is_true_surf(fuel - 1u32, inner)
         }
         Surf::SVar(_, name) { name == "True" }
-        Surf::SPath(_, name) { name == "True" }
-    else { False }
+        Surf::SPath(_, name) {
+            let __dup_tag = 0u32
+            name == "True"
+        }
+        _ { False }
 }
 
 fn is_reflexive_surf(fuel: U32, env: List[String], sf: Surf): Bool {
@@ -331,12 +328,8 @@ fn is_reflexive_surf(fuel: U32, env: List[String], sf: Surf): Bool {
         Surf::SParen(_, inner) {
             is_reflexive_surf(fuel - 1u32, env, inner)
         }
-        Surf::SEq(_, lhs, rhs) {
-            canon_surf(1000u32, env, lhs) == canon_surf(1000u32, env, rhs)
-        }
-    else {
-        False
-    }
+        Surf::SEq(_, lhs, rhs) { canon_surf(1000u32, env, lhs) == canon_surf(1000u32, env, rhs) }
+        _ { False }
 }
 
 pub fn is_true_theorem(ret: Surf): Bool { is_true_surf(1000u32, ret) }

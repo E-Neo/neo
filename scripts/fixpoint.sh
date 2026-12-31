@@ -201,7 +201,7 @@ if [[ "$diag_status" -ne 1 ]] \
 fi
 check_clean_log "S2 type diagnostic" "$work/diagnostics/type.log"
 
-printf 'struct S { x: U32, }\nfn take(s: S): U32 { s.x }\nfn main(): IO[U32] {\n  let s = S { x: 1u32 }\n  let a = take(s)\n  let b = take(s)\n  IO::pure(a + b)\n}\n' \
+printf 'struct S { x: U32 }\nfn take(s: S): U32 { s.x }\nfn main(): IO[U32] {\n  let s = S { x: 1u32 }\n  let a = take(s)\n  let b = take(s)\n  IO::pure(a + b)\n}\n' \
   >"$work/diagnostics/own.neo"
 diag_status=0
 run_guest "$work/s2.wasm" build "$work/diagnostics/own.neo" -o "$work/diagnostics/own.wasm" \
@@ -637,6 +637,26 @@ else
     fail "lint did not report the parse error in a rejected corpus file"
   fi
   check_clean_log "lint corpus output" "$work/lint-corpus.err"
+
+  clean_root="$work/clean-src"
+  mkdir -p "$clean_root/src"
+  cp -a src/. "$clean_root/src/"
+  rm -rf "$clean_root/src/tests/corpus/reject"
+  clean_fmt_status=0
+  run_guest "$work/s2.wasm" fmt --check "$clean_root/src" \
+    >"$work/fmt-clean.out" 2>"$work/fmt-clean.err" || clean_fmt_status=$?
+  if [[ "$clean_fmt_status" -ne 0 ]]; then
+    fail "source is not fmt-clean"
+    sed 's/^/  /' "$work/fmt-clean.err" >&2
+  fi
+  clean_lint_status=0
+  run_guest "$work/s2.wasm" lint "$clean_root/src" \
+    >"$work/lint-clean.out" 2>"$work/lint-clean.err" || clean_lint_status=$?
+  if [[ "$clean_lint_status" -ne 0 ]]; then
+    fail "source is not lint-clean"
+    sed 's/^/  /' "$work/lint-clean.err" >&2
+  fi
+  check_clean_log "clean lint output" "$work/lint-clean.err"
 fi
 
 fixture="$work/fmt-fixture"

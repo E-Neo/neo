@@ -1,9 +1,11 @@
-use super::super::types::CtorInfo
-use super::super::types::EnumInfo
-use super::super::types::KernelError
-use super::super::types::Sort
-use super::super::types::Tm
-use super::super::types::Val
+use super::super::types::{
+    CtorInfo
+    EnumInfo
+    KernelError
+    Sort
+    Tm
+    Val
+}
 
 // Term equality implemented as a worklist of pending comparisons rather than
 // recursive descent.  Every constructor pair contributes its children to the
@@ -14,14 +16,14 @@ enum ITmPair { PairTm(Tm, Tm) }
 fn both(a: Bool, b: Bool): Bool { if a { b } else { False } }
 
 fn same_walk(fuel: U32, work: List[ITmPair]): Bool {
-    if fuel == 0u32 {
-        False
-    } else if work is
+    if fuel == 0u32 { False } else if work is
         Nil { True }
         Cons(ITmPair::PairTm(a, b), rest) {
             if a is
                 Tm::TNil {
-                    if b is Tm::TNil { same_walk(fuel - 1u32, rest) } else { False }
+                    if b is
+                        Tm::TNil { same_walk(fuel - 1u32, rest) }
+                        _ { False }
                 }
                 Tm::TCons(a0, a1) {
                     if b is
@@ -31,33 +33,47 @@ fn same_walk(fuel: U32, work: List[ITmPair]): Bool {
                                 Cons(ITmPair::PairTm(a0, b0), Cons(ITmPair::PairTm(a1, b1), rest))
                             )
                         }
-                        else { False }
+                        _ { False }
                 }
                 Tm::Var(a0) {
-                    if b is Tm::Var(b0) { both(a0 == b0, same_walk(fuel - 1u32, rest)) } else { False }
+                    if b is
+                        Tm::Var(b0) { both(a0 == b0, same_walk(fuel - 1u32, rest)) }
+                        _ { False }
                 }
                 Tm::Const(a0) {
-                    if b is Tm::Const(b0) { both(a0 == b0, same_walk(fuel - 1u32, rest)) } else { False }
+                    if b is
+                        Tm::Const(b0) { both(a0 == b0, same_walk(fuel - 1u32, rest)) }
+                        _ { False }
                 }
                 Tm::Ty(a0) {
-                    if b is Tm::Ty(b0) { both(a0 == b0, same_walk(fuel - 1u32, rest)) } else { False }
+                    if b is
+                        Tm::Ty(b0) { both(a0 == b0, same_walk(fuel - 1u32, rest)) }
+                        _ { False }
                 }
                 Tm::PropTy {
-                    if b is Tm::PropTy { same_walk(fuel - 1u32, rest) } else { False }
+                    if b is
+                        Tm::PropTy { same_walk(fuel - 1u32, rest) }
+                        _ { False }
                 }
                 Tm::Ind(a0, a1) {
                     if b is
                         Tm::Ind(b0, b1) {
-                            both(a0 == b0, same_walk(fuel - 1u32, Cons(ITmPair::PairTm(a1, b1), rest)))
+                            both(
+                                a0 == b0,
+                                same_walk(fuel - 1u32, Cons(ITmPair::PairTm(a1, b1), rest))
+                            )
                         }
-                        else { False }
+                        _ { False }
                 }
                 Tm::Ctor(a0, a1, a2) {
                     if b is
                         Tm::Ctor(b0, b1, b2) {
-                            both(both(a0 == b0, a1 == b1), same_walk(fuel - 1u32, Cons(ITmPair::PairTm(a2, b2), rest)))
+                            both(
+                                both(a0 == b0, a1 == b1),
+                                same_walk(fuel - 1u32, Cons(ITmPair::PairTm(a2, b2), rest))
+                            )
                         }
-                        else { False }
+                        _ { False }
                 }
                 Tm::Pi(_, a1, a2) {
                     if b is
@@ -67,7 +83,7 @@ fn same_walk(fuel: U32, work: List[ITmPair]): Bool {
                                 Cons(ITmPair::PairTm(a1, b1), Cons(ITmPair::PairTm(a2, b2), rest))
                             )
                         }
-                        else { False }
+                        _ { False }
                 }
                 Tm::Lam(_, a1, a2) {
                     if b is
@@ -77,7 +93,7 @@ fn same_walk(fuel: U32, work: List[ITmPair]): Bool {
                                 Cons(ITmPair::PairTm(a1, b1), Cons(ITmPair::PairTm(a2, b2), rest))
                             )
                         }
-                        else { False }
+                        _ { False }
                 }
                 Tm::App(a0, a1) {
                     if b is
@@ -87,7 +103,7 @@ fn same_walk(fuel: U32, work: List[ITmPair]): Bool {
                                 Cons(ITmPair::PairTm(a0, b0), Cons(ITmPair::PairTm(a1, b1), rest))
                             )
                         }
-                        else { False }
+                        _ { False }
                 }
                 Tm::Match(a0, a1) {
                     if b is
@@ -97,20 +113,28 @@ fn same_walk(fuel: U32, work: List[ITmPair]): Bool {
                                 Cons(ITmPair::PairTm(a0, b0), Cons(ITmPair::PairTm(a1, b1), rest))
                             )
                         }
-                        else { False }
+                        _ { False }
                 }
                 Tm::TBrNil {
-                    if b is Tm::TBrNil { same_walk(fuel - 1u32, rest) } else { False }
+                    if b is
+                        Tm::TBrNil { same_walk(fuel - 1u32, rest) }
+                        _ { False }
                 }
                 Tm::TBrCons(a0, a1, a2, a3) {
                     if b is
                         Tm::TBrCons(b0, b1, b2, b3) {
-                            both(both(a0 == b0, a1 == b1), same_walk(
-                                fuel - 1u32,
-                                Cons(ITmPair::PairTm(a2, b2), Cons(ITmPair::PairTm(a3, b3), rest))
-                            ))
+                            both(
+                                both(a0 == b0, a1 == b1),
+                                same_walk(
+                                    fuel - 1u32,
+                                    Cons(
+                                        ITmPair::PairTm(a2, b2),
+                                        Cons(ITmPair::PairTm(a3, b3), rest)
+                                    )
+                                )
+                            )
                         }
-                        else { False }
+                        _ { False }
                 }
                 Tm::Eq(a0, a1) {
                     if b is
@@ -120,14 +144,14 @@ fn same_walk(fuel: U32, work: List[ITmPair]): Bool {
                                 Cons(ITmPair::PairTm(a0, b0), Cons(ITmPair::PairTm(a1, b1), rest))
                             )
                         }
-                        else { False }
+                        _ { False }
                 }
                 Tm::ReflTm(a0) {
                     if b is
                         Tm::ReflTm(b0) {
                             same_walk(fuel - 1u32, Cons(ITmPair::PairTm(a0, b0), rest))
                         }
-                        else { False }
+                        _ { False }
                 }
                 Tm::J(a0, a1, a2, a3, a4, a5) {
                     if b is
@@ -152,15 +176,14 @@ fn same_walk(fuel: U32, work: List[ITmPair]): Bool {
                                 )
                             )
                         }
-                        else { False }
+                        _ { False }
                 }
                 Tm::NatLit(a0) {
-                    if b is Tm::NatLit(b0) { both(a0 == b0, same_walk(fuel - 1u32, rest)) }
-                    else { False }
+                    if b is
+                        Tm::NatLit(b0) { both(a0 == b0, same_walk(fuel - 1u32, rest)) }
+                        _ { False }
                 }
         }
 }
 
-pub fn same_tm(fuel: U32, a: Tm, b: Tm): Bool {
-    same_walk(fuel, Cons(ITmPair::PairTm(a, b), Nil))
-}
+pub fn same_tm(fuel: U32, a: Tm, b: Tm): Bool { same_walk(fuel, Cons(ITmPair::PairTm(a, b), Nil)) }

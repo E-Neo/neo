@@ -1,23 +1,29 @@
-use super::types::FnInfo
-use super::types::FnList
-use super::types::TerminationError
-use super::types::TerminationFailure
-use super::types::Tm
-use super::termination_graph::sccs
-use super::termination_rels::IEnvEntry
-use super::termination_rels::IRel
-use super::termination_rels::IZeroGuard
-use super::termination_rels::env_at
-use super::termination_rels::env_is_nonzero
-use super::termination_rels::env_mark_nonzero
-use super::termination_rels::env_push
-use super::termination_rels::field_rels
-use super::termination_rels::fresh
-use super::termination_rels::init_env
-use super::termination_rels::rel_at
-use super::termination_rels::size_of
-use super::termination_rels::unknown_rels
-use super::termination_rels::zero_guard
+use super::{
+    termination_graph::sccs
+    termination_rels::{
+        IEnvEntry
+        IRel
+        IZeroGuard
+        env_at
+        env_is_nonzero
+        env_mark_nonzero
+        env_push
+        field_rels
+        fresh
+        init_env
+        rel_at
+        size_of
+        unknown_rels
+        zero_guard
+    }
+    types::{
+        FnInfo
+        FnList
+        TerminationError
+        TerminationFailure
+        Tm
+    }
+}
 
 pub enum ITermEdge { TEdge(String, String, List[IRel]) }
 
@@ -47,7 +53,9 @@ fn find_arity(fuel: U32, name: String, fns: FnList): U32 {
     if fuel == 0u32 {
         0u32
     } else if find_info(fuel - 1u32, name, fns) is
-        Some(FnInfo::FnData(_, arity, _)) { arity }
+        Some(FnInfo::FnData(_, arity, _)) {
+            arity
+        }
         None { 0u32 }
 }
 
@@ -55,28 +63,28 @@ fn split_call(fuel: U32, tm: Tm, names: List[String], acc: Tm): ICallHead {
     if fuel == 0u32 {
         ICallHead::COther
     } else if tm is
-        Tm::App(f, a) { split_call(fuel - 1u32, f, names, Tm::TCons(a, acc)) }
+        Tm::App(f, a) {
+            split_call(fuel - 1u32, f, names, Tm::TCons(a, acc))
+        }
         Tm::Const(name) {
             if name_in(name, names) { ICallHead::CHead(name, acc) } else { ICallHead::COther }
         }
-        else { ICallHead::COther }
+        _ { ICallHead::COther }
 }
 
 fn arg_count_go(fuel: U32, args: Tm, count: U32): U32 {
-    if fuel == 0u32 { count } else if args is
-        Tm::TCons(_, tail) { arg_count_go(fuel - 1u32, tail, count + 1u32) }
-        else { count }
+    if fuel == 0u32 {
+        count
+    } else if args is
+        Tm::TCons(_, tail) {
+            arg_count_go(fuel - 1u32, tail, count + 1u32)
+        }
+        _ { count }
 }
 
 fn arg_count(fuel: U32, args: Tm): U32 { arg_count_go(fuel, args, 0u32) }
 
-fn arg_rels(
-    fuel: U32,
-    arity: U32,
-    env: List[IEnvEntry],
-    index: U32,
-    args: Tm
-): List[IRel] {
+fn arg_rels(fuel: U32, arity: U32, env: List[IEnvEntry], index: U32, args: Tm): List[IRel] {
     if fuel == 0u32 {
         Nil
     } else if args is
@@ -87,22 +95,16 @@ fn arg_rels(
                 arg_rels(fuel - 1u32, arity, env, index + 1u32, tail)
             )
         }
-        else { Nil }
+        _ { Nil }
 }
 
-fn push_fields(
-    fuel: U32,
-    count: U32,
-    fields: List[IRel],
-    env: List[IEnvEntry]
-): List[IEnvEntry] {
-    if fuel == 0u32 { env } else if count == 0u32 { env } else {
-        push_fields(
-            fuel - 1u32,
-            count - 1u32,
-            fields,
-            Cons(IEnvEntry::Env(fields, False), env)
-        )
+fn push_fields(fuel: U32, count: U32, fields: List[IRel], env: List[IEnvEntry]): List[IEnvEntry] {
+    if fuel == 0u32 {
+        env
+    } else if count == 0u32 {
+        env
+    } else {
+        push_fields(fuel - 1u32, count - 1u32, fields, Cons(IEnvEntry::Env(fields, False), env))
     }
 }
 
@@ -116,18 +118,16 @@ fn check_list(
     args: Tm,
     edges: List[ITermEdge]
 ): Result[List[ITermEdge], TerminationError] {
-    if fuel == 0u32 {
-        Err(TerminationError::TooDeep)
-    } else if args is
+    if fuel == 0u32 { Err(TerminationError::TooDeep) } else if args is
         Tm::TNil { Ok(edges) }
         Tm::TCons(head, tail) {
             if check_calls(fuel - 1u32, arity, env, names, fns, caller, head, edges) is
-                Err(e) { Err(e) }
-                Ok(edges1) {
-                    check_list(fuel - 1u32, arity, env, names, fns, caller, tail, edges1)
+                Err(e) {
+                    Err(e)
                 }
+                Ok(edges1) { check_list(fuel - 1u32, arity, env, names, fns, caller, tail, edges1) }
         }
-        else { Ok(edges) }
+        _ { Ok(edges) }
 }
 
 fn check_branches(
@@ -142,9 +142,7 @@ fn check_branches(
     branches: Tm,
     edges: List[ITermEdge]
 ): Result[List[ITermEdge], TerminationError] {
-    if fuel == 0u32 {
-        Err(TerminationError::TooDeep)
-    } else if branches is
+    if fuel == 0u32 { Err(TerminationError::TooDeep) } else if branches is
         Tm::TBrNil { Ok(edges) }
         Tm::TBrCons(tag, binders, body, rest) {
             let inner1 = push_fields(fuel - 1u32, binders, fields, env)
@@ -158,7 +156,9 @@ fn check_branches(
                 }
                 IZeroGuard::ZNone { inner1 }
             if check_calls(fuel - 1u32, arity, inner, names, fns, caller, body, edges) is
-                Err(e) { Err(e) }
+                Err(e) {
+                    Err(e)
+                }
                 Ok(edges1) {
                     check_branches(
                         fuel - 1u32,
@@ -174,7 +174,7 @@ fn check_branches(
                     )
                 }
         }
-        else { Ok(edges) }
+        _ { Ok(edges) }
 }
 
 fn add_edge(
@@ -182,9 +182,7 @@ fn add_edge(
     caller: String,
     callee: String,
     rels: List[IRel]
-): List[ITermEdge] {
-    Cons(ITermEdge::TEdge(caller, callee, rels), edges)
-}
+): List[ITermEdge] { Cons(ITermEdge::TEdge(caller, callee, rels), edges) }
 
 fn check_calls(
     fuel: U32,
@@ -222,8 +220,19 @@ fn check_calls(
                 ICallHead::COther {
                     if tm is
                         Tm::App(f, a) {
-                            if check_calls(fuel - 1u32, arity, env, names, fns, caller, f, edges) is
-                                Err(e) { Err(e) }
+                            if check_calls(
+                                fuel - 1u32,
+                                arity,
+                                env,
+                                names,
+                                fns,
+                                caller,
+                                f,
+                                edges
+                            ) is
+                                Err(e) {
+                                    Err(e)
+                                }
                                 Ok(edges1) {
                                     check_calls(
                                         fuel - 1u32,
@@ -237,7 +246,7 @@ fn check_calls(
                                     )
                                 }
                         }
-                        else { Ok(edges) }
+                        _ { Ok(edges) }
                 }
         }
         Tm::Const(name) {
@@ -252,9 +261,7 @@ fn check_calls(
             }
         }
         Tm::TCons(_, _) { check_list(fuel - 1u32, arity, env, names, fns, caller, tm, edges) }
-        Tm::Ind(_, args) {
-            check_list(fuel - 1u32, arity, env, names, fns, caller, args, edges)
-        }
+        Tm::Ind(_, args) { check_list(fuel - 1u32, arity, env, names, fns, caller, args, edges) }
         Tm::Ctor(_, _, args) {
             check_list(fuel - 1u32, arity, env, names, fns, caller, args, edges)
         }
@@ -292,7 +299,9 @@ fn check_calls(
         }
         Tm::Match(scrut, branches) {
             if check_calls(fuel - 1u32, arity, env, names, fns, caller, scrut, edges) is
-                Err(e) { Err(e) }
+                Err(e) {
+                    Err(e)
+                }
                 Ok(edges1) {
                     let scrut_rels = size_of(fuel - 1u32, arity, scrut, env)
                     let fields = field_rels(scrut_rels)
@@ -314,7 +323,9 @@ fn check_calls(
         Tm::TBrCons(_, binders, body, rest) {
             let inner = push_fields(fuel - 1u32, binders, unknown_rels(arity), env)
             if check_calls(fuel - 1u32, arity, inner, names, fns, caller, body, edges) is
-                Err(e) { Err(e) }
+                Err(e) {
+                    Err(e)
+                }
                 Ok(edges1) {
                     check_calls(fuel - 1u32, arity, env, names, fns, caller, rest, edges1)
                 }
@@ -322,19 +333,28 @@ fn check_calls(
         Tm::Eq(lhs, rhs) {
             if check_calls(fuel - 1u32, arity, env, names, fns, caller, lhs, edges) is
                 Err(e) { Err(e) }
-                Ok(edges1) {
-                    check_calls(fuel - 1u32, arity, env, names, fns, caller, rhs, edges1)
-                }
+                Ok(edges1) { check_calls(fuel - 1u32, arity, env, names, fns, caller, rhs, edges1) }
         }
-        Tm::ReflTm(value) {
-            check_calls(fuel - 1u32, arity, env, names, fns, caller, value, edges)
-        }
+        Tm::ReflTm(value) { check_calls(fuel - 1u32, arity, env, names, fns, caller, value, edges) }
         Tm::J(a, b, c, d, e, f) {
             if check_calls(fuel - 1u32, arity, env, names, fns, caller, a, edges) is
-                Err(err) { Err(err) }
+                Err(err) {
+                    Err(err)
+                }
                 Ok(edges1) {
-                    if check_calls(fuel - 1u32, arity, env, names, fns, caller, b, edges1) is
-                        Err(err) { Err(err) }
+                    if check_calls(
+                        fuel - 1u32,
+                        arity,
+                        env,
+                        names,
+                        fns,
+                        caller,
+                        b,
+                        edges1
+                    ) is
+                        Err(err) {
+                            Err(err)
+                        }
                         Ok(edges2) {
                             if check_calls(
                                 fuel - 1u32,
@@ -346,7 +366,9 @@ fn check_calls(
                                 c,
                                 edges2
                             ) is
-                                Err(err) { Err(err) }
+                                Err(err) {
+                                    Err(err)
+                                }
                                 Ok(edges3) {
                                     if check_calls(
                                         fuel - 1u32,
@@ -358,7 +380,9 @@ fn check_calls(
                                         d,
                                         edges3
                                     ) is
-                                        Err(err) { Err(err) }
+                                        Err(err) {
+                                            Err(err)
+                                        }
                                         Ok(edges4) {
                                             if check_calls(
                                                 fuel - 1u32,
@@ -370,7 +394,9 @@ fn check_calls(
                                                 e,
                                                 edges4
                                             ) is
-                                                Err(err) { Err(err) }
+                                                Err(err) {
+                                                    Err(err)
+                                                }
                                                 Ok(edges5) {
                                                     check_calls(
                                                         fuel - 1u32,
@@ -388,7 +414,7 @@ fn check_calls(
                         }
                 }
         }
-        else { Ok(edges) }
+        _ { Ok(edges) }
 }
 
 fn collect_edges(
@@ -398,9 +424,7 @@ fn collect_edges(
     fns: FnList,
     edges: List[ITermEdge]
 ): Result[List[ITermEdge], TerminationError] {
-    if fuel == 0u32 {
-        Err(TerminationError::TooDeep)
-    } else if todo is
+    if fuel == 0u32 { Err(TerminationError::TooDeep) } else if todo is
         Nil { Ok(edges) }
         Cons(name, rest) {
             if find_info(fuel - 1u32, name, fns) is
@@ -417,18 +441,16 @@ fn collect_edges(
                         body,
                         edges
                     ) is
-                        Err(e) { Err(e) }
-                        Ok(edges1) {
-                            collect_edges(fuel - 1u32, group, rest, fns, edges1)
+                        Err(e) {
+                            Err(e)
                         }
+                        Ok(edges1) { collect_edges(fuel - 1u32, group, rest, fns, edges1) }
                 }
         }
 }
 
 fn min_arity(fuel: U32, names: List[String], fns: FnList): U32 {
-    if fuel == 0u32 {
-        1000000u32
-    } else if names is
+    if fuel == 0u32 { 1000000u32 } else if names is
         Nil { 1000000u32 }
         Cons(name, rest) {
             let arity = find_arity(fuel - 1u32, name, fns)
@@ -438,16 +460,14 @@ fn min_arity(fuel: U32, names: List[String], fns: FnList): U32 {
 }
 
 fn all_known(fuel: U32, edges: List[ITermEdge], k: U32): Bool {
-    if fuel == 0u32 {
-        False
-    } else if edges is
+    if fuel == 0u32 { False } else if edges is
         Nil { True }
         Cons(edge, rest) {
             if edge is
                 ITermEdge::TEdge(_, _, rels) {
                     if rel_at(1000000u32, rels, k) is
                         IRel::RUnknown { False }
-                        else { all_known(fuel - 1u32, rest, k) }
+                        _ { all_known(fuel - 1u32, rest, k) }
                 }
         }
 }
@@ -459,9 +479,7 @@ fn equal_successors(
     k: U32,
     acc: List[String]
 ): List[String] {
-    if fuel == 0u32 {
-        acc
-    } else if edges is
+    if fuel == 0u32 { acc } else if edges is
         Nil { acc }
         Cons(edge, rest) {
             if edge is
@@ -469,17 +487,9 @@ fn equal_successors(
                     if caller == current {
                         if rel_at(1000000u32, rels, k) is
                             IRel::REqual {
-                                equal_successors(
-                                    fuel - 1u32,
-                                    current,
-                                    rest,
-                                    k,
-                                    Cons(callee, acc)
-                                )
+                                equal_successors(fuel - 1u32, current, rest, k, Cons(callee, acc))
                             }
-                            else {
-                                equal_successors(fuel - 1u32, current, rest, k, acc)
-                            }
+                            _ { equal_successors(fuel - 1u32, current, rest, k, acc) }
                     } else {
                         equal_successors(fuel - 1u32, current, rest, k, acc)
                     }
@@ -495,9 +505,7 @@ fn equal_reach(
     k: U32,
     visited: List[String]
 ): Bool {
-    if fuel == 0u32 {
-        False
-    } else if pending is
+    if fuel == 0u32 { False } else if pending is
         Nil { False }
         Cons(current, rest) {
             if current == target {
@@ -506,42 +514,26 @@ fn equal_reach(
                 equal_reach(fuel - 1u32, rest, target, edges, k, visited)
             } else {
                 let next = equal_successors(fuel - 1u32, current, edges, k, rest)
-                equal_reach(
-                    fuel - 1u32,
-                    next,
-                    target,
-                    edges,
-                    k,
-                    Cons(current, visited)
-                )
+                equal_reach(fuel - 1u32, next, target, edges, k, Cons(current, visited))
             }
         }
 }
 
 fn has_equal_cycle(fuel: U32, edges: List[ITermEdge], k: U32): Bool {
-    if fuel == 0u32 {
-        False
-    } else if edges is
+    if fuel == 0u32 { False } else if edges is
         Nil { False }
         Cons(edge, rest) {
             if edge is
                 ITermEdge::TEdge(caller, callee, rels) {
                     if rel_at(1000000u32, rels, k) is
                         IRel::REqual {
-                            if equal_reach(
-                                1000000u32,
-                                Cons(callee, Nil),
-                                caller,
-                                edges,
-                                k,
-                                Nil
-                            ) {
+                            if equal_reach(1000000u32, Cons(callee, Nil), caller, edges, k, Nil) {
                                 True
                             } else {
                                 has_equal_cycle(fuel - 1u32, rest, k)
                             }
                         }
-                        else { has_equal_cycle(fuel - 1u32, rest, k) }
+                        _ { has_equal_cycle(fuel - 1u32, rest, k) }
                 }
         }
 }
@@ -571,7 +563,9 @@ fn check_group(fuel: U32, names: List[String], fns: FnList): Result[Unit, Termin
     if fuel == 0u32 {
         Err(TerminationError::TooDeep)
     } else if collect_edges(fuel - 1u32, names, names, fns, Nil) is
-        Err(e) { Err(e) }
+        Err(e) {
+            Err(e)
+        }
         Ok(edges) {
             if edges is
                 Nil { Ok(Unit) }
@@ -600,10 +594,14 @@ fn check_groups(
     if fuel == 0u32 {
         Err(TerminationFailure::TFail("", TerminationError::TooDeep))
     } else if groups is
-        Nil { Ok(Unit) }
+        Nil {
+            Ok(Unit)
+        }
         Cons(group, rest) {
             if check_group(fuel - 1u32, group, fns) is
-                Err(e) { Err(TerminationFailure::TFail(first_group_name(groups), e)) }
+                Err(e) {
+                    Err(TerminationFailure::TFail(first_group_name(groups), e))
+                }
                 Ok(Unit) { check_groups(fuel - 1u32, rest, fns) }
         }
 }
