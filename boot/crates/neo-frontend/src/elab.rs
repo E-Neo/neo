@@ -3906,10 +3906,10 @@ fn validate_anon_rows_boot(
         return Ok(());
     };
     for row in rows {
-        if let Pattern::Ctor(name, subpats, span) = &row.pats[0] {
-            if name == "_" {
-                validate_anon_ctor_types(globals, ctx, info, params, subpats.len(), *span)?;
-            }
+        if let Pattern::Ctor(name, subpats, span) = &row.pats[0]
+            && name == "_"
+        {
+            validate_anon_ctor_types(globals, ctx, info, params, subpats.len(), *span)?;
         }
     }
     Ok(())
