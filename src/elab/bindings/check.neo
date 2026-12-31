@@ -560,6 +560,18 @@ pub fn elab_check_inner(
             Surf::SParen(_, inner) {
                 elab_check(fuel - 1u32, globals, ctors, ctx, names, own, inner, expected)
             }
+            Surf::SNeg(_, inner) {
+                elab::dump::elab_neg_check(
+                    fuel - 1u32,
+                    globals,
+                    ctors,
+                    ctx,
+                    names,
+                    own,
+                    inner,
+                    expected
+                )
+            }
             Surf::SAssert(span, lhs, rhs) {
                 elab_check(
                     fuel - 1u32,
@@ -614,9 +626,15 @@ pub fn elab_check_inner(
                     } else {
                         Err(ElabError::Unsupported)
                     }
-                } else {
-                    Err(ElabError::Unsupported)
-                }
+                } else if expected is
+                    core::Val::VInd(name, _) {
+                        Err(
+                            ElabError::Message(
+                                "numeric literal cannot have type `".concat(name).concat("`")
+                            )
+                        )
+                    }
+                    _ { Err(ElabError::Unsupported) }
             }
             Surf::SNumU32(_, n) {
                 if expected_is_u32(expected) {
@@ -633,6 +651,20 @@ pub fn elab_check_inner(
                         expected
                     )
                 }
+            }
+            Surf::SFloat(span, raw) {
+                let expected_name: String = if expected is
+                    core::Val::VInd(name, _) {
+                        if name == "F32" { "F32" } else if name == "F64" { "F64" } else { "" }
+                    }
+                    _ { "" }
+                if elab::float_lit::elab_float(raw, expected_name) is
+                    Err(e) { Err(e) }
+                    Ok(tm) {
+                        if elab::check_term(span, globals, ctx, names, tm, expected) is
+                            Err(e) { Err(e) }
+                            Ok(Unit) { Ok(tm) }
+                    }
             }
             Surf::SFnLam(_, binders, body) {
                 elab::expr::elab_lam_check(

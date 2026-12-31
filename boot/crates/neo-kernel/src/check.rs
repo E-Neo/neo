@@ -1290,6 +1290,8 @@ pub fn check(globals: &Globals, ctx: &mut Ctx, tm: &RcTm, expected: &V) -> Resul
 pub fn prim_result_ty(globals: &Globals, op: PrimOp) -> Result<V> {
     match op.result() {
         PrimRet::U32 => Ok(vprimty(PrimTy::U32)),
+        PrimRet::F32 => Ok(vprimty(PrimTy::F32)),
+        PrimRet::F64 => Ok(vprimty(PrimTy::F64)),
         PrimRet::Str => Ok(vprimty(PrimTy::String)),
         PrimRet::Bytes => Ok(vprimty(PrimTy::Bytes)),
         PrimRet::Unit => Ok(vind("Unit", Vec::new())),

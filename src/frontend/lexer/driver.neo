@@ -21,6 +21,10 @@ use super::{
         marker_end
         number_step
     }
+    numbers::{
+        NumScan
+        scan_number
+    }
     super::position::Span
 }
 
@@ -175,15 +179,62 @@ pub fn lex_full(
                         } else if is_ident_start(byte) {
                             lex_full(k, bytes, pos, paren, bracket, acc, State::Ident(pos))
                         } else if is_digit(byte) {
-                            lex_full(
-                                k,
-                                bytes,
-                                pos + 1u32,
-                                paren,
-                                bracket,
-                                acc,
-                                State::Number(byte - 48u32, pos)
-                            )
+                            if scan_number(100000u32, bytes, pos) is
+                                Err(e) { Err(at(pos, e)) }
+                                Ok(scan) {
+                                    if scan is
+                                        NumScan::NInt(value, end) {
+                                            lex_full(
+                                                k,
+                                                bytes,
+                                                end,
+                                                paren,
+                                                bracket,
+                                                Cons(
+                                                    Lexeme::Lex(
+                                                        Token::TkNum(value),
+                                                        Span::SByte(pos, end)
+                                                    ),
+                                                    acc
+                                                ),
+                                                State::Normal
+                                            )
+                                        }
+                                        NumScan::NU32(value, end) {
+                                            lex_full(
+                                                k,
+                                                bytes,
+                                                end,
+                                                paren,
+                                                bracket,
+                                                Cons(
+                                                    Lexeme::Lex(
+                                                        Token::TkNumU32(value),
+                                                        Span::SByte(pos, end)
+                                                    ),
+                                                    acc
+                                                ),
+                                                State::Normal
+                                            )
+                                        }
+                                        NumScan::NFloat(text, end) {
+                                            lex_full(
+                                                k,
+                                                bytes,
+                                                end,
+                                                paren,
+                                                bracket,
+                                                Cons(
+                                                    Lexeme::Lex(
+                                                        Token::TkFloat(text),
+                                                        Span::SByte(pos, end)
+                                                    ),
+                                                    acc
+                                                ),
+                                                State::Normal
+                                            )
+                                        }
+                                }
                         } else {
                             if lex_punct(
                                 bytes,

@@ -7,16 +7,26 @@ pub type RcTm = Rc<Tm>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrimTy {
     U32,
+    F32,
+    F64,
     String,
     Bytes,
 }
 
 impl PrimTy {
-    pub const ALL: [PrimTy; 3] = [PrimTy::U32, PrimTy::String, PrimTy::Bytes];
+    pub const ALL: [PrimTy; 5] = [
+        PrimTy::U32,
+        PrimTy::F32,
+        PrimTy::F64,
+        PrimTy::String,
+        PrimTy::Bytes,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             PrimTy::U32 => "U32",
+            PrimTy::F32 => "F32",
+            PrimTy::F64 => "F64",
             PrimTy::String => "String",
             PrimTy::Bytes => "Bytes",
         }
@@ -33,6 +43,8 @@ impl PrimTy {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PrimLit {
     U32(u32),
+    F32(u32),
+    F64(u64),
     Str(Rc<[u8]>),
     Bytes(Rc<[u8]>),
 }
@@ -41,6 +53,8 @@ impl PrimLit {
     pub fn ty(&self) -> PrimTy {
         match self {
             PrimLit::U32(_) => PrimTy::U32,
+            PrimLit::F32(_) => PrimTy::F32,
+            PrimLit::F64(_) => PrimTy::F64,
             PrimLit::Str(_) => PrimTy::String,
             PrimLit::Bytes(_) => PrimTy::Bytes,
         }
@@ -49,6 +63,8 @@ impl PrimLit {
     pub fn show(&self) -> String {
         match self {
             PrimLit::U32(n) => n.to_string(),
+            PrimLit::F32(bits) => format!("f32:{:08x}", bits),
+            PrimLit::F64(bits) => format!("f64:{:016x}", bits),
             PrimLit::Str(bytes) => format!("\"{}\"", escape_bytes(bytes, true)),
             PrimLit::Bytes(bytes) => format!("b\"{}\"", escape_bytes(bytes, false)),
         }
@@ -76,6 +92,8 @@ fn escape_bytes(bytes: &[u8], printable: bool) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PrimOutcome {
     U32(u32),
+    F32(u32),
+    F64(u64),
     Bool(bool),
     Bytes(Rc<[u8]>),
 }
@@ -84,6 +102,8 @@ pub enum PrimOutcome {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrimRet {
     U32,
+    F32,
+    F64,
     Bool,
     Str,
     Bytes,
@@ -142,9 +162,45 @@ pub enum PrimOp {
     RegionBegin,
     RegionPersist,
     RegionScratch,
+    F32Add,
+    F32Sub,
+    F32Mul,
+    F32Div,
+    F32Rem,
+    F32Neg,
+    F32Lt,
+    F32Le,
+    F32Gt,
+    F32Ge,
+    F32Eq,
+    F32Ne,
+    F64Add,
+    F64Sub,
+    F64Mul,
+    F64Div,
+    F64Rem,
+    F64Neg,
+    F64Lt,
+    F64Le,
+    F64Gt,
+    F64Ge,
+    F64Eq,
+    F64Ne,
+    F32FromU32,
+    F32Bits,
+    F32ToF64,
+    F64FromU32,
+    F64ToF32,
+    F64Hi,
+    F64Lo,
 }
 
 const U32_BINARY: [PrimTy; 2] = [PrimTy::U32, PrimTy::U32];
+const F32_UNARY: [PrimTy; 1] = [PrimTy::F32];
+const F32_BINARY: [PrimTy; 2] = [PrimTy::F32, PrimTy::F32];
+const F64_UNARY: [PrimTy; 1] = [PrimTy::F64];
+const F64_BINARY: [PrimTy; 2] = [PrimTy::F64, PrimTy::F64];
+
 const EMPTY_DOMAINS: [PrimTy; 0] = [];
 const U32_UNARY: [PrimTy; 1] = [PrimTy::U32];
 const STR_UNARY: [PrimTy; 1] = [PrimTy::String];
@@ -156,7 +212,7 @@ const BYTES_SLICE: [PrimTy; 3] = [PrimTy::Bytes, PrimTy::U32, PrimTy::U32];
 const BYTES_GET: [PrimTy; 2] = [PrimTy::Bytes, PrimTy::U32];
 
 impl PrimOp {
-    pub const ALL: [PrimOp; 48] = [
+    pub const ALL: [PrimOp; 79] = [
         PrimOp::Add,
         PrimOp::Sub,
         PrimOp::Mul,
@@ -205,6 +261,37 @@ impl PrimOp {
         PrimOp::RegionBegin,
         PrimOp::RegionPersist,
         PrimOp::RegionScratch,
+        PrimOp::F32Add,
+        PrimOp::F32Sub,
+        PrimOp::F32Mul,
+        PrimOp::F32Div,
+        PrimOp::F32Rem,
+        PrimOp::F32Neg,
+        PrimOp::F32Lt,
+        PrimOp::F32Le,
+        PrimOp::F32Gt,
+        PrimOp::F32Ge,
+        PrimOp::F32Eq,
+        PrimOp::F32Ne,
+        PrimOp::F64Add,
+        PrimOp::F64Sub,
+        PrimOp::F64Mul,
+        PrimOp::F64Div,
+        PrimOp::F64Rem,
+        PrimOp::F64Neg,
+        PrimOp::F64Lt,
+        PrimOp::F64Le,
+        PrimOp::F64Gt,
+        PrimOp::F64Ge,
+        PrimOp::F64Eq,
+        PrimOp::F64Ne,
+        PrimOp::F32FromU32,
+        PrimOp::F32Bits,
+        PrimOp::F32ToF64,
+        PrimOp::F64FromU32,
+        PrimOp::F64ToF32,
+        PrimOp::F64Hi,
+        PrimOp::F64Lo,
     ];
 
     pub fn name(self) -> &'static str {
@@ -257,6 +344,37 @@ impl PrimOp {
             PrimOp::RegionBegin => "region_begin",
             PrimOp::RegionPersist => "region_persist",
             PrimOp::RegionScratch => "region_scratch",
+            PrimOp::F32Add => "f32_add",
+            PrimOp::F32Sub => "f32_sub",
+            PrimOp::F32Mul => "f32_mul",
+            PrimOp::F32Div => "f32_div",
+            PrimOp::F32Rem => "f32_rem",
+            PrimOp::F32Neg => "f32_neg",
+            PrimOp::F32Lt => "f32_lt",
+            PrimOp::F32Le => "f32_le",
+            PrimOp::F32Gt => "f32_gt",
+            PrimOp::F32Ge => "f32_ge",
+            PrimOp::F32Eq => "f32_eq",
+            PrimOp::F32Ne => "f32_ne",
+            PrimOp::F64Add => "f64_add",
+            PrimOp::F64Sub => "f64_sub",
+            PrimOp::F64Mul => "f64_mul",
+            PrimOp::F64Div => "f64_div",
+            PrimOp::F64Rem => "f64_rem",
+            PrimOp::F64Neg => "f64_neg",
+            PrimOp::F64Lt => "f64_lt",
+            PrimOp::F64Le => "f64_le",
+            PrimOp::F64Gt => "f64_gt",
+            PrimOp::F64Ge => "f64_ge",
+            PrimOp::F64Eq => "f64_eq",
+            PrimOp::F64Ne => "f64_ne",
+            PrimOp::F32FromU32 => "f32_from_u32",
+            PrimOp::F32Bits => "f32_bits",
+            PrimOp::F32ToF64 => "f32_to_f64",
+            PrimOp::F64FromU32 => "f64_from_u32",
+            PrimOp::F64ToF32 => "f64_to_f32",
+            PrimOp::F64Hi => "f64_hi",
+            PrimOp::F64Lo => "f64_lo",
         }
     }
 
@@ -275,7 +393,16 @@ impl PrimOp {
     pub fn is_compiler_intrinsic(self) -> bool {
         matches!(
             self,
-            PrimOp::RegionBegin | PrimOp::RegionPersist | PrimOp::RegionScratch
+            PrimOp::RegionBegin
+                | PrimOp::RegionPersist
+                | PrimOp::RegionScratch
+                | PrimOp::F32FromU32
+                | PrimOp::F32Bits
+                | PrimOp::F32ToF64
+                | PrimOp::F64FromU32
+                | PrimOp::F64ToF32
+                | PrimOp::F64Hi
+                | PrimOp::F64Lo
         )
     }
 
@@ -318,6 +445,27 @@ impl PrimOp {
             PrimOp::BytesGet => &BYTES_GET,
             PrimOp::StrFromBytes | PrimOp::BytesUtf8Check => &BYTES_UNARY,
             PrimOp::BytesFromU32 => &U32_UNARY,
+            PrimOp::F32Add | PrimOp::F32Sub | PrimOp::F32Mul | PrimOp::F32Div | PrimOp::F32Rem => {
+                &F32_BINARY
+            }
+            PrimOp::F32Lt
+            | PrimOp::F32Le
+            | PrimOp::F32Gt
+            | PrimOp::F32Ge
+            | PrimOp::F32Eq
+            | PrimOp::F32Ne => &F32_BINARY,
+            PrimOp::F32Neg | PrimOp::F32Bits | PrimOp::F32ToF64 => &F32_UNARY,
+            PrimOp::F64Add | PrimOp::F64Sub | PrimOp::F64Mul | PrimOp::F64Div | PrimOp::F64Rem => {
+                &F64_BINARY
+            }
+            PrimOp::F64Lt
+            | PrimOp::F64Le
+            | PrimOp::F64Gt
+            | PrimOp::F64Ge
+            | PrimOp::F64Eq
+            | PrimOp::F64Ne => &F64_BINARY,
+            PrimOp::F64Neg | PrimOp::F64Hi | PrimOp::F64Lo | PrimOp::F64ToF32 => &F64_UNARY,
+            PrimOp::F32FromU32 | PrimOp::F64FromU32 => &U32_UNARY,
             _ => &U32_BINARY,
         }
     }
@@ -345,6 +493,35 @@ impl PrimOp {
             | PrimOp::BytesSlice
             | PrimOp::BytesConcat
             | PrimOp::BytesFromU32 => PrimRet::Bytes,
+            PrimOp::F32Lt
+            | PrimOp::F32Le
+            | PrimOp::F32Gt
+            | PrimOp::F32Ge
+            | PrimOp::F32Eq
+            | PrimOp::F32Ne => PrimRet::Bool,
+            PrimOp::F64Lt
+            | PrimOp::F64Le
+            | PrimOp::F64Gt
+            | PrimOp::F64Ge
+            | PrimOp::F64Eq
+            | PrimOp::F64Ne => PrimRet::Bool,
+            PrimOp::F32Add
+            | PrimOp::F32Sub
+            | PrimOp::F32Mul
+            | PrimOp::F32Div
+            | PrimOp::F32Rem
+            | PrimOp::F32Neg
+            | PrimOp::F32FromU32
+            | PrimOp::F64ToF32 => PrimRet::F32,
+            PrimOp::F64Add
+            | PrimOp::F64Sub
+            | PrimOp::F64Mul
+            | PrimOp::F64Div
+            | PrimOp::F64Rem
+            | PrimOp::F64Neg
+            | PrimOp::F64FromU32
+            | PrimOp::F32ToF64 => PrimRet::F64,
+            PrimOp::F32Bits | PrimOp::F64Hi | PrimOp::F64Lo => PrimRet::U32,
             _ => PrimRet::U32,
         }
     }
@@ -366,7 +543,7 @@ impl PrimOp {
     /// amounts use their low five bits. String and byte slices clamp their
     /// bounds to the value length, and `bytes_get` returns `0` out of bounds.
     pub fn apply(self, args: &[PrimLit]) -> PrimOutcome {
-        use PrimOutcome::{Bool, Bytes, U32};
+        use PrimOutcome::{Bool, Bytes, F32, F64, U32};
         let x = arg_word(args, 0);
         let y = arg_word(args, 1);
         let z = arg_word(args, 2);
@@ -415,6 +592,59 @@ impl PrimOp {
                 U32(utf8_error(arg_bytes(args, 0)).map_or(0, |i| i as u32 + 1))
             }
             PrimOp::BytesFromU32 => Bytes(Rc::from([x as u8])),
+            PrimOp::F32Add => F32((f32::from_bits(x) + f32::from_bits(y)).to_bits()),
+            PrimOp::F32Sub => F32((f32::from_bits(x) - f32::from_bits(y)).to_bits()),
+            PrimOp::F32Mul => F32((f32::from_bits(x) * f32::from_bits(y)).to_bits()),
+            PrimOp::F32Div => F32((f32::from_bits(x) / f32::from_bits(y)).to_bits()),
+            PrimOp::F32Rem => F32((f32::from_bits(x) % f32::from_bits(y)).to_bits()),
+            PrimOp::F32Neg => F32((-f32::from_bits(x)).to_bits()),
+            PrimOp::F32Lt => Bool(f32::from_bits(x) < f32::from_bits(y)),
+            PrimOp::F32Le => Bool(f32::from_bits(x) <= f32::from_bits(y)),
+            PrimOp::F32Gt => Bool(f32::from_bits(x) > f32::from_bits(y)),
+            PrimOp::F32Ge => Bool(f32::from_bits(x) >= f32::from_bits(y)),
+            PrimOp::F32Eq => Bool(f32::from_bits(x) == f32::from_bits(y)),
+            PrimOp::F32Ne => Bool(f32::from_bits(x) != f32::from_bits(y)),
+            PrimOp::F32FromU32 => F32((x as f32).to_bits()),
+            PrimOp::F32Bits => U32(x),
+            PrimOp::F32ToF64 => F64((f32::from_bits(x) as f64).to_bits()),
+            PrimOp::F64Add => {
+                F64((f64::from_bits(arg_f64(args, 0)) + f64::from_bits(arg_f64(args, 1))).to_bits())
+            }
+            PrimOp::F64Sub => {
+                F64((f64::from_bits(arg_f64(args, 0)) - f64::from_bits(arg_f64(args, 1))).to_bits())
+            }
+            PrimOp::F64Mul => {
+                F64((f64::from_bits(arg_f64(args, 0)) * f64::from_bits(arg_f64(args, 1))).to_bits())
+            }
+            PrimOp::F64Div => {
+                F64((f64::from_bits(arg_f64(args, 0)) / f64::from_bits(arg_f64(args, 1))).to_bits())
+            }
+            PrimOp::F64Rem => {
+                F64((f64::from_bits(arg_f64(args, 0)) % f64::from_bits(arg_f64(args, 1))).to_bits())
+            }
+            PrimOp::F64Neg => F64((-f64::from_bits(arg_f64(args, 0))).to_bits()),
+            PrimOp::F64Lt => {
+                Bool(f64::from_bits(arg_f64(args, 0)) < f64::from_bits(arg_f64(args, 1)))
+            }
+            PrimOp::F64Le => {
+                Bool(f64::from_bits(arg_f64(args, 0)) <= f64::from_bits(arg_f64(args, 1)))
+            }
+            PrimOp::F64Gt => {
+                Bool(f64::from_bits(arg_f64(args, 0)) > f64::from_bits(arg_f64(args, 1)))
+            }
+            PrimOp::F64Ge => {
+                Bool(f64::from_bits(arg_f64(args, 0)) >= f64::from_bits(arg_f64(args, 1)))
+            }
+            PrimOp::F64Eq => {
+                Bool(f64::from_bits(arg_f64(args, 0)) == f64::from_bits(arg_f64(args, 1)))
+            }
+            PrimOp::F64Ne => {
+                Bool(f64::from_bits(arg_f64(args, 0)) != f64::from_bits(arg_f64(args, 1)))
+            }
+            PrimOp::F64FromU32 => F64((x as f64).to_bits()),
+            PrimOp::F64ToF32 => F32((f64::from_bits(arg_f64(args, 0)) as f32).to_bits()),
+            PrimOp::F64Hi => U32((arg_f64(args, 0) >> 32) as u32),
+            PrimOp::F64Lo => U32((arg_f64(args, 0) & 0xffff_ffff) as u32),
             PrimOp::VecFromList
             | PrimOp::VecLength
             | PrimOp::VecGet
@@ -436,7 +666,14 @@ impl PrimOp {
 
 fn arg_word(args: &[PrimLit], i: usize) -> u32 {
     match args.get(i) {
-        Some(PrimLit::U32(n)) => *n,
+        Some(PrimLit::U32(n) | PrimLit::F32(n)) => *n,
+        _ => 0,
+    }
+}
+
+fn arg_f64(args: &[PrimLit], i: usize) -> u64 {
+    match args.get(i) {
+        Some(PrimLit::F64(n)) => *n,
         _ => 0,
     }
 }

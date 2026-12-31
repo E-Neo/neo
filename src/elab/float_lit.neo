@@ -1,0 +1,243 @@
+// Rust-style decimal float literal parsing into IEEE-754 bit patterns.
+use super::{
+    ElabError
+    super::kernel::core
+}
+
+pub enum FloatBits { FB(U32, U32) }
+
+enum MantState { MS(F64, U32, U32) }
+enum ExpState { ES(Bool, U32, U32) }
+
+pub fn float_suffix(raw: String): U32 {
+    let n = raw.length()
+    if n >= 3u32 {
+        let tail = raw.slice(n - 3u32, n)
+        if tail == "f32" { 1u32 } else if tail == "f64" { 2u32 } else { 0u32 }
+    } else {
+        0u32
+    }
+}
+
+fn strip_suffix(raw: String): String {
+    let kind = float_suffix(raw)
+    if kind == 0u32 { raw } else { raw.slice(0u32, raw.length() - 3u32) }
+}
+
+fn parse_mant(
+    fuel: U32,
+    bytes: Bytes,
+    pos: U32,
+    end: U32,
+    sig: F64,
+    frac: U32,
+    after_dot: Bool
+): MantState {
+    if fuel == 0u32 {
+        MantState::MS(sig, frac, pos)
+    } else if pos >= end {
+        MantState::MS(sig, frac, pos)
+    } else {
+        let b = bytes.get(pos)
+        if b >= 48u32 {
+            if b <= 57u32 {
+                let ten: F64 = f64_from_u32(10u32)
+                let next: F64 = (sig * ten) + f64_from_u32(b - 48u32)
+                let next_frac: U32 = if after_dot { frac + 1u32 } else { frac }
+                parse_mant(fuel - 1u32, bytes, pos + 1u32, end, next, next_frac, after_dot)
+            } else if b == 101u32 {
+                MantState::MS(sig, frac, pos)
+            } else if b == 69u32 {
+                MantState::MS(sig, frac, pos)
+            } else {
+                parse_mant(fuel - 1u32, bytes, pos + 1u32, end, sig, frac, after_dot)
+            }
+        } else if b == 46u32 {
+            parse_mant(fuel - 1u32, bytes, pos + 1u32, end, sig, frac, True)
+        } else {
+            parse_mant(fuel - 1u32, bytes, pos + 1u32, end, sig, frac, after_dot)
+        }
+    }
+}
+
+fn parse_exp(
+    fuel: U32,
+    bytes: Bytes,
+    pos: U32,
+    end: U32,
+    neg: Bool,
+    mag: U32,
+    started: Bool
+): ExpState {
+    if fuel == 0u32 {
+        ExpState::ES(neg, mag, pos)
+    } else if pos >= end {
+        ExpState::ES(neg, mag, pos)
+    } else {
+        let b = bytes.get(pos)
+        if b == 45u32 {
+            if started {
+                ExpState::ES(neg, mag, pos)
+            } else {
+                parse_exp(fuel - 1u32, bytes, pos + 1u32, end, True, mag, started)
+            }
+        } else if b == 43u32 {
+            if started {
+                ExpState::ES(neg, mag, pos)
+            } else {
+                parse_exp(fuel - 1u32, bytes, pos + 1u32, end, neg, mag, started)
+            }
+        } else if b >= 48u32 {
+            if b <= 57u32 {
+                let next_mag: U32 = if mag >= 1000u32 { 1000u32 } else { mag * 10u32 + (b - 48u32) }
+                parse_exp(fuel - 1u32, bytes, pos + 1u32, end, neg, next_mag, True)
+            } else {
+                ExpState::ES(neg, mag, pos)
+            }
+        } else if b == 95u32 {
+            parse_exp(fuel - 1u32, bytes, pos + 1u32, end, neg, mag, started)
+        } else {
+            ExpState::ES(neg, mag, pos)
+        }
+    }
+}
+
+fn scale_val(fuel: U32, value: F64, neg: Bool, mag: U32): F64 {
+    if fuel == 0u32 {
+        value
+    } else if mag == 0u32 {
+        value
+    } else {
+        let ten: F64 = f64_from_u32(10u32)
+        if neg {
+            scale_val(fuel - 1u32, value / ten, neg, mag - 1u32)
+        } else {
+            scale_val(fuel - 1u32, value * ten, neg, mag - 1u32)
+        }
+    }
+}
+
+fn exp_mag_of(state: ExpState): U32 {
+    if state is
+        ExpState::ES(_, m, _) { m }
+        _ { 0u32 }
+}
+
+fn exp_neg_of(state: ExpState): Bool {
+    if state is
+        ExpState::ES(n, _, _) { n }
+        _ { False }
+}
+
+pub fn parse_float_bits(raw: String, width: U32): FloatBits {
+    let body = strip_suffix(raw)
+    let bytes = body.to_bytes()
+    let end = bytes.length()
+    let negative: Bool = if end > 0u32 { bytes.get(0u32) == 45u32 } else { False }
+    let start: U32 = if negative { 1u32 } else { 0u32 }
+    let zero: F64 = f64_from_u32(0u32)
+    let mant = parse_mant(100000u32, bytes, start, end, zero, 0u32, False)
+    if mant is
+        MantState::MS(sig0, frac, pos) {
+            let exp_pos = if pos < end {
+                if bytes.get(pos) == 101u32 {
+                    pos + 1u32
+                } else if bytes.get(pos) == 69u32 {
+                    pos + 1u32
+                } else {
+                    pos
+                }
+            } else {
+                pos
+            }
+            let es = parse_exp(100000u32, bytes, exp_pos, end, False, 0u32, False)
+            let exp_neg = exp_neg_of(es)
+            let exp_mag = exp_mag_of(es)
+            let scaled = if exp_neg {
+                scale_val(100000u32, sig0, True, frac + exp_mag)
+            } else if exp_mag > frac {
+                scale_val(100000u32, sig0, False, exp_mag - frac)
+            } else {
+                scale_val(100000u32, sig0, True, frac - exp_mag)
+            }
+            if width == 1u32 {
+                let narrow: F32 = f64_to_f32(scaled)
+                let raw_bits = f32_bits(narrow)
+                if negative {
+                    FloatBits::FB(raw_bits ^ 2147483648u32, 0u32)
+                } else {
+                    FloatBits::FB(raw_bits, 0u32)
+                }
+            } else {
+                let lo = f64_lo(scaled)
+                let hi0 = f64_hi(scaled)
+                if negative {
+                    FloatBits::FB(lo, hi0 ^ 2147483648u32)
+                } else {
+                    FloatBits::FB(lo, hi0)
+                }
+            }
+        }
+        _ { FloatBits::FB(0u32, 0u32) }
+}
+
+fn bits_term(bits: FloatBits, width: U32): Result[core::Tm, ElabError] {
+    if bits is
+        FloatBits::FB(lo, hi) {
+            if width == 1u32 {
+                if lo == 2139095040u32 {
+                    Err(ElabError::Message("float literal is out of range for `F32`"))
+                } else if lo == 4286578688u32 {
+                    Err(ElabError::Message("float literal is out of range for `F32`"))
+                } else {
+                    Ok(core::Tm::Ctor("F32", lo, core::Tm::TNil))
+                }
+            } else if hi == 2146435072u32 {
+                Err(ElabError::Message("float literal is out of range for `F64`"))
+            } else if hi == 4286578688u32 {
+                Err(ElabError::Message("float literal is out of range for `F64`"))
+            } else {
+                Ok(
+                    core::Tm::Ctor(
+                        "F64",
+                        hi,
+                        core::Tm::TCons(core::Tm::Ctor("U32", lo, core::Tm::TNil), core::Tm::TNil)
+                    )
+                )
+            }
+        }
+        _ { Err(ElabError::Unsupported) }
+}
+
+pub fn elab_float(raw: String, expected: String): Result[core::Tm, ElabError] {
+    let suffix = float_suffix(raw)
+    if suffix == 1u32 {
+        if expected == "" {
+            bits_term(parse_float_bits(raw, 1u32), 1u32)
+        } else if expected == "F32" {
+            bits_term(parse_float_bits(raw, 1u32), 1u32)
+        } else {
+            Err(
+                ElabError::Message(
+                    "float literal suffix `f32` does not match type `".concat(expected).concat("`")
+                )
+            )
+        }
+    } else if suffix == 2u32 {
+        if expected == "" {
+            bits_term(parse_float_bits(raw, 2u32), 2u32)
+        } else if expected == "F64" {
+            bits_term(parse_float_bits(raw, 2u32), 2u32)
+        } else {
+            Err(
+                ElabError::Message(
+                    "float literal suffix `f64` does not match type `".concat(expected).concat("`")
+                )
+            )
+        }
+    } else if expected == "F32" {
+        bits_term(parse_float_bits(raw, 1u32), 1u32)
+    } else {
+        bits_term(parse_float_bits(raw, 2u32), 2u32)
+    }
+}

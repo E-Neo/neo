@@ -1358,12 +1358,15 @@ impl Tree<'_> {
                 Err(err) => Err(Error::at(*span, err.message)),
             },
             Expr::Numeral(..)
+            | Expr::Float(..)
             | Expr::Str(..)
             | Expr::Bytes(..)
             | Expr::Type(..)
             | Expr::Prop(..) => Ok(()),
             Expr::Refl(_) => Ok(()),
-            Expr::Borrow { inner, .. } => self.resolve_expr(module, locals, inner, deps),
+            Expr::Borrow { inner, .. } | Expr::Neg(inner, _) => {
+                self.resolve_expr(module, locals, inner, deps)
+            }
             Expr::Index { base, index, .. } => {
                 self.resolve_expr(module, locals, base, deps)?;
                 self.resolve_expr(module, locals, index, deps)

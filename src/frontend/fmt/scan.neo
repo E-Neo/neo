@@ -149,27 +149,99 @@ fn string_end(fuel: U32, bytes: Bytes, index: U32): Result[U32, String] {
     }
 }
 
-fn number_end(fuel: U32, bytes: Bytes, index: U32): U32 {
+fn boundary_end(bytes: Bytes, end: U32): Bool {
+    if end >= bytes.length() {
+        True
+    } else if is_ident_continue(bytes.get(end)) {
+        False
+    } else {
+        True
+    }
+}
+
+fn suffix_kind(bytes: Bytes, index: U32): Bool {
+    if index + 3u32 > bytes.length() {
+        False
+    } else {
+        let end = index + 3u32
+        if boundary_end(bytes, end) {
+            let word = bytes.slice(index, end)
+            if word == b"u32" { True } else if word == b"f32" { True } else { word == b"f64" }
+        } else {
+            False
+        }
+    }
+}
+
+fn digits_underscore_end(fuel: U32, bytes: Bytes, index: U32): U32 {
     if fuel == 0u32 {
         index
     } else if index >= bytes.length() {
         index
     } else if is_digit(bytes.get(index)) {
-        number_end(fuel - 1u32, bytes, index + 1u32)
-    } else if index + 3u32 <= bytes.length() {
-        if bytes.slice(index, index + 3u32) == b"u32" {
-            if index + 3u32 == bytes.length() {
-                index + 3u32
-            } else if is_ident_continue(bytes.get(index + 3u32)) {
-                index
-            } else {
-                index + 3u32
-            }
-        } else {
-            index
-        }
+        digits_underscore_end(fuel - 1u32, bytes, index + 1u32)
+    } else if bytes.get(index) == 95u32 {
+        digits_underscore_end(fuel - 1u32, bytes, index + 1u32)
     } else {
         index
+    }
+}
+
+fn number_end(fuel: U32, bytes: Bytes, start: U32): U32 {
+    if fuel == 0u32 {
+        start
+    } else {
+        let after_digits = digits_underscore_end(fuel - 1u32, bytes, start)
+        let after_dot: U32 = if after_digits < bytes.length() {
+            if bytes.get(after_digits) == 46u32 {
+                let next = if after_digits + 1u32 < bytes.length() {
+                    bytes.get(after_digits + 1u32)
+                } else {
+                    0u32
+                }
+                if after_digits + 1u32 >= bytes.length() {
+                    after_digits + 1u32
+                } else if next == 46u32 {
+                    after_digits
+                } else if next == 95u32 {
+                    after_digits
+                } else if is_ident_start(next) {
+                    after_digits
+                } else {
+                    digits_underscore_end(fuel - 1u32, bytes, after_digits + 1u32)
+                }
+            } else {
+                after_digits
+            }
+        } else {
+            after_digits
+        }
+        let after_exp: U32 = if after_dot < bytes.length() {
+            let b = bytes.get(after_dot)
+            if b == 101u32 or b == 69u32 {
+                let after_e = after_dot + 1u32
+                if after_e < bytes.length() {
+                    let s = bytes.get(after_e)
+                    let dig_start = if s == 43u32 or s == 45u32 { after_e + 1u32 } else { after_e }
+                    if dig_start < bytes.length() {
+                        if is_digit(bytes.get(dig_start)) {
+                            digits_underscore_end(fuel - 1u32, bytes, dig_start)
+                        } else {
+                            after_e
+                        }
+                    } else {
+                        after_e
+                    }
+                } else {
+                    after_e
+                }
+            } else {
+                after_dot
+            }
+        } else {
+            after_dot
+        }
+        if suffix_kind(bytes, after_exp) { after_exp + 3u32 } else { after_exp }
     }
 }
 
@@ -349,7 +421,7 @@ fn scan_chunk(
                     }
             }
         } else if is_digit(byte) {
-            let end = number_end(100000u32, bytes, pos + 1u32)
+            let end = number_end(100000u32, bytes, pos)
             if slice_text(bytes, pos, end) is
                 Err(e) { Err(e) }
                 Ok(text) {

@@ -1,0 +1,265 @@
+// Numeric literal scanning: Rust-style decimal integers and floats.
+use super::{
+    LexError
+    core::{
+        is_digit
+        is_ident_continue
+        is_ident_start
+    }
+}
+
+pub enum NumScan {
+    NInt(U32, U32)
+    NU32(U32, U32)
+    NFloat(String, U32)
+}
+
+fn skip_digits(fuel: U32, bytes: Bytes, pos: U32): U32 {
+    if fuel == 0u32 {
+        pos
+    } else if pos >= bytes.length() {
+        pos
+    } else {
+        let b = bytes.get(pos)
+        if is_digit(b) {
+            skip_digits(fuel - 1u32, bytes, pos + 1u32)
+        } else if b == 95u32 {
+            skip_digits(fuel - 1u32, bytes, pos + 1u32)
+        } else {
+            pos
+        }
+    }
+}
+
+fn starts_at(bytes: Bytes, pos: U32, a: U32, b: U32, c: U32): Bool {
+    if pos + 3u32 > bytes.length() {
+        False
+    } else if bytes.get(pos) == a {
+        if bytes.get(pos + 1u32) == b { bytes.get(pos + 2u32) == c } else { False }
+    } else {
+        False
+    }
+}
+
+fn suffix_boundary(bytes: Bytes, end: U32): Bool {
+    if end >= bytes.length() {
+        True
+    } else if is_ident_continue(bytes.get(end)) {
+        False
+    } else {
+        True
+    }
+}
+
+fn scan_exp(fuel: U32, bytes: Bytes, pos: U32): Result[U32, LexError] {
+    if fuel == 0u32 {
+        Err(LexError::BadNumber)
+    } else if pos >= bytes.length() {
+        Err(LexError::BadNumber)
+    } else {
+        let b = bytes.get(pos)
+        let after_sign: U32 = if b == 43u32 {
+            pos + 1u32
+        } else if b == 45u32 {
+            pos + 1u32
+        } else {
+            pos
+        }
+        if after_sign >= bytes.length() {
+            Err(LexError::BadNumber)
+        } else if is_digit(bytes.get(after_sign)) {
+            Ok(skip_digits(fuel - 1u32, bytes, after_sign + 1u32))
+        } else {
+            Err(LexError::BadNumber)
+        }
+    }
+}
+
+fn parse_digits(fuel: U32, bytes: Bytes, pos: U32, end: U32, acc: U32): Result[U32, LexError] {
+    if fuel == 0u32 {
+        Err(LexError::BadNumber)
+    } else if pos >= end {
+        Ok(acc)
+    } else {
+        let b = bytes.get(pos)
+        if b == 95u32 {
+            parse_digits(fuel - 1u32, bytes, pos + 1u32, end, acc)
+        } else if is_digit(b) {
+            let digit = b - 48u32
+            if acc > 429496729u32 {
+                Err(LexError::BadNumber)
+            } else if acc == 429496729u32 {
+                if digit > 5u32 {
+                    Err(LexError::BadNumber)
+                } else {
+                    parse_digits(fuel - 1u32, bytes, pos + 1u32, end, acc * 10u32 + digit)
+                }
+            } else {
+                parse_digits(fuel - 1u32, bytes, pos + 1u32, end, acc * 10u32 + digit)
+            }
+        } else {
+            Err(LexError::BadNumber)
+        }
+    }
+}
+
+enum ScanPos { SP(U32, Bool) }
+
+fn scan_tail(fuel: U32, bytes: Bytes, pos: U32, is_float: Bool): Result[ScanPos, LexError] {
+    if fuel == 0u32 {
+        Err(LexError::BadNumber)
+    } else if pos >= bytes.length() {
+        Ok(ScanPos::SP(pos, is_float))
+    } else {
+        let b = bytes.get(pos)
+        if b == 101u32 {
+            if scan_exp(fuel - 1u32, bytes, pos + 1u32) is
+                Err(e) { Err(e) }
+                Ok(next) { Ok(ScanPos::SP(next, True)) }
+        } else if b == 69u32 {
+            if scan_exp(fuel - 1u32, bytes, pos + 1u32) is
+                Err(e) { Err(e) }
+                Ok(next) { Ok(ScanPos::SP(next, True)) }
+        } else {
+            Ok(ScanPos::SP(pos, is_float))
+        }
+    }
+}
+
+pub fn scan_number(fuel: U32, bytes: Bytes, start: U32): Result[NumScan, LexError] {
+    let after_int = skip_digits(fuel - 1u32, bytes, start + 1u32)
+    let tail = if after_int < bytes.length() {
+        if bytes.get(after_int) == 46u32 {
+            let dot_ok: Bool = if after_int + 1u32 >= bytes.length() {
+                True
+            } else {
+                let n = bytes.get(after_int + 1u32)
+                if n == 46u32 {
+                    False
+                } else if n == 95u32 {
+                    False
+                } else if is_ident_start(n) {
+                    False
+                } else {
+                    True
+                }
+            }
+            if dot_ok {
+                ScanPos::SP(skip_digits(fuel - 1u32, bytes, after_int + 1u32), True)
+            } else {
+                ScanPos::SP(after_int, False)
+            }
+        } else {
+            ScanPos::SP(after_int, False)
+        }
+    } else {
+        ScanPos::SP(after_int, False)
+    }
+    if tail is
+        ScanPos::SP(pos0, float0) {
+            if scan_tail(fuel - 1u32, bytes, pos0, float0) is
+                Err(e) { Err(e) }
+                Ok(done) {
+                    if done is
+                        ScanPos::SP(pos, is_float) { finish_scan(bytes, start, pos, is_float) }
+                        _ { Err(LexError::BadNumber) }
+                }
+        }
+        _ { Err(LexError::BadNumber) }
+}
+
+fn underscore_ok(fuel: U32, bytes: Bytes, start: U32, end: U32, pos: U32): Bool {
+    if fuel == 0u32 {
+        False
+    } else if pos >= end {
+        True
+    } else if bytes.get(pos) == 95u32 {
+        if pos == start {
+            False
+        } else if pos + 1u32 >= end {
+            False
+        } else if is_digit(bytes.get(pos - 1u32)) {
+            if is_digit(bytes.get(pos + 1u32)) {
+                underscore_ok(fuel - 1u32, bytes, start, end, pos + 1u32)
+            } else {
+                False
+            }
+        } else {
+            False
+        }
+    } else {
+        underscore_ok(fuel - 1u32, bytes, start, end, pos + 1u32)
+    }
+}
+
+fn finish_scan(bytes: Bytes, start: U32, pos: U32, is_float: Bool): Result[NumScan, LexError] {
+    if underscore_ok(100000u32, bytes, start, pos, start) {
+        finish_scan_suffix(bytes, start, pos, is_float)
+    } else {
+        Err(LexError::BadNumber)
+    }
+}
+
+fn finish_scan_suffix(
+    bytes: Bytes,
+    start: U32,
+    pos: U32,
+    is_float: Bool
+): Result[NumScan, LexError] {
+    if pos + 3u32 <= bytes.length() {
+        if starts_at(bytes, pos, 117u32, 51u32, 50u32) {
+            if suffix_boundary(bytes, pos + 3u32) {
+                if is_float {
+                    Err(LexError::BadNumber)
+                } else {
+                    if parse_digits(100000u32, bytes, start, pos, 0u32) is
+                        Ok(value) {
+                            Ok(NumScan::NU32(value, pos + 3u32))
+                        }
+                        Err(e) { Err(e) }
+                }
+            } else {
+                finish_number_any(bytes, start, pos, is_float)
+            }
+        } else if starts_at(bytes, pos, 102u32, 51u32, 50u32) {
+            if suffix_boundary(bytes, pos + 3u32) {
+                as_float_token(bytes, start, pos + 3u32)
+            } else {
+                finish_number_any(bytes, start, pos, is_float)
+            }
+        } else if starts_at(bytes, pos, 102u32, 54u32, 52u32) {
+            if suffix_boundary(bytes, pos + 3u32) {
+                as_float_token(bytes, start, pos + 3u32)
+            } else {
+                finish_number_any(bytes, start, pos, is_float)
+            }
+        } else {
+            finish_number_any(bytes, start, pos, is_float)
+        }
+    } else {
+        finish_number_any(bytes, start, pos, is_float)
+    }
+}
+
+fn as_float_token(bytes: Bytes, start: U32, end: U32): Result[NumScan, LexError] {
+    if bytes.slice(start, end).to_str() is
+        Ok(text) { Ok(NumScan::NFloat(text, end)) }
+        Err(_) { Err(LexError::BadUtf8) }
+}
+
+fn finish_integer(bytes: Bytes, start: U32, end: U32): Result[NumScan, LexError] {
+    if parse_digits(100000u32, bytes, start, end, 0u32) is
+        Ok(value) {
+            Ok(NumScan::NInt(value, end))
+        }
+        Err(e) { Err(e) }
+}
+
+fn finish_number_any(
+    bytes: Bytes,
+    start: U32,
+    end: U32,
+    is_float: Bool
+): Result[NumScan, LexError] {
+    if is_float { as_float_token(bytes, start, end) } else { finish_integer(bytes, start, end) }
+}

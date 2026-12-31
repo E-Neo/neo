@@ -1057,7 +1057,7 @@ impl Parser {
     }
 
     fn parse_mul(&mut self) -> Result<Expr> {
-        let mut lhs = self.parse_app()?;
+        let mut lhs = self.parse_unary()?;
         loop {
             let op = match self.peek().tok {
                 Tok::Star => BinOp::Mul,
@@ -1068,7 +1068,7 @@ impl Parser {
             let span = self.peek().span;
             self.advance();
             self.skip_newlines();
-            let rhs = self.parse_app()?;
+            let rhs = self.parse_unary()?;
             lhs = Expr::BinOp {
                 op,
                 lhs: Box::new(lhs),
@@ -1076,6 +1076,17 @@ impl Parser {
                 span,
             };
         }
+    }
+
+    fn parse_unary(&mut self) -> Result<Expr> {
+        if self.at(&Tok::Minus) {
+            let span = self.peek().span;
+            self.advance();
+            self.skip_newlines();
+            let inner = self.parse_unary()?;
+            return Ok(Expr::Neg(Box::new(inner), span));
+        }
+        self.parse_app()
     }
 
     fn parse_app(&mut self) -> Result<Expr> {
@@ -1268,6 +1279,11 @@ impl Parser {
                 let span = self.peek().span;
                 self.advance();
                 Ok(Expr::Numeral(n, suffix, span))
+            }
+            Tok::Float(text) => {
+                let span = self.peek().span;
+                self.advance();
+                Ok(Expr::Float(text, span))
             }
             Tok::Str(s) => {
                 let span = self.peek().span;

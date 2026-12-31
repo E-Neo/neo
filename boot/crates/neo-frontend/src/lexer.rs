@@ -5,6 +5,7 @@ use neo_common::error::{Error, Result, Span};
 pub enum Tok {
     Ident(String),
     Numeral(u64, Option<NumSuffix>),
+    Float(String),
     Str(Vec<u8>),
     Bytes(Vec<u8>),
     As,
@@ -72,6 +73,31 @@ pub struct Token {
 
 pub fn lex(src: &str) -> Result<Vec<Token>> {
     lex_in_file(src, 0)
+}
+
+/// Scan a decimal digit run that may contain underscores between digits.
+fn scan_digit_run(chars: &[char], i: &mut usize, col: &mut usize, span: Span) -> Result<()> {
+    if *i >= chars.len() || !chars[*i].is_ascii_digit() {
+        return Err(Error::at(span, "invalid numeric literal"));
+    }
+    *i += 1;
+    *col += 1;
+    while *i < chars.len() {
+        if chars[*i].is_ascii_digit() {
+            *i += 1;
+            *col += 1;
+        } else if chars[*i] == '_' {
+            if *i + 1 < chars.len() && chars[*i + 1].is_ascii_digit() {
+                *i += 1;
+                *col += 1;
+            } else {
+                return Err(Error::at(span, "invalid numeric literal"));
+            }
+        } else {
+            break;
+        }
+    }
+    Ok(())
 }
 
 pub fn lex_in_file(src: &str, file: u32) -> Result<Vec<Token>> {
@@ -175,22 +201,52 @@ pub fn lex_in_file(src: &str, file: u32) -> Result<Vec<Token>> {
 
         if c.is_ascii_digit() {
             let start = i;
-            while i < chars.len() && chars[i].is_ascii_digit() {
-                advance(&mut i, &mut line, &mut col);
+            scan_digit_run(&chars, &mut i, &mut col, span)?;
+            let mut is_float = false;
+            if i < chars.len() && chars[i] == '.' {
+                let next = chars.get(i + 1).copied();
+                let dot_ok = match next {
+                    None => true,
+                    Some('.') | Some('_') => false,
+                    Some(n) if n.is_ascii_alphabetic() || n == '_' || n == '\'' => false,
+                    Some(_) => true,
+                };
+                if dot_ok {
+                    advance(&mut i, &mut line, &mut col);
+                    is_float = true;
+                    if i < chars.len() && chars[i].is_ascii_digit() {
+                        scan_digit_run(&chars, &mut i, &mut col, span)?;
+                    } else if i < chars.len() && chars[i] == '_' {
+                        return Err(Error::at(span, "invalid numeric literal"));
+                    }
+                }
             }
-            let text: String = chars[start..i].iter().collect();
-
-            // A `u32` suffix selects the primitive word type. It must not run
-            // into another identifier character, so `1u32x` is a numeral
-            // followed by an identifier.
-            let suffix_end = i + 3;
-            let has_suffix = suffix_end <= chars.len()
-                && chars[i..suffix_end] == ['u', '3', '2']
-                && (suffix_end == chars.len()
-                    || !(chars[suffix_end].is_ascii_alphanumeric()
-                        || chars[suffix_end] == '_'
-                        || chars[suffix_end] == '\''));
-            if has_suffix {
+            if i < chars.len() && (chars[i] == 'e' || chars[i] == 'E') {
+                advance(&mut i, &mut line, &mut col);
+                if i < chars.len() && (chars[i] == '+' || chars[i] == '-') {
+                    advance(&mut i, &mut line, &mut col);
+                }
+                if i >= chars.len() || !chars[i].is_ascii_digit() {
+                    return Err(Error::at(span, "invalid numeric exponent"));
+                }
+                scan_digit_run(&chars, &mut i, &mut col, span)?;
+                is_float = true;
+            }
+            let boundary = |end: usize| {
+                end == chars.len()
+                    || !(chars[end].is_ascii_alphanumeric()
+                        || chars[end] == '_'
+                        || chars[end] == '\'')
+            };
+            let suffix = |word: [char; 3]| -> bool {
+                let end = i + 3;
+                end <= chars.len() && chars[i..end] == word && boundary(end)
+            };
+            if suffix(['u', '3', '2']) {
+                if is_float {
+                    return Err(Error::at(span, "integer suffix on a float literal"));
+                }
+                let text: String = chars[start..i].iter().filter(|c| **c != '_').collect();
                 let n = text
                     .parse::<u32>()
                     .map_err(|_| Error::at(span, "u32 literal is too large"))?;
@@ -203,14 +259,33 @@ pub fn lex_in_file(src: &str, file: u32) -> Result<Vec<Token>> {
                 });
                 continue;
             }
-
-            let n = text
-                .parse::<u64>()
-                .map_err(|_| Error::at(span, "numeric literal is too large"))?;
-            out.push(Token {
-                tok: Tok::Numeral(n, None),
-                span,
-            });
+            if suffix(['f', '3', '2']) || suffix(['f', '6', '4']) {
+                for _ in 0..3 {
+                    advance(&mut i, &mut line, &mut col);
+                }
+                let text: String = chars[start..i].iter().collect();
+                out.push(Token {
+                    tok: Tok::Float(text),
+                    span,
+                });
+                continue;
+            }
+            if is_float {
+                let text: String = chars[start..i].iter().collect();
+                out.push(Token {
+                    tok: Tok::Float(text),
+                    span,
+                });
+            } else {
+                let text: String = chars[start..i].iter().filter(|c| **c != '_').collect();
+                let n = text
+                    .parse::<u64>()
+                    .map_err(|_| Error::at(span, "numeric literal is too large"))?;
+                out.push(Token {
+                    tok: Tok::Numeral(n, None),
+                    span,
+                });
+            }
             continue;
         }
 

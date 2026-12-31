@@ -40,6 +40,43 @@ use super::{
     }
 }
 
+pub fn parse_unary(
+    fuel: Nat,
+    tokens: List[lexer::Lexeme],
+    in_type: Bool
+): Result[Parsed[Surf], ParseError] {
+    if fuel is
+        Zero { Err(ParseError::OutOfFuel) }
+        Succ(k) {
+            if token_code(peek(tokens)) == 22u32 {
+                let minus_span = lexeme_span(peek(tokens))
+                let after_minus = advance(tokens)
+                if skip_newlines(k, after_minus) is
+                    Err(e) { Err(e) }
+                    Ok(next_tokens) {
+                        if parse_unary(k, next_tokens, in_type) is
+                            Err(e) { Err(e) }
+                            Ok(Parsed::P(inner, rest)) {
+                                Ok(
+                                    Parsed::P(
+                                        Surf::SNeg(
+                                            position::span_join(
+                                                minus_span,
+                                                surface::span_of(inner)
+                                            ),
+                                            inner
+                                        ),
+                                        rest
+                                    )
+                                )
+                            }
+                    }
+            } else {
+                parse_app(k, tokens, in_type)
+            }
+        }
+}
+
 pub fn parse_app(
     fuel: Nat,
     tokens: List[lexer::Lexeme],
@@ -445,6 +482,28 @@ pub fn parse_atom(
         Succ(k) {
             if at(tokens, Tag::TAssertEq) {
                 parse_assert_eq(k, tokens)
+            } else if token_code(peek(tokens)) == 22u32 {
+                let after_minus = advance(tokens)
+                if token_code(peek(after_minus)) == 62u32 {
+                    if payload(peek(after_minus)) is
+                        Payload::PFloat(text) {
+                            Ok(
+                                Parsed::P(
+                                    Surf::SFloat(
+                                        position::span_join(
+                                            lexeme_span(peek(tokens)),
+                                            lexeme_span(peek(after_minus))
+                                        ),
+                                        "-".concat(text)
+                                    ),
+                                    advance(after_minus)
+                                )
+                            )
+                        }
+                        _ { Err(ParseError::Unexpected) }
+                } else {
+                    Err(ParseError::Unexpected)
+                }
             } else if at(tokens, Tag::TAmp) {
                 Err(
                     located(
@@ -484,6 +543,17 @@ pub fn parse_atom(
                 if payload(peek(tokens)) is
                     Payload::PNumU32(n) {
                         Ok(Parsed::P(Surf::SNumU32(lexeme_span(peek(tokens)), n), advance(tokens)))
+                    }
+                    _ { Err(ParseError::Unexpected) }
+            } else if token_code(peek(tokens)) == 62u32 {
+                if payload(peek(tokens)) is
+                    Payload::PFloat(text) {
+                        Ok(
+                            Parsed::P(
+                                Surf::SFloat(lexeme_span(peek(tokens)), text),
+                                advance(tokens)
+                            )
+                        )
                     }
                     _ { Err(ParseError::Unexpected) }
             } else if token_code(peek(tokens)) == 3u32 {

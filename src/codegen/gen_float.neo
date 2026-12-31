@@ -1,0 +1,541 @@
+// Wasm lowering for F32/F64 primitive operations and literal cells.
+use super::{
+    Code
+    CtorEntry
+    CtorTable
+    FnEntry
+    FnTable
+    Gen
+    LitEntry
+    LitTable
+    LowerError
+    super::kernel::core
+}
+
+fn i32_const(value: U32): Bytes { codegen::ops::i32_const(value) }
+fn local_get(index: U32): Bytes { codegen::ops::local_get(index) }
+fn local_set(index: U32): Bytes { codegen::ops::local_set(index) }
+fn load_f64(ptr: U32): Bytes { local_get(ptr).concat(b"\x2b\x03\x00") }
+fn store_f64(ptr: U32): Bytes { local_get(ptr).concat(b"\x39\x03\x00") }
+fn reinterpret_f32(): Bytes { b"\xbe" }
+fn reinterpret_i32(): Bytes { b"\xbc" }
+fn alloc_cell8(fuel: U32, ptr: U32): Bytes {
+    i32_const(8u32).concat(codegen::ops::call(codegen::emit::alloc_index())).concat(local_set(ptr))
+}
+fn bool_coerced(op: Bytes, ctors: CtorTable, tag_base: U32): Result[Bytes, LowerError] {
+    if codegen::gen_core::bool_from_flag(ctors, tag_base) is
+        None {
+            Err(LowerError::LErUnsupported)
+        }
+        Some(coerce) { Ok(op.concat(coerce)) }
+}
+
+pub fn is_float_name(name: String): Bool {
+    if name == "f32_add" {
+        True
+    } else if name == "f32_sub" {
+        True
+    } else if name == "f32_mul" {
+        True
+    } else if name == "f32_div" {
+        True
+    } else if name == "f32_rem" {
+        True
+    } else if name == "f32_neg" {
+        True
+    } else if name == "f32_eq" {
+        True
+    } else if name == "f32_ne" {
+        True
+    } else if name == "f32_lt" {
+        True
+    } else if name == "f32_le" {
+        True
+    } else if name == "f32_gt" {
+        True
+    } else if name == "f32_ge" {
+        True
+    } else if name == "f64_add" {
+        True
+    } else if name == "f64_sub" {
+        True
+    } else if name == "f64_mul" {
+        True
+    } else if name == "f64_div" {
+        True
+    } else if name == "f64_rem" {
+        True
+    } else if name == "f64_neg" {
+        True
+    } else if name == "f64_eq" {
+        True
+    } else if name == "f64_ne" {
+        True
+    } else if name == "f64_lt" {
+        True
+    } else if name == "f64_le" {
+        True
+    } else if name == "f64_gt" {
+        True
+    } else if name == "f64_ge" {
+        True
+    } else if name == "f64_from_u32" {
+        True
+    } else if name == "f32_from_u32" {
+        True
+    } else if name == "f64_to_f32" {
+        True
+    } else if name == "f32_to_f64" {
+        True
+    } else if name == "f32_bits" {
+        True
+    } else if name == "f64_hi" {
+        True
+    } else {
+        name == "f64_lo"
+    }
+}
+
+fn f32_bin_byte(name: String): Option[U32] {
+    if name == "f32_add" {
+        Some(146u32)
+    } else if name == "f32_sub" {
+        Some(147u32)
+    } else if name == "f32_mul" {
+        Some(148u32)
+    } else if name == "f32_div" {
+        Some(149u32)
+    } else if name == "f32_eq" {
+        Some(91u32)
+    } else if name == "f32_ne" {
+        Some(92u32)
+    } else if name == "f32_lt" {
+        Some(93u32)
+    } else if name == "f32_gt" {
+        Some(94u32)
+    } else if name == "f32_le" {
+        Some(95u32)
+    } else if name == "f32_ge" {
+        Some(96u32)
+    } else {
+        None
+    }
+}
+
+fn f64_bin_byte(name: String): Option[U32] {
+    if name == "f64_add" {
+        Some(160u32)
+    } else if name == "f64_sub" {
+        Some(161u32)
+    } else if name == "f64_mul" {
+        Some(162u32)
+    } else if name == "f64_div" {
+        Some(163u32)
+    } else if name == "f64_eq" {
+        Some(97u32)
+    } else if name == "f64_ne" {
+        Some(98u32)
+    } else if name == "f64_lt" {
+        Some(99u32)
+    } else if name == "f64_gt" {
+        Some(100u32)
+    } else if name == "f64_le" {
+        Some(101u32)
+    } else if name == "f64_ge" {
+        Some(102u32)
+    } else {
+        None
+    }
+}
+
+fn is_cmp(name: String): Bool {
+    if name == "f32_eq" {
+        True
+    } else if name == "f32_ne" {
+        True
+    } else if name == "f32_lt" {
+        True
+    } else if name == "f32_le" {
+        True
+    } else if name == "f32_gt" {
+        True
+    } else if name == "f32_ge" {
+        True
+    } else if name == "f64_eq" {
+        True
+    } else if name == "f64_ne" {
+        True
+    } else if name == "f64_lt" {
+        True
+    } else if name == "f64_le" {
+        True
+    } else if name == "f64_gt" {
+        True
+    } else {
+        name == "f64_ge"
+    }
+}
+
+fn gen_f32_op(
+    name: String,
+    code: Code,
+    next: U32,
+    ctors: CtorTable,
+    tag_base: U32
+): Result[Gen, LowerError] {
+    let a = next
+    let b = next + 1u32
+    let capture = local_set(b).concat(local_set(a))
+    if name == "f32_neg" {
+        let body = (
+            local_set(a)
+                .concat(local_get(a).concat(reinterpret_f32()))
+                .concat(b"\x8c")
+                .concat(reinterpret_i32())
+        )
+        Ok(
+            Gen::G(
+                codegen::emit::code_append(code, codegen::literals::code_chunk(body)),
+                next + 1u32
+            )
+        )
+    } else if name == "f32_rem" {
+        let body = (
+            capture
+                .concat(local_get(a).concat(reinterpret_f32()))
+                .concat(local_get(a).concat(reinterpret_f32()))
+                .concat(local_get(b).concat(reinterpret_f32()))
+                .concat(b"\x95\x8f")
+                .concat(local_get(b).concat(reinterpret_f32()))
+                .concat(b"\x94")
+                .concat(b"\x93")
+                .concat(reinterpret_i32())
+        )
+        Ok(
+            Gen::G(
+                codegen::emit::code_append(code, codegen::literals::code_chunk(body)),
+                next + 2u32
+            )
+        )
+    } else if f32_bin_byte(name) is
+        Some(opcode) {
+            let body = (
+                capture
+                    .concat(local_get(a).concat(reinterpret_f32()))
+                    .concat(local_get(b).concat(reinterpret_f32()))
+                    .concat(opcode.to_byte())
+            )
+            if is_cmp(name) {
+                if bool_coerced(body, ctors, tag_base) is
+                    Err(e) { Err(e) }
+                    Ok(coerced) {
+                        Ok(
+                            Gen::G(
+                                codegen::emit::code_append(
+                                    code,
+                                    codegen::literals::code_chunk(coerced)
+                                ),
+                                next + 2u32
+                            )
+                        )
+                    }
+            } else {
+                Ok(
+                    Gen::G(
+                        codegen::emit::code_append(
+                            code,
+                            codegen::literals::code_chunk(body.concat(reinterpret_i32()))
+                        ),
+                        next + 2u32
+                    )
+                )
+            }
+        }
+        None { Err(LowerError::LErUnsupported) }
+}
+
+fn gen_f64_op(
+    name: String,
+    code: Code,
+    next: U32,
+    ctors: CtorTable,
+    tag_base: U32
+): Result[Gen, LowerError] {
+    let a = next
+    let b = next + 1u32
+    let result = next + 2u32
+    if name == "f64_neg" {
+        let body = (
+            local_set(a)
+                .concat(alloc_cell8(1000u32, result))
+                .concat(local_get(result))
+                .concat(local_get(a).concat(b"\x2b\x03\x00\x9a"))
+                .concat(b"\x39\x03\x00")
+                .concat(local_get(result))
+        )
+        Ok(
+            Gen::G(
+                codegen::emit::code_append(code, codegen::literals::code_chunk(body)),
+                next + 3u32
+            )
+        )
+    } else if name == "f64_rem" {
+        let body = (
+            local_set(b)
+                .concat(local_set(a))
+                .concat(alloc_cell8(1000u32, result))
+                .concat(local_get(result))
+                .concat(local_get(a).concat(b"\x2b\x03\x00"))
+                .concat(local_get(a).concat(b"\x2b\x03\x00"))
+                .concat(local_get(b).concat(b"\x2b\x03\x00"))
+                .concat(b"\xa3\x9d")
+                .concat(local_get(b).concat(b"\x2b\x03\x00"))
+                .concat(b"\xa2\xa1")
+                .concat(b"\x39\x03\x00")
+                .concat(local_get(result))
+        )
+        Ok(
+            Gen::G(
+                codegen::emit::code_append(code, codegen::literals::code_chunk(body)),
+                next + 3u32
+            )
+        )
+    } else if f64_bin_byte(name) is
+        Some(opcode) {
+            if is_cmp(name) {
+                let body = (
+                    local_set(b)
+                        .concat(local_set(a))
+                        .concat(local_get(a).concat(b"\x2b\x03\x00"))
+                        .concat(local_get(b).concat(b"\x2b\x03\x00"))
+                        .concat(opcode.to_byte())
+                )
+                if bool_coerced(body, ctors, tag_base) is
+                    Err(e) { Err(e) }
+                    Ok(coerced) {
+                        Ok(
+                            Gen::G(
+                                codegen::emit::code_append(
+                                    code,
+                                    codegen::literals::code_chunk(coerced)
+                                ),
+                                next + 2u32
+                            )
+                        )
+                    }
+            } else {
+                let body = (
+                    local_set(b)
+                        .concat(local_set(a))
+                        .concat(alloc_cell8(1000u32, result))
+                        .concat(local_get(result))
+                        .concat(local_get(a).concat(b"\x2b\x03\x00"))
+                        .concat(local_get(b).concat(b"\x2b\x03\x00"))
+                        .concat(opcode.to_byte())
+                        .concat(b"\x39\x03\x00")
+                        .concat(local_get(result))
+                )
+                Ok(
+                    Gen::G(
+                        codegen::emit::code_append(code, codegen::literals::code_chunk(body)),
+                        next + 3u32
+                    )
+                )
+            }
+        }
+        None { Err(LowerError::LErUnsupported) }
+}
+
+fn gen_helper(name: String, code: Code, next: U32): Result[Gen, LowerError] {
+    let a = next
+    let b = next + 1u32
+    if name == "f64_from_u32" {
+        let body = (
+            local_set(a)
+                .concat(alloc_cell8(1000u32, b))
+                .concat(local_get(b))
+                .concat(local_get(a).concat(b"\xb8"))
+                .concat(b"\x39\x03\x00")
+                .concat(local_get(b))
+        )
+        Ok(
+            Gen::G(
+                codegen::emit::code_append(code, codegen::literals::code_chunk(body)),
+                next + 2u32
+            )
+        )
+    } else if name == "f32_from_u32" {
+        let body = local_set(a).concat(local_get(a).concat(b"\xb3\xbc"))
+        Ok(
+            Gen::G(
+                codegen::emit::code_append(code, codegen::literals::code_chunk(body)),
+                next + 1u32
+            )
+        )
+    } else if name == "f64_to_f32" {
+        let body = local_set(a).concat(local_get(a).concat(b"\x2b\x03\x00\xb6\xbc"))
+        Ok(
+            Gen::G(
+                codegen::emit::code_append(code, codegen::literals::code_chunk(body)),
+                next + 1u32
+            )
+        )
+    } else if name == "f32_to_f64" {
+        let body = (
+            local_set(a)
+                .concat(alloc_cell8(1000u32, b))
+                .concat(local_get(b))
+                .concat(local_get(a).concat(b"\xbe\xbb"))
+                .concat(b"\x39\x03\x00")
+                .concat(local_get(b))
+        )
+        Ok(
+            Gen::G(
+                codegen::emit::code_append(code, codegen::literals::code_chunk(body)),
+                next + 2u32
+            )
+        )
+    } else if name == "f32_bits" {
+        Ok(Gen::G(code, next))
+    } else if name == "f64_hi" {
+        Ok(
+            Gen::G(
+                codegen::emit::code_append(code, codegen::literals::code_chunk(b"\x28\x02\x04")),
+                next + 1u32
+            )
+        )
+    } else if name == "f64_lo" {
+        Ok(
+            Gen::G(
+                codegen::emit::code_append(code, codegen::literals::code_chunk(b"\x28\x02\x00")),
+                next + 1u32
+            )
+        )
+    } else {
+        Err(LowerError::LErUnsupported)
+    }
+}
+
+pub fn gen_float(
+    fuel: U32,
+    name: String,
+    args: List[core::Tm],
+    ctors: CtorTable,
+    entries: FnTable,
+    lits: LitTable,
+    tag_base: U32,
+    env: List[U32],
+    next: U32
+): Result[Gen, LowerError] {
+    if fuel == 0u32 {
+        Err(LowerError::LErOutOfFuel)
+    } else {
+        if codegen::gen_core::gen_args(
+            fuel - 1u32,
+            args,
+            ctors,
+            entries,
+            lits,
+            tag_base,
+            env,
+            next
+        ) is
+            Err(e) {
+                Err(e)
+            }
+            Ok(compiled) {
+                if compiled is
+                    Gen::G(code, next_one) {
+                        let is_f32: Bool = if name == "f32_add" {
+                            True
+                        } else if name == "f32_sub" {
+                            True
+                        } else if name == "f32_mul" {
+                            True
+                        } else if name == "f32_div" {
+                            True
+                        } else if name == "f32_rem" {
+                            True
+                        } else if name == "f32_neg" {
+                            True
+                        } else if name == "f32_eq" {
+                            True
+                        } else if name == "f32_ne" {
+                            True
+                        } else if name == "f32_lt" {
+                            True
+                        } else if name == "f32_le" {
+                            True
+                        } else if name == "f32_gt" {
+                            True
+                        } else {
+                            name == "f32_ge"
+                        }
+                        let is_f64: Bool = if name == "f64_add" {
+                            True
+                        } else if name == "f64_sub" {
+                            True
+                        } else if name == "f64_mul" {
+                            True
+                        } else if name == "f64_div" {
+                            True
+                        } else if name == "f64_rem" {
+                            True
+                        } else if name == "f64_neg" {
+                            True
+                        } else if name == "f64_eq" {
+                            True
+                        } else if name == "f64_ne" {
+                            True
+                        } else if name == "f64_lt" {
+                            True
+                        } else if name == "f64_le" {
+                            True
+                        } else if name == "f64_gt" {
+                            True
+                        } else {
+                            name == "f64_ge"
+                        }
+                        if is_f32 {
+                            gen_f32_op(name, code, next_one, ctors, tag_base)
+                        } else if is_f64 {
+                            gen_f64_op(name, code, next_one, ctors, tag_base)
+                        } else {
+                            gen_helper(name, code, next_one)
+                        }
+                    }
+                    _ { Err(LowerError::LErUnsupported) }
+            }
+    }
+}
+
+pub fn gen_f64_literal(hi: U32, args: core::Tm, next: U32): Result[Gen, LowerError] {
+    if args is
+        core::Tm::TCons(low, core::Tm::TNil) {
+            if low is
+                core::Tm::Ctor(lname, lo, lrest) {
+                    if lname == "U32" {
+                        if lrest is
+                            core::Tm::TNil {
+                                let ptr = next
+                                let body = (
+                                    alloc_cell8(1000u32, ptr)
+                                        .concat(local_get(ptr))
+                                        .concat(i32_const(lo))
+                                        .concat(b"\x36\x02\x00")
+                                        .concat(local_get(ptr))
+                                        .concat(i32_const(hi))
+                                        .concat(b"\x36\x02\x04")
+                                        .concat(local_get(ptr))
+                                )
+                                Ok(Gen::G(codegen::literals::code_chunk(body), next + 1u32))
+                            }
+                            _ { Err(LowerError::LErUnsupported) }
+                    } else {
+                        Err(LowerError::LErUnsupported)
+                    }
+                }
+                _ { Err(LowerError::LErUnsupported) }
+        }
+        _ { Err(LowerError::LErUnsupported) }
+}

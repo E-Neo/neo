@@ -287,6 +287,8 @@ pub enum Expr {
     /// A `::`-separated path such as `geometry::Shape`.
     Path(Vec<String>, Span),
     Numeral(u64, Option<NumSuffix>, Span),
+    Float(String, Span),
+    Neg(Box<Expr>, Span),
     Str(Vec<u8>, Span),
     Bytes(Vec<u8>, Span),
     Type(u32, Span),
@@ -368,6 +370,8 @@ impl Expr {
             Expr::Var(_, s)
             | Expr::Path(_, s)
             | Expr::Numeral(_, _, s)
+            | Expr::Float(_, s)
+            | Expr::Neg(_, s)
             | Expr::Str(_, s)
             | Expr::Bytes(_, s)
             | Expr::Type(_, s)

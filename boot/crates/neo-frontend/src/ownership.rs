@@ -24,7 +24,7 @@ struct Binding {
 
 fn is_atom(dom: &RcTm) -> bool {
     match &**dom {
-        Tm::PrimTy(PrimTy::U32) => true,
+        Tm::PrimTy(PrimTy::U32 | PrimTy::F32 | PrimTy::F64) => true,
         Tm::Type(_) | Tm::Prop => true,
         Tm::Ind(name, _) => name == "Bool" || name == "Unit",
         _ => false,

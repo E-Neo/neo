@@ -197,6 +197,44 @@ fn rewrite_bindings(
         }
 }
 
+pub fn op_method_name(op: U32): Option[String] {
+    if op == 0u32 {
+        Some("add")
+    } else if op == 1u32 {
+        Some("sub")
+    } else if op == 2u32 {
+        Some("mul")
+    } else if op == 3u32 {
+        Some("div")
+    } else if op == 4u32 {
+        Some("rem")
+    } else if op == 5u32 {
+        Some("and")
+    } else if op == 6u32 {
+        Some("or")
+    } else if op == 7u32 {
+        Some("xor")
+    } else if op == 8u32 {
+        Some("shl")
+    } else if op == 9u32 {
+        Some("shr")
+    } else if op == 10u32 {
+        Some("lt")
+    } else if op == 11u32 {
+        Some("le")
+    } else if op == 12u32 {
+        Some("gt")
+    } else if op == 13u32 {
+        Some("ge")
+    } else if op == 14u32 {
+        Some("eq")
+    } else if op == 15u32 {
+        Some("neq")
+    } else {
+        None
+    }
+}
+
 pub fn rewrite_surf(
     fuel: U32,
     module: String,
@@ -299,12 +337,48 @@ pub fn rewrite_surf(
             )
         }
         Surf::SBin(span, op, lhs, rhs) {
-            Surf::SBin(
-                span,
-                op,
-                rewrite_surf(fuel - 1u32, module, traits, aliases, sigs, vars, bounds, lhs),
-                rewrite_surf(fuel - 1u32, module, traits, aliases, sigs, vars, bounds, rhs)
+            let lhs2 = rewrite_surf(fuel - 1u32, module, traits, aliases, sigs, vars, bounds, lhs)
+            let rhs2 = rewrite_surf(fuel - 1u32, module, traits, aliases, sigs, vars, bounds, rhs)
+            if op_method_name(op) is
+                Some(method) {
+                    if trait_calls::method_sugar(
+                        span,
+                        lhs2,
+                        method,
+                        Cons(rhs2, Nil),
+                        vars,
+                        bounds
+                    ) is
+                        Some(dict_call) {
+                            dict_call
+                        }
+                        _ { Surf::SBin(span, op, lhs2, rhs2) }
+                }
+                _ { Surf::SBin(span, op, lhs2, rhs2) }
+        }
+        Surf::SNeg(span, inner) {
+            let inner2 = rewrite_surf(
+                fuel - 1u32,
+                module,
+                traits,
+                aliases,
+                sigs,
+                vars,
+                bounds,
+                inner
             )
+            if trait_calls::method_sugar(
+                span,
+                inner2,
+                "neg",
+                Nil,
+                vars,
+                bounds
+            ) is
+                Some(dict_call) {
+                    dict_call
+                }
+                _ { Surf::SNeg(span, inner2) }
         }
         Surf::SMatch(span, scrut, arms) {
             Surf::SMatch(
@@ -504,6 +578,9 @@ pub fn has_trait_call(
         }
         Surf::SAscribe(_, inner, _) { has_trait_call(fuel - 1u32, module, traits, aliases, inner) }
         Surf::SParen(_, inner) { has_trait_call(fuel - 1u32, module, traits, aliases, inner) }
+        Surf::SNeg(_, inner) {
+            if has_trait_call(fuel - 1u32, module, traits, aliases, inner) { True } else { False }
+        }
         Surf::SAssert(_, lhs, rhs) {
             let __dup_tag = 1u32
 

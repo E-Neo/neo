@@ -116,6 +116,15 @@ fn mem8(offset: u32) -> MemArg {
     }
 }
 
+fn mem64(offset: u32) -> MemArg {
+    MemArg {
+        offset: offset as u64,
+        align: 3,
+        target: MemArgTarget::Memory(0),
+        ordering: None,
+    }
+}
+
 fn defined(id: usize) -> u32 {
     NUM_IMPORTS + id as u32
 }
@@ -1830,6 +1839,22 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
             }
             Tm::PrimTy(_) => self.emit(I::I32Const(0)),
             Tm::PrimLit(PrimLit::U32(n)) => self.emit(I::I32Const(*n as i32)),
+            Tm::PrimLit(PrimLit::F32(bits)) => self.emit(I::I32Const(*bits as i32)),
+            Tm::PrimLit(PrimLit::F64(bits)) => {
+                let lo = *bits as u32;
+                let hi = (*bits >> 32) as u32;
+                self.emit(I::I32Const(8));
+                self.emit(I::Call(self.cg.alloc_fn()));
+                let ptr = self.local();
+                self.emit(I::LocalSet(ptr));
+                self.emit(I::LocalGet(ptr));
+                self.emit(I::I32Const(lo as i32));
+                self.emit(I::I32Store(mem(0)));
+                self.emit(I::LocalGet(ptr));
+                self.emit(I::I32Const(hi as i32));
+                self.emit(I::I32Store(mem(4)));
+                self.emit(I::LocalGet(ptr));
+            }
             Tm::PrimLit(PrimLit::Str(bytes) | PrimLit::Bytes(bytes)) => {
                 let ptr = self.cg.intern_literal(bytes);
                 self.emit(I::I32Const(ptr));
@@ -2945,6 +2970,214 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
         Ok(())
     }
 
+    fn compile_float_op(&mut self, op: PrimOp, args: &[RcTm]) -> Result<()> {
+        let arg = |i: usize| {
+            args.get(i).ok_or_else(|| {
+                Error::new(format!(
+                    "internal: `{}` is missing argument {}",
+                    op.name(),
+                    i
+                ))
+            })
+        };
+        let f32_bin = |op: PrimOp| match op {
+            PrimOp::F32Add => Some(I::F32Add),
+            PrimOp::F32Sub => Some(I::F32Sub),
+            PrimOp::F32Mul => Some(I::F32Mul),
+            PrimOp::F32Div => Some(I::F32Div),
+            PrimOp::F32Lt => Some(I::F32Lt),
+            PrimOp::F32Le => Some(I::F32Le),
+            PrimOp::F32Gt => Some(I::F32Gt),
+            PrimOp::F32Ge => Some(I::F32Ge),
+            PrimOp::F32Eq => Some(I::F32Eq),
+            PrimOp::F32Ne => Some(I::F32Ne),
+            _ => None,
+        };
+        let f64_bin = |op: PrimOp| match op {
+            PrimOp::F64Add => Some(I::F64Add),
+            PrimOp::F64Sub => Some(I::F64Sub),
+            PrimOp::F64Mul => Some(I::F64Mul),
+            PrimOp::F64Div => Some(I::F64Div),
+            PrimOp::F64Lt => Some(I::F64Lt),
+            PrimOp::F64Le => Some(I::F64Le),
+            PrimOp::F64Gt => Some(I::F64Gt),
+            PrimOp::F64Ge => Some(I::F64Ge),
+            PrimOp::F64Eq => Some(I::F64Eq),
+            PrimOp::F64Ne => Some(I::F64Ne),
+            _ => None,
+        };
+        if let Some(ins) = f32_bin(op) {
+            self.compile(arg(0)?)?;
+            self.emit(I::F32ReinterpretI32);
+            self.compile(arg(1)?)?;
+            self.emit(I::F32ReinterpretI32);
+            self.emit(ins);
+            if matches!(
+                op,
+                PrimOp::F32Lt
+                    | PrimOp::F32Le
+                    | PrimOp::F32Gt
+                    | PrimOp::F32Ge
+                    | PrimOp::F32Eq
+                    | PrimOp::F32Ne
+            ) {
+                self.bool_from_flag()?;
+            } else {
+                self.emit(I::I32ReinterpretF32);
+            }
+            return Ok(());
+        }
+        if let Some(ins) = f64_bin(op) {
+            let a = self.local();
+            let b = self.local();
+            self.compile(arg(0)?)?;
+            self.emit(I::LocalSet(a));
+            self.compile(arg(1)?)?;
+            self.emit(I::LocalSet(b));
+            if matches!(
+                op,
+                PrimOp::F64Lt
+                    | PrimOp::F64Le
+                    | PrimOp::F64Gt
+                    | PrimOp::F64Ge
+                    | PrimOp::F64Eq
+                    | PrimOp::F64Ne
+            ) {
+                self.emit(I::LocalGet(a));
+                self.emit(I::F64Load(mem64(0)));
+                self.emit(I::LocalGet(b));
+                self.emit(I::F64Load(mem64(0)));
+                self.emit(ins);
+                self.bool_from_flag()?;
+            } else {
+                let result = self.local();
+                self.emit(I::I32Const(8));
+                self.emit(I::Call(self.cg.alloc_fn()));
+                self.emit(I::LocalSet(result));
+                self.emit(I::LocalGet(result));
+                self.emit(I::LocalGet(a));
+                self.emit(I::F64Load(mem64(0)));
+                self.emit(I::LocalGet(b));
+                self.emit(I::F64Load(mem64(0)));
+                self.emit(ins);
+                self.emit(I::F64Store(mem64(0)));
+                self.emit(I::LocalGet(result));
+            }
+            return Ok(());
+        }
+        match op {
+            PrimOp::F32Neg => {
+                self.compile(arg(0)?)?;
+                self.emit(I::F32ReinterpretI32);
+                self.emit(I::F32Neg);
+                self.emit(I::I32ReinterpretF32);
+            }
+            PrimOp::F32Rem => {
+                let a = self.local();
+                self.compile(arg(0)?)?;
+                self.emit(I::LocalSet(a));
+                self.emit(I::LocalGet(a));
+                self.emit(I::F32ReinterpretI32);
+                self.emit(I::LocalGet(a));
+                self.emit(I::F32ReinterpretI32);
+                self.compile(arg(1)?)?;
+                self.emit(I::F32ReinterpretI32);
+                self.emit(I::F32Div);
+                self.emit(I::F32Trunc);
+                self.compile(arg(1)?)?;
+                self.emit(I::F32ReinterpretI32);
+                self.emit(I::F32Mul);
+                self.emit(I::F32Sub);
+                self.emit(I::I32ReinterpretF32);
+            }
+            PrimOp::F64Neg | PrimOp::F64Rem => {
+                let a = self.local();
+                let result = self.local();
+                self.compile(arg(0)?)?;
+                self.emit(I::LocalSet(a));
+                self.emit(I::I32Const(8));
+                self.emit(I::Call(self.cg.alloc_fn()));
+                self.emit(I::LocalSet(result));
+                self.emit(I::LocalGet(result));
+                self.emit(I::LocalGet(a));
+                self.emit(I::F64Load(mem64(0)));
+                if matches!(op, PrimOp::F64Neg) {
+                    self.emit(I::F64Neg);
+                } else {
+                    // a - trunc(a / b) * b
+                    let b = self.local();
+                    self.compile(arg(1)?)?;
+                    self.emit(I::LocalSet(b));
+                    self.emit(I::LocalGet(a));
+                    self.emit(I::F64Load(mem64(0)));
+                    self.emit(I::LocalGet(a));
+                    self.emit(I::F64Load(mem64(0)));
+                    self.emit(I::LocalGet(b));
+                    self.emit(I::F64Load(mem64(0)));
+                    self.emit(I::F64Div);
+                    self.emit(I::F64Trunc);
+                    self.emit(I::LocalGet(b));
+                    self.emit(I::F64Load(mem64(0)));
+                    self.emit(I::F64Mul);
+                    self.emit(I::F64Sub);
+                }
+                self.emit(I::F64Store(mem64(0)));
+                self.emit(I::LocalGet(result));
+            }
+            PrimOp::F32FromU32 => {
+                self.compile(arg(0)?)?;
+                self.emit(I::F32ConvertI32U);
+                self.emit(I::I32ReinterpretF32);
+            }
+            PrimOp::F32Bits => self.compile(arg(0)?)?,
+            PrimOp::F32ToF64 => {
+                let a = self.local();
+                let result = self.local();
+                self.compile(arg(0)?)?;
+                self.emit(I::LocalSet(a));
+                self.emit(I::I32Const(8));
+                self.emit(I::Call(self.cg.alloc_fn()));
+                self.emit(I::LocalSet(result));
+                self.emit(I::LocalGet(result));
+                self.emit(I::LocalGet(a));
+                self.emit(I::F32ReinterpretI32);
+                self.emit(I::F64PromoteF32);
+                self.emit(I::F64Store(mem64(0)));
+                self.emit(I::LocalGet(result));
+            }
+            PrimOp::F64FromU32 => {
+                let a = self.local();
+                let result = self.local();
+                self.compile(arg(0)?)?;
+                self.emit(I::LocalSet(a));
+                self.emit(I::I32Const(8));
+                self.emit(I::Call(self.cg.alloc_fn()));
+                self.emit(I::LocalSet(result));
+                self.emit(I::LocalGet(result));
+                self.emit(I::LocalGet(a));
+                self.emit(I::F64ConvertI32U);
+                self.emit(I::F64Store(mem64(0)));
+                self.emit(I::LocalGet(result));
+            }
+            PrimOp::F64ToF32 => {
+                self.compile(arg(0)?)?;
+                self.emit(I::F64Load(mem64(0)));
+                self.emit(I::F32DemoteF64);
+                self.emit(I::I32ReinterpretF32);
+            }
+            PrimOp::F64Hi => {
+                self.compile(arg(0)?)?;
+                self.emit(I::I32Load(mem(4)));
+            }
+            PrimOp::F64Lo => {
+                self.compile(arg(0)?)?;
+                self.emit(I::I32Load(mem(0)));
+            }
+            _ => return Err(Error::new("internal: float operation not handled")),
+        }
+        Ok(())
+    }
+
     /// Compile a primitive operation. `U32` values are unboxed `i32`s,
     /// boolean results are ordinary `Bool` constructors, and `String` and
     /// `Bytes` values are descriptor pointers.
@@ -2959,6 +3192,39 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
             })
         };
         match op {
+            PrimOp::F32Add
+            | PrimOp::F32Sub
+            | PrimOp::F32Mul
+            | PrimOp::F32Div
+            | PrimOp::F32Rem
+            | PrimOp::F32Neg
+            | PrimOp::F32Lt
+            | PrimOp::F32Le
+            | PrimOp::F32Gt
+            | PrimOp::F32Ge
+            | PrimOp::F32Eq
+            | PrimOp::F32Ne
+            | PrimOp::F32FromU32
+            | PrimOp::F32Bits
+            | PrimOp::F32ToF64
+            | PrimOp::F64Add
+            | PrimOp::F64Sub
+            | PrimOp::F64Mul
+            | PrimOp::F64Div
+            | PrimOp::F64Rem
+            | PrimOp::F64Neg
+            | PrimOp::F64Lt
+            | PrimOp::F64Le
+            | PrimOp::F64Gt
+            | PrimOp::F64Ge
+            | PrimOp::F64Eq
+            | PrimOp::F64Ne
+            | PrimOp::F64FromU32
+            | PrimOp::F64ToF32
+            | PrimOp::F64Hi
+            | PrimOp::F64Lo => {
+                self.compile_float_op(op, args)?;
+            }
             PrimOp::Lt | PrimOp::Le | PrimOp::Gt | PrimOp::Ge | PrimOp::Eq | PrimOp::Ne => {
                 self.compile(arg(0)?)?;
                 self.compile(arg(1)?)?;

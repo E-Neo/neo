@@ -1083,6 +1083,8 @@ pub fn elab_infer(globals: &Globals, ctx: &mut Ctx, expr: &Expr) -> Result<(RcTm
             ),
         )),
         Expr::Numeral(n, suffix, span) => elab_numeral_infer(*n, *suffix, *span),
+        Expr::Float(raw, span) => elab_float(raw, "", *span),
+        Expr::Neg(inner, span) => elab_neg_infer(globals, ctx, inner, *span),
         Expr::Str(bytes, _) => Ok((
             prim_lit(PrimLit::Str(std::rc::Rc::from(bytes.as_slice()))),
             vprimty(PrimTy::String),
@@ -2754,6 +2756,8 @@ pub fn elab_check(globals: &Globals, ctx: &mut Ctx, expr: &Expr, expected: &V) -
         Expr::Numeral(n, suffix, span) => {
             elab_numeral_check(globals, ctx, *n, *suffix, *span, expected)
         }
+        Expr::Float(raw, span) => elab_float_check(globals, ctx, raw, *span, expected),
+        Expr::Neg(inner, span) => elab_neg_check(globals, ctx, inner, *span, expected),
         Expr::Refl(span) => elab_refl(globals, ctx, expected, *span),
         Expr::Var(n, span) => {
             if ctx.lookup_index(n).is_none() && n.starts_with(resolve::AMBIG_PREFIX) {
@@ -3199,6 +3203,8 @@ const MAX_NAT_LITERAL: u64 = 1_000_000;
 enum NumTy {
     Nat,
     U32,
+    F32,
+    F64,
 }
 
 impl NumTy {
@@ -3206,6 +3212,8 @@ impl NumTy {
         match self {
             NumTy::Nat => vind("Nat", Vec::new()),
             NumTy::U32 => vprimty(PrimTy::U32),
+            NumTy::F32 => vprimty(PrimTy::F32),
+            NumTy::F64 => vprimty(PrimTy::F64),
         }
     }
 }
@@ -3214,6 +3222,8 @@ impl NumTy {
 enum EqTy {
     Nat,
     U32,
+    F32,
+    F64,
     Bool,
     Str,
     Bytes,
@@ -3229,6 +3239,8 @@ fn classify_num_ty(globals: &Globals, ty: &V) -> Option<NumTy> {
     match &*ty {
         Val::Ind(name, args) if name == "Nat" && args.is_empty() => Some(NumTy::Nat),
         Val::PrimTy(PrimTy::U32) => Some(NumTy::U32),
+        Val::PrimTy(PrimTy::F32) => Some(NumTy::F32),
+        Val::PrimTy(PrimTy::F64) => Some(NumTy::F64),
         _ => None,
     }
 }
@@ -3243,6 +3255,8 @@ fn classify_eq_ty(globals: &Globals, ty: &V) -> Option<EqTy> {
             _ => None,
         },
         Val::PrimTy(PrimTy::U32) => Some(EqTy::U32),
+        Val::PrimTy(PrimTy::F32) => Some(EqTy::F32),
+        Val::PrimTy(PrimTy::F64) => Some(EqTy::F64),
         Val::PrimTy(PrimTy::String) => Some(EqTy::Str),
         Val::PrimTy(PrimTy::Bytes) => Some(EqTy::Bytes),
         _ => None,
@@ -3252,8 +3266,187 @@ fn classify_eq_ty(globals: &Globals, ty: &V) -> Option<EqTy> {
 fn is_ambiguous_numeral(expr: &Expr) -> bool {
     match expr {
         Expr::Numeral(_, None, _) => true,
+        Expr::Float(raw, _) => float_suffix(raw) == 0,
+        Expr::Neg(inner, _) => is_ambiguous_numeral(inner),
         Expr::Paren(e, _) => is_ambiguous_numeral(e),
         _ => false,
+    }
+}
+
+fn is_float_like(expr: &Expr) -> bool {
+    match expr {
+        Expr::Float(_, _) => true,
+        Expr::Neg(inner, _) => is_float_like(inner),
+        Expr::Paren(e, _) => is_float_like(e),
+        _ => false,
+    }
+}
+
+fn float_suffix(raw: &str) -> u32 {
+    if raw.ends_with("f32") {
+        1
+    } else if raw.ends_with("f64") {
+        2
+    } else {
+        0
+    }
+}
+
+fn float_body(raw: &str) -> String {
+    let suffix = float_suffix(raw);
+    let body = if suffix == 0 {
+        raw
+    } else {
+        &raw[..raw.len() - 3]
+    };
+    body.chars().filter(|c| *c != '_').collect()
+}
+
+fn elab_float(raw: &str, expected_name: &str, span: Span) -> Result<(RcTm, V)> {
+    let suffix = float_suffix(raw);
+    let body = float_body(raw);
+    if suffix == 1 {
+        if !expected_name.is_empty() && expected_name != "F32" {
+            return Err(Error::at(
+                span,
+                format!(
+                    "float literal suffix `f32` does not match type `{}`",
+                    expected_name
+                ),
+            ));
+        }
+        let value = body
+            .parse::<f32>()
+            .map_err(|_| Error::at(span, "invalid float literal"))?;
+        if !value.is_finite() {
+            return Err(Error::at(span, "float literal is out of range for `F32`"));
+        }
+        Ok((
+            prim_lit(PrimLit::F32(value.to_bits())),
+            vprimty(PrimTy::F32),
+        ))
+    } else if suffix == 2 {
+        if !expected_name.is_empty() && expected_name != "F64" {
+            return Err(Error::at(
+                span,
+                format!(
+                    "float literal suffix `f64` does not match type `{}`",
+                    expected_name
+                ),
+            ));
+        }
+        let value = body
+            .parse::<f64>()
+            .map_err(|_| Error::at(span, "invalid float literal"))?;
+        if !value.is_finite() {
+            return Err(Error::at(span, "float literal is out of range for `F64`"));
+        }
+        Ok((
+            prim_lit(PrimLit::F64(value.to_bits())),
+            vprimty(PrimTy::F64),
+        ))
+    } else if expected_name == "F32" {
+        let value = body
+            .parse::<f32>()
+            .map_err(|_| Error::at(span, "invalid float literal"))?;
+        if !value.is_finite() {
+            return Err(Error::at(span, "float literal is out of range for `F32`"));
+        }
+        Ok((
+            prim_lit(PrimLit::F32(value.to_bits())),
+            vprimty(PrimTy::F32),
+        ))
+    } else {
+        let value = body
+            .parse::<f64>()
+            .map_err(|_| Error::at(span, "invalid float literal"))?;
+        if !value.is_finite() {
+            return Err(Error::at(span, "float literal is out of range for `F64`"));
+        }
+        Ok((
+            prim_lit(PrimLit::F64(value.to_bits())),
+            vprimty(PrimTy::F64),
+        ))
+    }
+}
+
+fn expected_float_name(globals: &Globals, expected: &V) -> String {
+    let expected = force(globals, expected.clone());
+    match &*expected {
+        Val::PrimTy(PrimTy::F32) => "F32".to_string(),
+        Val::PrimTy(PrimTy::F64) => "F64".to_string(),
+        _ => String::new(),
+    }
+}
+
+fn elab_float_check(
+    globals: &Globals,
+    ctx: &Ctx,
+    raw: &str,
+    span: Span,
+    expected: &V,
+) -> Result<RcTm> {
+    let expected = force(globals, expected.clone());
+    let name = expected_float_name(globals, &expected);
+    let (tm, ty) = elab_float(raw, &name, span)?;
+    if conv_ty(globals, ctx.level(), &ty, &expected) {
+        Ok(tm)
+    } else {
+        let found = crate::pretty::show_val(globals, ctx.level(), &ty);
+        let want = crate::pretty::show_val(globals, ctx.level(), &expected);
+        Err(Error::at(
+            span,
+            format!("type mismatch: expected `{}`, found `{}`", want, found),
+        ))
+    }
+}
+
+fn elab_neg_infer(globals: &Globals, ctx: &mut Ctx, inner: &Expr, span: Span) -> Result<(RcTm, V)> {
+    let (tm, ty) = elab_infer(globals, ctx, inner)?;
+    let ty = force(globals, ty);
+    match &*ty {
+        Val::PrimTy(PrimTy::F32) => Ok((prim_op(PrimOp::F32Neg, vec![tm]), vprimty(PrimTy::F32))),
+        Val::PrimTy(PrimTy::F64) => Ok((prim_op(PrimOp::F64Neg, vec![tm]), vprimty(PrimTy::F64))),
+        _ => {
+            let found = crate::pretty::show_val(globals, ctx.level(), &ty);
+            Err(Error::at(
+                span,
+                format!("unary `-` is not defined for type `{}`", found),
+            ))
+        }
+    }
+}
+
+fn elab_neg_check(
+    globals: &Globals,
+    ctx: &mut Ctx,
+    inner: &Expr,
+    span: Span,
+    expected: &V,
+) -> Result<RcTm> {
+    let expected = force(globals, expected.clone());
+    match &*expected {
+        Val::PrimTy(PrimTy::F32) => {
+            let tm = elab_check(globals, ctx, inner, &expected)?;
+            Ok(prim_op(PrimOp::F32Neg, vec![tm]))
+        }
+        Val::PrimTy(PrimTy::F64) => {
+            let tm = elab_check(globals, ctx, inner, &expected)?;
+            Ok(prim_op(PrimOp::F64Neg, vec![tm]))
+        }
+        _ => {
+            let (tm, ty) = elab_neg_infer(globals, ctx, inner, span)?;
+            if conv_ty(globals, ctx.level(), &ty, &expected) {
+                Ok(tm)
+            } else {
+                let found = crate::pretty::show_val(globals, ctx.level(), &ty);
+                let want = crate::pretty::show_val(globals, ctx.level(), &expected);
+                Err(Error::at(
+                    span,
+                    format!("type mismatch: expected `{}`, found `{}`", want, found),
+                ))
+            }
+        }
     }
 }
 
@@ -3321,7 +3514,7 @@ fn num_ty_or_error(globals: &Globals, ctx: &Ctx, span: Span, op: BinOp, ty: &V) 
         Error::at(
             span,
             format!(
-                "operator `{}` requires `Nat` or `U32`, found `{}`",
+                "operator `{}` requires `Nat`, `U32`, `F32`, or `F64`, found `{}`",
                 op.symbol(),
                 found
             ),
@@ -3357,13 +3550,16 @@ fn elab_numeric_operands(
         let a = elab_check(globals, ctx, lhs, &ty)?;
         return Ok((a, b, num));
     }
-    Err(Error::at(
-        span,
-        format!(
-            "cannot infer the numeric type of `{}`; annotate an operand",
-            op.symbol()
-        ),
-    ))
+    if is_float_like(lhs) || is_float_like(rhs) {
+        let f64_ty = vprimty(PrimTy::F64);
+        let a = elab_check(globals, ctx, lhs, &f64_ty)?;
+        let b = elab_check(globals, ctx, rhs, &f64_ty)?;
+        return Ok((a, b, NumTy::F64));
+    }
+    let nat_ty = vind("Nat", Vec::new());
+    let a = elab_check(globals, ctx, lhs, &nat_ty)?;
+    let b = elab_check(globals, ctx, rhs, &nat_ty)?;
+    Ok((a, b, NumTy::Nat))
 }
 
 fn prim_op_of(op: BinOp) -> PrimOp {
@@ -3418,6 +3614,24 @@ fn prelude_call(globals: &Globals, name: &str, a: RcTm, b: RcTm, span: Span) -> 
     Ok(app(app(const_(name), a), b))
 }
 
+fn float_binop(ty_name: &str, op: BinOp) -> Option<PrimOp> {
+    let stem = match op {
+        BinOp::Add => "add",
+        BinOp::Sub => "sub",
+        BinOp::Mul => "mul",
+        BinOp::Div => "div",
+        BinOp::Rem => "rem",
+        BinOp::Lt => "lt",
+        BinOp::Le => "le",
+        BinOp::Gt => "gt",
+        BinOp::Ge => "ge",
+        BinOp::Eq => "eq",
+        BinOp::Ne => "ne",
+        _ => return None,
+    };
+    PrimOp::from_name(&format!("{}_{}", ty_name, stem))
+}
+
 fn numeric_call(
     globals: &Globals,
     op: BinOp,
@@ -3429,6 +3643,20 @@ fn numeric_call(
     match ty {
         NumTy::U32 => Ok(prim_op(prim_op_of(op), vec![a, b])),
         NumTy::Nat => prelude_call(globals, nat_op_name(op), a, b, span),
+        NumTy::F32 => match float_binop("f32", op) {
+            Some(prim) => Ok(prim_op(prim, vec![a, b])),
+            None => Err(Error::at(
+                span,
+                format!("operator `{}` is not defined for `F32`", op.symbol()),
+            )),
+        },
+        NumTy::F64 => match float_binop("f64", op) {
+            Some(prim) => Ok(prim_op(prim, vec![a, b])),
+            None => Err(Error::at(
+                span,
+                format!("operator `{}` is not defined for `F64`", op.symbol()),
+            )),
+        },
     }
 }
 
@@ -3458,6 +3686,10 @@ fn equality_call(
         (EqTy::Bool, true) => "bool_ne",
         (EqTy::Unit, false) => "unit_eq",
         (EqTy::Unit, true) => "unit_ne",
+        (EqTy::F32, false) => return Ok(prim_op(PrimOp::F32Eq, vec![a, b])),
+        (EqTy::F32, true) => return Ok(prim_op(PrimOp::F32Ne, vec![a, b])),
+        (EqTy::F64, false) => return Ok(prim_op(PrimOp::F64Eq, vec![a, b])),
+        (EqTy::F64, true) => return Ok(prim_op(PrimOp::F64Ne, vec![a, b])),
         (EqTy::Str, false) => return Ok(prim_op(PrimOp::StrEq, vec![a, b])),
         (EqTy::Str, true) => return Ok(prim_op(PrimOp::StrNe, vec![a, b])),
         (EqTy::Bytes, false) => return Ok(prim_op(PrimOp::BytesEq, vec![a, b])),
@@ -3484,11 +3716,16 @@ fn elab_equality_op(
         let (b, ty) = elab_infer(globals, ctx, rhs)?;
         let a = elab_check(globals, ctx, lhs, &ty)?;
         (a, b, ty)
+    } else if is_float_like(lhs) || is_float_like(rhs) {
+        let f64_ty = vprimty(PrimTy::F64);
+        let a = elab_check(globals, ctx, lhs, &f64_ty)?;
+        let b = elab_check(globals, ctx, rhs, &f64_ty)?;
+        (a, b, f64_ty)
     } else {
-        return Err(Error::at(
-            span,
-            "cannot infer the operand type of `==` or `!=`; annotate an operand",
-        ));
+        let nat_ty = vind("Nat", Vec::new());
+        let a = elab_check(globals, ctx, lhs, &nat_ty)?;
+        let b = elab_check(globals, ctx, rhs, &nat_ty)?;
+        (a, b, nat_ty)
     };
     let eq_ty = eq_ty_or_error(globals, ctx, span, &ty)?;
     equality_call(globals, op, eq_ty, a, b, span)
@@ -3634,7 +3871,10 @@ fn validate_anon_ctor_types(
     if matching.is_empty() {
         return Err(Error::at(
             span,
-            format!("anonymous constructor pattern `_(...)` matches no constructors of `{}`", info.name),
+            format!(
+                "anonymous constructor pattern `_(...)` matches no constructors of `{}`",
+                info.name
+            ),
         ));
     }
     let level = ctx.level() + arity;
@@ -3836,14 +4076,8 @@ fn elab_match(
     for arm in arms {
         match &arm.pattern {
             Pattern::Ctor(cname, subpats, aspan) if cname == "_" => {
-                let matching = validate_anon_ctor_types(
-                    globals,
-                    ctx,
-                    &info,
-                    &params,
-                    subpats.len(),
-                    *aspan,
-                )?;
+                let matching =
+                    validate_anon_ctor_types(globals, ctx, &info, &params, subpats.len(), *aspan)?;
                 for idx in matching {
                     groups[idx].push(arm);
                 }
@@ -4387,7 +4621,9 @@ fn elab_matrix<'a>(
         let mut new_rows = Vec::new();
         for row in rows {
             match &row.pats[0] {
-                Pattern::Ctor(name, subpats, _) if name == &ctor.name || (name == "_" && subpats.len() == ctor.num_fields) => {
+                Pattern::Ctor(name, subpats, _)
+                    if name == &ctor.name || (name == "_" && subpats.len() == ctor.num_fields) =>
+                {
                     let mut pats = subpats.clone();
                     pats.extend_from_slice(&row.pats[1..]);
                     new_rows.push(MatchRow {
@@ -4664,7 +4900,9 @@ fn specialize_ctor<'a>(
     let mut new_rows = Vec::new();
     for row in rows {
         match &row.pats[0] {
-            Pattern::Ctor(name, subpats, _) if name == &ctor.name || (name == "_" && subpats.len() == ctor.num_fields) => {
+            Pattern::Ctor(name, subpats, _)
+                if name == &ctor.name || (name == "_" && subpats.len() == ctor.num_fields) =>
+            {
                 let mut pats = subpats.clone();
                 pats.extend_from_slice(&row.pats[1..]);
                 new_rows.push(MatchRow {

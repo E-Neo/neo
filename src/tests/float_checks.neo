@@ -1,0 +1,137 @@
+// Float literals, IEEE semantics, unary negation, and trait-based operators.
+
+trait OpAdd[T: Type] { fn add(a: T, b: T): T }
+trait OpNeg[T: Type] { fn neg(a: T): T }
+trait OpEq[T: Type] {
+    fn eq(a: T, b: T): Bool
+    fn neq(a: T, b: T): Bool
+}
+trait OpOrd[T: Type] {
+    fn lt(
+        a: T,
+        b: T
+    ): Bool
+    fn le(a: T, b: T): Bool
+    fn gt(a: T, b: T): Bool
+    fn ge(a: T, b: T): Bool
+}
+
+impl OpAdd[F32] { pub fn add(a: F32, b: F32): F32 { a + b } }
+impl OpAdd[F64] { pub fn add(a: F64, b: F64): F64 { a + b } }
+impl OpNeg[F32] { pub fn neg(a: F32): F32 { f32_neg(a) } }
+impl OpNeg[F64] { pub fn neg(a: F64): F64 { f64_neg(a) } }
+impl OpEq[F32] {
+    pub fn eq(a: F32, b: F32): Bool { a == b }
+    pub fn neq(a: F32, b: F32): Bool { a != b }
+}
+impl OpEq[F64] {
+    pub fn eq(a: F64, b: F64): Bool { a == b }
+    pub fn neq(a: F64, b: F64): Bool { a != b }
+}
+impl OpOrd[F32] {
+    pub fn lt(a: F32, b: F32): Bool { a < b }
+    pub fn le(a: F32, b: F32): Bool { a <= b }
+    pub fn gt(a: F32, b: F32): Bool { a > b }
+    pub fn ge(a: F32, b: F32): Bool { a >= b }
+}
+impl OpOrd[F64] {
+    pub fn lt(a: F64, b: F64): Bool { a < b }
+    pub fn le(a: F64, b: F64): Bool { a <= b }
+    pub fn gt(a: F64, b: F64): Bool { a > b }
+    pub fn ge(a: F64, b: F64): Bool { a >= b }
+}
+
+fn op_add[T: OpAdd](a: T, b: T): T { a + b }
+fn op_neg[T: OpNeg](a: T): T { - a }
+fn op_eq[T: OpEq](a: T, b: T): Bool { a == b }
+fn op_ne[T: OpEq](a: T, b: T): Bool { a != b }
+fn op_lt[T: OpOrd](a: T, b: T): Bool { a < b }
+fn op_ge[T: OpOrd](a: T, b: T): Bool { a >= b }
+
+#[test]
+fn check_float_literal_forms(): Result[Unit, TestFailure] {
+    let a: F64 = 1.0
+    let b: F64 = 1.
+    let c: F64 = 1e3
+    let d: F64 = 1E-4
+    let e: F64 = 1_000.5
+    let f: F32 = 1f32
+    let g: F64 = 2f64
+    assert_eq(a == 1.0, True)
+    assert_eq(b == 1.0, True)
+    assert_eq(c == 1000.0, True)
+    assert_eq(d == 0.0001, True)
+    assert_eq(e == 1000.5, True)
+    assert_eq(f == 1.0f32, True)
+    assert_eq(g == 2.0, True)
+}
+
+#[test]
+fn check_float_operators(): Result[Unit, TestFailure] {
+    let a: F32 = 1.5 + 2.0 * 2.0
+    let b: F64 = (5.5 - 1.5) / 2.0
+    let c: F32 = 5.5 % 2.0
+    let d: F64 = 5.5 % 2.0
+    let e: F32 = - a
+    let f: F64 = - b
+    assert_eq(a == 5.5f32, True)
+    assert_eq(b == 2.0, True)
+    assert_eq(c == 1.5f32, True)
+    assert_eq(d == 1.5, True)
+    assert_eq(e == - 5.5f32, True)
+    assert_eq(f == - 2.0, True)
+}
+
+#[test]
+fn check_float_nan_and_zero(): Result[Unit, TestFailure] {
+    let nan64: F64 = 0.0 / 0.0
+    let nan32: F32 = 0.0 / 0.0
+    let pz: F64 = 0.0
+    let nz: F64 = - 0.0
+    assert_eq(nan64 == nan64, False)
+    assert_eq(nan64 != nan64, True)
+    assert_eq(nan64 < 1.0, False)
+    assert_eq(nan64 <= 1.0, False)
+    assert_eq(nan64 > 1.0, False)
+    assert_eq(nan64 >= 1.0, False)
+    assert_eq(nan32 != nan32, True)
+    assert_eq(nz == pz, True)
+    assert_eq(1.0 / nz < 0.0, True)
+    assert_eq(1.0 / pz > 0.0, True)
+}
+
+#[test]
+fn check_float_trait_operators(): Result[Unit, TestFailure] {
+    let a = op_add(1.25f32, 2.5f32)
+    let b = op_add(1.25, 2.5)
+    let c = op_neg(3.0f32)
+    let d = op_neg(3.0)
+    assert_eq(a == 3.75f32, True)
+    assert_eq(b == 3.75, True)
+    assert_eq(c == - 3.0f32, True)
+    assert_eq(d == - 3.0, True)
+    assert_eq(op_eq(1.5f32, 1.5f32), True)
+    assert_eq(op_ne(1.5, 2.5), True)
+    assert_eq(op_lt(1.5f32, 2.5f32), True)
+    assert_eq(op_ge(2.5, 2.5), True)
+    assert_eq(std::traits::add_generic(1.5f32, 2.0f32) == 3.5f32, True)
+    assert_eq(std::traits::sub_generic(5.0, 2.0) == 3.0, True)
+    assert_eq(std::traits::mul_generic(2.5f32, 2.0f32) == 5.0f32, True)
+    assert_eq(std::traits::div_generic(5.0, 2.0) == 2.5, True)
+    assert_eq(std::traits::rem_generic(5.5f32, 2.0f32) == 1.5f32, True)
+    assert_eq(std::traits::neg_generic(2.0) == - 2.0, True)
+    assert_eq(std::traits::partial_eq_generic(1.5f32, 1.5f32), True)
+    assert_eq(std::traits::partial_lt_generic(1.5, 2.5), True)
+}
+
+#[test]
+fn check_float_literal_bits(): Result[Unit, TestFailure] {
+    let a: F32 = 0.1
+    let b: F64 = 0.1
+    let c: F64 = 1e-4
+    assert_eq(f32_bits(a), 1036831949u32)
+    assert_eq(f64_hi(b), 1069128089u32)
+    assert_eq(f64_lo(b), 2576980378u32)
+    assert_eq(f64_hi(c), 1058682594u32)
+    assert_eq(f64_lo(c), 3944497965u32)
+}

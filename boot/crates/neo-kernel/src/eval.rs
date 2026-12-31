@@ -443,6 +443,8 @@ fn prim_outcome(globals: &Globals, result: PrimRet, outcome: PrimOutcome) -> Opt
     }
     match outcome {
         PrimOutcome::U32(n) => Some(vprimlit(PrimLit::U32(n))),
+        PrimOutcome::F32(bits) => Some(vprimlit(PrimLit::F32(bits))),
+        PrimOutcome::F64(bits) => Some(vprimlit(PrimLit::F64(bits))),
         PrimOutcome::Bool(flag) => {
             let (enum_name, index) = globals.bool_ctor(flag)?;
             Some(vctor(enum_name, index, Vec::new()))
