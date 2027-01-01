@@ -148,9 +148,11 @@ directory. The deployed site contains only `index.html`, `index.js`, the Neo
 examples, and the generated `neo.wasm`; it has no runtime npm or framework
 dependencies. The browser compiler emits import-free Wasm modules, exports
 `neo_run` for command programs, and runs programs in a worker with a timeout.
-The browser smoke test covers semantic highlighting, example loading and
-execution, diagnostics, Wasm download, the worker timeout path, responsive
-layout, and dark mode.
+The Node site smoke test also checks token-table losslessness, category
+bounds, source coverage, and malformed-input handling across the corpus and
+seeded random bytes. The browser smoke test covers semantic highlighting,
+example loading and execution, diagnostics, Wasm download, the worker timeout
+path, responsive layout, and dark mode.
 
 ## Testing and verification configuration
 
@@ -213,11 +215,15 @@ specification lemmas over all U32 values, concrete byte-literal suffix and
 marker-bound checks, extended abstract scanner transition invariants over
 arbitrary symbol streams, universal consumed-length invariants for
 whitespace and identifier scanning, scanner start-symbol rejection, and
-skip-space and identifier-tail idempotence. The manifest target checks 144
-theorems across the std, logic, and lexer theorem modules without loading
-unrelated compiler modules. These proofs cover the listed std, logic, and
-lexer properties; they are not a mechanized correctness proof of the entire
-compiler implementation. Theorem-only standard-library trait laws in
+skip-space and identifier-tail idempotence. The manifest target checks 170
+theorems across the std, logic, lexer, and lossless token-map theorem modules
+without loading unrelated compiler modules. The token-map proofs pin the
+nineteen browser category codes, prove the token accessors, and check
+list-level span coverage, category range, reconstruction, and twelve-byte
+record encoding. Executable frontend and browser ABI tests check the actual
+scanner over valid source, malformed fallback input, corpus files, and seeded
+random bytes. These proofs cover the listed properties; they are not a
+mechanized correctness proof of the entire compiler implementation. Theorem-only standard-library trait laws in
 `src/logic/trait_laws.neo` prove reflexivity, symmetry, and transitivity of the
 Bool and Nat equality instances, plus reflexivity, transitivity, and
 antisymmetry of Nat ordering, without coupling proof obligations to runtime

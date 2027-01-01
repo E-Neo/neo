@@ -1,0 +1,168 @@
+// Kernel-checked invariants for the lossless token map.
+//
+// These theorems pin the browser category ABI, prove the token accessors, and
+// check the list-level span predicate, reconstruction, and encoding. Scanner
+// coverage over arbitrary source bytes is exercised by the executable frontend
+// and browser ABI tests.
+
+use super::{
+    HlTok
+    cat_bytes
+    cat_comment
+    cat_constructor
+    cat_field
+    cat_function
+    cat_ident
+    cat_invalid
+    cat_keyword
+    cat_local
+    cat_method
+    cat_module
+    cat_number
+    cat_operator
+    cat_plain
+    cat_punct
+    cat_string
+    cat_trait
+    cat_type
+    cat_type_param
+    encode_tokens
+    lex_lossless
+    reconstruct
+    token_end
+    token_kind
+    token_start
+}
+
+fn spans_ok(start: U32, end: U32, tokens: List[HlTok]): Bool {
+    if tokens is
+        Nil { start == end }
+        Cons(token, rest) {
+            let token_start_at = token_start(token)
+            let token_end_at = token_end(token)
+            if token_start_at == start {
+                if token_end_at > start {
+                    if token_end_at <= end { spans_ok(token_end_at, end, rest) } else { False }
+                } else {
+                    False
+                }
+            } else {
+                False
+            }
+        }
+}
+
+fn kinds_ok(tokens: List[HlTok]): Bool {
+    if tokens is
+        Nil { True }
+        Cons(token, rest) { if token_kind(token) <= 18u32 { kinds_ok(rest) } else { False } }
+}
+
+#[theorem]
+fn plain_category_is_zero(): cat_plain() = 0u32 { Refl }
+
+#[theorem]
+fn comment_category_is_one(): cat_comment() = 1u32 { Refl }
+
+#[theorem]
+fn keyword_category_is_two(): cat_keyword() = 2u32 { Refl }
+
+#[theorem]
+fn number_category_is_three(): cat_number() = 3u32 { Refl }
+
+#[theorem]
+fn string_category_is_four(): cat_string() = 4u32 { Refl }
+
+#[theorem]
+fn bytes_category_is_five(): cat_bytes() = 5u32 { Refl }
+
+#[theorem]
+fn operator_category_is_six(): cat_operator() = 6u32 { Refl }
+
+#[theorem]
+fn punct_category_is_seven(): cat_punct() = 7u32 { Refl }
+
+#[theorem]
+fn invalid_category_is_eight(): cat_invalid() = 8u32 { Refl }
+
+#[theorem]
+fn ident_category_is_nine(): cat_ident() = 9u32 { Refl }
+
+#[theorem]
+fn type_category_is_ten(): cat_type() = 10u32 { Refl }
+
+#[theorem]
+fn type_param_category_is_eleven(): cat_type_param() = 11u32 { Refl }
+
+#[theorem]
+fn function_category_is_twelve(): cat_function() = 12u32 { Refl }
+
+#[theorem]
+fn constructor_category_is_thirteen(): cat_constructor() = 13u32 { Refl }
+
+#[theorem]
+fn local_category_is_fourteen(): cat_local() = 14u32 { Refl }
+
+#[theorem]
+fn field_category_is_fifteen(): cat_field() = 15u32 { Refl }
+
+#[theorem]
+fn method_category_is_sixteen(): cat_method() = 16u32 { Refl }
+
+#[theorem]
+fn trait_category_is_seventeen(): cat_trait() = 17u32 { Refl }
+
+#[theorem]
+fn module_category_is_eighteen(): cat_module() = 18u32 { Refl }
+
+#[theorem]
+fn token_start_projects_first(
+    start: U32,
+    end: U32,
+    kind: U32
+): token_start(HlTok::HT(start, end, kind)) = start { Refl }
+
+#[theorem]
+fn token_end_projects_second(
+    start: U32,
+    end: U32,
+    kind: U32
+): token_end(HlTok::HT(start, end, kind)) = end { Refl }
+
+#[theorem]
+fn token_kind_projects_third(
+    start: U32,
+    end: U32,
+    kind: U32
+): token_kind(HlTok::HT(start, end, kind)) = kind { Refl }
+
+fn manual_source(): Bytes { b"fn x" }
+
+fn manual_tokens(): List[HlTok] {
+    Cons(
+        HlTok::HT(0u32, 2u32, cat_ident()),
+        Cons(HlTok::HT(2u32, 3u32, cat_plain()), Cons(HlTok::HT(3u32, 4u32, cat_ident()), Nil))
+    )
+}
+
+fn manual_spans_ok(): Bool { spans_ok(0u32, manual_source().length(), manual_tokens()) }
+
+fn manual_kinds_ok(): Bool { kinds_ok(manual_tokens()) }
+
+fn manual_reconstructed(): Bytes { reconstruct(10u32, manual_source(), manual_tokens()) }
+
+#[theorem]
+fn manual_tokens_cover_source(): manual_spans_ok() = Bool::True { Refl }
+
+#[theorem]
+fn manual_token_kinds_are_valid(): manual_kinds_ok() = Bool::True { Refl }
+
+#[theorem]
+fn manual_tokens_rebuild_source(): manual_reconstructed() = manual_source() { Refl }
+
+fn first_token(): List[HlTok] { Cons(HlTok::HT(0u32, 3u32, cat_ident()), Nil) }
+
+fn encoded_length(): U32 { encode_tokens(10u32, first_token(), b"").length() }
+
+#[theorem]
+fn token_record_is_twelve_bytes(): encoded_length() = 12u32 { Refl }

@@ -106,3 +106,21 @@ jobs:
         uses: actions/deploy-pages@v5
         with:
           artifact_name: github-pages-${{ github.run_attempt }}
+
+      - name: Verify deployed site
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 12); do
+            if curl -fsS --max-time 10 "$PAGE_URL" >/dev/null \
+              && curl -fsS --max-time 10 "${PAGE_URL%/}/index.js" >/dev/null \
+              && curl -fsS --max-time 10 "${PAGE_URL%/}/neo.wasm" >/dev/null \
+              && curl -fsS --max-time 10 "${PAGE_URL%/}/examples/hello.neo" >/dev/null; then
+              echo "deployed site reachable: $PAGE_URL"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "deployed site did not become reachable" >&2
+          exit 1

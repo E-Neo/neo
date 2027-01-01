@@ -325,6 +325,96 @@ fn token_count(fuel: U32, tokens: List[super::lossless::HlTok]): U32 {
         Cons(_, rest) { 1u32 + token_count(fuel - 1u32, rest) }
 }
 
+fn spans_cover(fuel: U32, bytes: Bytes, tokens: List[super::lossless::HlTok], cursor: U32): Bool {
+    if fuel == 0u32 { False } else if tokens is
+        Nil { cursor == bytes.length() }
+        Cons(token, rest) {
+            let start = super::lossless::token_start(token)
+            let end = super::lossless::token_end(token)
+            let kind = super::lossless::token_kind(token)
+            if start == cursor and end > start and end <= bytes.length() and kind <= 18u32 {
+                spans_cover(fuel - 1u32, bytes, rest, end)
+            } else {
+                False
+            }
+        }
+}
+
+fn same_tokens(
+    fuel: U32,
+    left: List[super::lossless::HlTok],
+    right: List[super::lossless::HlTok]
+): Bool {
+    if fuel == 0u32 { False } else if left is
+        Nil {
+            if right is
+                Nil { True }
+                Cons(_, _) { False }
+        }
+        Cons(a, rest_a) {
+            if right is
+                Cons(b, rest_b) {
+                    if same_token_parts(a, b) {
+                        same_tokens(fuel - 1u32, rest_a, rest_b)
+                    } else {
+                        False
+                    }
+                }
+                Nil { False }
+        }
+}
+
+fn same_token_parts(a: super::lossless::HlTok, b: super::lossless::HlTok): Bool {
+    if super::lossless::token_start(a) == super::lossless::token_start(b) {
+        if super::lossless::token_end(a) == super::lossless::token_end(b) {
+            super::lossless::token_kind(a) == super::lossless::token_kind(b)
+        } else {
+            False
+        }
+    } else {
+        False
+    }
+}
+
+pub fn demo_token_map_invariants(): U32 {
+    let valid_source = (
+        b"// comment with caf\xc3\xa9\nfn f(a: F32): U32 {\n  let s = \"a<>&\\\"\"\n  if a > 0.0 { 1u32 } else { 0u32 }\n}\n"
+    )
+    let lexical = super::lossless::lex_lossless(100000u32, valid_source)
+    let semantic = super::semantic::semantic_tokens(100000u32, valid_source)
+    let malformed = b"fn broken( { \"unterminated"
+    let malformed_lexical = super::lossless::lex_lossless(100000u32, malformed)
+    let malformed_semantic = super::semantic::semantic_tokens(100000u32, malformed)
+    let empty = b""
+    let empty_tokens = super::lossless::lex_lossless(100000u32, empty)
+    let ok0 = if spans_cover(100000u32, valid_source, lexical, 0u32) { 1u32 } else { 0u32 }
+    let ok1 = if spans_cover(100000u32, valid_source, semantic, 0u32) { 1u32 } else { 0u32 }
+    let ok2 = if super::lossless::reconstruct(100000u32, valid_source, lexical) == valid_source {
+        1u32
+    } else {
+        0u32
+    }
+    let ok3 = if super::lossless::reconstruct(100000u32, valid_source, semantic) == valid_source {
+        1u32
+    } else {
+        0u32
+    }
+    let ok4 = if spans_cover(100000u32, malformed, malformed_lexical, 0u32) { 1u32 } else { 0u32 }
+    let ok5 = if spans_cover(100000u32, malformed, malformed_semantic, 0u32) { 1u32 } else { 0u32 }
+    let ok6 = if same_tokens(100000u32, malformed_lexical, malformed_semantic) {
+        1u32
+    } else {
+        0u32
+    }
+    let ok7 = if spans_cover(100000u32, empty, empty_tokens, 0u32) { 1u32 } else { 0u32 }
+    let ok8 = if super::lossless::reconstruct(100000u32, empty, empty_tokens) == empty {
+        1u32
+    } else {
+        0u32
+    }
+    ok0 + ok1 + ok2 + ok3 + ok4 + ok5 + ok6 + ok7 + ok8
+}
+
 pub fn demo_lossless_reconstruct(): U32 {
     let source = (
         b"// comment with caf\xc3\xa9\nfn f(a: F32): U32 {\n  let s = \"a<>&\\\"\"\n  1.5e-2f32\n}\n"
@@ -395,11 +485,7 @@ pub fn demo_semantic_fallback(): U32 {
     let semantic = super::semantic::semantic_tokens(100000u32, source)
     if super::lossless::reconstruct(100000u32, source, lexical) == source {
         if super::lossless::reconstruct(100000u32, source, semantic) == source {
-            if token_count(100000u32, lexical) == token_count(100000u32, semantic) {
-                1u32
-            } else {
-                0u32
-            }
+            if same_tokens(100000u32, lexical, semantic) { 1u32 } else { 0u32 }
         } else {
             0u32
         }

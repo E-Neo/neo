@@ -52,27 +52,66 @@ function encode(text) {
     };
   }
 
-  const sample = encode("// comment\nfn main(): IO[U32] {\n  let x = 1u32\n  IO::pure(x)\n}\n");
-  const tokens = readBytes(instance.neo_tokens(allocBytes(sample)));
-  if (tokens.length === 0 || tokens.length % 12 !== 0) {
-    throw new Error("token table is malformed");
-  }
-  const tdv = new DataView(tokens.buffer, tokens.byteOffset, tokens.byteLength);
-  let cursor = 0;
-  let sawSemantic = false;
-  for (let i = 0; i < tokens.length; i += 12) {
-    const start = tdv.getUint32(i, true);
-    const end = tdv.getUint32(i + 4, true);
-    const kind = tdv.getUint32(i + 8, true);
-    if (start !== cursor || end < start) {
-      throw new Error("tokens are not lossless");
+  function checkTokens(source, label, requireSemantic) {
+    const bytes = source instanceof Uint8Array ? source : encode(source);
+    let tokens;
+    try {
+      tokens = readBytes(instance.neo_tokens(allocBytes(bytes)));
+    } catch (err) {
+      throw new Error(label + ": tokenization failed: " + String(err));
     }
-    cursor = end;
-    if (kind >= 10) sawSemantic = true;
+    if (tokens.length % 12 !== 0) {
+      throw new Error(label + ": token table length is not a multiple of 12");
+    }
+    if (bytes.length > 0 && tokens.length === 0) {
+      throw new Error(label + ": nonempty source produced no tokens");
+    }
+    if (bytes.length === 0 && tokens.length !== 0) {
+      throw new Error(label + ": empty source produced tokens");
+    }
+    const tdv = new DataView(tokens.buffer, tokens.byteOffset, tokens.byteLength);
+    let cursor = 0;
+    let sawSemantic = false;
+    for (let i = 0; i < tokens.length; i += 12) {
+      const start = tdv.getUint32(i, true);
+      const end = tdv.getUint32(i + 4, true);
+      const kind = tdv.getUint32(i + 8, true);
+      if (start !== cursor) {
+        throw new Error(label + ": token starts at " + start + ", expected " + cursor);
+      }
+      if (end <= start) {
+        throw new Error(label + ": token span is empty or reversed at " + start);
+      }
+      if (end > bytes.length) {
+        throw new Error(label + ": token end " + end + " exceeds source length " + bytes.length);
+      }
+      if (kind > 18) {
+        throw new Error(label + ": token category " + kind + " is outside the ABI range");
+      }
+      cursor = end;
+      if (kind >= 10) sawSemantic = true;
+    }
+    if (cursor !== bytes.length) {
+      throw new Error(
+        label + ": tokens cover " + cursor + " of " + bytes.length + " source bytes"
+      );
+    }
+    if (requireSemantic && !sawSemantic) {
+      throw new Error(label + ": valid source produced no semantic token categories");
+    }
   }
-  if (cursor !== sample.length || !sawSemantic) {
-    throw new Error("token table does not cover the source");
+
+  function collectNeo(dir, out) {
+    if (!fs.existsSync(dir)) return;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) collectNeo(full, out);
+      else if (entry.isFile() && entry.name.endsWith(".neo")) out.push(full);
+    }
   }
+
+  const sample = "// comment\nfn main(): IO[U32] {\n  let x = 1u32\n  IO::pure(x)\n}\n";
+  checkTokens(sample, "sample.neo", true);
 
   const expected = {
     "hello.neo": 7,
@@ -81,7 +120,9 @@ function encode(text) {
     "proof.neo": 0,
   };
   for (const name of Object.keys(expected)) {
-    const source = fs.readFileSync(path.join(site, "examples", name));
+    const sourceBytes = fs.readFileSync(path.join(site, "examples", name));
+    checkTokens(sourceBytes, name, true);
+    const source = encode(sourceBytes.toString("utf8"));
     const result = parseResult(readBytes(instance.neo_compile(allocBytes(source))));
     if (result.status !== 0) {
       throw new Error(name + " failed to compile:\n" + result.diagnostic);
@@ -103,8 +144,40 @@ function encode(text) {
     throw new Error("bad source did not return a diagnostic");
   }
 
-  console.log("site-smoke: ok");
+  const sources = [];
+  collectNeo(path.join(root, "src", "tests", "corpus"), sources);
+  collectNeo(path.join(site, "examples"), sources);
+  for (const file of sources.sort()) {
+    checkTokens(fs.readFileSync(file), path.relative(root, file), false);
+  }
+
+  const fixedMalformed = [
+    "",
+    "fn broken( { \"unterminated",
+    "\r\n\t  // no newline at eof",
+    "\x00\xff\xfe\x80 caf\xc3\xa9",
+    "\"escaped\\\"\" b\"\\x00\xff\" 1.5e-999f64 :: => <= >= != @",
+    "fn main(): IO[U32] { IO::pure(7u32) }\n".repeat(200),
+  ];
+  for (let i = 0; i < fixedMalformed.length; i++) {
+    checkTokens(fixedMalformed[i], "fixed-malformed-" + i, false);
+  }
+
+  let state = 0x12345678;
+  function nextByte() {
+    state ^= (state << 13) >>> 0;
+    state ^= state >>> 17;
+    state ^= (state << 5) >>> 0;
+    return state & 0xff;
+  }
+  for (let i = 0; i < 64; i++) {
+    const bytes = new Uint8Array((i * 17 + 3) % 97);
+    for (let j = 0; j < bytes.length; j++) bytes[j] = nextByte();
+    checkTokens(bytes, "random-" + i, false);
+  }
+
+  console.log("site-smoke: ok (" + sources.length + " source files checked)");
 })().catch((err) => {
-  console.error("site-smoke: " + String(err));
+  console.error("site-smoke: " + String(err && err.stack ? err.stack : err));
   process.exit(1);
 });
