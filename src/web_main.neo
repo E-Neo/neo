@@ -1,0 +1,52 @@
+// Browser ABI entry point for the self-hosted compiler.
+//
+// Exports:
+//   neo_abi_version() -> u32
+//   neo_tokens(source: Bytes) -> Bytes
+//   neo_compile(source: Bytes) -> Bytes
+//
+// Bytes values use the standard 12-byte runtime descriptor
+// [data_ptr, 0, length]. Compile results use a small envelope:
+//   status: u32, diagnostic_len: u32, wasm_len: u32,
+//   diagnostic bytes, wasm bytes.
+
+mod kernel;
+mod std;
+mod frontend;
+mod elab;
+mod codegen;
+
+fn le32(value: U32): Bytes {
+    let b0 = value.to_byte()
+    let b1 = (value / 256u32).to_byte()
+    let b2 = (value / 65536u32).to_byte()
+    let b3 = (value / 16777216u32).to_byte()
+    b0.concat(b1).concat(b2).concat(b3)
+}
+
+fn pack_result(status: U32, diagnostic: Bytes, wasm: Bytes): Bytes {
+    let head = le32(status).concat(le32(diagnostic.length()))
+    let mid = head.concat(le32(wasm.length()))
+    mid.concat(diagnostic).concat(wasm)
+}
+
+fn compile_error(source: Bytes, e: codegen::LowerError): Bytes {
+    let text: String = if e is
+        codegen::LowerError::LErElab(err) { elab::render_error(source, err) }
+        _ { "error: ".concat(codegen::lower_message(e)) }
+    text.to_bytes()
+}
+
+pub fn neo_abi_version(): U32 { 1u32 }
+
+pub fn neo_tokens(source: Bytes): Bytes {
+    frontend::semantic::semantic_token_bytes(100000u32, source)
+}
+
+pub fn neo_compile(source: Bytes): Bytes {
+    if codegen::compile_source_web(100000u32, source) is
+        Err(e) {
+            pack_result(1u32, compile_error(source, e), b"")
+        }
+        Ok(wasm) { pack_result(0u32, b"", wasm) }
+}

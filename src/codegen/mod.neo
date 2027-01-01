@@ -290,6 +290,29 @@ pub fn compile_source(fuel: U32, bytes: Bytes): Result[Bytes, LowerError] {
         }
 }
 
+/// Elaborate `bytes` and lower to a browser core Wasm module.
+/// Programs with `main` get a `neo_run` entry; library programs export all
+/// top-level functions plus `neo_alloc` and `memory`.
+pub fn compile_source_web(fuel: U32, bytes: Bytes): Result[Bytes, LowerError] {
+    if elab::elab_program_lowered(bytes) is
+        Err(e) { Err(LErElab(e)) }
+        Ok(program) {
+            if region_begin() is
+                Unit {
+                    if program is
+                        elab::ProgramElab::PElab(sig_list, _, defs, ctors, _) {
+                            codegen::driver::compile_defs_for(
+                                codegen::driver::BuildTarget::BTWeb,
+                                fuel,
+                                defs,
+                                codegen::build::build_ctors(ctors),
+                                sig_list
+                            )
+                        }
+                }
+        }
+}
+
 /// A one-line description of a code generation failure, without a prefix.
 pub fn lower_message(e: LowerError): String {
     if e is

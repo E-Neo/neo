@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neo Playground</title>
+<meta name="description" content="Try the Neo language in your browser.">
+<style>
+:root {
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --text: #1b1f24;
+  --muted: #5c6672;
+  --border: #d5dae1;
+  --accent: #175cd3;
+  --code-bg: #fbfcfe;
+  --tok-comment: #6b7785;
+  --tok-keyword: #8f2d56;
+  --tok-number: #116149;
+  --tok-string: #a33a1f;
+  --tok-bytes: #7a4a00;
+  --tok-type: #1b4f9c;
+  --tok-type-param: #6d3b9a;
+  --tok-function: #7b2d8e;
+  --tok-constructor: #0b6670;
+  --tok-local: #3d4652;
+  --tok-field: #2f5d50;
+  --tok-method: #7b2d8e;
+  --tok-trait: #8a4b00;
+  --tok-module: #4b5f7a;
+  --tok-op: #42506a;
+  --tok-punct: #687385;
+  --tok-invalid: #b42318;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #11151b;
+    --panel: #181e27;
+    --text: #e6edf3;
+    --muted: #9aa7b6;
+    --border: #343d4a;
+    --accent: #7caeff;
+    --code-bg: #141a22;
+    --tok-comment: #8b98a8;
+    --tok-keyword: #e58cbc;
+    --tok-number: #82d8b8;
+    --tok-string: #f19a7b;
+    --tok-bytes: #e6c07a;
+    --tok-type: #8bb8ff;
+    --tok-type-param: #c6a1f0;
+    --tok-function: #d6a4ec;
+    --tok-constructor: #6fd3db;
+    --tok-local: #c7d1dd;
+    --tok-field: #8ecbb7;
+    --tok-method: #d6a4ec;
+    --tok-trait: #e3b269;
+    --tok-module: #9fb4d0;
+    --tok-op: #b3c1d5;
+    --tok-punct: #94a2b4;
+    --tok-invalid: #ff8e86;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+body { min-height: 100vh; display: flex; flex-direction: column; }
+header { padding: 1.25rem 1.5rem; border-bottom: 1px solid var(--border); background: var(--panel); }
+header h1 { font-size: 1.25rem; margin: 0; letter-spacing: 0.02em; }
+header p { margin: 0.35rem 0 0; color: var(--muted); font-size: 0.9rem; }
+main { flex: 1; width: min(1100px, 100%); margin: 0 auto; padding: 1.25rem; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin-bottom: 0.75rem; }
+.toolbar label { color: var(--muted); font-size: 0.85rem; }
+select, button {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.45rem 0.7rem;
+}
+button { cursor: pointer; }
+button.primary { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+button:disabled { opacity: 0.5; cursor: default; }
+.editor-wrap {
+  position: relative;
+  height: 52vh;
+  min-height: 320px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--code-bg);
+  overflow: hidden;
+}
+#highlight, #editor {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0.9rem 1rem;
+  border: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 0.95rem;
+  line-height: 1.5;
+  tab-size: 4;
+  white-space: pre;
+  word-wrap: normal;
+  overflow-wrap: normal;
+}
+#highlight {
+  overflow: hidden;
+  pointer-events: none;
+  color: var(--text);
+  background: transparent;
+}
+#editor {
+  resize: none;
+  outline: none;
+  color: transparent;
+  caret-color: var(--text);
+  background: transparent;
+  overflow: auto;
+  -webkit-text-fill-color: transparent;
+}
+#editor::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+.output-wrap { margin-top: 0.9rem; }
+.output-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem; color: var(--muted); font-size: 0.85rem; }
+#output {
+  margin: 0;
+  min-height: 9rem;
+  max-height: 30vh;
+  overflow: auto;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+footer { padding: 1rem 1.5rem; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.85rem; }
+footer a { color: var(--accent); }
+.tok-comment { color: var(--tok-comment); font-style: italic; }
+.tok-keyword { color: var(--tok-keyword); font-weight: 600; }
+.tok-number { color: var(--tok-number); }
+.tok-string { color: var(--tok-string); }
+.tok-bytes { color: var(--tok-bytes); }
+.tok-op { color: var(--tok-op); }
+.tok-punct { color: var(--tok-punct); }
+.tok-invalid { color: var(--tok-invalid); text-decoration: underline wavy; }
+.tok-ident { color: var(--text); }
+.tok-type { color: var(--tok-type); }
+.tok-type-param { color: var(--tok-type-param); }
+.tok-function { color: var(--tok-function); }
+.tok-constructor { color: var(--tok-constructor); }
+.tok-local { color: var(--tok-local); }
+.tok-field { color: var(--tok-field); }
+.tok-method { color: var(--tok-method); }
+.tok-trait { color: var(--tok-trait); }
+.tok-module { color: var(--tok-module); }
+@media (max-width: 640px) {
+  main { padding: 0.9rem; }
+  .editor-wrap { height: 46vh; min-height: 280px; }
+  #highlight, #editor { font-size: 0.85rem; padding: 0.75rem; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Neo</h1>
+  <p>A dependently typed, total language compiled to WebAssembly. Edit and run examples below.</p>
+</header>
+<main>
+  <div class="toolbar">
+    <label for="example">Example</label>
+    <select id="example">
+      <option value="examples/hello.neo">hello</option>
+      <option value="examples/floats.neo">floats</option>
+      <option value="examples/traits.neo">traits</option>
+      <option value="examples/proof.neo">proof</option>
+    </select>
+    <button id="compile" disabled>Compile</button>
+    <button id="run" class="primary" disabled>Run</button>
+    <button id="download" disabled>Download wasm</button>
+  </div>
+  <div class="editor-wrap">
+    <pre id="highlight" aria-hidden="true"></pre>
+    <textarea id="editor" aria-label="Neo source code" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off">fn main(): IO[U32] {
+    IO::pure(7u32)
+}</textarea>
+  </div>
+  <div class="output-wrap">
+    <div class="output-head"><span>Output</span><span id="status">Loading compiler…</span></div>
+    <pre id="output" aria-live="polite"></pre>
+  </div>
+</main>
+<footer>
+  <span>Neo playground runs entirely in your browser.</span>
+  <a id="repo-link" href="https://github.com/E-Neo/neo" rel="noopener">Source</a>
+</footer>
+<script src="index.js"></script>
+</body>
+</html>

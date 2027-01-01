@@ -160,7 +160,98 @@ pub fn run_func(
     }
 }
 
+pub enum BuildTarget {
+    BTWasi
+    BTWeb
+}
+
+fn stub_func(type_index: U32, returns_i32: Bool): wasm::FuncDef {
+    if returns_i32 {
+        wasm::FuncDef::Fn(type_index, Nil, b"\x41\x00")
+    } else {
+        wasm::FuncDef::Fn(type_index, Nil, b"")
+    }
+}
+
+fn stub_offsets(): List[U32] {
+    Cons(
+        3u32,
+        Cons(
+            3u32,
+            Cons(
+                1u32,
+                Cons(
+                    2u32,
+                    Cons(
+                        2u32,
+                        Cons(
+                            0u32,
+                            Cons(
+                                3u32,
+                                Cons(
+                                    4u32,
+                                    Cons(
+                                        2u32,
+                                        Cons(
+                                            0u32,
+                                            Cons(
+                                                5u32,
+                                                Cons(
+                                                    6u32,
+                                                    Cons(
+                                                        7u32,
+                                                        Cons(
+                                                            2u32,
+                                                            Cons(
+                                                                2u32,
+                                                                Cons(
+                                                                    0u32,
+                                                                    Cons(
+                                                                        1u32,
+                                                                        Cons(
+                                                                            8u32,
+                                                                            Cons(
+                                                                                8u32,
+                                                                                Cons(2u32, Nil)
+                                                                            )
+                                                                        )
+                                                                    )
+                                                                )
+                                                            )
+                                                        )
+                                                    )
+                                                )
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        )
+    )
+}
+fn stub_funcs_go(fuel: U32, base: U32, offsets: List[U32]): List[wasm::FuncDef] {
+    if fuel == 0u32 { Nil } else if offsets is
+        Nil { Nil }
+        Cons(off, rest) {
+            Cons(stub_func(base + off, off == 3u32), stub_funcs_go(fuel - 1u32, base, rest))
+        }
+}
+
+fn stub_funcs(base: U32): List[wasm::FuncDef] { stub_funcs_go(100u32, base, stub_offsets()) }
+
 pub fn compile_defs(
+    fuel: U32,
+    all_defs: List[elab::GlobalDef],
+    ctors: List[CtorEntry],
+    sigs: List[elab::GlobalSig]
+): Result[Bytes, LowerError] { compile_defs_for(BuildTarget::BTWasi, fuel, all_defs, ctors, sigs) }
+
+pub fn compile_defs_for(
+    target: BuildTarget,
     fuel: U32,
     all_defs: List[elab::GlobalDef],
     ctors: List[CtorEntry],
@@ -203,7 +294,9 @@ pub fn compile_defs(
             let wasm_sigs: List[wasm::FnSig] = (
                 user_sigs.append(io_sig_list).append(codegen::reach::import_sigs())
             )
-            let imports = codegen::reach::wasi_imports(imp_base)
+            let imports: List[wasm::ImportDef] = if target is
+                BTWasi { codegen::reach::wasi_imports(imp_base) }
+                _ { Nil }
             let io_funcs = io::funcs(
                 read_ty,
                 write_ty,
@@ -315,76 +408,216 @@ pub fn compile_defs(
                                     Err(e)
                                 }
                                 Ok(dynamic) {
-                                    if main_entry is
-                                        None { Err(LowerError::LErNoEntry) }
-                                        Some(entry) {
-                                            if entry is
-                                                FnEntry::FEntry(_, main_index, _, _, _, _) {
-                                                    if run_func(
-                                                        run_index,
-                                                        run_ty,
-                                                        main_index,
-                                                        main_shape(defs2),
-                                                        ctor_table,
-                                                        tag_base
-                                                    ) is
-                                                        Err(e) {
-                                                            Err(e)
-                                                        }
-                                                        Ok(runner) {
-                                                            let runner_funcs: List[wasm::FuncDef] =
-                                                                Cons(runner, Nil)
-                                                            let all_funcs: List[wasm::FuncDef] = (
-                                                                io_funcs
-                                                                    .append(
-                                                                    funcs
-                                                                        .append(wrappers)
-                                                                        .append(dynamic)
-                                                                )
-                                                            )
-                                                            let run_exports: List[wasm::ExportDef] =
-                                                                Cons(
-                                                                wasm::ExportDef::Exp(
-                                                                    "wasi:cli/run@0.2.9#run",
-                                                                    wasm::ExportKind::EFunc,
-                                                                    run_index
-                                                                ),
-                                                                Cons(
-                                                                    wasm::ExportDef::Exp(
-                                                                        "memory",
-                                                                        wasm::ExportKind::EMemory,
-                                                                        0u32
-                                                                    ),
-                                                                    Cons(
+                                    if target is
+                                        BTWasi {
+                                            if main_entry is
+                                                None { Err(LowerError::LErNoEntry) }
+                                                Some(entry) {
+                                                    if entry is
+                                                        FnEntry::FEntry(_, main_index, _, _, _, _) {
+                                                            if run_func(
+                                                                run_index,
+                                                                run_ty,
+                                                                main_index,
+                                                                main_shape(defs2),
+                                                                ctor_table,
+                                                                tag_base
+                                                            ) is
+                                                                Err(e) {
+                                                                    Err(e)
+                                                                }
+                                                                Ok(runner) {
+                                                                    let runner_funcs: List[
+                                                                        wasm::FuncDef
+                                                                    ] = Cons(runner, Nil)
+                                                                    let all_funcs: List[
+                                                                        wasm::FuncDef
+                                                                    ] = (
+                                                                        io_funcs
+                                                                            .append(
+                                                                            funcs
+                                                                                .append(wrappers)
+                                                                                .append(dynamic)
+                                                                        )
+                                                                    )
+                                                                    let run_exports: List[
+                                                                        wasm::ExportDef
+                                                                    ] = Cons(
                                                                         wasm::ExportDef::Exp(
-                                                                            "cabi_realloc",
+                                                                            "wasi:cli/run@0.2.9#run",
                                                                             wasm::ExportKind::EFunc,
-                                                                            io::realloc_index()
+                                                                            run_index
                                                                         ),
-                                                                        Nil
-                                                                    )
-                                                                )
-                                                            )
-                                                            Ok(
-                                                                wasm::encode_module(
-                                                                    wasm::ModuleDef::ModI(
-                                                                        imports,
-                                                                        wasm_sigs,
                                                                         Cons(
-                                                                            codegen::build::alloc_func(),
-                                                                            codegen::build::runtime_funcs(
-                                                                                all_funcs
-                                                                            ).append(runner_funcs)
-                                                                        ),
-                                                                        exports.append(run_exports),
-                                                                        datas,
-                                                                        codegen::ops::pages_for(
-                                                                            heap_start
-                                                                        ),
-                                                                        table
+                                                                            wasm::ExportDef::Exp(
+                                                                                "memory",
+                                                                                wasm::ExportKind::EMemory,
+                                                                                0u32
+                                                                            ),
+                                                                            Cons(
+                                                                                wasm::ExportDef::Exp(
+                                                                                    "cabi_realloc",
+                                                                                    wasm::ExportKind::EFunc,
+                                                                                    io::realloc_index()
+                                                                                ),
+                                                                                Nil
+                                                                            )
+                                                                        )
                                                                     )
+                                                                    Ok(
+                                                                        wasm::encode_module(
+                                                                            wasm::ModuleDef::ModI(
+                                                                                imports,
+                                                                                wasm_sigs,
+                                                                                Cons(
+                                                                                    codegen::build::alloc_func(),
+                                                                                    codegen::build::runtime_funcs(
+                                                                                        all_funcs
+                                                                                    )
+                                                                                        .append(
+                                                                                        runner_funcs
+                                                                                    )
+                                                                                ),
+                                                                                exports
+                                                                                    .append(
+                                                                                    run_exports
+                                                                                ),
+                                                                                datas,
+                                                                                codegen::ops::pages_for(
+                                                                                    heap_start
+                                                                                ),
+                                                                                table
+                                                                            )
+                                                                        )
+                                                                    )
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                        _ {
+                                            let all_funcs: List[wasm::FuncDef] = (
+                                                io_funcs
+                                                    .append(funcs.append(wrappers).append(dynamic))
+                                            )
+                                            if main_entry is
+                                                None {
+                                                    let web_funcs: List[wasm::FuncDef] = (
+                                                        stub_funcs(imp_base)
+                                                            .append(
+                                                            Cons(
+                                                                codegen::build::alloc_func(),
+                                                                codegen::build::runtime_funcs(
+                                                                    all_funcs
                                                                 )
                                                             )
+                                                        )
+                                                    )
+                                                    let web_exports: List[wasm::ExportDef] = Cons(
+                                                        wasm::ExportDef::Exp(
+                                                            "neo_alloc",
+                                                            wasm::ExportKind::EFunc,
+                                                            codegen::emit::alloc_index()
+                                                        ),
+                                                        Cons(
+                                                            wasm::ExportDef::Exp(
+                                                                "memory",
+                                                                wasm::ExportKind::EMemory,
+                                                                0u32
+                                                            ),
+                                                            Nil
+                                                        )
+                                                    )
+                                                    Ok(
+                                                        wasm::encode_module(
+                                                            wasm::ModuleDef::ModI(
+                                                                imports,
+                                                                wasm_sigs,
+                                                                web_funcs,
+                                                                exports.append(web_exports),
+                                                                datas,
+                                                                codegen::ops::pages_for(heap_start),
+                                                                table
+                                                            )
+                                                        )
+                                                    )
+                                                }
+                                                Some(entry) {
+                                                    if entry is
+                                                        FnEntry::FEntry(_, main_index, _, _, _, _) {
+                                                            if run_func(
+                                                                run_index,
+                                                                run_ty,
+                                                                main_index,
+                                                                main_shape(defs2),
+                                                                ctor_table,
+                                                                tag_base
+                                                            ) is
+                                                                Err(e) {
+                                                                    Err(e)
+                                                                }
+                                                                Ok(runner) {
+                                                                    let runner_funcs: List[
+                                                                        wasm::FuncDef
+                                                                    ] = Cons(runner, Nil)
+                                                                    let web_funcs: List[
+                                                                        wasm::FuncDef
+                                                                    ] = (
+                                                                        stub_funcs(imp_base)
+                                                                            .append(
+                                                                            Cons(
+                                                                                codegen::build::alloc_func(),
+                                                                                codegen::build::runtime_funcs(
+                                                                                    all_funcs
+                                                                                )
+                                                                                    .append(
+                                                                                    runner_funcs
+                                                                                )
+                                                                            )
+                                                                        )
+                                                                    )
+                                                                    let web_exports: List[
+                                                                        wasm::ExportDef
+                                                                    ] = Cons(
+                                                                        wasm::ExportDef::Exp(
+                                                                            "neo_run",
+                                                                            wasm::ExportKind::EFunc,
+                                                                            run_index
+                                                                        ),
+                                                                        Cons(
+                                                                            wasm::ExportDef::Exp(
+                                                                                "neo_alloc",
+                                                                                wasm::ExportKind::EFunc,
+                                                                                codegen::emit::alloc_index()
+                                                                            ),
+                                                                            Cons(
+                                                                                wasm::ExportDef::Exp(
+                                                                                    "memory",
+                                                                                    wasm::ExportKind::EMemory,
+                                                                                    0u32
+                                                                                ),
+                                                                                Nil
+                                                                            )
+                                                                        )
+                                                                    )
+                                                                    Ok(
+                                                                        wasm::encode_module(
+                                                                            wasm::ModuleDef::ModI(
+                                                                                imports,
+                                                                                wasm_sigs,
+                                                                                web_funcs,
+                                                                                exports
+                                                                                    .append(
+                                                                                    web_exports
+                                                                                ),
+                                                                                datas,
+                                                                                codegen::ops::pages_for(
+                                                                                    heap_start
+                                                                                ),
+                                                                                table
+                                                                            )
+                                                                        )
+                                                                    )
+                                                                }
                                                         }
                                                 }
                                         }

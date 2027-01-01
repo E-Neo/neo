@@ -26,7 +26,7 @@ fn say(message: String): IO[Result[U32, IoError]] {
 }
 
 fn help_text(): String {
-    "neo 0.1.0 - a dependently typed language for WASI 0.2\n\nUsage:\n  neo <file.neo>\n  neo build <file.neo> [-o out.wasm]\n  neo test [root | entry.neo] [-o out.wasm]\n  neo verify [--summary] [--manifest <path>] [<source>]\n  neo fmt [--check] [--stdout] <path>...\n  neo lint <path>...\n\nOptions:\n  -h, --help     show this help\n  -V, --version  show the version\n"
+    "neo 0.1.0 - a dependently typed language for WASI 0.2\n\nUsage:\n  neo <file.neo>\n  neo build <file.neo> [-o out.wasm] [--target wasi|web]\n  neo test [root | entry.neo] [-o out.wasm]\n  neo verify [--summary] [--manifest <path>] [<source>]\n  neo fmt [--check] [--stdout] <path>...\n  neo lint <path>...\n\nOptions:\n  -h, --help     show this help\n  -V, --version  show the version\n"
 }
 
 fn help_flag(first: String): Bool { if first == "-h" { True } else { first == "--help" } }
@@ -119,32 +119,50 @@ fn lower_error_report(source: Bytes, e: codegen::LowerError): String {
 
 fn after_compiled(
     output: String,
+    target: String,
     source: Bytes,
     compiled: Result[Bytes, codegen::LowerError]
 ): IO[Result[U32, IoError]] {
     if compiled is
         Err(e) { stop(lower_error_report(source, e)) }
         Ok(core) {
-            after_spliced(output, codegen::component::splice(codegen::shell::shell(), core))
+            if target == "web" {
+                IO::bind(file::write(output, core), after_write)
+            } else {
+                after_spliced(output, codegen::component::splice(codegen::shell::shell(), core))
+            }
         }
 }
 
 fn after_loaded(
     output: String,
+    target: String,
     loaded: Result[Bytes, frontend::loader::LoadError]
 ): IO[Result[U32, IoError]] {
     if loaded is
         Err(e) { stop(load_report(e)) }
-        Ok(bytes) { after_compiled(output, bytes, codegen::compile_source(100000u32, bytes)) }
+        Ok(bytes) {
+            if target == "web" {
+                after_compiled(output, target, bytes, codegen::compile_source_web(100000u32, bytes))
+            } else {
+                after_compiled(output, target, bytes, codegen::compile_source(100000u32, bytes))
+            }
+        }
 }
 
-fn after_read(output: String, source: String, r: Result[Bytes, IoError]): IO[Result[U32, IoError]] {
+fn after_read(
+    output: String,
+    target: String,
+    source: String,
+    r: Result[Bytes, IoError]
+): IO[Result[U32, IoError]] {
     if r is
         Ok(bytes) {
             IO::bind(
                 frontend::loader::load_program(source, bytes),
                 fn(loaded: Result[Bytes, frontend::loader::LoadError]) => after_loaded(
                     output,
+                    target,
                     loaded
                 )
             )
@@ -159,8 +177,11 @@ fn after_read(output: String, source: String, r: Result[Bytes, IoError]): IO[Res
         }
 }
 
-fn compile_file(source: String, output: String): IO[Result[U32, IoError]] {
-    IO::bind(file::read(source), fn(r: Result[Bytes, IoError]) => after_read(output, source, r))
+fn compile_file(source: String, output: String, target: String): IO[Result[U32, IoError]] {
+    IO::bind(
+        file::read(source),
+        fn(r: Result[Bytes, IoError]) => after_read(output, target, source, r)
+    )
 }
 
 fn default_output(source: String): String {
@@ -176,18 +197,43 @@ fn default_output(source: String): String {
     }
 }
 
-fn build_args(source: String, rest: List[String]): IO[Result[U32, IoError]] {
+fn build_usage(): IO[Result[U32, IoError]] {
+    stop("usage: neo build <source> [-o <output>] [--target wasi|web]")
+}
+
+fn build_loop(
+    source: String,
+    output: String,
+    target: String,
+    rest: List[String]
+): IO[Result[U32, IoError]] {
     if rest is
-        Nil { compile_file(source, default_output(source)) }
+        Nil { compile_file(source, output, target) }
         Cons(flag, tail) {
             if flag == "-o" {
                 if tail is
-                    Cons(output, Nil) { compile_file(source, output) }
-                    _ { stop("usage: neo build <source> [-o <output>]") }
+                    Cons(next_output, rest2) { build_loop(source, next_output, target, rest2) }
+                    _ { build_usage() }
+            } else if flag == "--target" {
+                if tail is
+                    Cons(next_target, rest2) {
+                        if next_target == "wasi" {
+                            build_loop(source, output, next_target, rest2)
+                        } else if next_target == "web" {
+                            build_loop(source, output, next_target, rest2)
+                        } else {
+                            build_usage()
+                        }
+                    }
+                    _ { build_usage() }
             } else {
-                stop("usage: neo build <source> [-o <output>]")
+                build_usage()
             }
         }
+}
+
+fn build_args(source: String, rest: List[String]): IO[Result[U32, IoError]] {
+    build_loop(source, default_output(source), "wasi", rest)
 }
 
 fn test_path(root: String, tail: String): String {
@@ -628,7 +674,7 @@ fn after_args(args: List[String]): IO[Result[U32, IoError]] {
                 say("neo 0.1.0\n")
             } else if first == "build" {
                 if rest is
-                    Nil { stop("usage: neo build <source> [-o <output>]") }
+                    Nil { build_usage() }
                     Cons(source, tail) { build_args(source, tail) }
             } else if first == "test" {
                 after_test_args(rest)
@@ -640,7 +686,7 @@ fn after_args(args: List[String]): IO[Result[U32, IoError]] {
                 cli_lint::lint_args(rest)
             } else {
                 if rest is
-                    Nil { compile_file(first, default_output(first)) }
+                    Nil { compile_file(first, default_output(first), "wasi") }
                     Cons(_, _) { stop("usage: neo <source>") }
             }
         }
