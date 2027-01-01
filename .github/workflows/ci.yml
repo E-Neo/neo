@@ -54,15 +54,24 @@ jobs:
       - name: Seeded differential fuzzing
         run: bash scripts/fuzz.sh 48 1
 
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - id: setup-chrome
+        uses: browser-actions/setup-chrome@v2
+
       - name: Build site
         run: bash scripts/build-site.sh
 
       - name: Check site
+        env:
+          CHROME_BIN: ${{ steps.setup-chrome.outputs.chrome-path }}
         run: bash scripts/check-site.sh
 
       - name: Upload site artifact
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: neo-site-${{ github.run_attempt }}
           path: target/site
@@ -83,17 +92,17 @@ jobs:
       group: pages
       cancel-in-progress: false
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: neo-site-${{ github.run_attempt }}
           path: target/site
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: target/site
           name: github-pages-${{ github.run_attempt }}
 
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
         with:
           artifact_name: github-pages-${{ github.run_attempt }}

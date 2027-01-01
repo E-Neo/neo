@@ -120,6 +120,38 @@ combined stdout/stderr bytes of accepted programs. It uses the Stage 0 binary an
 bash scripts/fuzz-sweep.sh [cases-per-seed] [seed ...]
 ```
 
+Run the full independent verification gate:
+
+```sh
+bash scripts/verify-goal.sh
+```
+
+This runs the independent kernel checker boundary and acceptance/rejection
+tests, the full fixpoint and corpus differential, the browser compiler site
+build, and the site checks. The site checks validate the generated Wasm and
+browser ABI, compile and execute every playground example, and drive the built
+playground in headless Chrome or Chromium. Set `CHROME_BIN` when the browser
+is not on a default path.
+
+## Browser playground
+
+The static playground source lives in `site/` and compiles pure Neo programs
+in the browser with the self-hosted compiler built for the `web` target:
+
+```sh
+bash scripts/build-site.sh
+bash scripts/check-site.sh
+```
+
+The first command writes the generated site to the ignored `target/site/`
+directory. The deployed site contains only `index.html`, `index.js`, the Neo
+examples, and the generated `neo.wasm`; it has no runtime npm or framework
+dependencies. The browser compiler emits import-free Wasm modules, exports
+`neo_run` for command programs, and runs programs in a worker with a timeout.
+The browser smoke test covers semantic highlighting, example loading and
+execution, diagnostics, Wasm download, the worker timeout path, responsive
+layout, and dark mode.
+
 ## Testing and verification configuration
 
 Unit tests and proofs can live beside the code they check using Rust-style
@@ -181,9 +213,11 @@ specification lemmas over all U32 values, concrete byte-literal suffix and
 marker-bound checks, extended abstract scanner transition invariants over
 arbitrary symbol streams, universal consumed-length invariants for
 whitespace and identifier scanning, scanner start-symbol rejection, and
-skip-space and identifier-tail idempotence. The manifest target checks 142 theorems
-across the std, logic, and lexer theorem modules without loading unrelated
-compiler modules. Theorem-only standard-library trait laws in
+skip-space and identifier-tail idempotence. The manifest target checks 144
+theorems across the std, logic, and lexer theorem modules without loading
+unrelated compiler modules. These proofs cover the listed std, logic, and
+lexer properties; they are not a mechanized correctness proof of the entire
+compiler implementation. Theorem-only standard-library trait laws in
 `src/logic/trait_laws.neo` prove reflexivity, symmetry, and transitivity of the
 Bool and Nat equality instances, plus reflexivity, transitivity, and
 antisymmetry of Nat ordering, without coupling proof obligations to runtime
@@ -224,3 +258,4 @@ generation failures point to the enclosing function declaration.
 - Rust stable with the `wasm32-wasip2` target, `rustfmt`, and `clippy`.
 - wasmtime 49 or newer with WASI 0.2 component support.
 - wasm-tools (optional; the fixpoint script validates output when present).
+- Node.js 22 or newer and Chrome or Chromium for the browser site smoke test.
