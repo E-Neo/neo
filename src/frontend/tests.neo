@@ -295,3 +295,164 @@ pub fn demo_diagnostic_line_formats(): U32 {
         0u32
     }
 }
+
+fn find_named_kind(
+    fuel: U32,
+    bytes: Bytes,
+    tokens: List[super::lossless::HlTok],
+    name: String
+): U32 {
+    if fuel == 0u32 { 9999u32 } else if tokens is
+        Nil { 9999u32 }
+        Cons(token, rest) {
+            let start = super::lossless::token_start(token)
+            let end = super::lossless::token_end(token)
+            if bytes.slice(start, end).to_str() is
+                Ok(text) {
+                    if text == name {
+                        super::lossless::token_kind(token)
+                    } else {
+                        find_named_kind(fuel - 1u32, bytes, rest, name)
+                    }
+                }
+                Err(_) { find_named_kind(fuel - 1u32, bytes, rest, name) }
+        }
+}
+
+fn token_count(fuel: U32, tokens: List[super::lossless::HlTok]): U32 {
+    if fuel == 0u32 { 0u32 } else if tokens is
+        Nil { 0u32 }
+        Cons(_, rest) { 1u32 + token_count(fuel - 1u32, rest) }
+}
+
+pub fn demo_lossless_reconstruct(): U32 {
+    let source = (
+        b"// comment with caf\xc3\xa9\nfn f(a: F32): U32 {\n  let s = \"a<>&\\\"\"\n  1.5e-2f32\n}\n"
+    )
+    let tokens = super::lossless::lex_lossless(100000u32, source)
+    let rebuilt = super::lossless::reconstruct(100000u32, source, tokens)
+    if rebuilt == source {
+        if token_count(100000u32, tokens) > 0u32 { 1u32 } else { 0u32 }
+    } else {
+        0u32
+    }
+}
+
+pub fn demo_semantic_highlight(): U32 {
+    let source = (
+        b"enum Color {\n  Red\n  Blue\n}\nfn paint(c: Color): U32 {\n  let local = Red\n  if c is Red { local } else { 1u32 }\n}\n"
+    )
+    let tokens = super::semantic::semantic_tokens(100000u32, source)
+    let ok0 = if find_named_kind(100000u32, source, tokens, "enum") ==
+        super::lossless::cat_keyword() {
+        1u32
+    } else {
+        0u32
+    }
+    let ok1 = if find_named_kind(100000u32, source, tokens, "Color") == super::lossless::cat_type() {
+        1u32
+    } else {
+        0u32
+    }
+    let ok2 = if find_named_kind(100000u32, source, tokens, "Red") ==
+        super::lossless::cat_constructor() {
+        1u32
+    } else {
+        0u32
+    }
+    let ok3 = if find_named_kind(100000u32, source, tokens, "paint") ==
+        super::lossless::cat_function() {
+        1u32
+    } else {
+        0u32
+    }
+    let ok4 = if find_named_kind(100000u32, source, tokens, "c") == super::lossless::cat_local() {
+        1u32
+    } else {
+        0u32
+    }
+    let ok5 = if find_named_kind(100000u32, source, tokens, "local") == super::lossless::cat_local() {
+        1u32
+    } else {
+        0u32
+    }
+    let ok6 = if find_named_kind(100000u32, source, tokens, "U32") == super::lossless::cat_type() {
+        1u32
+    } else {
+        0u32
+    }
+    let ok7 = if super::lossless::reconstruct(100000u32, source, tokens) == source {
+        1u32
+    } else {
+        0u32
+    }
+    ok0 + ok1 + ok2 + ok3 + ok4 + ok5 + ok6 + ok7
+}
+
+pub fn demo_semantic_fallback(): U32 {
+    let source = b"fn broken( { \"unterminated"
+    let lexical = super::lossless::lex_lossless(100000u32, source)
+    let semantic = super::semantic::semantic_tokens(100000u32, source)
+    if super::lossless::reconstruct(100000u32, source, lexical) == source {
+        if super::lossless::reconstruct(100000u32, source, semantic) == source {
+            if token_count(100000u32, lexical) == token_count(100000u32, semantic) {
+                1u32
+            } else {
+                0u32
+            }
+        } else {
+            0u32
+        }
+    } else {
+        0u32
+    }
+}
+
+pub fn demo_semantic_members(): U32 {
+    let source = (
+        b"struct Point {\n    x: U32\n    y: U32\n}\ntrait Show[T: Type] {\n    fn show(a: T): U32\n}\nimpl Point {\n    pub fn get(self: Point): U32 { self.x }\n}\nfn use_point(p: Point): U32 { p.get() }\n"
+    )
+    let tokens = super::semantic::semantic_tokens(100000u32, source)
+    let ok0 = if find_named_kind(100000u32, source, tokens, "Point") == super::lossless::cat_type() {
+        1u32
+    } else {
+        0u32
+    }
+    let ok1 = if find_named_kind(100000u32, source, tokens, "x") == super::lossless::cat_field() {
+        1u32
+    } else {
+        0u32
+    }
+    let ok2 = if find_named_kind(100000u32, source, tokens, "Show") == super::lossless::cat_trait() {
+        1u32
+    } else {
+        0u32
+    }
+    let ok3 = if find_named_kind(100000u32, source, tokens, "T") ==
+        super::lossless::cat_type_param() {
+        1u32
+    } else {
+        0u32
+    }
+    let ok4 = if find_named_kind(100000u32, source, tokens, "show") == super::lossless::cat_method() {
+        1u32
+    } else {
+        0u32
+    }
+    let ok5 = if find_named_kind(100000u32, source, tokens, "get") == super::lossless::cat_method() {
+        1u32
+    } else {
+        0u32
+    }
+    let ok6 = if find_named_kind(100000u32, source, tokens, "self") == super::lossless::cat_local() {
+        1u32
+    } else {
+        0u32
+    }
+    let ok7 = if super::lossless::reconstruct(100000u32, source, tokens) == source {
+        1u32
+    } else {
+        0u32
+    }
+    ok0 + ok1 + ok2 + ok3 + ok4 + ok5 + ok6 + ok7
+}

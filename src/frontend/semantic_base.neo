@@ -1,0 +1,426 @@
+// Shared model and symbol table helpers for semantic highlighting.
+use list_reverse
+use super::{
+    lossless::{
+        HlTok
+        cat_constructor
+        cat_field
+        cat_function
+        cat_ident
+        cat_local
+        cat_method
+        cat_module
+        cat_operator
+        cat_plain
+        cat_trait
+        cat_type
+        cat_type_param
+        short_name
+        short_name
+        tag_at
+        token_end
+        token_kind
+        token_start
+    }
+    position::Span
+    surface
+    surface::Surf
+}
+
+pub enum Sym { SymEntry(String, U32) }
+
+pub enum EnvEntry { EnvItem(String, U32) }
+
+pub enum Bounds {
+    Bound(U32, U32)
+    BoundNone
+}
+
+pub enum PatOut { Pat(List[EnvEntry], List[HlTok]) }
+
+fn empty_u32_vec(): Vec[U32] {
+    let xs: List[U32] = Nil
+    xs.to_vec()
+}
+
+fn line_starts_go(fuel: U32, bytes: Bytes, pos: U32, starts: Vec[U32]): Vec[U32] {
+    if fuel == 0u32 {
+        starts
+    } else if pos >= bytes.length() {
+        starts
+    } else if bytes.get(pos) == 10u32 {
+        let mut next = starts
+        next.push(pos + 1u32)
+        line_starts_go(fuel - 1u32, bytes, pos + 1u32, next)
+    } else {
+        line_starts_go(fuel - 1u32, bytes, pos + 1u32, starts)
+    }
+}
+
+pub fn line_starts(bytes: Bytes): Vec[U32] {
+    let mut starts = empty_u32_vec()
+    starts.push(0u32)
+    line_starts_go(100000u32, bytes, 0u32, starts)
+}
+
+fn pos_of(starts: Vec[U32], line: U32, col: U32, len: U32): U32 {
+    if line == 0u32 {
+        0u32
+    } else if line - 1u32 < starts.length() {
+        let base = starts.get(line - 1u32)
+        let p = if col == 0u32 { base } else { base + col - 1u32 }
+        if p > len { len } else { p }
+    } else {
+        len
+    }
+}
+
+pub fn bounds(span: Span, starts: Vec[U32], len: U32): Bounds {
+    if span is
+        Span::SNone { Bounds::BoundNone }
+        Span::SByte(start, end) { Bounds::Bound(start, end) }
+        Span::SAt(_, line, col, end_line, end_col) {
+            let start = pos_of(starts, line, col, len)
+            let raw_end = pos_of(starts, end_line, end_col, len)
+            if raw_end < start {
+                Bounds::Bound(start, start)
+            } else {
+                Bounds::Bound(start, raw_end)
+            }
+        }
+}
+
+pub fn token_text(bytes: Bytes, token: HlTok): String {
+    if token is
+        HlTok::HT(start, end, _) {
+            if bytes.slice(start, end).to_str() is
+                Ok(text) { text }
+                Err(_) { "" }
+        }
+}
+
+pub fn find_token(
+    fuel: U32,
+    bytes: Bytes,
+    tokens: List[HlTok],
+    start: U32,
+    end: U32,
+    name: String
+): Option[HlTok] {
+    if fuel == 0u32 { None } else if tokens is
+        Nil { None }
+        Cons(token, rest) {
+            let ts = token_start(token)
+            let te = token_end(token)
+            if ts >= start and te <= end and token_kind(token) == cat_ident() {
+                if token_text(bytes, token) == name {
+                    Some(token)
+                } else {
+                    find_token(fuel - 1u32, bytes, rest, start, end, name)
+                }
+            } else {
+                find_token(fuel - 1u32, bytes, rest, start, end, name)
+            }
+        }
+}
+
+pub fn find_token_at_start(
+    fuel: U32,
+    bytes: Bytes,
+    tokens: List[HlTok],
+    start: U32,
+    name: String
+): Option[HlTok] {
+    if fuel == 0u32 { None } else if tokens is
+        Nil { None }
+        Cons(token, rest) {
+            let ts = token_start(token)
+            if ts == start {
+                if token_text(bytes, token) == name { Some(token) } else { None }
+            } else if ts > start {
+                None
+            } else {
+                find_token_at_start(fuel - 1u32, bytes, rest, start, name)
+            }
+        }
+}
+
+pub fn tag_token(token: HlTok, kind: U32, tags: List[HlTok]): List[HlTok] {
+    if token is
+        HlTok::HT(start, end, _) {
+            if tag_at(start, tags) is
+                Some(_) { tags }
+                None { Cons(HlTok::HT(start, end, kind), tags) }
+        }
+}
+
+pub fn mark_decl(
+    bytes: Bytes,
+    starts: Vec[U32],
+    tokens: List[HlTok],
+    span: Span,
+    name: String,
+    kind: U32,
+    tags: List[HlTok]
+): List[HlTok] {
+    let short = short_name(name)
+    if short == "" or short == "_" {
+        tags
+    } else if bounds(span, starts, bytes.length()) is
+        Bounds::Bound(start, end) {
+            if find_token(100000u32, bytes, tokens, start, end, short) is
+                Some(token) {
+                    tag_token(token, kind, tags)
+                }
+                None { tags }
+        }
+        _ { tags }
+}
+
+pub fn mark_var(
+    bytes: Bytes,
+    starts: Vec[U32],
+    tokens: List[HlTok],
+    span: Span,
+    name: String,
+    kind: U32,
+    tags: List[HlTok]
+): List[HlTok] {
+    if name == "_" or name == "" {
+        tags
+    } else if bounds(span, starts, bytes.length()) is
+        Bounds::Bound(start, _) {
+            if find_token_at_start(100000u32, bytes, tokens, start, name) is
+                Some(token) {
+                    tag_token(token, kind, tags)
+                }
+                None { tags }
+        }
+        _ { tags }
+}
+
+fn declare_symbol(name: String, kind: U32, acc: List[Sym]): List[Sym] {
+    if name == "" {
+        acc
+    } else {
+        let short = short_name(name)
+        if short == name {
+            Cons(Sym::SymEntry(name, kind), acc)
+        } else {
+            Cons(Sym::SymEntry(name, kind), Cons(Sym::SymEntry(short, kind), acc))
+        }
+    }
+}
+
+fn add_builtin(name: String, kind: U32, acc: List[Sym]): List[Sym] {
+    declare_symbol(name, kind, acc)
+}
+
+pub fn builtin_symbols(): List[Sym] {
+    let acc: List[Sym] = Nil
+    let acc = add_builtin("U32", cat_type(), acc)
+    let acc = add_builtin("F32", cat_type(), acc)
+    let acc = add_builtin("F64", cat_type(), acc)
+    let acc = add_builtin("Nat", cat_type(), acc)
+    let acc = add_builtin("Bool", cat_type(), acc)
+    let acc = add_builtin("Unit", cat_type(), acc)
+    let acc = add_builtin("String", cat_type(), acc)
+    let acc = add_builtin("Bytes", cat_type(), acc)
+    let acc = add_builtin("List", cat_type(), acc)
+    let acc = add_builtin("Option", cat_type(), acc)
+    let acc = add_builtin("Result", cat_type(), acc)
+    let acc = add_builtin("IO", cat_type(), acc)
+    let acc = add_builtin("Vec", cat_type(), acc)
+    let acc = add_builtin("Array", cat_type(), acc)
+    let acc = add_builtin("ArrayPair", cat_type(), acc)
+    let acc = add_builtin("Eq", cat_trait(), acc)
+    let acc = add_builtin("Ord", cat_trait(), acc)
+    let acc = add_builtin("Add", cat_trait(), acc)
+    let acc = add_builtin("Sub", cat_trait(), acc)
+    let acc = add_builtin("Mul", cat_trait(), acc)
+    let acc = add_builtin("Div", cat_trait(), acc)
+    let acc = add_builtin("Rem", cat_trait(), acc)
+    let acc = add_builtin("Neg", cat_trait(), acc)
+    let acc = add_builtin("PartialEq", cat_trait(), acc)
+    let acc = add_builtin("PartialOrd", cat_trait(), acc)
+    let acc = add_builtin("True", cat_constructor(), acc)
+    let acc = add_builtin("False", cat_constructor(), acc)
+    let acc = add_builtin("Zero", cat_constructor(), acc)
+    let acc = add_builtin("Succ", cat_constructor(), acc)
+    let acc = add_builtin("Nil", cat_constructor(), acc)
+    let acc = add_builtin("Cons", cat_constructor(), acc)
+    let acc = add_builtin("Some", cat_constructor(), acc)
+    let acc = add_builtin("None", cat_constructor(), acc)
+    let acc = add_builtin("Ok", cat_constructor(), acc)
+    let acc = add_builtin("Err", cat_constructor(), acc)
+    let acc = add_builtin("Left", cat_constructor(), acc)
+    let acc = add_builtin("Right", cat_constructor(), acc)
+    let acc = add_builtin("Pair", cat_constructor(), acc)
+    let acc = add_builtin("Trivial", cat_constructor(), acc)
+    let acc = add_builtin("Refl", cat_constructor(), acc)
+    add_builtin("Less", cat_constructor(), acc)
+}
+
+fn surf_list(surf: Surf): List[Surf] { surface::to_list(1000, surf) }
+
+fn collect_fields(fuel: U32, fields: Surf, acc: List[Sym]): List[Sym] {
+    if fuel == 0u32 { acc } else if fields is
+        Surf::SNil { acc }
+        Surf::SCons(field, rest) {
+            let next: List[Sym] = if field is
+                Surf::SField(_, name, _) {
+                    if name == "" { acc } else { declare_symbol(name, cat_field(), acc) }
+                }
+                _ { acc }
+            collect_fields(fuel - 1u32, rest, next)
+        }
+        _ { acc }
+}
+
+fn collect_ctors(fuel: U32, ctors: Surf, acc: List[Sym]): List[Sym] {
+    if fuel == 0u32 { acc } else if ctors is
+        Surf::SNil { acc }
+        Surf::SCons(ctor, rest) {
+            let next: List[Sym] = if ctor is
+                Surf::SCtor(_, name, fields, _) {
+                    let with_ctor = declare_symbol(name, cat_constructor(), acc)
+                    collect_fields(fuel - 1u32, fields, with_ctor)
+                }
+                _ { acc }
+            collect_ctors(fuel - 1u32, rest, next)
+        }
+        _ { acc }
+}
+
+fn collect_methods(
+    fuel: U32,
+    methods: Surf,
+    in_impl: Bool,
+    in_trait: Bool,
+    acc: List[Sym]
+): List[Sym] {
+    if fuel == 0u32 { acc } else if methods is
+        Surf::SNil { acc }
+        Surf::SCons(method, rest) {
+            let next = collect_item(fuel - 1u32, method, in_impl, in_trait, acc)
+            collect_methods(fuel - 1u32, rest, in_impl, in_trait, next)
+        }
+        _ { acc }
+}
+
+pub fn collect_item(
+    fuel: U32,
+    item: Surf,
+    in_impl: Bool,
+    in_trait: Bool,
+    acc: List[Sym]
+): List[Sym] {
+    if fuel == 0u32 {
+        acc
+    } else if item is
+        Surf::SFn(_, ns, _, name, _, _, _, _) {
+            if ns == surface::alias_namespace() {
+                declare_symbol(name, cat_type(), acc)
+            } else if in_trait {
+                declare_symbol(name, cat_method(), acc)
+            } else if in_impl {
+                declare_symbol(name, cat_method(), acc)
+            } else {
+                declare_symbol(name, cat_function(), acc)
+            }
+        }
+        Surf::SEnum(_, name, _, _, _, ctors) {
+            let with_name = declare_symbol(name, cat_type(), acc)
+            collect_ctors(fuel - 1u32, ctors, with_name)
+        }
+        Surf::SCtor(_, name, fields, _) {
+            let with_name = declare_symbol(name, cat_constructor(), acc)
+            collect_fields(fuel - 1u32, fields, with_name)
+        }
+        Surf::STrait(_, name, _, _, methods) {
+            let with_name = declare_symbol(name, cat_trait(), acc)
+            collect_methods(fuel - 1u32, methods, False, True, with_name)
+        }
+        Surf::SImpl(_, _, _, methods) { collect_methods(fuel - 1u32, methods, True, False, acc) }
+        Surf::SExtern(_, name, _, _, _, _, _) { declare_symbol(name, cat_function(), acc) }
+        Surf::SMod(_, name, _, body) {
+            let with_mod = declare_symbol(name, cat_module(), acc)
+            if body is
+                Surf::SNil { with_mod }
+                _ { collect_items(fuel - 1u32, surf_list(body), False, False, with_mod) }
+        }
+        Surf::SProgram(items) { collect_items(fuel - 1u32, surf_list(items), False, False, acc) }
+        _ { acc }
+}
+
+pub fn collect_items(
+    fuel: U32,
+    items: List[Surf],
+    in_impl: Bool,
+    in_trait: Bool,
+    acc: List[Sym]
+): List[Sym] {
+    if fuel == 0u32 { acc } else if items is
+        Nil { acc }
+        Cons(item, rest) {
+            let next = collect_item(fuel - 1u32, item, in_impl, in_trait, acc)
+            collect_items(fuel - 1u32, rest, in_impl, in_trait, next)
+        }
+}
+
+pub fn find_sym(fuel: U32, name: String, syms: List[Sym]): Option[U32] {
+    if fuel == 0u32 { None } else if syms is
+        Nil { None }
+        Cons(sym, rest) {
+            if sym is
+                Sym::SymEntry(key, kind) {
+                    if key == name { Some(kind) } else { find_sym(fuel - 1u32, name, rest) }
+                }
+        }
+}
+
+pub fn find_env(fuel: U32, name: String, env: List[EnvEntry]): Option[U32] {
+    if fuel == 0u32 { None } else if env is
+        Nil { None }
+        Cons(entry, rest) {
+            if entry is
+                EnvEntry::EnvItem(key, kind) {
+                    if key == name { Some(kind) } else { find_env(fuel - 1u32, name, rest) }
+                }
+        }
+}
+
+pub fn ident_kind(env: List[EnvEntry], syms: List[Sym], name: String): U32 {
+    if find_env(10000u32, name, env) is
+        Some(kind) { kind }
+        None {
+            if find_sym(10000u32, name, syms) is
+                Some(kind) { kind }
+                None { cat_ident() }
+        }
+}
+
+pub fn starts_upper(name: String): Bool {
+    if name.length() == 0u32 {
+        False
+    } else {
+        let b = name.to_bytes().get(0u32)
+        if b >= 65u32 { b <= 90u32 } else { False }
+    }
+}
+
+pub fn first_segment(name: String): String {
+    if name == "" { "" } else { first_sep(10000u32, name, 0u32) }
+}
+
+pub fn first_sep(fuel: U32, name: String, index: U32): String {
+    if fuel == 0u32 {
+        name
+    } else if index + 2u32 > name.length() {
+        name
+    } else if name.slice(index, index + 2u32) == "::" {
+        name.slice(0u32, index)
+    } else {
+        first_sep(fuel - 1u32, name, index + 1u32)
+    }
+}

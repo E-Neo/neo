@@ -1,0 +1,684 @@
+// AST traversal for semantic token tags.
+use super::{
+    lossless::{
+        HlTok
+        cat_constructor
+        cat_field
+        cat_function
+        cat_ident
+        cat_local
+        cat_method
+        cat_module
+        cat_operator
+        cat_plain
+        cat_trait
+        cat_type
+        cat_type_param
+        short_name
+    }
+    position::Span
+    semantic_base::{
+        EnvEntry
+        PatOut
+        Sym
+        find_sym
+        first_segment
+        ident_kind
+        mark_decl
+        mark_var
+    }
+    surface
+    surface::Surf
+}
+
+pub enum WalkCtx { WCtx(Bytes, Vec[U32], List[HlTok], List[Sym]) }
+
+fn walk_list(
+    fuel: U32,
+    ctx: WalkCtx,
+    env: List[EnvEntry],
+    in_impl: Bool,
+    in_trait: Bool,
+    values: Surf,
+    tags: List[HlTok]
+): List[HlTok] {
+    if ctx is
+        WalkCtx::WCtx(bytes, starts, tokens, syms) {
+            if fuel == 0u32 { tags } else if values is
+                Surf::SNil { tags }
+                Surf::SCons(value, rest) {
+                    let next = walk_surf(fuel - 1u32, ctx, env, in_impl, in_trait, value, tags)
+                    walk_list(fuel - 1u32, ctx, env, in_impl, in_trait, rest, next)
+                }
+                _ { tags }
+        }
+}
+
+fn walk_params(
+    fuel: U32,
+    ctx: WalkCtx,
+    env: List[EnvEntry],
+    in_impl: Bool,
+    in_trait: Bool,
+    params: Surf,
+    tags: List[HlTok]
+): PatOut {
+    if ctx is
+        WalkCtx::WCtx(bytes, starts, tokens, syms) {
+            if fuel == 0u32 {
+                PatOut::Pat(env, tags)
+            } else if params is
+                Surf::SNil {
+                    PatOut::Pat(env, tags)
+                }
+                Surf::SCons(param, rest) {
+                    if param is
+                        Surf::SParam(span, name, ty, implicit, _) {
+                            let kind = if implicit { cat_type_param() } else { cat_local() }
+                            let with_ty = walk_surf(
+                                fuel - 1u32,
+                                ctx,
+                                env,
+                                in_impl,
+                                in_trait,
+                                ty,
+                                tags
+                            )
+                            let with_decl = mark_decl(
+                                bytes,
+                                starts,
+                                tokens,
+                                span,
+                                name,
+                                kind,
+                                with_ty
+                            )
+                            let env2: List[EnvEntry] = if name == "" {
+                                env
+                            } else {
+                                Cons(EnvEntry::EnvItem(name, kind), env)
+                            }
+                            walk_params(fuel - 1u32, ctx, env2, in_impl, in_trait, rest, with_decl)
+                        }
+                        _ {
+                            let next = walk_surf(
+                                fuel - 1u32,
+                                ctx,
+                                env,
+                                in_impl,
+                                in_trait,
+                                param,
+                                tags
+                            )
+                            walk_params(fuel - 1u32, ctx, env, in_impl, in_trait, rest, next)
+                        }
+                }
+                _ { PatOut::Pat(env, tags) }
+        }
+}
+
+fn walk_pattern(
+    fuel: U32,
+    ctx: WalkCtx,
+    env: List[EnvEntry],
+    in_impl: Bool,
+    in_trait: Bool,
+    pat: Surf,
+    tags: List[HlTok]
+): PatOut {
+    if ctx is
+        WalkCtx::WCtx(bytes, starts, tokens, syms) {
+            if fuel == 0u32 {
+                PatOut::Pat(env, tags)
+            } else if pat is
+                Surf::SPatWild(_) {
+                    PatOut::Pat(env, tags)
+                }
+                Surf::SPatVar(span, name) {
+                    let with_tag = mark_var(bytes, starts, tokens, span, name, cat_local(), tags)
+                    let env2: List[EnvEntry] = if name == "" or name == "_" {
+                        env
+                    } else {
+                        Cons(EnvEntry::EnvItem(name, cat_local()), env)
+                    }
+                    PatOut::Pat(env2, with_tag)
+                }
+                Surf::SPatCtor(span, name, args) {
+                    let kind = if find_sym(10000u32, short_name(name), syms) is
+                        Some(k) { k }
+                        None { cat_constructor() }
+                    let with_name = mark_decl(bytes, starts, tokens, span, name, kind, tags)
+                    if args is
+                        Surf::SNil { PatOut::Pat(env, with_name) }
+                        Surf::SCons(arg, rest) {
+                            if walk_pattern(
+                                fuel - 1u32,
+                                ctx,
+                                env,
+                                in_impl,
+                                in_trait,
+                                arg,
+                                with_name
+                            ) is
+                                PatOut::Pat(env1, tags1) {
+                                    if walk_pattern(
+                                        fuel - 1u32,
+                                        ctx,
+                                        env1,
+                                        in_impl,
+                                        in_trait,
+                                        rest,
+                                        tags1
+                                    ) is
+                                        PatOut::Pat(env2, tags2) {
+                                            PatOut::Pat(env2, tags2)
+                                        }
+                                }
+                        }
+                        _ { PatOut::Pat(env, with_name) }
+                }
+                _ { PatOut::Pat(env, tags) }
+        }
+}
+
+fn walk_bindings(
+    fuel: U32,
+    ctx: WalkCtx,
+    env: List[EnvEntry],
+    in_impl: Bool,
+    in_trait: Bool,
+    bindings: Surf,
+    tail: Surf,
+    tags: List[HlTok]
+): List[HlTok] {
+    if ctx is
+        WalkCtx::WCtx(bytes, starts, tokens, syms) {
+            if fuel == 0u32 {
+                tags
+            } else if bindings is
+                Surf::SNil {
+                    walk_surf(fuel - 1u32, ctx, env, in_impl, in_trait, tail, tags)
+                }
+                Surf::SCons(binding, rest) {
+                    if binding is
+                        Surf::SBinding(span, name, _, ty, value) {
+                            let with_ty = if ty is
+                                Surf::OSome(inner) {
+                                    walk_surf(fuel - 1u32, ctx, env, in_impl, in_trait, inner, tags)
+                                }
+                                _ { tags }
+                            let with_value = walk_surf(
+                                fuel - 1u32,
+                                ctx,
+                                env,
+                                in_impl,
+                                in_trait,
+                                value,
+                                with_ty
+                            )
+                            let with_decl = mark_decl(
+                                bytes,
+                                starts,
+                                tokens,
+                                span,
+                                name,
+                                cat_local(),
+                                with_value
+                            )
+                            let env2: List[EnvEntry] = if name == "" or name == "_" {
+                                env
+                            } else {
+                                Cons(EnvEntry::EnvItem(name, cat_local()), env)
+                            }
+                            walk_bindings(
+                                fuel - 1u32,
+                                ctx,
+                                env2,
+                                in_impl,
+                                in_trait,
+                                rest,
+                                tail,
+                                with_decl
+                            )
+                        }
+                        _ {
+                            walk_bindings(
+                                fuel - 1u32,
+                                ctx,
+                                env,
+                                in_impl,
+                                in_trait,
+                                rest,
+                                tail,
+                                tags
+                            )
+                        }
+                }
+                _ { tags }
+        }
+}
+
+fn walk_arms(
+    fuel: U32,
+    ctx: WalkCtx,
+    env: List[EnvEntry],
+    in_impl: Bool,
+    in_trait: Bool,
+    arms: Surf,
+    tags: List[HlTok]
+): List[HlTok] {
+    if ctx is
+        WalkCtx::WCtx(bytes, starts, tokens, syms) {
+            if fuel == 0u32 { tags } else if arms is
+                Surf::SNil { tags }
+                Surf::SCons(arm, rest) {
+                    let next: List[HlTok] = if arm is
+                        Surf::SArm(_, pat, body) {
+                            if walk_pattern(
+                                fuel - 1u32,
+                                ctx,
+                                env,
+                                in_impl,
+                                in_trait,
+                                pat,
+                                tags
+                            ) is
+                                PatOut::Pat(env1, tags1) {
+                                    walk_surf(
+                                        fuel - 1u32,
+                                        ctx,
+                                        env1,
+                                        in_impl,
+                                        in_trait,
+                                        body,
+                                        tags1
+                                    )
+                                }
+                        }
+                        _ { tags }
+                    walk_arms(fuel - 1u32, ctx, env, in_impl, in_trait, rest, next)
+                }
+                _ { tags }
+        }
+}
+
+fn walk_binders(
+    fuel: U32,
+    ctx: WalkCtx,
+    env: List[EnvEntry],
+    in_impl: Bool,
+    in_trait: Bool,
+    binders: Surf,
+    tags: List[HlTok]
+): PatOut {
+    if ctx is
+        WalkCtx::WCtx(bytes, starts, tokens, syms) {
+            if fuel == 0u32 {
+                PatOut::Pat(env, tags)
+            } else if binders is
+                Surf::SNil {
+                    PatOut::Pat(env, tags)
+                }
+                Surf::SCons(binder, rest) {
+                    if binder is
+                        Surf::SBinder(span, name, ty, implicit) {
+                            let kind = if implicit { cat_type_param() } else { cat_local() }
+                            let with_ty = walk_surf(
+                                fuel - 1u32,
+                                ctx,
+                                env,
+                                in_impl,
+                                in_trait,
+                                ty,
+                                tags
+                            )
+                            let with_decl = mark_decl(
+                                bytes,
+                                starts,
+                                tokens,
+                                span,
+                                name,
+                                kind,
+                                with_ty
+                            )
+                            let env2: List[EnvEntry] = if name == "" {
+                                env
+                            } else {
+                                Cons(EnvEntry::EnvItem(name, kind), env)
+                            }
+                            walk_binders(fuel - 1u32, ctx, env2, in_impl, in_trait, rest, with_decl)
+                        }
+                        _ {
+                            let next = walk_surf(
+                                fuel - 1u32,
+                                ctx,
+                                env,
+                                in_impl,
+                                in_trait,
+                                binder,
+                                tags
+                            )
+                            walk_binders(fuel - 1u32, ctx, env, in_impl, in_trait, rest, next)
+                        }
+                }
+                _ { PatOut::Pat(env, tags) }
+        }
+}
+
+fn walk_neg(
+    fuel: U32,
+    ctx: WalkCtx,
+    env: List[EnvEntry],
+    in_impl: Bool,
+    in_trait: Bool,
+    inner: Surf,
+    tags: List[HlTok]
+): List[HlTok] {
+    if ctx is
+        WalkCtx::WCtx(bytes, starts, tokens, syms) {
+            walk_surf(fuel, ctx, env, in_impl, in_trait, inner, tags)
+        }
+}
+
+fn walk_pair(
+    fuel: U32,
+    ctx: WalkCtx,
+    env: List[EnvEntry],
+    in_impl: Bool,
+    in_trait: Bool,
+    lhs: Surf,
+    rhs: Surf,
+    tags: List[HlTok]
+): List[HlTok] {
+    if ctx is
+        WalkCtx::WCtx(bytes, starts, tokens, syms) {
+            let a = walk_surf(fuel, ctx, env, in_impl, in_trait, lhs, tags)
+            walk_surf(fuel, ctx, env, in_impl, in_trait, rhs, a)
+        }
+}
+
+fn keep_tags(tags: List[HlTok]): List[HlTok] { tags }
+
+fn keep_tags_glob(tags: List[HlTok]): List[HlTok] { tags }
+
+pub fn walk_surf(
+    fuel: U32,
+    ctx: WalkCtx,
+    env: List[EnvEntry],
+    in_impl: Bool,
+    in_trait: Bool,
+    surf: Surf,
+    tags: List[HlTok]
+): List[HlTok] {
+    if ctx is
+        WalkCtx::WCtx(bytes, starts, tokens, syms) {
+            if fuel == 0u32 {
+                tags
+            } else if surf is
+                Surf::SVar(span, name) {
+                    let kind = ident_kind(env, syms, name)
+                    if kind == cat_ident() {
+                        tags
+                    } else {
+                        mark_var(bytes, starts, tokens, span, name, kind, tags)
+                    }
+                }
+                Surf::SPath(span, name) {
+                    let first = first_segment(name)
+                    let kind = ident_kind(env, syms, first)
+                    if kind == cat_ident() {
+                        tags
+                    } else {
+                        mark_var(bytes, starts, tokens, span, first, kind, tags)
+                    }
+                }
+                Surf::SRefl(span) {
+                    mark_var(bytes, starts, tokens, span, "Refl", cat_constructor(), tags)
+                }
+                Surf::SApp(_, head, implicit, args) {
+                    let a = walk_surf(fuel - 1u32, ctx, env, in_impl, in_trait, head, tags)
+                    let b = walk_surf(fuel - 1u32, ctx, env, in_impl, in_trait, implicit, a)
+                    walk_surf(fuel - 1u32, ctx, env, in_impl, in_trait, args, b)
+                }
+                Surf::SBin(_, _, lhs, rhs) {
+                    let a = walk_surf(fuel - 1u32, ctx, env, in_impl, in_trait, lhs, tags)
+                    walk_surf(fuel - 1u32, ctx, env, in_impl, in_trait, rhs, a)
+                }
+                Surf::SNeg(_, inner) {
+                    walk_neg(fuel - 1u32, ctx, env, in_impl, in_trait, inner, tags)
+                }
+                Surf::SMatch(_, scrut, arms) {
+                    let a = walk_surf(fuel - 1u32, ctx, env, in_impl, in_trait, scrut, tags)
+                    walk_arms(fuel - 1u32, ctx, env, in_impl, in_trait, arms, a)
+                }
+                Surf::SEq(_, lhs, rhs) {
+                    let a = walk_surf(fuel - 1u32, ctx, env, in_impl, in_trait, lhs, tags)
+                    walk_surf(fuel - 1u32, ctx, env, in_impl, in_trait, rhs, a)
+                }
+                Surf::SAscribe(_, inner, ty) {
+                    let a = walk_surf(fuel - 1u32, ctx, env, in_impl, in_trait, inner, tags)
+                    walk_surf(fuel - 1u32, ctx, env, in_impl, in_trait, ty, a)
+                }
+                Surf::SParen(_, inner) {
+                    walk_surf(fuel - 1u32, ctx, env, in_impl, in_trait, inner, tags)
+                }
+                Surf::SAssert(_, lhs, rhs) {
+                    walk_pair(fuel - 1u32, ctx, env, in_impl, in_trait, lhs, rhs, tags)
+                }
+                Surf::SBlock(_, bindings, tail) {
+                    walk_bindings(fuel - 1u32, ctx, env, in_impl, in_trait, bindings, tail, tags)
+                }
+                Surf::SFnLam(_, binders, body) {
+                    if walk_binders(
+                        fuel - 1u32,
+                        ctx,
+                        env,
+                        in_impl,
+                        in_trait,
+                        binders,
+                        tags
+                    ) is
+                        PatOut::Pat(env2, tags2) {
+                            walk_surf(fuel - 1u32, ctx, env2, in_impl, in_trait, body, tags2)
+                        }
+                }
+                Surf::SFnType(_, binders, ret) {
+                    if walk_binders(
+                        fuel - 1u32,
+                        ctx,
+                        env,
+                        in_impl,
+                        in_trait,
+                        binders,
+                        tags
+                    ) is
+                        PatOut::Pat(env2, tags2) {
+                            walk_surf(fuel - 1u32, ctx, env2, in_impl, in_trait, ret, tags2)
+                        }
+                }
+                Surf::SMethod(span, receiver, name, site, implicit, args) {
+                    let a = walk_surf(fuel - 1u32, ctx, env, in_impl, in_trait, receiver, tags)
+                    let b = walk_surf(fuel - 1u32, ctx, env, in_impl, in_trait, implicit, a)
+                    let c = walk_surf(fuel - 1u32, ctx, env, in_impl, in_trait, args, b)
+                    if name == "" or site == "@index" or site == "@proj" or site == "@assign" {
+                        c
+                    } else {
+                        let kind = if site == "@field" { cat_field() } else { cat_method() }
+                        mark_decl(bytes, starts, tokens, span, name, kind, c)
+                    }
+                }
+                Surf::SField(span, name, value) {
+                    let with_ty = walk_surf(fuel - 1u32, ctx, env, in_impl, in_trait, value, tags)
+                    if name == "" {
+                        with_ty
+                    } else {
+                        mark_decl(bytes, starts, tokens, span, name, cat_field(), with_ty)
+                    }
+                }
+                Surf::SBinding(span, name, _, ty, value) {
+                    let a = if ty is
+                        Surf::OSome(inner) {
+                            walk_surf(fuel - 1u32, ctx, env, in_impl, in_trait, inner, tags)
+                        }
+                        _ { tags }
+                    let b = walk_surf(fuel - 1u32, ctx, env, in_impl, in_trait, value, a)
+                    mark_decl(bytes, starts, tokens, span, name, cat_local(), b)
+                }
+                Surf::SParam(span, name, ty, implicit, _) {
+                    let kind = if implicit { cat_type_param() } else { cat_local() }
+                    let a = walk_surf(fuel - 1u32, ctx, env, in_impl, in_trait, ty, tags)
+                    mark_decl(bytes, starts, tokens, span, name, kind, a)
+                }
+                Surf::SBinder(span, name, ty, implicit) {
+                    let kind = if implicit { cat_type_param() } else { cat_local() }
+                    let a = walk_surf(fuel - 1u32, ctx, env, in_impl, in_trait, ty, tags)
+                    mark_decl(bytes, starts, tokens, span, name, kind, a)
+                }
+                Surf::SArm(_, pat, body) {
+                    if walk_pattern(
+                        fuel - 1u32,
+                        ctx,
+                        env,
+                        in_impl,
+                        in_trait,
+                        pat,
+                        tags
+                    ) is
+                        PatOut::Pat(env2, tags2) {
+                            walk_surf(fuel - 1u32, ctx, env2, in_impl, in_trait, body, tags2)
+                        }
+                }
+                Surf::SPatWild(_) { tags }
+                Surf::SPatVar(span, name) {
+                    mark_var(bytes, starts, tokens, span, name, cat_local(), tags)
+                }
+                Surf::SPatCtor(span, name, args) {
+                    let kind = if find_sym(10000u32, short_name(name), syms) is
+                        Some(k) { k }
+                        None { cat_constructor() }
+                    let a = mark_decl(bytes, starts, tokens, span, name, kind, tags)
+                    walk_list(fuel - 1u32, ctx, env, in_impl, in_trait, args, a)
+                }
+                Surf::SFn(span, ns, _, name, _, params, ret, body) {
+                    let is_type = ns == surface::alias_namespace()
+                    let kind = if is_type {
+                        cat_type()
+                    } else if in_impl {
+                        cat_method()
+                    } else if in_trait {
+                        cat_method()
+                    } else {
+                        cat_function()
+                    }
+                    let a = mark_decl(bytes, starts, tokens, span, name, kind, tags)
+                    if walk_params(
+                        fuel - 1u32,
+                        ctx,
+                        env,
+                        in_impl,
+                        in_trait,
+                        params,
+                        a
+                    ) is
+                        PatOut::Pat(env2, b) {
+                            let c = walk_surf(fuel - 1u32, ctx, env2, in_impl, in_trait, ret, b)
+                            if is_type {
+                                c
+                            } else {
+                                walk_surf(fuel - 1u32, ctx, env2, in_impl, False, body, c)
+                            }
+                        }
+                }
+                Surf::SExtern(span, name, _, _, params, ret, _) {
+                    let a = mark_decl(bytes, starts, tokens, span, name, cat_function(), tags)
+                    if walk_params(
+                        fuel - 1u32,
+                        ctx,
+                        env,
+                        in_impl,
+                        in_trait,
+                        params,
+                        a
+                    ) is
+                        PatOut::Pat(env2, b) {
+                            walk_surf(fuel - 1u32, ctx, env2, in_impl, in_trait, ret, b)
+                        }
+                }
+                Surf::SEnum(span, name, _, params, sort, ctors) {
+                    let a = mark_decl(bytes, starts, tokens, span, name, cat_type(), tags)
+                    if walk_params(
+                        fuel - 1u32,
+                        ctx,
+                        env,
+                        in_impl,
+                        in_trait,
+                        params,
+                        a
+                    ) is
+                        PatOut::Pat(env2, b) {
+                            let c = walk_surf(fuel - 1u32, ctx, env2, in_impl, in_trait, sort, b)
+                            let d = walk_list(fuel - 1u32, ctx, env2, in_impl, in_trait, ctors, c)
+                            d
+                        }
+                }
+                Surf::SCtor(span, name, fields, result) {
+                    let a = mark_decl(bytes, starts, tokens, span, name, cat_constructor(), tags)
+                    let b = walk_list(fuel - 1u32, ctx, env, in_impl, in_trait, fields, a)
+                    walk_surf(fuel - 1u32, ctx, env, in_impl, in_trait, result, b)
+                }
+                Surf::STrait(span, name, _, params, methods) {
+                    let a = mark_decl(bytes, starts, tokens, span, name, cat_trait(), tags)
+                    if walk_params(
+                        fuel - 1u32,
+                        ctx,
+                        env,
+                        in_impl,
+                        in_trait,
+                        params,
+                        a
+                    ) is
+                        PatOut::Pat(env2, b) {
+                            walk_list(fuel - 1u32, ctx, env2, in_impl, True, methods, b)
+                        }
+                }
+                Surf::SImpl(span, params, target, methods) {
+                    if walk_params(
+                        fuel - 1u32,
+                        ctx,
+                        env,
+                        in_impl,
+                        in_trait,
+                        params,
+                        tags
+                    ) is
+                        PatOut::Pat(env2, a) {
+                            let b = walk_surf(fuel - 1u32, ctx, env2, in_impl, in_trait, target, a)
+                            walk_list(fuel - 1u32, ctx, env2, True, in_trait, methods, b)
+                        }
+                }
+                Surf::SMod(span, name, _, body) {
+                    let a = mark_decl(bytes, starts, tokens, span, name, cat_module(), tags)
+                    if body is
+                        Surf::SNil { a }
+                        _ { walk_surf(fuel - 1u32, ctx, Nil, False, False, body, a) }
+                }
+                Surf::SProgram(items) {
+                    walk_list(fuel - 1u32, ctx, Nil, False, False, items, tags)
+                }
+                Surf::SUse(_, _, _, tree) {
+                    walk_surf(fuel - 1u32, ctx, env, in_impl, in_trait, tree, tags)
+                }
+                Surf::SUseGroup(_, _, trees) {
+                    walk_list(fuel - 1u32, ctx, env, in_impl, in_trait, trees, tags)
+                }
+                Surf::SUseName(_, _, _) { keep_tags(tags) }
+                Surf::SUseGlob(_, _) { keep_tags_glob(tags) }
+                Surf::SCons(_, _) {
+                    walk_list(fuel - 1u32, ctx, env, in_impl, in_trait, surf, tags)
+                }
+                Surf::OSome(inner) {
+                    walk_surf(fuel - 1u32, ctx, env, in_impl, in_trait, inner, tags)
+                }
+                _ { tags }
+        }
+}

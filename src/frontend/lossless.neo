@@ -1,0 +1,422 @@
+// Lossless tokenization and semantic source spans for editor highlighting.
+//
+// Tokens cover every source byte in order. Whitespace and comments are kept
+// as tokens, and malformed input never prevents tokenization. Semantic spans
+// refine identifier categories when the source parses; otherwise callers use
+// the lexical categories alone.
+
+use list_reverse
+use super::{
+    entry
+    lexer::{
+        Token
+        core::keyword
+    }
+    position::Span
+    surface::Surf
+}
+
+pub enum HlTok { HT(U32, U32, U32) }
+
+// Lexical categories.
+pub fn cat_plain(): U32 { 0u32 }
+pub fn cat_comment(): U32 { 1u32 }
+pub fn cat_keyword(): U32 { 2u32 }
+pub fn cat_number(): U32 { 3u32 }
+pub fn cat_string(): U32 { 4u32 }
+pub fn cat_bytes(): U32 { 5u32 }
+pub fn cat_operator(): U32 { 6u32 }
+pub fn cat_punct(): U32 { 7u32 }
+pub fn cat_invalid(): U32 { 8u32 }
+pub fn cat_ident(): U32 { 9u32 }
+
+// Semantic categories.
+pub fn cat_type(): U32 { 10u32 }
+pub fn cat_type_param(): U32 { 11u32 }
+pub fn cat_function(): U32 { 12u32 }
+pub fn cat_constructor(): U32 { 13u32 }
+pub fn cat_local(): U32 { 14u32 }
+pub fn cat_field(): U32 { 15u32 }
+pub fn cat_method(): U32 { 16u32 }
+pub fn cat_trait(): U32 { 17u32 }
+pub fn cat_module(): U32 { 18u32 }
+
+pub fn token_start(token: HlTok): U32 {
+    if token is
+        HlTok::HT(start, _, _) { start }
+}
+
+pub fn token_end(token: HlTok): U32 {
+    if token is
+        HlTok::HT(_, end, _) { end }
+}
+
+pub fn token_kind(token: HlTok): U32 {
+    if token is
+        HlTok::HT(_, _, kind) { kind }
+}
+
+fn is_space(byte: U32): Bool {
+    if byte == 32u32 { True } else if byte == 9u32 { True } else { byte == 13u32 }
+}
+
+fn is_newline(byte: U32): Bool { byte == 10u32 }
+
+fn is_digit(byte: U32): Bool { if byte >= 48u32 { byte <= 57u32 } else { False } }
+
+fn is_upper(byte: U32): Bool { if byte >= 65u32 { byte <= 90u32 } else { False } }
+
+fn is_lower(byte: U32): Bool { if byte >= 97u32 { byte <= 122u32 } else { False } }
+
+fn is_ident_start(byte: U32): Bool {
+    if is_upper(byte) { True } else if is_lower(byte) { True } else { byte == 95u32 }
+}
+
+fn is_ident_continue(byte: U32): Bool {
+    if is_ident_start(byte) { True } else if is_digit(byte) { True } else { byte == 39u32 }
+}
+
+fn slice_text(bytes: Bytes, start: U32, end: U32): String {
+    if bytes.slice(start, end).to_str() is
+        Ok(text) { text }
+        Err(_) { "" }
+}
+
+fn is_keyword(text: String): Bool {
+    if keyword(text) is
+        Token::TkIdent(_) { False }
+        _ { True }
+}
+
+fn scan_plain(fuel: U32, bytes: Bytes, pos: U32): U32 {
+    if fuel == 0u32 {
+        pos
+    } else if pos >= bytes.length() {
+        pos
+    } else if is_space(bytes.get(pos)) {
+        scan_plain(fuel - 1u32, bytes, pos + 1u32)
+    } else if is_newline(bytes.get(pos)) {
+        scan_plain(fuel - 1u32, bytes, pos + 1u32)
+    } else {
+        pos
+    }
+}
+
+fn scan_comment(fuel: U32, bytes: Bytes, pos: U32): U32 {
+    if fuel == 0u32 {
+        pos
+    } else if pos >= bytes.length() {
+        pos
+    } else if is_newline(bytes.get(pos)) {
+        pos
+    } else {
+        scan_comment(fuel - 1u32, bytes, pos + 1u32)
+    }
+}
+
+fn scan_quoted(fuel: U32, bytes: Bytes, pos: U32): U32 {
+    if fuel == 0u32 {
+        pos
+    } else if pos >= bytes.length() {
+        pos
+    } else {
+        let byte = bytes.get(pos)
+        if byte == 34u32 {
+            pos + 1u32
+        } else if byte == 10u32 {
+            pos
+        } else if byte == 92u32 {
+            if pos + 1u32 >= bytes.length() {
+                bytes.length()
+            } else {
+                scan_quoted(fuel - 1u32, bytes, pos + 2u32)
+            }
+        } else {
+            scan_quoted(fuel - 1u32, bytes, pos + 1u32)
+        }
+    }
+}
+
+fn digits_underscore(fuel: U32, bytes: Bytes, pos: U32): U32 {
+    if fuel == 0u32 {
+        pos
+    } else if pos >= bytes.length() {
+        pos
+    } else if is_digit(bytes.get(pos)) {
+        digits_underscore(fuel - 1u32, bytes, pos + 1u32)
+    } else if bytes.get(pos) == 95u32 {
+        digits_underscore(fuel - 1u32, bytes, pos + 1u32)
+    } else {
+        pos
+    }
+}
+
+fn number_suffix(bytes: Bytes, pos: U32): Bool {
+    if pos + 3u32 <= bytes.length() {
+        if pos + 3u32 == bytes.length() {
+            let word = bytes.slice(pos, pos + 3u32)
+            if word == b"u32" { True } else if word == b"f32" { True } else { word == b"f64" }
+        } else if is_ident_continue(bytes.get(pos + 3u32)) {
+            False
+        } else {
+            let word = bytes.slice(pos, pos + 3u32)
+            if word == b"u32" { True } else if word == b"f32" { True } else { word == b"f64" }
+        }
+    } else {
+        False
+    }
+}
+
+fn scan_number_end(fuel: U32, bytes: Bytes, pos: U32): U32 {
+    let after_digits = digits_underscore(fuel - 1u32, bytes, pos)
+    let after_dot: U32 = if after_digits < bytes.length() {
+        if bytes.get(after_digits) == 46u32 {
+            if after_digits + 1u32 >= bytes.length() {
+                after_digits + 1u32
+            } else {
+                let next = bytes.get(after_digits + 1u32)
+                if next == 46u32 or next == 95u32 or is_ident_start(next) {
+                    after_digits
+                } else {
+                    digits_underscore(fuel - 1u32, bytes, after_digits + 1u32)
+                }
+            }
+        } else {
+            after_digits
+        }
+    } else {
+        after_digits
+    }
+    let after_exp: U32 = if after_dot < bytes.length() {
+        let b = bytes.get(after_dot)
+        if b == 101u32 or b == 69u32 {
+            let after_e = after_dot + 1u32
+            let digits_at = if after_e < bytes.length() {
+                let s = bytes.get(after_e)
+                if s == 43u32 or s == 45u32 { after_e + 1u32 } else { after_e }
+            } else {
+                after_e
+            }
+            if digits_at < bytes.length() {
+                if is_digit(bytes.get(digits_at)) {
+                    digits_underscore(fuel - 1u32, bytes, digits_at)
+                } else {
+                    after_e
+                }
+            } else {
+                after_e
+            }
+        } else {
+            after_dot
+        }
+    } else {
+        after_dot
+    }
+    if number_suffix(bytes, after_exp) { after_exp + 3u32 } else { after_exp }
+}
+
+fn scan_ident(fuel: U32, bytes: Bytes, pos: U32): U32 {
+    if fuel == 0u32 {
+        pos
+    } else if pos >= bytes.length() {
+        pos
+    } else if is_ident_continue(bytes.get(pos)) {
+        scan_ident(fuel - 1u32, bytes, pos + 1u32)
+    } else {
+        pos
+    }
+}
+
+fn op_len(bytes: Bytes, pos: U32): U32 {
+    if pos + 1u32 >= bytes.length() {
+        1u32
+    } else {
+        let a = bytes.get(pos)
+        let b = bytes.get(pos + 1u32)
+        if a == 58u32 and b == 58u32 {
+            2u32
+        } else if a == 45u32 and b == 62u32 {
+            2u32
+        } else if a == 61u32 and (b == 61u32 or b == 62u32) {
+            2u32
+        } else if a == 33u32 and b == 61u32 {
+            2u32
+        } else if (a == 60u32 or a == 62u32) and (b == 61u32 or b == a) {
+            2u32
+        } else {
+            1u32
+        }
+    }
+}
+
+fn is_operator_byte(byte: U32): Bool {
+    if byte == 43u32 {
+        True
+    } else if byte == 45u32 {
+        True
+    } else if byte == 42u32 {
+        True
+    } else if byte == 47u32 {
+        True
+    } else if byte == 37u32 {
+        True
+    } else if byte == 38u32 {
+        True
+    } else if byte == 124u32 {
+        True
+    } else if byte == 94u32 {
+        True
+    } else if byte == 60u32 {
+        True
+    } else if byte == 62u32 {
+        True
+    } else if byte == 61u32 {
+        True
+    } else if byte == 33u32 {
+        True
+    } else {
+        byte == 58u32
+    }
+}
+
+fn is_punct_byte(byte: U32): Bool {
+    if byte == 40u32 {
+        True
+    } else if byte == 41u32 {
+        True
+    } else if byte == 91u32 {
+        True
+    } else if byte == 93u32 {
+        True
+    } else if byte == 123u32 {
+        True
+    } else if byte == 125u32 {
+        True
+    } else if byte == 44u32 {
+        True
+    } else if byte == 46u32 {
+        True
+    } else if byte == 59u32 {
+        True
+    } else if byte == 35u32 {
+        True
+    } else {
+        byte == 58u32
+    }
+}
+
+fn scan_all(fuel: U32, bytes: Bytes, pos: U32, acc: List[HlTok]): List[HlTok] {
+    if fuel == 0u32 {
+        list_reverse[HlTok](acc, Nil)
+    } else if pos >= bytes.length() {
+        list_reverse[HlTok](acc, Nil)
+    } else {
+        let byte = bytes.get(pos)
+        if is_space(byte) or is_newline(byte) {
+            let end = scan_plain(fuel, bytes, pos)
+            scan_all(fuel - 1u32, bytes, end, Cons(HlTok::HT(pos, end, cat_plain()), acc))
+        } else if byte == 47u32 and pos + 1u32 < bytes.length() and bytes.get(pos + 1u32) == 47u32 {
+            let end = scan_comment(fuel, bytes, pos)
+            scan_all(fuel - 1u32, bytes, end, Cons(HlTok::HT(pos, end, cat_comment()), acc))
+        } else if byte == 34u32 {
+            let end = scan_quoted(fuel, bytes, pos + 1u32)
+            scan_all(fuel - 1u32, bytes, end, Cons(HlTok::HT(pos, end, cat_string()), acc))
+        } else if byte == 98u32 and pos + 1u32 < bytes.length() and bytes.get(pos + 1u32) == 34u32 {
+            let end = scan_quoted(fuel, bytes, pos + 2u32)
+            scan_all(fuel - 1u32, bytes, end, Cons(HlTok::HT(pos, end, cat_bytes()), acc))
+        } else if is_digit(byte) {
+            let end = scan_number_end(fuel, bytes, pos)
+            scan_all(fuel - 1u32, bytes, end, Cons(HlTok::HT(pos, end, cat_number()), acc))
+        } else if is_ident_start(byte) {
+            let end = scan_ident(fuel, bytes, pos + 1u32)
+            let text = slice_text(bytes, pos, end)
+            let kind = if is_keyword(text) { cat_keyword() } else { cat_ident() }
+            scan_all(fuel - 1u32, bytes, end, Cons(HlTok::HT(pos, end, kind), acc))
+        } else if is_operator_byte(byte) {
+            let len = op_len(bytes, pos)
+            let end = if pos + len > bytes.length() { bytes.length() } else { pos + len }
+            scan_all(fuel - 1u32, bytes, end, Cons(HlTok::HT(pos, end, cat_operator()), acc))
+        } else if is_punct_byte(byte) {
+            scan_all(
+                fuel - 1u32,
+                bytes,
+                pos + 1u32,
+                Cons(HlTok::HT(pos, pos + 1u32, cat_punct()), acc)
+            )
+        } else {
+            scan_all(
+                fuel - 1u32,
+                bytes,
+                pos + 1u32,
+                Cons(HlTok::HT(pos, pos + 1u32, cat_invalid()), acc)
+            )
+        }
+    }
+}
+
+pub fn lex_lossless(fuel: U32, bytes: Bytes): List[HlTok] { scan_all(fuel, bytes, 0u32, Nil) }
+
+pub fn reconstruct(fuel: U32, bytes: Bytes, tokens: List[HlTok]): Bytes {
+    if fuel == 0u32 { b"" } else if tokens is
+        Nil { b"" }
+        Cons(token, rest) {
+            if token is
+                HlTok::HT(start, end, _) {
+                    bytes.slice(start, end).concat(reconstruct(fuel - 1u32, bytes, rest))
+                }
+        }
+}
+
+// Semantic helpers live below and are overridden by the parsed AST pass.
+pub fn short_name(name: String): String {
+    if name.length() == 0u32 {
+        ""
+    } else {
+        let dot = last_sep(10000u32, name, 0u32, name.length())
+        if dot == name.length() { name } else { name.slice(dot + 2u32, name.length()) }
+    }
+}
+
+fn last_sep(fuel: U32, name: String, index: U32, last: U32): U32 {
+    if fuel == 0u32 {
+        last
+    } else if index + 2u32 > name.length() {
+        last
+    } else if name.slice(index, index + 2u32) == "::" {
+        last_sep(fuel - 1u32, name, index + 2u32, index)
+    } else {
+        last_sep(fuel - 1u32, name, index + 1u32, last)
+    }
+}
+
+// Lexical token lookup by exact byte start.
+pub fn tag_at(start: U32, tags: List[HlTok]): Option[HlTok] {
+    if tags is
+        Nil { None }
+        Cons(tag, rest) {
+            if tag is
+                HlTok::HT(ts, _, _) { if ts == start { Some(tag) } else { tag_at(start, rest) } }
+        }
+}
+
+pub fn encode_tokens(fuel: U32, tokens: List[HlTok], acc: Bytes): Bytes {
+    if fuel == 0u32 { acc } else if tokens is
+        Nil { acc }
+        Cons(token, rest) {
+            if token is
+                HlTok::HT(start, end, kind) {
+                    let chunk = (encode_u32(start).concat(encode_u32(end)).concat(encode_u32(kind)))
+                    encode_tokens(fuel - 1u32, rest, acc.concat(chunk))
+                }
+        }
+}
+
+pub fn encode_u32(value: U32): Bytes {
+    (
+        b""
+            .concat(value.to_byte())
+            .concat((value / 256u32).to_byte())
+            .concat((value / 65536u32).to_byte())
+            .concat((value / 16777216u32).to_byte())
+    )
+}

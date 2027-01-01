@@ -1,0 +1,150 @@
+// Semantic tokenization entry points.
+use list_reverse
+use super::{
+    entry
+    lossless::{
+        HlTok
+        cat_comment
+        cat_ident
+        cat_module
+        cat_plain
+        cat_trait
+        cat_type
+        encode_tokens
+        lex_lossless
+        tag_at
+        token_kind
+        token_start
+    }
+    semantic_base::{
+        Sym
+        builtin_symbols
+        collect_item
+        find_sym
+        line_starts
+        starts_upper
+        tag_token
+        token_text
+    }
+    semantic_walk::{
+        WalkCtx
+        walk_surf
+    }
+    surface::Surf
+}
+
+fn decl_keyword_kind(bytes: Bytes, token: HlTok): U32 {
+    let text = token_text(bytes, token)
+    if text == "struct" {
+        cat_type()
+    } else if text == "enum" {
+        cat_type()
+    } else if text == "type" {
+        cat_type()
+    } else if text == "trait" {
+        cat_trait()
+    } else if text == "mod" {
+        cat_module()
+    } else {
+        0u32
+    }
+}
+
+fn keyword_tags(
+    fuel: U32,
+    bytes: Bytes,
+    tokens: List[HlTok],
+    pending: U32,
+    tags: List[HlTok]
+): List[HlTok] {
+    if fuel == 0u32 { tags } else if tokens is
+        Nil { tags }
+        Cons(token, rest) {
+            let kind = token_kind(token)
+            if pending != 0u32 {
+                if kind == cat_ident() {
+                    let tagged = tag_token(token, pending, tags)
+                    keyword_tags(fuel - 1u32, bytes, rest, 0u32, tagged)
+                } else if kind == cat_plain() or kind == cat_comment() {
+                    keyword_tags(fuel - 1u32, bytes, rest, pending, tags)
+                } else {
+                    keyword_tags(fuel - 1u32, bytes, rest, 0u32, tags)
+                }
+            } else {
+                let next_pending = decl_keyword_kind(bytes, token)
+                keyword_tags(fuel - 1u32, bytes, rest, next_pending, tags)
+            }
+        }
+}
+
+fn lookup_path_token(bytes: Bytes, syms: List[Sym], token: HlTok): U32 {
+    let name = token_text(bytes, token)
+    if find_sym(10000u32, name, syms) is
+        Some(kind) { kind }
+        None { if starts_upper(name) { cat_type() } else { cat_ident() } }
+}
+
+fn is_colons(bytes: Bytes, token: HlTok): Bool { token_text(bytes, token) == "::" }
+
+fn finalize_tokens(
+    fuel: U32,
+    bytes: Bytes,
+    tokens: List[HlTok],
+    tags: List[HlTok],
+    syms: List[Sym],
+    after_path: Bool,
+    acc: List[HlTok]
+): List[HlTok] {
+    if fuel == 0u32 {
+        list_reverse[HlTok](acc, Nil)
+    } else if tokens is
+        Nil {
+            list_reverse[HlTok](acc, Nil)
+        }
+        Cons(token, rest) {
+            let kind = token_kind(token)
+            let overridden: U32 = if tag_at(token_start(token), tags) is
+                Some(tag) { token_kind(tag) }
+                None {
+                    if kind == cat_ident() and after_path {
+                        lookup_path_token(bytes, syms, token)
+                    } else if kind == cat_ident() {
+                        if rest is
+                            Cons(next, _) {
+                                if is_colons(bytes, next) {
+                                    let resolved = lookup_path_token(bytes, syms, token)
+                                    if resolved == cat_ident() { cat_module() } else { resolved }
+                                } else {
+                                    kind
+                                }
+                            }
+                            Nil { kind }
+                    } else {
+                        kind
+                    }
+                }
+            let next_after = is_colons(bytes, token)
+            let out = if token is
+                HlTok::HT(start, end, _) { HlTok::HT(start, end, overridden) }
+            finalize_tokens(fuel - 1u32, bytes, rest, tags, syms, next_after, Cons(out, acc))
+        }
+}
+
+pub fn semantic_tokens(fuel: U32, bytes: Bytes): List[HlTok] {
+    let lexical = lex_lossless(fuel, bytes)
+    if entry::parse_source(bytes) is
+        Err(_) { lexical }
+        Ok(surf) {
+            let starts = line_starts(bytes)
+            let base = builtin_symbols()
+            let syms = collect_item(10000u32, surf, False, False, base)
+            let tag0 = keyword_tags(100000u32, bytes, lexical, 0u32, Nil)
+            let ctx = WalkCtx::WCtx(bytes, starts, lexical, syms)
+            let tags = walk_surf(1000u32, ctx, Nil, False, False, surf, tag0)
+            finalize_tokens(100000u32, bytes, lexical, tags, syms, False, Nil)
+        }
+}
+
+pub fn semantic_token_bytes(fuel: U32, bytes: Bytes): Bytes {
+    encode_tokens(fuel, semantic_tokens(fuel, bytes), b"")
+}
