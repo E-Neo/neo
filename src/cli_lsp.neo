@@ -1,0 +1,242 @@
+// Standard-input/output Language Server Protocol transport for `neo lsp`.
+
+use kernel::core::show::show_u32
+use super::lsp::{
+    session::{
+        LspStep
+        handle
+    }
+    state::{
+        Session
+        decode_session
+        empty_session
+        encode_session
+        session_docs
+        session_pending
+        session_stop
+        session_with_pending
+    }
+}
+
+enum FrameResult {
+    FNeed
+    FFrame(Bytes, Bytes)
+    FBad(String)
+}
+
+enum FrameRead {
+    FGot(Bytes, Bytes)
+    FEof
+    FErr(String)
+}
+
+fn stop(message: String): IO[Result[U32, IoError]] {
+    IO::bind(
+        stderr::write(message.concat("\n")),
+        fn(_done: Result[Unit, IoError]) => IO::pure(Ok(1u32))
+    )
+}
+
+fn starts_at(fuel: U32, bytes: Bytes, index: U32, pattern: Bytes): Bool {
+    if fuel == 0u32 {
+        False
+    } else if index + pattern.length() > bytes.length() {
+        False
+    } else if pattern.length() == 0u32 {
+        True
+    } else if bytes.get(index) == pattern.get(0u32) {
+        starts_at_match(fuel - 1u32, bytes, index + 1u32, pattern, 1u32)
+    } else {
+        False
+    }
+}
+
+fn starts_at_match(fuel: U32, bytes: Bytes, index: U32, pattern: Bytes, pindex: U32): Bool {
+    if fuel == 0u32 {
+        True
+    } else if pindex >= pattern.length() {
+        True
+    } else if bytes.get(index) == pattern.get(pindex) {
+        starts_at_match(fuel - 1u32, bytes, index + 1u32, pattern, pindex + 1u32)
+    } else {
+        False
+    }
+}
+
+fn find_header_end(fuel: U32, bytes: Bytes, index: U32): Option[U32] {
+    if fuel == 0u32 {
+        None
+    } else if index + 4u32 > bytes.length() {
+        None
+    } else if starts_at(10u32, bytes, index, b"\r\n\r\n") {
+        Some(index)
+    } else {
+        find_header_end(fuel - 1u32, bytes, index + 1u32)
+    }
+}
+
+fn parse_digits(fuel: U32, bytes: Bytes, index: U32, limit: U32, acc: U32): Option[U32] {
+    if fuel == 0u32 {
+        None
+    } else if index >= limit {
+        Some(acc)
+    } else if bytes.get(index) >= 48u32 and bytes.get(index) <= 57u32 {
+        parse_digits(
+            fuel - 1u32,
+            bytes,
+            index + 1u32,
+            limit,
+            acc * 10u32 + bytes.get(index) - 48u32
+        )
+    } else if bytes.get(index) == 32u32 or bytes.get(index) == 9u32 {
+        parse_digits(fuel - 1u32, bytes, index + 1u32, limit, acc)
+    } else {
+        Some(acc)
+    }
+}
+
+fn content_length(fuel: U32, bytes: Bytes, index: U32, limit: U32): Option[U32] {
+    if fuel == 0u32 {
+        None
+    } else if index >= limit {
+        None
+    } else if starts_at(20u32, bytes, index, b"Content-Length:") {
+        parse_digits(100000u32, bytes, index + 15u32, limit, 0u32)
+    } else {
+        content_length(fuel - 1u32, bytes, index + 1u32, limit)
+    }
+}
+
+fn extract_frame(pending: Bytes): FrameResult {
+    if find_header_end(100000u32, pending, 0u32) is
+        None { FrameResult::FNeed }
+        Some(header_end) {
+            if content_length(100000u32, pending, 0u32, header_end) is
+                None {
+                    FrameResult::FBad("missing Content-Length header")
+                }
+                Some(body_len) {
+                    let body_start = header_end + 4u32
+                    if body_start + body_len <= pending.length() {
+                        let body = pending.slice(body_start, body_start + body_len)
+                        let rest = pending.slice(body_start + body_len, pending.length())
+                        FrameResult::FFrame(body, rest)
+                    } else {
+                        FrameResult::FNeed
+                    }
+                }
+        }
+}
+
+fn next_frame(fuel: U32, pending: Bytes): IO[FrameRead] {
+    if fuel == 0u32 {
+        IO::pure(FrameRead::FErr("LSP frame read ran out of fuel"))
+    } else if extract_frame(pending) is
+        FrameResult::FFrame(body, rest) {
+            IO::pure(FrameRead::FGot(body, rest))
+        }
+        FrameResult::FBad(error) { IO::pure(FrameRead::FErr(error)) }
+        FrameResult::FNeed {
+            IO::bind(
+                stdin::read(),
+                fn(r: Result[Bytes, IoError]) => if r is
+                    Err(_) { IO::pure(FrameRead::FErr("stdin read failed")) }
+                    Ok(chunk) {
+                        if chunk.length() == 0u32 {
+                            IO::pure(FrameRead::FEof)
+                        } else {
+                            next_frame(fuel - 1u32, pending.concat(chunk))
+                        }
+                    }
+            )
+        }
+}
+
+fn frame_message(message: String): String {
+    let bytes = message.to_bytes()
+    let header = "Content-Length: ".concat(show_u32(20u32, bytes.length()))
+    header.concat("\r\n\r\n").concat(message)
+}
+
+fn write_messages(fuel: U32, messages: List[String]): IO[Result[Unit, IoError]] {
+    if fuel == 0u32 { IO::pure(Ok(Unit)) } else if messages is
+        Nil { IO::pure(Ok(Unit)) }
+        Cons(message, rest) {
+            IO::bind(
+                stdout::write(frame_message(message)),
+                fn(_done: Result[Unit, IoError]) => write_messages(fuel - 1u32, rest)
+            )
+        }
+}
+
+fn handle_frame(s: Session, body: Bytes, rest: Bytes): IO[Bytes] {
+    let text: String = if body.to_str() is
+        Ok(value) { value }
+        Err(_) { "" }
+    let next_pending = session_with_pending(s, rest)
+    if handle(next_pending, text) is
+        LspStep::Step(next, messages) {
+            IO::bind(
+                write_messages(100000u32, messages),
+                fn(_done: Result[Unit, IoError]) => if session_stop(next) {
+                    IO::bind(exit::code(0u32), fn(_u: Unit) => IO::pure(encode_session(next)))
+                } else {
+                    IO::pure(encode_session(next))
+                }
+            )
+        }
+}
+
+fn lsp_step(state: Bytes): IO[Bytes] {
+    let s = decode_session(state)
+    let pending = session_pending(s)
+    IO::bind(
+        next_frame(100000u32, pending),
+        fn(frame: FrameRead) => if frame is
+            FrameRead::FGot(body, rest) { handle_frame(s, body, rest) }
+            FrameRead::FEof {
+                IO::bind(exit::code(0u32), fn(_u: Unit) => IO::pure(encode_session(s)))
+            }
+            FrameRead::FErr(error) {
+                IO::bind(
+                    stderr::write("neo lsp: ".concat(error).concat("\n")),
+                    fn(_done: Result[Unit, IoError]) => IO::bind(
+                        exit::code(1u32),
+                        fn(_u: Unit) => IO::pure(encode_session(s))
+                    )
+                )
+            }
+    )
+}
+
+fn lsp_usage(): IO[Result[U32, IoError]] { stop("usage: neo lsp [--stdio]") }
+
+pub fn lsp_args(rest: List[String]): IO[Result[U32, IoError]] {
+    if rest is
+        Nil {
+            IO::bind(
+                effect::repeat(
+                    encode_session(empty_session()),
+                    fn(state: Bytes) => lsp_step(state)
+                ),
+                fn(_state: Bytes) => IO::pure(Ok(0u32))
+            )
+        }
+        Cons(flag, tail) {
+            if flag == "--stdio" {
+                if tail is
+                    Nil {
+                        IO::bind(
+                            effect::repeat(
+                                encode_session(empty_session()),
+                                fn(state: Bytes) => lsp_step(state)
+                            ),
+                            fn(_state: Bytes) => IO::pure(Ok(0u32))
+                        )
+                    }
+                    _ { lsp_usage() }
+            } else {
+                lsp_usage()
+            }
+        }
+}

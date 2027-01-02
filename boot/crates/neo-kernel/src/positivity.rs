@@ -28,9 +28,13 @@ pub fn check_index(_globals: &Globals, enum_name: &str, tm: &RcTm) -> Result<()>
 
 fn contains(enum_name: &str, tm: &RcTm) -> bool {
     match &**tm {
-        Tm::Var(_) | Tm::Const(_) | Tm::Type(_) | Tm::Prop | Tm::PrimTy(_) | Tm::PrimLit(_) => {
-            false
-        }
+        Tm::Var(_)
+        | Tm::Const(_)
+        | Tm::Type(_)
+        | Tm::Prop
+        | Tm::PrimTy(_)
+        | Tm::PrimLit(_)
+        | Tm::NatLit(_) => false,
         Tm::PrimOp(_, args) => args.iter().any(|a| contains(enum_name, a)),
         Tm::VecLit(items) => items.iter().any(|e| contains(enum_name, e)),
         Tm::TupTy(items) | Tm::Tup(items) => items.iter().any(|e| contains(enum_name, e)),
@@ -80,9 +84,13 @@ fn bad_occurrence(enum_name: &str, tm: &RcTm) -> bool {
         Tm::VecLit(items) => items.iter().any(|e| bad_occurrence(enum_name, e)),
         Tm::TupTy(items) | Tm::Tup(items) => items.iter().any(|e| contains(enum_name, e)),
         Tm::Proj(scrut, _) => contains(enum_name, scrut),
-        Tm::Var(_) | Tm::Const(_) | Tm::Type(_) | Tm::Prop | Tm::PrimTy(_) | Tm::PrimLit(_) => {
-            false
-        }
+        Tm::Var(_)
+        | Tm::Const(_)
+        | Tm::Type(_)
+        | Tm::Prop
+        | Tm::PrimTy(_)
+        | Tm::PrimLit(_)
+        | Tm::NatLit(_) => false,
         Tm::PrimOp(_, args) => args.iter().any(|a| contains(enum_name, a)),
         Tm::Io(t) => contains(enum_name, t),
         Tm::IoPure(v) => contains(enum_name, v),

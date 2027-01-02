@@ -746,6 +746,8 @@ pub enum Tm {
     PrimTy(PrimTy),
     /// A primitive literal.
     PrimLit(PrimLit),
+    /// A compact `Nat` literal.
+    NatLit(u32),
     /// A fully applied primitive operation.
     PrimOp(PrimOp, Vec<RcTm>),
     /// The opaque action type `IO[A]`.
@@ -962,7 +964,9 @@ pub fn refers_to_binder(tm: &RcTm, depth: usize, limit: usize) -> bool {
                 || refers_to_binder(motive, depth, limit)
                 || refers_to_binder(refl_case, depth, limit)
         }
-        Tm::Type(_) | Tm::Prop | Tm::Const(_) | Tm::PrimTy(_) | Tm::PrimLit(_) => false,
+        Tm::Type(_) | Tm::Prop | Tm::Const(_) | Tm::PrimTy(_) | Tm::PrimLit(_) | Tm::NatLit(_) => {
+            false
+        }
     }
 }
 
@@ -975,7 +979,9 @@ pub fn shift(tm: &RcTm, delta: isize, cutoff: usize) -> RcTm {
                 tm.clone()
             }
         }
-        Tm::Const(_) | Tm::Type(_) | Tm::Prop | Tm::PrimTy(_) | Tm::PrimLit(_) => tm.clone(),
+        Tm::Const(_) | Tm::Type(_) | Tm::Prop | Tm::PrimTy(_) | Tm::PrimLit(_) | Tm::NatLit(_) => {
+            tm.clone()
+        }
         Tm::PrimOp(op, args) => {
             prim_op(*op, args.iter().map(|a| shift(a, delta, cutoff)).collect())
         }
@@ -1075,7 +1081,9 @@ fn subst_at(tm: &RcTm, index: usize, replacement: &RcTm, depth: usize) -> RcTm {
                 tm.clone()
             }
         }
-        Tm::Const(_) | Tm::Type(_) | Tm::Prop | Tm::PrimTy(_) | Tm::PrimLit(_) => tm.clone(),
+        Tm::Const(_) | Tm::Type(_) | Tm::Prop | Tm::PrimTy(_) | Tm::PrimLit(_) | Tm::NatLit(_) => {
+            tm.clone()
+        }
         Tm::PrimOp(op, args) => prim_op(
             *op,
             args.iter()
@@ -1198,9 +1206,13 @@ fn abstract_at(target: &RcTm, replacement: &RcTm, tm: &RcTm, depth: usize) -> Rc
         return shift(replacement, depth as isize, 0);
     }
     match &**tm {
-        Tm::Var(_) | Tm::Const(_) | Tm::Type(_) | Tm::Prop | Tm::PrimTy(_) | Tm::PrimLit(_) => {
-            tm.clone()
-        }
+        Tm::Var(_)
+        | Tm::Const(_)
+        | Tm::Type(_)
+        | Tm::Prop
+        | Tm::PrimTy(_)
+        | Tm::PrimLit(_)
+        | Tm::NatLit(_) => tm.clone(),
         Tm::PrimOp(op, args) => prim_op(
             *op,
             args.iter()
@@ -1320,6 +1332,7 @@ pub fn same_tm(a: &RcTm, b: &RcTm) -> bool {
         (Tm::Prop, Tm::Prop) => true,
         (Tm::PrimTy(a), Tm::PrimTy(b)) => a == b,
         (Tm::PrimLit(a), Tm::PrimLit(b)) => a == b,
+        (Tm::NatLit(a), Tm::NatLit(b)) => a == b,
         (Tm::PrimOp(o1, a1), Tm::PrimOp(o2, a2)) => {
             o1 == o2 && a1.len() == a2.len() && a1.iter().zip(a2).all(|(x, y)| same_tm(x, y))
         }

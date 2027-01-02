@@ -15,6 +15,7 @@ mod std;
 mod frontend;
 mod elab;
 mod codegen;
+mod lsp;
 
 fn le32(value: U32): Bytes {
     let b0 = value.to_byte()
@@ -44,9 +45,44 @@ pub fn neo_tokens(source: Bytes): Bytes {
 }
 
 pub fn neo_compile(source: Bytes): Bytes {
-    if codegen::compile_source_web(100000u32, source) is
+    if codegen::compile_source_web(10000000u32, source) is
         Err(e) {
             pack_result(1u32, compile_error(source, e), b"")
         }
         Ok(wasm) { pack_result(0u32, b"", wasm) }
+}
+
+fn join_outputs(fuel: U32, messages: List[String], acc: String): String {
+    if fuel == 0u32 { acc } else if messages is
+        Nil { acc }
+        Cons(message, rest) {
+            let next = if acc == "" { message } else { acc.concat("\n").concat(message) }
+            join_outputs(fuel - 1u32, rest, next)
+        }
+}
+
+fn lsp_bytes_text(bytes: Bytes): String {
+    if bytes.to_str() is
+        Ok(text) { text }
+        Err(_) { "" }
+}
+
+pub fn neo_lsp_new(): Bytes { lsp::state::encode_session(lsp::state::empty_session()) }
+
+// Envelope: state_len:u32, output_len:u32, state bytes, newline-separated
+// JSON-RPC output messages.
+pub fn neo_lsp_message(state: Bytes, message: Bytes): Bytes {
+    let session = lsp::state::decode_session(state)
+    if lsp::session::handle(
+        session,
+        lsp_bytes_text(message)
+    ) is
+        lsp::session::LspStep::Step(next, outputs) {
+            let next_state = lsp::state::encode_session(next)
+            let output_text = join_outputs(100000u32, outputs, "")
+            let output = output_text.to_bytes()
+            let header = le32(next_state.length()).concat(le32(output.length()))
+            header.concat(next_state).concat(output)
+        }
+        _ { b"" }
 }

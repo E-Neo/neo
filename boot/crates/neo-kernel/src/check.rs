@@ -169,6 +169,7 @@ pub fn infer(globals: &Globals, ctx: &mut Ctx, tm: &RcTm) -> Result<V> {
         Prop => Ok(vtype(0)),
         PrimTy(_) => Ok(vtype(0)),
         PrimLit(lit) => Ok(vprimty(lit.ty())),
+        NatLit(_) => Ok(vind("Nat", Vec::new())),
         TupTy(items) => {
             let mut level = 0;
             for item in items {

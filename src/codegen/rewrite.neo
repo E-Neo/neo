@@ -222,8 +222,14 @@ pub fn is_io_extern(name: String): Bool {
         True
     } else if name == "stderr::write" {
         True
+    } else if name == "stdin::read" {
+        True
+    } else if name == "effect::repeat" {
+        True
+    } else if name == "exit" {
+        True
     } else {
-        name == "exit"
+        name == "exit::code"
     }
 }
 
@@ -240,6 +246,10 @@ pub fn io_extern_arity(name: String): U32 {
         1u32
     } else if name == "stderr::write" {
         1u32
+    } else if name == "stdin::read" {
+        0u32
+    } else if name == "effect::repeat" {
+        2u32
     } else {
         1u32
     }
@@ -329,7 +339,17 @@ pub fn rewrite_tm(fuel: U32, tm: core::Tm, ctx: U32, slot: U32, fdx: U32): Rw {
                                         ) is
                                             Rw::RwTm(action, lifts2, s2, f2) {
                                                 if rest is
-                                                    Nil { Rw::RwTm(action, lifts2, s2, f2) }
+                                                    Nil {
+                                                        Rw::RwTm(
+                                                            action,
+                                                            codegen::emit::lifts_append(
+                                                                lifts1,
+                                                                lifts2
+                                                            ),
+                                                            s2,
+                                                            f2
+                                                        )
+                                                    }
                                                     Cons(_, _) {
                                                         if rewrite_list(
                                                             fuel - 1u32,
@@ -345,8 +365,11 @@ pub fn rewrite_tm(fuel: U32, tm: core::Tm, ctx: U32, slot: U32, fdx: U32): Rw {
                                                                         rest2
                                                                     ),
                                                                     codegen::emit::lifts_append(
-                                                                        lifts2,
-                                                                        lifts3
+                                                                        lifts1,
+                                                                        codegen::emit::lifts_append(
+                                                                            lifts2,
+                                                                            lifts3
+                                                                        )
                                                                     ),
                                                                     s3,
                                                                     f3

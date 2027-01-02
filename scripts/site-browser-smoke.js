@@ -337,13 +337,27 @@ async function run() {
         if (value) return value;
         await sleep(intervalMs);
       }
-      fail("timed out waiting for " + label);
+      const debug = await evaluate(`(() => {
+        const status = document.getElementById("status");
+        const output = document.getElementById("output");
+        const editor = document.getElementById("editor");
+        const highlight = document.getElementById("highlight");
+        return JSON.stringify({
+          status: status ? status.textContent : "",
+          output: output ? output.textContent.slice(0, 200) : "",
+          editorLength: editor ? editor.value.length : -1,
+          highlightLength: highlight ? highlight.textContent.length : -1,
+          spans: highlight ? highlight.querySelectorAll("span").length : -1,
+        });
+      })()`).catch(() => "");
+      fail("timed out waiting for " + label + (debug ? " [" + debug + "]" : ""));
     }
 
     await waitFor(
       "playground readiness",
       `(() => {
         const status = document.getElementById("status");
+        if (!status) return false;
         if (status.textContent === "Ready") return true;
         if (status.textContent === "Unavailable" || status.textContent === "Compiler error") {
           throw new Error(status.textContent + ": " + document.getElementById("output").textContent);
@@ -571,6 +585,85 @@ async function run() {
       }
     })()`);
     assert(timeoutHandled, "nonresponsive Worker did not trigger the timeout state");
+
+    await evaluate(`(() => {
+      const editor = document.getElementById("editor");
+      editor.value = "fn main(): IO[U32] { IO::pure(nope) }\\n";
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    await waitFor(
+      "LSP diagnostics panel",
+      `(() => {
+        const items = Array.from(document.querySelectorAll("#diagnostics li"));
+        return items.some((item) => item.textContent.includes("unknown name"));
+      })()`,
+      10000
+    );
+
+    await evaluate(`(() => {
+      const editor = document.getElementById("editor");
+      editor.value = "fn main(): IO[U32] {\\nIO::pure(7u32)\\n}\\n";
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    await waitFor(
+      "LSP diagnostics clear",
+      `document.querySelectorAll("#diagnostics li").length === 0`,
+      10000
+    );
+    await evaluate(`document.getElementById("format").click()`);
+    await waitFor(
+      "LSP formatting",
+      `document.getElementById("editor").value.includes("fn main(): IO[U32] { IO::pure(7u32) }")`,
+      10000
+    );
+
+    await evaluate(`(() => {
+      const editor = document.getElementById("editor");
+      editor.value = "fn alpha(): U32 { 7u32 }\\nfn main(): IO[U32] { IO::pure(al) }\\n";
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+      const offset = editor.value.lastIndexOf("al") + 2;
+      editor.setSelectionRange(offset, offset);
+      editor.dispatchEvent(new KeyboardEvent("keydown", {
+        key: " ", code: "Space", ctrlKey: true, bubbles: true
+      }));
+    })()`);
+    await waitFor(
+      "LSP completion popup",
+      `(() => {
+        const box = document.getElementById("completion");
+        return !box.hidden && box.textContent.includes("alpha");
+      })()`,
+      10000
+    );
+    await evaluate(`(() => {
+      const box = document.getElementById("completion");
+      const button = Array.from(box.querySelectorAll("button"))
+        .find((item) => item.textContent === "alpha");
+      if (button) button.click();
+    })()`);
+    await waitFor(
+      "completion insertion",
+      `(() => {
+        const editor = document.getElementById("editor");
+        return editor.value.includes("alpha") && document.getElementById("completion").hidden;
+      })()`,
+      10000
+    );
+
+    await evaluate(`(() => {
+      const editor = document.getElementById("editor");
+      const offset = editor.value.lastIndexOf("alpha") + 1;
+      editor.setSelectionRange(offset, offset);
+      editor.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    })()`);
+    await waitFor(
+      "LSP hover panel",
+      `(() => {
+        const info = document.getElementById("hover-info");
+        return !info.hidden && info.textContent.includes("alpha");
+      })()`,
+      10000
+    );
 
     await cdp.send("Emulation.setDeviceMetricsOverride", {
       width: 375,

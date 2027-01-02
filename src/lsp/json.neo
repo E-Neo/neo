@@ -1,0 +1,457 @@
+// Minimal JSON parser and serializer for the LSP protocol.
+
+use kernel::core::show::show_u32
+use list_reverse
+
+pub enum Json {
+    JNull
+    JBool(Bool)
+    JNum(U32)
+    JStr(String)
+    JArrNil
+    JArrCons(Json, Json)
+    JObjNil
+    JObjCons(String, Json, Json)
+}
+
+pub enum Pair { P(String, Json) }
+
+enum JVal { JV(Json, U32) }
+
+enum JStrR { JSR(String, U32) }
+
+enum JNumR { JNR(U32, U32) }
+
+fn is_ws(byte: U32): Bool {
+    if byte == 32u32 {
+        True
+    } else if byte == 9u32 {
+        True
+    } else if byte == 10u32 {
+        True
+    } else {
+        byte == 13u32
+    }
+}
+
+fn skip_ws(fuel: U32, bytes: Bytes, index: U32): U32 {
+    if fuel == 0u32 {
+        index
+    } else if index >= bytes.length() {
+        index
+    } else if is_ws(bytes.get(index)) {
+        skip_ws(fuel - 1u32, bytes, index + 1u32)
+    } else {
+        index
+    }
+}
+
+fn hex_digit(byte: U32): Option[U32] {
+    if byte >= 48u32 and byte <= 57u32 {
+        Some(byte - 48u32)
+    } else if byte >= 97u32 and byte <= 102u32 {
+        Some(byte - 87u32)
+    } else if byte >= 65u32 and byte <= 70u32 {
+        Some(byte - 55u32)
+    } else {
+        None
+    }
+}
+
+fn parse_hex4(fuel: U32, bytes: Bytes, index: U32, acc: U32): Result[JNumR, String] {
+    if fuel == 0u32 {
+        Err("incomplete unicode escape")
+    } else if index >= bytes.length() {
+        Err("incomplete unicode escape")
+    } else if hex_digit(bytes.get(index)) is
+        None {
+            Err("invalid unicode escape")
+        }
+        Some(d) { parse_hex4(fuel - 1u32, bytes, index + 1u32, acc * 16u32 + d) }
+}
+
+fn utf8_bytes(cp: U32): Bytes {
+    if cp < 128u32 {
+        cp.to_byte()
+    } else if cp < 2048u32 {
+        ((192u32 + cp / 64u32).to_byte().concat((128u32 + cp % 64u32).to_byte()))
+    } else if cp < 65536u32 {
+        (
+            (224u32 + cp / 4096u32)
+                .to_byte()
+                .concat((128u32 + (cp / 64u32) % 64u32).to_byte())
+                .concat((128u32 + cp % 64u32).to_byte())
+        )
+    } else {
+        (
+            (240u32 + cp / 262144u32)
+                .to_byte()
+                .concat((128u32 + (cp / 4096u32) % 64u32).to_byte())
+                .concat((128u32 + (cp / 64u32) % 64u32).to_byte())
+                .concat((128u32 + cp % 64u32).to_byte())
+        )
+    }
+}
+
+fn continue_str(fuel: U32, bytes: Bytes, index: U32, acc: Bytes): Result[JStrR, String] {
+    if fuel == 0u32 {
+        Err("string ran out of fuel")
+    } else if index >= bytes.length() {
+        Err("unterminated string")
+    } else {
+        let byte = bytes.get(index)
+        if byte == 34u32 {
+            if acc.to_str() is
+                Ok(text) { Ok(JSR(text, index + 1u32)) }
+                Err(_) { Err("invalid UTF-8 in string") }
+        } else if byte == 92u32 {
+            parse_escape(fuel - 1u32, bytes, index + 1u32, acc)
+        } else {
+            continue_str(
+                fuel - 1u32,
+                bytes,
+                index + 1u32,
+                acc.concat(bytes.slice(index, index + 1u32))
+            )
+        }
+    }
+}
+
+fn parse_escape(fuel: U32, bytes: Bytes, index: U32, acc: Bytes): Result[JStrR, String] {
+    if fuel == 0u32 {
+        Err("string escape ran out of fuel")
+    } else if index >= bytes.length() {
+        Err("unterminated string escape")
+    } else {
+        let byte = bytes.get(index)
+        if byte == 34u32 {
+            continue_str(fuel - 1u32, bytes, index + 1u32, acc.concat(b"\""))
+        } else if byte == 92u32 {
+            continue_str(fuel - 1u32, bytes, index + 1u32, acc.concat(b"\\"))
+        } else if byte == 47u32 {
+            continue_str(fuel - 1u32, bytes, index + 1u32, acc.concat(b"/"))
+        } else if byte == 98u32 {
+            continue_str(fuel - 1u32, bytes, index + 1u32, acc.concat(b"\x08"))
+        } else if byte == 102u32 {
+            continue_str(fuel - 1u32, bytes, index + 1u32, acc.concat(b"\x0c"))
+        } else if byte == 110u32 {
+            continue_str(fuel - 1u32, bytes, index + 1u32, acc.concat(b"\n"))
+        } else if byte == 114u32 {
+            continue_str(fuel - 1u32, bytes, index + 1u32, acc.concat(b"\r"))
+        } else if byte == 116u32 {
+            continue_str(fuel - 1u32, bytes, index + 1u32, acc.concat(b"\t"))
+        } else if byte == 117u32 {
+            if parse_hex4(1000u32, bytes, index + 1u32, 0u32) is
+                Err(e) { Err(e) }
+                Ok(JNR(cp, next)) {
+                    continue_str(fuel - 1u32, bytes, next, acc.concat(utf8_bytes(cp)))
+                }
+        } else {
+            Err("invalid string escape")
+        }
+    }
+}
+
+fn parse_string(fuel: U32, bytes: Bytes, index: U32): Result[JStrR, String] {
+    if fuel == 0u32 {
+        Err("string ran out of fuel")
+    } else if index >= bytes.length() {
+        Err("unterminated string")
+    } else if bytes.get(index) != 34u32 {
+        Err("expected string")
+    } else {
+        continue_str(fuel - 1u32, bytes, index + 1u32, b"")
+    }
+}
+
+fn is_digit(byte: U32): Bool { if byte >= 48u32 { byte <= 57u32 } else { False } }
+
+fn parse_number(fuel: U32, bytes: Bytes, index: U32, acc: U32): Result[JNumR, String] {
+    if fuel == 0u32 {
+        Ok(JNR(acc, index))
+    } else if index >= bytes.length() {
+        Ok(JNR(acc, index))
+    } else if is_digit(bytes.get(index)) {
+        parse_number(fuel - 1u32, bytes, index + 1u32, acc * 10u32 + bytes.get(index) - 48u32)
+    } else {
+        Ok(JNR(acc, index))
+    }
+}
+
+fn parse_literal(bytes: Bytes, index: U32, text: Bytes, value: Json): Option[JVal] {
+    if index + text.length() <= bytes.length() {
+        if bytes.slice(index, index + text.length()) == text {
+            Some(JV(value, index + text.length()))
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+pub fn jarray(fuel: U32, items: List[Json]): Json {
+    if fuel == 0u32 { Json::JArrNil } else if items is
+        Nil { Json::JArrNil }
+        Cons(item, rest) { Json::JArrCons(item, jarray(fuel - 1u32, rest)) }
+}
+
+pub fn jobject(fuel: U32, pairs: List[Pair]): Json {
+    if fuel == 0u32 { Json::JObjNil } else if pairs is
+        Nil { Json::JObjNil }
+        Cons(pair, rest) {
+            if pair is
+                Pair::P(key, value) { Json::JObjCons(key, value, jobject(fuel - 1u32, rest)) }
+        }
+}
+
+fn parse_array(fuel: U32, bytes: Bytes, index: U32, acc: List[Json]): Result[JVal, String] {
+    if fuel == 0u32 {
+        Err("array ran out of fuel")
+    } else {
+        let i = skip_ws(100000u32, bytes, index)
+        if i >= bytes.length() {
+            Err("unterminated array")
+        } else if bytes.get(i) == 93u32 {
+            Ok(JV(jarray(100000u32, list_reverse[Json](acc, Nil)), i + 1u32))
+        } else if parse_value(fuel - 1u32, bytes, i) is
+            Err(e) {
+                Err(e)
+            }
+            Ok(JV(value, next)) {
+                let j = skip_ws(100000u32, bytes, next)
+                if j >= bytes.length() {
+                    Err("unterminated array")
+                } else if bytes.get(j) == 44u32 {
+                    parse_array(fuel - 1u32, bytes, j + 1u32, Cons(value, acc))
+                } else if bytes.get(j) == 93u32 {
+                    Ok(JV(jarray(100000u32, list_reverse[Json](Cons(value, acc), Nil)), j + 1u32))
+                } else {
+                    Err("expected , or ] in array")
+                }
+            }
+    }
+}
+
+fn parse_object(fuel: U32, bytes: Bytes, index: U32, acc: List[Pair]): Result[JVal, String] {
+    if fuel == 0u32 {
+        Err("object ran out of fuel")
+    } else {
+        let i = skip_ws(100000u32, bytes, index)
+        if i >= bytes.length() {
+            Err("unterminated object")
+        } else if bytes.get(i) == 125u32 {
+            Ok(JV(jobject(100000u32, list_reverse[Pair](acc, Nil)), i + 1u32))
+        } else if parse_string(100000u32, bytes, i) is
+            Err(e) {
+                Err(e)
+            }
+            Ok(JSR(key, after_key)) {
+                let colon = skip_ws(100000u32, bytes, after_key)
+                if colon >= bytes.length() {
+                    Err("unterminated object")
+                } else if bytes.get(colon) != 58u32 {
+                    Err("expected : in object")
+                } else if parse_value(fuel - 1u32, bytes, colon + 1u32) is
+                    Err(e) {
+                        Err(e)
+                    }
+                    Ok(JV(value, after_value)) {
+                        let j = skip_ws(100000u32, bytes, after_value)
+                        if j >= bytes.length() {
+                            Err("unterminated object")
+                        } else if bytes.get(j) == 44u32 {
+                            parse_object(
+                                fuel - 1u32,
+                                bytes,
+                                j + 1u32,
+                                Cons(Pair::P(key, value), acc)
+                            )
+                        } else if bytes.get(j) == 125u32 {
+                            Ok(
+                                JV(
+                                    jobject(
+                                        100000u32,
+                                        list_reverse[Pair](Cons(Pair::P(key, value), acc), Nil)
+                                    ),
+                                    j + 1u32
+                                )
+                            )
+                        } else {
+                            Err("expected , or } in object")
+                        }
+                    }
+            }
+    }
+}
+
+fn parse_value(fuel: U32, bytes: Bytes, index: U32): Result[JVal, String] {
+    if fuel == 0u32 {
+        Err("JSON parser ran out of fuel")
+    } else {
+        let i = skip_ws(100000u32, bytes, index)
+        if i >= bytes.length() {
+            Err("unexpected end of JSON")
+        } else {
+            let byte = bytes.get(i)
+            if byte == 123u32 {
+                parse_object(fuel - 1u32, bytes, i + 1u32, Nil)
+            } else if byte == 91u32 {
+                parse_array(fuel - 1u32, bytes, i + 1u32, Nil)
+            } else if byte == 34u32 {
+                if parse_string(100000u32, bytes, i) is
+                    Err(e) { Err(e) }
+                    Ok(JSR(text, next)) { Ok(JV(Json::JStr(text), next)) }
+            } else if byte == 116u32 {
+                if parse_literal(bytes, i, b"true", Json::JBool(True)) is
+                    Some(v) { Ok(v) }
+                    None { Err("invalid literal") }
+            } else if byte == 102u32 {
+                if parse_literal(bytes, i, b"false", Json::JBool(False)) is
+                    Some(v) { Ok(v) }
+                    None { Err("invalid literal") }
+            } else if byte == 110u32 {
+                if parse_literal(bytes, i, b"null", Json::JNull) is
+                    Some(v) { Ok(v) }
+                    None { Err("invalid literal") }
+            } else if byte == 45u32 {
+                if parse_number(100000u32, bytes, i + 1u32, 0u32) is
+                    Err(e) { Err(e) }
+                    Ok(JNR(_n, next)) { Ok(JV(Json::JNum(0u32), next)) }
+            } else if is_digit(byte) {
+                if parse_number(100000u32, bytes, i, 0u32) is
+                    Err(e) { Err(e) }
+                    Ok(JNR(n, next)) { Ok(JV(Json::JNum(n), next)) }
+            } else {
+                Err("unexpected JSON token")
+            }
+        }
+    }
+}
+
+pub fn parse_json(bytes: Bytes): Result[Json, String] {
+    if parse_value(100000u32, bytes, 0u32) is
+        Err(e) { Err(e) }
+        Ok(JV(value, next)) {
+            let tail = skip_ws(100000u32, bytes, next)
+            if tail == bytes.length() { Ok(value) } else { Err("trailing data after JSON value") }
+        }
+}
+
+fn escape_string(fuel: U32, bytes: Bytes, index: U32, acc: Bytes): Bytes {
+    if fuel == 0u32 {
+        acc
+    } else if index >= bytes.length() {
+        acc
+    } else {
+        let byte = bytes.get(index)
+        let next = if byte == 34u32 {
+            acc.concat(b"\\\"")
+        } else if byte == 92u32 {
+            acc.concat(b"\\\\")
+        } else if byte == 8u32 {
+            acc.concat(b"\\b")
+        } else if byte == 12u32 {
+            acc.concat(b"\\f")
+        } else if byte == 10u32 {
+            acc.concat(b"\\n")
+        } else if byte == 13u32 {
+            acc.concat(b"\\r")
+        } else if byte == 9u32 {
+            acc.concat(b"\\t")
+        } else if byte < 32u32 {
+            acc
+        } else {
+            acc.concat(bytes.slice(index, index + 1u32))
+        }
+        escape_string(fuel - 1u32, bytes, index + 1u32, next)
+    }
+}
+
+pub fn jstr(text: String): String {
+    let escaped = escape_string(100000u32, text.to_bytes(), 0u32, b"")
+    if escaped.to_str() is
+        Ok(value) { "\"".concat(value).concat("\"") }
+        Err(_) { "\"\"" }
+}
+
+pub fn jint(value: U32): String { show_u32(20u32, value) }
+
+fn arr_go(fuel: U32, value: Json, acc: String, first: Bool): String {
+    if fuel == 0u32 { acc.concat("]") } else if value is
+        Json::JArrNil { acc.concat("]") }
+        Json::JArrCons(item, rest) {
+            let piece = encode_json_fuel(fuel - 1u32, item)
+            let next = if first { acc.concat(piece) } else { acc.concat(",").concat(piece) }
+            arr_go(fuel - 1u32, rest, next, False)
+        }
+        _ { acc.concat("]") }
+}
+
+fn obj_go(fuel: U32, value: Json, acc: String, first: Bool): String {
+    if fuel == 0u32 { acc.concat("}") } else if value is
+        Json::JObjNil { acc.concat("}") }
+        Json::JObjCons(key, item, rest) {
+            let piece = jstr(key).concat(":").concat(encode_json_fuel(fuel - 1u32, item))
+            let next = if first { acc.concat(piece) } else { acc.concat(",").concat(piece) }
+            obj_go(fuel - 1u32, rest, next, False)
+        }
+        _ { acc.concat("}") }
+}
+
+pub fn encode_json_fuel(fuel: U32, value: Json): String {
+    if fuel == 0u32 { "" } else if value is
+        Json::JNull { "null" }
+        Json::JBool(b) { if b { "true" } else { "false" } }
+        Json::JNum(n) { jint(n) }
+        Json::JStr(s) { jstr(s) }
+        Json::JArrNil { "[]" }
+        Json::JArrCons(_, _) { arr_go(fuel - 1u32, value, "[", True) }
+        Json::JObjNil { "{}" }
+        Json::JObjCons(_, _, _) { obj_go(fuel - 1u32, value, "{", True) }
+}
+
+pub fn encode_json(value: Json): String { encode_json_fuel(100000u32, value) }
+
+fn obj_get_go(fuel: U32, value: Json, key: String): Option[Json] {
+    if fuel == 0u32 { None } else if value is
+        Json::JObjNil { None }
+        Json::JObjCons(name, item, rest) {
+            if name == key { Some(item) } else { obj_get_go(fuel - 1u32, rest, key) }
+        }
+        _ { None }
+}
+
+pub fn obj_get(value: Json, key: String): Option[Json] { obj_get_go(100000u32, value, key) }
+
+pub fn as_str(value: Json): Option[String] {
+    if value is
+        Json::JStr(text) { Some(text) }
+        _ { None }
+}
+
+pub fn as_u32(value: Json): Option[U32] {
+    if value is
+        Json::JNum(n) { Some(n) }
+        _ { None }
+}
+
+pub fn obj_str(value: Json, key: String): Option[String] {
+    if obj_get(value, key) is
+        Some(field) { as_str(field) }
+        None { None }
+}
+
+pub fn obj_u32(value: Json, key: String): Option[U32] {
+    if obj_get(value, key) is
+        Some(field) { as_u32(field) }
+        None { None }
+}
+
+pub fn obj_obj(value: Json, key: String): Option[Json] { obj_get(value, key) }
+
+pub fn array_head(value: Json): Option[Json] {
+    if value is
+        Json::JArrCons(item, _) { Some(item) }
+        _ { None }
+}

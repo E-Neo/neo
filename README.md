@@ -133,6 +133,22 @@ browser ABI, compile and execute every playground example, and drive the built
 playground in headless Chrome or Chromium. Set `CHROME_BIN` when the browser
 is not on a default path.
 
+## Language server
+
+The self-hosted toolchain includes a stdio Language Server Protocol server:
+
+```sh
+bash scripts/neo.sh lsp --stdio
+```
+
+It supports the initialize/shutdown lifecycle, full-text document
+synchronization, parse/elaboration diagnostics, formatting, full semantic
+tokens, completion, and hover. The browser playground uses the same LSP
+engine through a WebAssembly ABI instead of a separate JavaScript
+implementation. `scripts/check-lsp.sh` drives the CLI server over JSON-RPC,
+and the site checks exercise the same engine through the browser ABI and
+playground UI.
+
 ## Browser playground
 
 The static playground source lives in `site/` and compiles pure Neo programs
@@ -147,12 +163,13 @@ The first command writes the generated site to the ignored `target/site/`
 directory. The deployed site contains only `index.html`, `index.js`, the Neo
 examples, and the generated `neo.wasm`; it has no runtime npm or framework
 dependencies. The browser compiler emits import-free Wasm modules, exports
-`neo_run` for command programs, and runs programs in a worker with a timeout.
-The Node site smoke test also checks token-table losslessness, category
-bounds, source coverage, and malformed-input handling across the corpus and
-seeded random bytes. The browser smoke test covers semantic highlighting,
-example loading and execution, diagnostics, Wasm download, the worker timeout
-path, responsive layout, and dark mode.
+`neo_run` for command programs, exposes the shared LSP session ABI, and runs
+programs in a worker with a timeout. The Node site smoke test checks the LSP
+lifecycle and language features, token-table losslessness, category bounds,
+source coverage, and malformed-input handling across the corpus and seeded
+random bytes. The browser smoke test covers LSP diagnostics, formatting,
+completion, hover, semantic highlighting, example loading and execution, Wasm
+download, the worker timeout path, responsive layout, and dark mode.
 
 ## Testing and verification configuration
 

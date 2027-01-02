@@ -1,0 +1,864 @@
+// Transport-independent LSP session mechanics and core language features.
+
+use kernel::core::show::show_u32
+use list_reverse
+use super::{
+    json::{
+        Json
+        array_head
+        as_str
+        as_u32
+        jint
+        jstr
+        obj_get
+        obj_obj
+        obj_str
+        obj_u32
+        parse_json
+    }
+    state::{
+        Doc
+        Session
+        doc_text
+        put_document
+        remove_document
+        session_docs
+        session_stop
+        session_with_stop
+    }
+    super::{
+        elab
+        frontend::{
+            entry
+            fmt::{
+                layout::format_source
+                lint::{
+                    Finding
+                    lint_source_with_surf
+                }
+            }
+            lossless::{
+                HlTok
+                token_end
+                token_kind
+                token_start
+            }
+            parser
+            position::Span
+            semantic::semantic_tokens
+        }
+    }
+    text::{
+        LPos
+        LRange
+        offset_at
+        position_at
+        range_of_span
+        utf16_len
+    }
+}
+
+pub enum LspStep { Step(Session, List[String]) }
+
+fn request_id(message: Json): Option[String] {
+    if obj_get(message, "id") is
+        Some(id) {
+            if id is
+                Json::JNum(n) { Some(jint(n)) }
+                Json::JStr(text) { Some(jstr(text)) }
+                _ { Some("null") }
+        }
+        None { None }
+}
+
+fn response(id: String, result: String): String {
+    ("{\"jsonrpc\":\"2.0\",\"id\":".concat(id).concat(",\"result\":").concat(result).concat("}"))
+}
+
+fn error_response(id: String, code: U32, message: String): String {
+    (
+        "{\"jsonrpc\":\"2.0\",\"id\":"
+            .concat(id)
+            .concat(",\"error\":{\"code\":")
+            .concat("-")
+            .concat(jint(code))
+            .concat(",\"message\":")
+            .concat(jstr(message))
+            .concat("}}")
+    )
+}
+
+fn notification(method: String, params: String): String {
+    (
+        "{\"jsonrpc\":\"2.0\",\"method\":"
+            .concat(jstr(method))
+            .concat(",\"params\":")
+            .concat(params)
+            .concat("}")
+    )
+}
+
+pub fn result_step(s: Session, outputs: List[String]): LspStep { LspStep::Step(s, outputs) }
+
+fn params_get(message: Json): Option[Json] { obj_get(message, "params") }
+
+fn uri_of(params: Json): Option[String] {
+    if obj_obj(params, "textDocument") is
+        None { None }
+        Some(doc) { obj_str(doc, "uri") }
+}
+
+fn text_of_did_open(params: Json): Option[String] {
+    if obj_obj(params, "textDocument") is
+        None { None }
+        Some(doc) { obj_str(doc, "text") }
+}
+
+fn change_text(params: Json): Option[String] {
+    if obj_get(params, "contentChanges") is
+        Some(changes) {
+            if array_head(changes) is
+                Some(item) { obj_str(item, "text") }
+                None { None }
+        }
+        None { None }
+}
+
+fn position_of(params: Json): Option[Json] { obj_obj(params, "position") }
+
+fn position_numbers(pos: Json): Option[LPos] {
+    if obj_u32(pos, "line") is
+        Some(line) {
+            if obj_u32(pos, "character") is
+                Some(character) { Some(LPos::Pos(line, character)) }
+                None { None }
+        }
+        None { None }
+}
+
+fn range_json(range: LRange): String {
+    if range is
+        LRange::Range(sl, sc, el, ec) {
+            (
+                "{\"start\":{\"line\":"
+                    .concat(jint(sl))
+                    .concat(",\"character\":")
+                    .concat(jint(sc))
+                    .concat("},\"end\":{\"line\":")
+                    .concat(jint(el))
+                    .concat(",\"character\":")
+                    .concat(jint(ec))
+                    .concat("}}")
+            )
+        }
+        _ { "{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}}" }
+}
+
+fn diagnostic_json(source: Bytes, span: Span, severity: U32, message: String): String {
+    let range = range_of_span(source, span)
+    (
+        "{\"range\":"
+            .concat(range_json(range))
+            .concat(",\"severity\":")
+            .concat(jint(severity))
+            .concat(",\"source\":\"neo\",\"message\":")
+            .concat(jstr(message))
+            .concat("}")
+    )
+}
+
+fn line_col_span(line: U32, col: U32): Span {
+    let l = if line == 0u32 { 1u32 } else { line }
+    let c = if col == 0u32 { 1u32 } else { col }
+    Span::SAt(0u32, l, c, l, c + 1u32)
+}
+
+fn lint_diags(fuel: U32, source: Bytes, findings: List[Finding], acc: List[String]): List[String] {
+    if fuel == 0u32 {
+        list_reverse[String](acc, Nil)
+    } else if findings is
+        Nil {
+            list_reverse[String](acc, Nil)
+        }
+        Cons(finding, rest) {
+            if finding is
+                Finding::Fnd(line, col, message) {
+                    lint_diags(
+                        fuel - 1u32,
+                        source,
+                        rest,
+                        Cons(diagnostic_json(source, line_col_span(line, col), 2u32, message), acc)
+                    )
+                }
+                Finding::FndSpan(span, message) {
+                    lint_diags(
+                        fuel - 1u32,
+                        source,
+                        rest,
+                        Cons(diagnostic_json(source, span, 2u32, message), acc)
+                    )
+                }
+        }
+}
+
+fn compute_diagnostics(source: Bytes): List[String] {
+    if entry::parse_source_all_surf(source) is
+        Err(e) {
+            let span = if parser::parse_span(e) is
+                Some(found) { found }
+                None { Span::SNone }
+            Cons(diagnostic_json(source, span, 1u32, parser::parse_message(e)), Nil)
+        }
+        Ok(surf) {
+            let errors: List[String] = if elab::elab_program_lowered(source) is
+                Err(e) {
+                    let span = if elab::error_position(e) is
+                        Some(found) { found }
+                        None { Span::SNone }
+                    Cons(diagnostic_json(source, span, 1u32, elab::error_message(e)), Nil)
+                }
+                Ok(_) { Nil }
+            let warnings: List[String] = if lint_source_with_surf(source, surf) is
+                Ok(findings) {
+                    lint_diags(100000u32, source, findings, Nil)
+                }
+                Err(_) { Nil }
+            errors.append(warnings)
+        }
+}
+
+fn join_strings(fuel: U32, items: List[String], acc: String): String {
+    if fuel == 0u32 { acc } else if items is
+        Nil { acc }
+        Cons(item, rest) {
+            let next = if acc == "" { item } else { acc.concat(",").concat(item) }
+            join_strings(fuel - 1u32, rest, next)
+        }
+}
+
+fn diagnostics_payload(uri: String, diagnostics: List[String]): String {
+    (
+        "{\"uri\":"
+            .concat(jstr(uri))
+            .concat(",\"diagnostics\":[")
+            .concat(join_strings(100000u32, diagnostics, ""))
+            .concat("]}")
+    )
+}
+
+fn publish_notification(uri: String, diagnostics: List[String]): String {
+    notification("textDocument/publishDiagnostics", diagnostics_payload(uri, diagnostics))
+}
+
+fn update_and_diagnose(s: Session, uri: String, bytes: Bytes): LspStep {
+    let next = put_document(s, uri, bytes)
+    let diags = compute_diagnostics(bytes)
+    LspStep::Step(next, Cons(publish_notification(uri, diags), Nil))
+}
+
+fn formatting_result(s: Session, bytes: Bytes): String {
+    if format_source(bytes) is
+        Err(_) { "null" }
+        Ok(formatted) {
+            let range = if position_at(bytes, bytes.length()) is
+                LPos::Pos(line, col) {
+                    LRange::Range(0u32, 0u32, line, col)
+                }
+                _ { LRange::Range(0u32, 0u32, 0u32, 0u32) }
+            (
+                "[{\"range\":"
+                    .concat(range_json(range))
+                    .concat(",\"newText\":")
+                    .concat(jstr(formatted))
+                    .concat("}]")
+            )
+        }
+}
+
+fn number_pair(fuel: U32, numbers: List[U32], acc: String): String {
+    if fuel == 0u32 { acc } else if numbers is
+        Nil { acc }
+        Cons(n, rest) {
+            let piece = jint(n)
+            let next = if acc == "" { piece } else { acc.concat(",").concat(piece) }
+            number_pair(fuel - 1u32, rest, next)
+        }
+}
+
+fn five_values(a: U32, b: U32, c: U32, d: U32, e: U32): List[U32] {
+    Cons(a, Cons(b, Cons(c, Cons(d, Cons(e, Nil)))))
+}
+
+fn token_numbers(
+    fuel: U32,
+    bytes: Bytes,
+    tokens: List[HlTok],
+    prev_line: U32,
+    prev_col: U32,
+    acc: List[U32]
+): List[U32] {
+    if fuel == 0u32 { acc } else if tokens is
+        Nil { acc }
+        Cons(token, rest) {
+            let start = token_start(token)
+            let end = token_end(token)
+            let kind = token_kind(token)
+            if kind == 0u32 or kind > 18u32 {
+                token_numbers(fuel - 1u32, bytes, rest, prev_line, prev_col, acc)
+            } else if utf16_len(bytes, start, end) == 0u32 {
+                token_numbers(fuel - 1u32, bytes, rest, prev_line, prev_col, acc)
+            } else if position_at(bytes, start) is
+                LPos::Pos(line, col) {
+                    let length = utf16_len(bytes, start, end)
+                    let dline = if line >= prev_line { line - prev_line } else { 0u32 }
+                    let dcol = if line == prev_line {
+                        if col >= prev_col { col - prev_col } else { 0u32 }
+                    } else {
+                        col
+                    }
+                    let chunk = five_values(dline, dcol, length, kind, 0u32)
+                    token_numbers(fuel - 1u32, bytes, rest, line, col, acc.append(chunk))
+                }
+                _ { token_numbers(fuel - 1u32, bytes, rest, prev_line, prev_col, acc) }
+        }
+}
+
+fn semantic_tokens_result(bytes: Bytes): String {
+    let tokens = semantic_tokens(100000u32, bytes)
+    let numbers = token_numbers(100000u32, bytes, tokens, 0u32, 0u32, Nil)
+    "{\"data\":[".concat(number_pair(100000u32, numbers, "")).concat("]}")
+}
+
+fn ident_byte(byte: U32): Bool {
+    if byte >= 97u32 and byte <= 122u32 {
+        True
+    } else if byte >= 65u32 and byte <= 90u32 {
+        True
+    } else if byte >= 48u32 and byte <= 57u32 {
+        True
+    } else if byte == 95u32 or byte == 39u32 {
+        True
+    } else {
+        byte >= 128u32
+    }
+}
+
+fn prefix_start(fuel: U32, bytes: Bytes, index: U32): U32 {
+    if fuel == 0u32 {
+        index
+    } else if index == 0u32 {
+        0u32
+    } else if ident_byte(bytes.get(index - 1u32)) {
+        prefix_start(fuel - 1u32, bytes, index - 1u32)
+    } else {
+        index
+    }
+}
+
+fn starts_with_at(fuel: U32, bytes: Bytes, p: Bytes, index: U32, total: U32): Bool {
+    if fuel == 0u32 {
+        True
+    } else if index >= total {
+        True
+    } else if bytes.get(index) == p.get(index) {
+        starts_with_at(fuel - 1u32, bytes, p, index + 1u32, total)
+    } else {
+        False
+    }
+}
+
+fn has_prefix(candidate: String, prefix: String): Bool {
+    let cb = candidate.to_bytes()
+    let pb = prefix.to_bytes()
+    if pb.length() == 0u32 {
+        True
+    } else if cb.length() < pb.length() {
+        False
+    } else {
+        starts_with_at(100000u32, cb, pb, 0u32, pb.length())
+    }
+}
+
+fn text_piece(bytes: Bytes, start: U32, end: U32): String {
+    if bytes.slice(start, end).to_str() is
+        Ok(text) { text }
+        Err(_) { "" }
+}
+
+fn list_has(fuel: U32, items: List[String], value: String): Bool {
+    if fuel == 0u32 { False } else if items is
+        Nil { False }
+        Cons(item, rest) { if item == value { True } else { list_has(fuel - 1u32, rest, value) } }
+}
+
+fn static_words(): List[String] {
+    Cons(
+        "fn",
+        Cons(
+            "let",
+            Cons(
+                "if",
+                Cons(
+                    "else",
+                    Cons(
+                        "is",
+                        Cons(
+                            "and",
+                            Cons(
+                                "or",
+                                Cons(
+                                    "struct",
+                                    Cons(
+                                        "enum",
+                                        Cons(
+                                            "trait",
+                                            Cons(
+                                                "impl",
+                                                Cons(
+                                                    "mod",
+                                                    Cons(
+                                                        "use",
+                                                        Cons(
+                                                            "pub",
+                                                            Cons(
+                                                                "type",
+                                                                Cons(
+                                                                    "True",
+                                                                    Cons(
+                                                                        "False",
+                                                                        Cons(
+                                                                            "Unit",
+                                                                            Cons(
+                                                                                "Nat",
+                                                                                Cons(
+                                                                                    "Bool",
+                                                                                    Cons(
+                                                                                        "U32",
+                                                                                        Cons(
+                                                                                            "F32",
+                                                                                            Cons(
+                                                                                                "F64",
+                                                                                                Cons(
+                                                                                                    "String",
+                                                                                                    Cons(
+                                                                                                        "Bytes",
+                                                                                                        Cons(
+                                                                                                            "List",
+                                                                                                            Cons(
+                                                                                                                "Option",
+                                                                                                                Cons(
+                                                                                                                    "Result",
+                                                                                                                    Cons(
+                                                                                                                        "IO",
+                                                                                                                        Nil
+                                                                                                                    )
+                                                                                                                )
+                                                                                                            )
+                                                                                                        )
+                                                                                                    )
+                                                                                                )
+                                                                                            )
+                                                                                        )
+                                                                                    )
+                                                                                )
+                                                                            )
+                                                                        )
+                                                                    )
+                                                                )
+                                                            )
+                                                        )
+                                                    )
+                                                )
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        )
+    )
+}
+
+fn completion_kind(kind: U32): U32 {
+    if kind == 2u32 {
+        14u32
+    } else if kind == 10u32 {
+        7u32
+    } else if kind == 11u32 {
+        7u32
+    } else if kind == 12u32 {
+        3u32
+    } else if kind == 13u32 {
+        4u32
+    } else if kind == 16u32 {
+        2u32
+    } else if kind == 17u32 {
+        7u32
+    } else if kind == 18u32 {
+        9u32
+    } else {
+        6u32
+    }
+}
+
+fn completion_item(label: String, kind: U32): String {
+    "{\"label\":".concat(jstr(label)).concat(",\"kind\":").concat(jint(kind)).concat("}")
+}
+
+fn collect_completion(
+    fuel: U32,
+    bytes: Bytes,
+    tokens: List[HlTok],
+    prefix: String,
+    seen: List[String],
+    acc: List[String]
+): List[String] {
+    if fuel == 0u32 {
+        list_reverse[String](acc, Nil)
+    } else if tokens is
+        Nil {
+            list_reverse[String](acc, Nil)
+        }
+        Cons(token, rest) {
+            let kind = token_kind(token)
+            let start = token_start(token)
+            let end = token_end(token)
+            if kind == 2u32 or kind >= 9u32 {
+                let text = text_piece(bytes, start, end)
+                if text != "" and has_prefix(text, prefix) and !list_has(1000u32, seen, text) {
+                    collect_completion(
+                        fuel - 1u32,
+                        bytes,
+                        rest,
+                        prefix,
+                        Cons(text, seen),
+                        Cons(completion_item(text, completion_kind(kind)), acc)
+                    )
+                } else {
+                    collect_completion(fuel - 1u32, bytes, rest, prefix, seen, acc)
+                }
+            } else {
+                collect_completion(fuel - 1u32, bytes, rest, prefix, seen, acc)
+            }
+        }
+}
+
+fn completion_all(
+    fuel: U32,
+    bytes: Bytes,
+    tokens: List[HlTok],
+    prefix: String,
+    seen: List[String],
+    acc: List[String]
+): List[String] {
+    let words = static_words()
+    let with_words = collect_static_words(100000u32, words, bytes, tokens, prefix, seen, acc)
+    with_words
+}
+
+fn collect_static_words(
+    fuel: U32,
+    words: List[String],
+    bytes: Bytes,
+    tokens: List[HlTok],
+    prefix: String,
+    seen: List[String],
+    acc: List[String]
+): List[String] {
+    if fuel == 0u32 {
+        list_reverse[String](acc, Nil)
+    } else if words is
+        Nil {
+            collect_completion(100000u32, bytes, tokens, prefix, seen, acc)
+        }
+        Cons(word, rest) {
+            if has_prefix(word, prefix) and !list_has(1000u32, seen, word) {
+                collect_static_words(
+                    fuel - 1u32,
+                    rest,
+                    bytes,
+                    tokens,
+                    prefix,
+                    Cons(word, seen),
+                    Cons(completion_item(word, 14u32), acc)
+                )
+            } else {
+                collect_static_words(fuel - 1u32, rest, bytes, tokens, prefix, seen, acc)
+            }
+        }
+}
+
+fn completion_result(bytes: Bytes, line: U32, character: U32): String {
+    let offset = offset_at(bytes, line, character)
+    let start = prefix_start(100000u32, bytes, offset)
+    let prefix = text_piece(bytes, start, offset)
+    let tokens = semantic_tokens(100000u32, bytes)
+    let items = completion_all(100000u32, bytes, tokens, prefix, Nil, Nil)
+    ("{\"isIncomplete\":false,\"items\":[".concat(join_strings(100000u32, items, "")).concat("]}"))
+}
+
+fn find_token_at(fuel: U32, tokens: List[HlTok], offset: U32): Option[HlTok] {
+    if fuel == 0u32 { None } else if tokens is
+        Nil { None }
+        Cons(token, rest) {
+            let start = token_start(token)
+            let end = token_end(token)
+            if start <= offset and offset < end {
+                Some(token)
+            } else {
+                find_token_at(fuel - 1u32, rest, offset)
+            }
+        }
+}
+
+fn category_name(kind: U32): String {
+    if kind == 1u32 {
+        "comment"
+    } else if kind == 2u32 {
+        "keyword"
+    } else if kind == 3u32 {
+        "number"
+    } else if kind == 4u32 {
+        "string"
+    } else if kind == 5u32 {
+        "bytes"
+    } else if kind == 6u32 {
+        "operator"
+    } else if kind == 7u32 {
+        "punctuation"
+    } else if kind == 8u32 {
+        "invalid token"
+    } else if kind == 9u32 {
+        "identifier"
+    } else if kind == 10u32 {
+        "type"
+    } else if kind == 11u32 {
+        "type parameter"
+    } else if kind == 12u32 {
+        "function"
+    } else if kind == 13u32 {
+        "constructor"
+    } else if kind == 14u32 {
+        "local variable"
+    } else if kind == 15u32 {
+        "field"
+    } else if kind == 16u32 {
+        "method"
+    } else if kind == 17u32 {
+        "trait"
+    } else if kind == 18u32 {
+        "module"
+    } else {
+        "token"
+    }
+}
+
+fn hover_result(bytes: Bytes, line: U32, character: U32): String {
+    let offset = offset_at(bytes, line, character)
+    let tokens = semantic_tokens(100000u32, bytes)
+    if find_token_at(100000u32, tokens, offset) is
+        Some(token) {
+            let start = token_start(token)
+            let end = token_end(token)
+            let text = text_piece(bytes, start, end)
+            let label = category_name(token_kind(token))
+            let markdown = "```neo\n".concat(text).concat("\n```\n").concat(label)
+            let prefix = "{\"contents\":{\"kind\":\"markdown\",\"value\":"
+            prefix.concat(jstr(markdown)).concat("}}")
+        }
+        None { "null" }
+}
+
+fn initialize_result(): String {
+    let legend = (
+        "[\"plain\",\"comment\",\"keyword\",\"number\",\"string\",\"bytes\","
+            .concat("\"operator\",\"punctuation\",\"invalid\",\"identifier\",")
+            .concat("\"type\",\"typeParameter\",\"function\",\"constructor\",")
+            .concat("\"variable\",\"property\",\"method\",\"trait\",\"module\"]")
+    )
+    (
+        "{\"capabilities\":{\"textDocumentSync\":1,"
+            .concat("\"documentFormattingProvider\":true,")
+            .concat("\"hoverProvider\":true,")
+            .concat("\"completionProvider\":{\"triggerCharacters\":[\".\",\":\"]},")
+            .concat("\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":")
+            .concat(legend)
+            .concat(",\"tokenModifiers\":[]},\"full\":true}},")
+            .concat("\"serverInfo\":{\"name\":\"neo-lsp\",\"version\":\"0.1.0\"}}")
+    )
+}
+
+fn handle_did_open(s: Session, params: Json): LspStep {
+    if uri_of(params) is
+        Some(uri) {
+            if text_of_did_open(params) is
+                Some(text) { update_and_diagnose(s, uri, text.to_bytes()) }
+                None { LspStep::Step(s, Nil) }
+        }
+        None { LspStep::Step(s, Nil) }
+}
+
+fn handle_did_change(s: Session, params: Json): LspStep {
+    if uri_of(params) is
+        Some(uri) {
+            if change_text(params) is
+                Some(text) { update_and_diagnose(s, uri, text.to_bytes()) }
+                None { LspStep::Step(s, Nil) }
+        }
+        None { LspStep::Step(s, Nil) }
+}
+
+fn handle_did_save(s: Session, params: Json): LspStep {
+    if uri_of(params) is
+        Some(uri) {
+            let text = obj_str(params, "text")
+            if text is
+                Some(value) { update_and_diagnose(s, uri, value.to_bytes()) }
+                None {
+                    if doc_text(s, uri) is
+                        Some(bytes) {
+                            LspStep::Step(
+                                s,
+                                Cons(publish_notification(uri, compute_diagnostics(bytes)), Nil)
+                            )
+                        }
+                        None { LspStep::Step(s, Nil) }
+                }
+        }
+        None { LspStep::Step(s, Nil) }
+}
+
+fn handle_did_close(s: Session, params: Json): LspStep {
+    if uri_of(params) is
+        Some(uri) {
+            let next = remove_document(s, uri)
+            LspStep::Step(next, Cons(publish_notification(uri, Nil), Nil))
+        }
+        None { LspStep::Step(s, Nil) }
+}
+
+fn handle_request(s: Session, id: String, method: String, params: Json): LspStep {
+    if method == "initialize" {
+        LspStep::Step(s, Cons(response(id, initialize_result()), Nil))
+    } else if method == "shutdown" {
+        LspStep::Step(s, Cons(response(id, "null"), Nil))
+    } else if method == "textDocument/formatting" {
+        if uri_of(params) is
+            Some(uri) {
+                if doc_text(s, uri) is
+                    Some(bytes) {
+                        LspStep::Step(s, Cons(response(id, formatting_result(s, bytes)), Nil))
+                    }
+                    None { LspStep::Step(s, Cons(response(id, "null"), Nil)) }
+            }
+            None { LspStep::Step(s, Cons(response(id, "null"), Nil)) }
+    } else if method == "textDocument/semanticTokens/full" {
+        if uri_of(params) is
+            Some(uri) {
+                if doc_text(s, uri) is
+                    Some(bytes) {
+                        LspStep::Step(s, Cons(response(id, semantic_tokens_result(bytes)), Nil))
+                    }
+                    None { LspStep::Step(s, Cons(response(id, "null"), Nil)) }
+            }
+            None { LspStep::Step(s, Cons(response(id, "null"), Nil)) }
+    } else if method == "textDocument/completion" {
+        if uri_of(params) is
+            Some(uri) {
+                if doc_text(s, uri) is
+                    Some(bytes) {
+                        if position_of(params) is
+                            Some(pos) {
+                                if position_numbers(pos) is
+                                    Some(LPos::Pos(line, char)) {
+                                        LspStep::Step(
+                                            s,
+                                            Cons(
+                                                response(id, completion_result(bytes, line, char)),
+                                                Nil
+                                            )
+                                        )
+                                    }
+                                    None { LspStep::Step(s, Cons(response(id, "null"), Nil)) }
+                            }
+                            None { LspStep::Step(s, Cons(response(id, "null"), Nil)) }
+                    }
+                    None { LspStep::Step(s, Cons(response(id, "null"), Nil)) }
+            }
+            None { LspStep::Step(s, Cons(response(id, "null"), Nil)) }
+    } else if method == "textDocument/hover" {
+        if uri_of(params) is
+            Some(uri) {
+                if doc_text(s, uri) is
+                    Some(bytes) {
+                        if position_of(params) is
+                            Some(pos) {
+                                if position_numbers(pos) is
+                                    Some(LPos::Pos(line, char)) {
+                                        LspStep::Step(
+                                            s,
+                                            Cons(response(id, hover_result(bytes, line, char)), Nil)
+                                        )
+                                    }
+                                    None { LspStep::Step(s, Cons(response(id, "null"), Nil)) }
+                            }
+                            None { LspStep::Step(s, Cons(response(id, "null"), Nil)) }
+                    }
+                    None { LspStep::Step(s, Cons(response(id, "null"), Nil)) }
+            }
+            None { LspStep::Step(s, Cons(response(id, "null"), Nil)) }
+    } else {
+        LspStep::Step(
+            s,
+            Cons(error_response(id, 32601u32, "method not found: ".concat(method)), Nil)
+        )
+    }
+}
+
+pub fn handle(s: Session, message_text: String): LspStep {
+    if parse_json(message_text.to_bytes()) is
+        Err(e) {
+            LspStep::Step(s, Cons(error_response("null", 32700u32, "parse error: ".concat(e)), Nil))
+        }
+        Ok(message) {
+            let method = obj_str(message, "method")
+            let params = if params_get(message) is
+                Some(p) { p }
+                None { Json::JObjNil }
+            if request_id(message) is
+                Some(id) {
+                    if method is
+                        Some(name) { handle_request(s, id, name, params) }
+                        None {
+                            LspStep::Step(
+                                s,
+                                Cons(error_response(id, 32600u32, "invalid request"), Nil)
+                            )
+                        }
+                }
+                None {
+                    if method is
+                        Some(name) {
+                            if name == "initialized" {
+                                LspStep::Step(s, Nil)
+                            } else if name == "exit" {
+                                LspStep::Step(session_with_stop(s), Nil)
+                            } else if name == "textDocument/didOpen" {
+                                handle_did_open(s, params)
+                            } else if name == "textDocument/didChange" {
+                                handle_did_change(s, params)
+                            } else if name == "textDocument/didSave" {
+                                handle_did_save(s, params)
+                            } else if name == "textDocument/didClose" {
+                                handle_did_close(s, params)
+                            } else {
+                                LspStep::Step(s, Nil)
+                            }
+                        }
+                        None { LspStep::Step(s, Nil) }
+                }
+        }
+}

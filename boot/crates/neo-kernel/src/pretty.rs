@@ -46,6 +46,7 @@ fn term_at(globals: &Globals, names: &mut Vec<String>, tm: &RcTm) -> String {
         Tm::Prop => "Prop".to_string(),
         Tm::PrimTy(t) => t.name().to_string(),
         Tm::PrimLit(lit) => lit.show(),
+        Tm::NatLit(n) => n.to_string(),
         Tm::PrimOp(op, args) => {
             let args: Vec<String> = args.iter().map(|a| term_at(globals, names, a)).collect();
             format!("{}({})", op.name(), args.join(", "))

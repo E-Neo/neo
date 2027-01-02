@@ -144,6 +144,129 @@ function encode(text) {
     throw new Error("bad source did not return a diagnostic");
   }
 
+  if (typeof instance.neo_lsp_new !== "function" || typeof instance.neo_lsp_message !== "function") {
+    throw new Error("web compiler does not export the LSP ABI");
+  }
+
+  let lspState = readBytes(instance.neo_lsp_new());
+  let lspId = 1;
+  function lspCall(message) {
+    const stateDesc = allocBytes(lspState);
+    const messageDesc = allocBytes(encode(JSON.stringify(message)));
+    const envelope = readBytes(instance.neo_lsp_message(stateDesc, messageDesc));
+    const dv = new DataView(envelope.buffer, envelope.byteOffset, envelope.byteLength);
+    const stateLen = dv.getUint32(0, true);
+    const outLen = dv.getUint32(4, true);
+    lspState = envelope.slice(8, 8 + stateLen);
+    const outText = new TextDecoder().decode(
+      envelope.subarray(8 + stateLen, 8 + stateLen + outLen)
+    );
+    return outText ? outText.split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+  }
+  function lspRequest(method, params) {
+    const id = lspId++;
+    const outputs = lspCall({ jsonrpc: "2.0", id, method, params });
+    const response = outputs.find((message) => message.id === id);
+    if (!response) throw new Error("missing LSP response for " + method);
+    if (response.error) throw new Error(method + ": " + response.error.message);
+    return { result: response.result, outputs };
+  }
+  function lspNotify(method, params) {
+    return lspCall({ jsonrpc: "2.0", method, params });
+  }
+  function uriPosition(text, offset) {
+    const before = text.slice(0, offset);
+    const lines = before.split("\n");
+    return { line: lines.length - 1, character: lines[lines.length - 1].length };
+  }
+
+  const init = lspRequest("initialize", {
+    processId: null,
+    rootUri: null,
+    capabilities: {},
+  }).result;
+  const capabilities = init && init.capabilities ? init.capabilities : {};
+  if (!capabilities.semanticTokensProvider || capabilities.semanticTokensProvider.full !== true) {
+    throw new Error("LSP did not advertise full semantic tokens");
+  }
+  if (!capabilities.documentFormattingProvider || !capabilities.hoverProvider || !capabilities.completionProvider) {
+    throw new Error("LSP did not advertise formatting, hover, or completion");
+  }
+  lspNotify("initialized", {});
+
+  const docUri = "file:///playground/main.neo";
+  const invalidSource = "fn main(): IO[U32] { IO::pure(nope) }\n";
+  const invalidOutputs = lspNotify("textDocument/didOpen", {
+    textDocument: { uri: docUri, languageId: "neo", version: 1, text: invalidSource },
+  });
+  const invalidDiag = invalidOutputs.find((message) => message.method === "textDocument/publishDiagnostics");
+  if (!invalidDiag || invalidDiag.params.uri !== docUri || invalidDiag.params.diagnostics.length === 0) {
+    throw new Error("LSP did not publish diagnostics for invalid source");
+  }
+  if (!invalidDiag.params.diagnostics.some((diag) => diag.message.includes("unknown name `nope`"))) {
+    throw new Error("LSP diagnostic did not mention the unknown name");
+  }
+
+  const validSource = "fn alpha(): U32 { 7u32 }\nfn main(): IO[U32] { IO::pure(alpha()) }\n";
+  const changeOutputs = lspNotify("textDocument/didChange", {
+    textDocument: { uri: docUri, version: 2 },
+    contentChanges: [{ text: validSource }],
+  });
+  const validDiag = changeOutputs.find((message) => message.method === "textDocument/publishDiagnostics");
+  if (!validDiag || validDiag.params.diagnostics.length !== 0) {
+    throw new Error("valid source produced LSP diagnostics: " + JSON.stringify(validDiag));
+  }
+  const tokensResult = lspRequest("textDocument/semanticTokens/full", {
+    textDocument: { uri: docUri },
+  }).result;
+  if (!tokensResult || !Array.isArray(tokensResult.data) || tokensResult.data.length === 0 || tokensResult.data.length % 5 !== 0) {
+    throw new Error("LSP semantic token data is malformed");
+  }
+  const tokenTypes = new Set();
+  for (let i = 0; i < tokensResult.data.length; i += 5) tokenTypes.add(tokensResult.data[i + 3]);
+  if (!tokenTypes.has(2) || !tokenTypes.has(12)) {
+    throw new Error("LSP semantic tokens are missing keyword or function categories");
+  }
+
+  const unformatted = "fn main(): IO[U32] {\nIO::pure(7u32)\n}\n";
+  lspNotify("textDocument/didChange", {
+    textDocument: { uri: docUri, version: 3 },
+    contentChanges: [{ text: unformatted }],
+  });
+  const formatted = lspRequest("textDocument/formatting", {
+    textDocument: { uri: docUri },
+    options: { tabSize: 4, insertSpaces: true },
+  }).result;
+  if (!Array.isArray(formatted) || formatted.length !== 1 || !formatted[0].newText.includes("fn main(): IO[U32] { IO::pure(7u32) }")) {
+    throw new Error("LSP formatting did not return the canonical indent");
+  }
+
+  const completionSource = "// \ud83d\ude00\nfn alpha(): U32 { 7u32 }\nfn main(): IO[U32] { IO::pure(al) }\n";
+  lspNotify("textDocument/didChange", {
+    textDocument: { uri: docUri, version: 4 },
+    contentChanges: [{ text: completionSource }],
+  });
+  const completionOffset = completionSource.lastIndexOf("al");
+  const completionResult = lspRequest("textDocument/completion", {
+    textDocument: { uri: docUri },
+    position: uriPosition(completionSource, completionOffset + 2),
+  }).result;
+  if (!completionResult || !completionResult.items.some((item) => item.label === "alpha")) {
+    throw new Error("LSP completion did not offer alpha");
+  }
+
+  const hoverResult = lspRequest("textDocument/hover", {
+    textDocument: { uri: docUri },
+    position: uriPosition(completionSource, completionSource.indexOf("alpha") + 1),
+  }).result;
+  if (!hoverResult || !hoverResult.contents || !hoverResult.contents.value.includes("alpha")) {
+    throw new Error("LSP hover did not describe alpha");
+  }
+
+  const shutdown = lspRequest("shutdown", null).result;
+  if (shutdown !== null) throw new Error("LSP shutdown result was not null");
+  lspNotify("exit", null);
+
   const sources = [];
   collectNeo(path.join(root, "src", "tests", "corpus"), sources);
   collectNeo(path.join(site, "examples"), sources);

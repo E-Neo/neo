@@ -22,6 +22,8 @@ pub enum Lowering {
     Argv,
     /// Read standard input to end as `Bytes`.
     StdinReadAll,
+    /// Read one chunk from standard input as `Bytes`.
+    StdinRead,
     /// Read a file path as `Bytes`.
     FileRead,
     /// Write `Bytes` to a file path, truncating or creating it.
@@ -36,6 +38,10 @@ pub enum Lowering {
     DirCreate,
     /// List a directory path.
     DirList,
+    /// Repeat an IO step with an explicit state value.
+    Repeat,
+    /// Terminate the process with an exit code.
+    Exit,
 }
 
 /// A capability the compiler knows how to lower and execute.
@@ -66,6 +72,21 @@ pub const CAPABILITIES: &[Capability] = &[
         import: "neo:stdin@0.1.0#read-all",
         ty: stdin_read_all_ty,
         lowering: Lowering::StdinReadAll,
+    },
+    Capability {
+        import: "neo:stdin@0.1.0#read",
+        ty: stdin_read_ty,
+        lowering: Lowering::StdinRead,
+    },
+    Capability {
+        import: "neo:effect@0.1.0#repeat",
+        ty: repeat_ty,
+        lowering: Lowering::Repeat,
+    },
+    Capability {
+        import: "wasi:cli/exit@0.2.9#exit-with-code",
+        ty: exit_ty,
+        lowering: Lowering::Exit,
     },
     Capability {
         import: "neo:file@0.1.0#read",
@@ -135,6 +156,20 @@ fn stdin_read_all_ty() -> RcTm {
     io(result_bytes_io_error())
 }
 
+fn stdin_read_ty() -> RcTm {
+    io(result_bytes_io_error())
+}
+
+fn repeat_ty() -> RcTm {
+    let io_bytes = io(bytes_ty());
+    let step_ty = pi("s", bytes_ty(), io_bytes.clone());
+    pi("seed", bytes_ty(), pi("step", step_ty, io_bytes))
+}
+
+fn exit_ty() -> RcTm {
+    pi("code", prim_ty(PrimTy::U32), io(ind("Unit", Vec::new())))
+}
+
 fn file_read_ty() -> RcTm {
     pi("path", prim_ty(PrimTy::String), io(result_bytes_io_error()))
 }
@@ -194,6 +229,17 @@ pub trait Host {
     fn run(&mut self, capability: &Capability, args: &[V]) -> Result<V>;
 }
 
+fn run_repeat(globals: &Globals, host: &mut dyn Host, args: &[V]) -> Result<V> {
+    let [seed, step] = args else {
+        return Err(Error::new("`io.repeat` takes two arguments"));
+    };
+    let mut state = seed.clone();
+    loop {
+        let action = vapp(globals, step.clone(), state);
+        state = run_action(globals, host, &action)?;
+    }
+}
+
 /// Execute an action value once. Actions are deferred values, so this is the
 /// only place where a program's side effects happen.
 pub fn run_action(globals: &Globals, host: &mut dyn Host, action: &V) -> Result<V> {
@@ -206,7 +252,10 @@ pub fn run_action(globals: &Globals, host: &mut dyn Host, action: &V) -> Result<
                 let next = vapp(globals, k.clone(), produced);
                 run_action(globals, host, &next)
             }
-            Action::Extern { import, args, .. } => {
+            Action::Extern { name, import, args } => {
+                if name == "effect::repeat" {
+                    return run_repeat(globals, host, args);
+                }
                 let capability = lookup(import)
                     .ok_or_else(|| Error::new(format!("unknown host capability `{}`", import)))?;
                 host.run(capability, args)
@@ -241,6 +290,18 @@ impl Host for StdioHost {
                 let mut bytes = Vec::new();
                 match std::io::stdin().read_to_end(&mut bytes) {
                     Ok(_) => Ok(ok_bytes(bytes)),
+                    Err(_) => Ok(err_bytes()),
+                }
+            }
+            Lowering::StdinRead => {
+                use std::io::Read;
+                let mut buf = vec![0u8; 4096];
+                match std::io::stdin().read(&mut buf) {
+                    Ok(0) => Ok(ok_bytes(Vec::new())),
+                    Ok(n) => {
+                        buf.truncate(n);
+                        Ok(ok_bytes(buf))
+                    }
                     Err(_) => Ok(err_bytes()),
                 }
             }
@@ -317,6 +378,17 @@ impl Host for StdioHost {
                     Ok(()) => Ok(ok_unit()),
                     Err(error) => Ok(err_unit_with(error_kind(&error))),
                 }
+            }
+            Lowering::Repeat => Err(Error::new("`io.repeat` is handled by run_action")),
+            Lowering::Exit => {
+                let [arg] = args else {
+                    return Err(Error::new("`exit` takes one argument"));
+                };
+                let code = match &**arg {
+                    Val::PrimLit(PrimLit::U32(n)) => *n,
+                    _ => 1,
+                };
+                std::process::exit(code as i32);
             }
             Lowering::DirList => {
                 let [path] = args else {

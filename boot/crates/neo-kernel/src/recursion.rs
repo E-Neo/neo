@@ -290,7 +290,7 @@ fn collect_direct_callees(tm: &RcTm, by_name: &HashMap<&str, usize>, out: &mut H
             collect_direct_callees(motive, by_name, out);
             collect_direct_callees(refl_case, by_name, out);
         }
-        Tm::Var(_) | Tm::Type(_) | Tm::Prop | Tm::PrimTy(_) | Tm::PrimLit(_) => {}
+        Tm::Var(_) | Tm::Type(_) | Tm::Prop | Tm::PrimTy(_) | Tm::PrimLit(_) | Tm::NatLit(_) => {}
     }
 }
 
@@ -489,9 +489,13 @@ fn inline_lets(tm: &RcTm) -> RcTm {
             motive: inline_lets(motive),
             refl_case: inline_lets(refl_case),
         }),
-        Tm::Var(_) | Tm::Const(_) | Tm::Type(_) | Tm::Prop | Tm::PrimTy(_) | Tm::PrimLit(_) => {
-            tm.clone()
-        }
+        Tm::Var(_)
+        | Tm::Const(_)
+        | Tm::Type(_)
+        | Tm::Prop
+        | Tm::PrimTy(_)
+        | Tm::PrimLit(_)
+        | Tm::NatLit(_) => tm.clone(),
         Tm::PrimOp(op, args) => prim_op(*op, args.iter().map(inline_lets).collect()),
     }
 }
@@ -499,7 +503,13 @@ fn inline_lets(tm: &RcTm) -> RcTm {
 fn count_var(tm: &RcTm, index: usize, depth: usize) -> usize {
     match &**tm {
         Tm::Var(i) if *i == index + depth => 1,
-        Tm::Var(_) | Tm::Const(_) | Tm::Type(_) | Tm::Prop | Tm::PrimTy(_) | Tm::PrimLit(_) => 0,
+        Tm::Var(_)
+        | Tm::Const(_)
+        | Tm::Type(_)
+        | Tm::Prop
+        | Tm::PrimTy(_)
+        | Tm::PrimLit(_)
+        | Tm::NatLit(_) => 0,
         Tm::PrimOp(_, args) => args.iter().map(|a| count_var(a, index, depth)).sum(),
         Tm::VecLit(items) => items.iter().map(|e| count_var(e, index, depth)).sum(),
         Tm::Pi { dom, cod, .. } => count_var(dom, index, depth) + count_var(cod, index, depth + 1),
@@ -663,9 +673,13 @@ fn check_occurrences(_caller: &str, arities: &HashMap<&str, usize>, tm: &RcTm) -
             check_occurrences(_caller, arities, motive)?;
             check_occurrences(_caller, arities, refl_case)
         }
-        Tm::Var(_) | Tm::Const(_) | Tm::Type(_) | Tm::Prop | Tm::PrimTy(_) | Tm::PrimLit(_) => {
-            Ok(())
-        }
+        Tm::Var(_)
+        | Tm::Const(_)
+        | Tm::Type(_)
+        | Tm::Prop
+        | Tm::PrimTy(_)
+        | Tm::PrimLit(_)
+        | Tm::NatLit(_) => Ok(()),
     }
 }
 
@@ -812,9 +826,13 @@ fn check_calls(
             check_calls(indices, caller, arity, motive, env, edges)?;
             check_calls(indices, caller, arity, refl_case, env, edges)
         }
-        Tm::Var(_) | Tm::Const(_) | Tm::Type(_) | Tm::Prop | Tm::PrimTy(_) | Tm::PrimLit(_) => {
-            Ok(())
-        }
+        Tm::Var(_)
+        | Tm::Const(_)
+        | Tm::Type(_)
+        | Tm::Prop
+        | Tm::PrimTy(_)
+        | Tm::PrimLit(_)
+        | Tm::NatLit(_) => Ok(()),
     }
 }
 

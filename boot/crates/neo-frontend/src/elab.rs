@@ -499,7 +499,9 @@ fn refers_to_binder(tm: &RcTm, depth: usize, limit: usize) -> bool {
                 || refers_to_binder(motive, depth, limit)
                 || refers_to_binder(refl_case, depth, limit)
         }
-        Tm::Type(_) | Tm::Prop | Tm::Const(_) | Tm::PrimTy(_) | Tm::PrimLit(_) => false,
+        Tm::Type(_) | Tm::Prop | Tm::Const(_) | Tm::PrimTy(_) | Tm::PrimLit(_) | Tm::NatLit(_) => {
+            false
+        }
     }
 }
 
@@ -883,7 +885,7 @@ fn elab_extern(globals: &mut Globals, decl: &ExternDecl) -> Result<()> {
     }
     for (param, dom, _) in &info.domains {
         let dom = force(globals, eval(globals, &Vec::new(), dom));
-        if !matches!(&*dom, Val::PrimTy(_)) {
+        if !matches!(&*dom, Val::PrimTy(_)) && decl.import != "neo:effect@0.1.0#repeat" {
             return Err(Error::at(
                 decl.span,
                 format!(
@@ -2199,7 +2201,13 @@ fn collect_free_levels(tm: &RcTm, level: usize, depth: usize, out: &mut Vec<usiz
         Tm::Var(i) if *i >= depth => {
             out.push(level + depth - 1 - *i);
         }
-        Tm::Var(_) | Tm::Const(_) | Tm::Type(_) | Tm::Prop | Tm::PrimTy(_) | Tm::PrimLit(_) => {}
+        Tm::Var(_)
+        | Tm::Const(_)
+        | Tm::Type(_)
+        | Tm::Prop
+        | Tm::PrimTy(_)
+        | Tm::PrimLit(_)
+        | Tm::NatLit(_) => {}
         Tm::VecLit(items) => {
             for item in items {
                 collect_free_levels(item, level, depth, out);
@@ -3810,24 +3818,10 @@ fn nat_literal(globals: &Globals, n: u64, span: Span) -> Result<RcTm> {
             ),
         ));
     }
-    let info = globals
-        .get_enum("Nat")
-        .ok_or_else(|| Error::at(span, "numeric literals require the `Nat` type"))?;
-    let zero = info
-        .ctors
-        .iter()
-        .position(|c| c.name == "Zero")
-        .ok_or_else(|| Error::at(span, "`Nat` must have a `Zero` constructor"))?;
-    let succ = info
-        .ctors
-        .iter()
-        .position(|c| c.name == "Succ")
-        .ok_or_else(|| Error::at(span, "`Nat` must have a `Succ` constructor"))?;
-    let mut tm = rc(Tm::Ctor("Nat".to_string(), zero, Vec::new()));
-    for _ in 0..n {
-        tm = rc(Tm::Ctor("Nat".to_string(), succ, vec![tm]));
+    if globals.get_enum("Nat").is_none() {
+        return Err(Error::at(span, "numeric literals require the `Nat` type"));
     }
-    Ok(tm)
+    Ok(rc(Tm::NatLit(n as u32)))
 }
 
 fn ctor_domain_types(

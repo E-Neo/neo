@@ -1,0 +1,308 @@
+// Persistent LSP session state and its JSON representation for the web ABI.
+
+use list_reverse
+use super::json::{
+    Json
+    Pair
+    encode_json
+    jarray
+    jobject
+    obj_get
+    obj_str
+    parse_json
+}
+
+pub enum Doc { D(String, Bytes) }
+
+pub enum Session { S(List[Doc], Bool, Bool, Bytes) }
+
+pub fn empty_session(): Session { Session::S(Nil, False, False, b"") }
+
+pub fn session_docs(s: Session): List[Doc] {
+    if s is
+        Session::S(docs, _, _, _) { docs }
+        _ { Nil }
+}
+
+pub fn session_stop(s: Session): Bool {
+    if s is
+        Session::S(_, _, stop, _) { stop }
+        _ { False }
+}
+
+pub fn session_pending(s: Session): Bytes {
+    if s is
+        Session::S(_, _, _, pending) { pending }
+        _ { b"" }
+}
+
+pub fn session_with_docs(s: Session, docs: List[Doc]): Session {
+    if s is
+        Session::S(_, init, stop, pending) { Session::S(docs, init, stop, pending) }
+        _ { s }
+}
+
+pub fn session_with_pending(s: Session, pending: Bytes): Session {
+    if s is
+        Session::S(docs, init, stop, _) { Session::S(docs, init, stop, pending) }
+        _ { s }
+}
+
+pub fn session_with_stop(s: Session): Session {
+    if s is
+        Session::S(docs, init, _, pending) { Session::S(docs, init, True, pending) }
+        _ { s }
+}
+
+fn find_doc(fuel: U32, docs: List[Doc], uri: String): Option[Bytes] {
+    if fuel == 0u32 { None } else if docs is
+        Nil { None }
+        Cons(doc, rest) {
+            if doc is
+                Doc::D(other, bytes) {
+                    if other == uri { Some(bytes) } else { find_doc(fuel - 1u32, rest, uri) }
+                }
+        }
+}
+
+pub fn doc_text(s: Session, uri: String): Option[Bytes] {
+    find_doc(100000u32, session_docs(s), uri)
+}
+
+fn put_doc(fuel: U32, docs: List[Doc], uri: String, bytes: Bytes): List[Doc] {
+    if fuel == 0u32 { docs } else if docs is
+        Nil { Cons(Doc::D(uri, bytes), Nil) }
+        Cons(doc, rest) {
+            if doc is
+                Doc::D(other, _) {
+                    if other == uri {
+                        Cons(Doc::D(uri, bytes), rest)
+                    } else {
+                        Cons(doc, put_doc(fuel - 1u32, rest, uri, bytes))
+                    }
+                }
+        }
+}
+
+pub fn put_document(s: Session, uri: String, bytes: Bytes): Session {
+    session_with_docs(s, put_doc(100000u32, session_docs(s), uri, bytes))
+}
+
+fn remove_doc(fuel: U32, docs: List[Doc], uri: String): List[Doc] {
+    if fuel == 0u32 { docs } else if docs is
+        Nil { Nil }
+        Cons(doc, rest) {
+            if doc is
+                Doc::D(other, _) {
+                    if other == uri {
+                        remove_doc(fuel - 1u32, rest, uri)
+                    } else {
+                        Cons(doc, remove_doc(fuel - 1u32, rest, uri))
+                    }
+                }
+        }
+}
+
+pub fn remove_document(s: Session, uri: String): Session {
+    session_with_docs(s, remove_doc(100000u32, session_docs(s), uri))
+}
+
+fn hex_digit(n: U32): String {
+    if n < 10u32 { show_hex_digit(n) } else { show_hex_letter(n - 10u32) }
+}
+
+fn show_hex_digit(n: U32): String {
+    if n == 0u32 {
+        "0"
+    } else if n == 1u32 {
+        "1"
+    } else if n == 2u32 {
+        "2"
+    } else if n == 3u32 {
+        "3"
+    } else if n == 4u32 {
+        "4"
+    } else if n == 5u32 {
+        "5"
+    } else if n == 6u32 {
+        "6"
+    } else if n == 7u32 {
+        "7"
+    } else if n == 8u32 {
+        "8"
+    } else {
+        "9"
+    }
+}
+
+fn show_hex_letter(n: U32): String {
+    if n == 0u32 {
+        "a"
+    } else if n == 1u32 {
+        "b"
+    } else if n == 2u32 {
+        "c"
+    } else if n == 3u32 {
+        "d"
+    } else if n == 4u32 {
+        "e"
+    } else {
+        "f"
+    }
+}
+
+fn to_hex_go(fuel: U32, bytes: Bytes, index: U32, acc: String): String {
+    if fuel == 0u32 {
+        acc
+    } else if index >= bytes.length() {
+        acc
+    } else {
+        let byte = bytes.get(index)
+        to_hex_go(
+            fuel - 1u32,
+            bytes,
+            index + 1u32,
+            acc.concat(hex_digit(byte / 16u32)).concat(hex_digit(byte % 16u32))
+        )
+    }
+}
+
+pub fn to_hex(bytes: Bytes): String { to_hex_go(100000u32, bytes, 0u32, "") }
+
+fn hex_value(byte: U32): U32 {
+    if byte >= 48u32 and byte <= 57u32 {
+        byte - 48u32
+    } else if byte >= 97u32 and byte <= 102u32 {
+        byte - 87u32
+    } else if byte >= 65u32 and byte <= 70u32 {
+        byte - 55u32
+    } else {
+        0u32
+    }
+}
+
+fn from_hex_go(fuel: U32, bytes: Bytes, index: U32, acc: Bytes): Bytes {
+    if fuel == 0u32 {
+        acc
+    } else if index + 1u32 >= bytes.length() {
+        acc
+    } else {
+        let value = hex_value(bytes.get(index)) * 16u32 + hex_value(bytes.get(index + 1u32))
+        from_hex_go(fuel - 1u32, bytes, index + 2u32, acc.concat(value.to_byte()))
+    }
+}
+
+pub fn from_hex(text: String): Bytes { from_hex_go(100000u32, text.to_bytes(), 0u32, b"") }
+
+fn encode_docs(fuel: U32, docs: List[Doc], acc: List[Json]): List[Json] {
+    if fuel == 0u32 {
+        list_reverse[Json](acc, Nil)
+    } else if docs is
+        Nil {
+            list_reverse[Json](acc, Nil)
+        }
+        Cons(doc, rest) {
+            if doc is
+                Doc::D(uri, bytes) {
+                    let text: String = if bytes.to_str() is
+                        Ok(value) { value }
+                        Err(_) { "" }
+                    let obj = jobject(
+                        10u32,
+                        Cons(
+                            Pair::P("uri", Json::JStr(uri)),
+                            Cons(Pair::P("text", Json::JStr(text)), Nil)
+                        )
+                    )
+                    encode_docs(fuel - 1u32, rest, Cons(obj, acc))
+                }
+        }
+}
+
+pub fn encode_session(s: Session): Bytes {
+    if s is
+        Session::S(docs, init, stop, pending) {
+            let obj = jobject(
+                10u32,
+                Cons(
+                    Pair::P("docs", jarray(100000u32, encode_docs(100000u32, docs, Nil))),
+                    Cons(
+                        Pair::P("initialized", Json::JBool(init)),
+                        Cons(
+                            Pair::P("stop", Json::JBool(stop)),
+                            Cons(Pair::P("pending", Json::JStr(to_hex(pending))), Nil)
+                        )
+                    )
+                )
+            )
+            encode_json(obj).to_bytes()
+        }
+        _ { b"" }
+}
+
+pub fn json_bool(value: Json, key: String, fallback: Bool): Bool {
+    if obj_get(value, key) is
+        Some(field) {
+            if field is
+                Json::JBool(flag) { flag }
+                _ { fallback }
+        }
+        None { fallback }
+}
+
+fn decode_docs(fuel: U32, items: List[Json], acc: List[Doc]): List[Doc] {
+    if fuel == 0u32 {
+        list_reverse[Doc](acc, Nil)
+    } else if items is
+        Nil {
+            list_reverse[Doc](acc, Nil)
+        }
+        Cons(item, rest) {
+            let uri = if obj_str(item, "uri") is
+                Some(value) { value }
+                None { "" }
+            let text: String = if obj_str(item, "text") is
+                Some(value) { value }
+                None { "" }
+            decode_docs(fuel - 1u32, rest, Cons(Doc::D(uri, text.to_bytes()), acc))
+        }
+}
+
+fn decode_doc_chain(fuel: U32, value: Json, acc: List[Doc]): List[Doc] {
+    if fuel == 0u32 {
+        list_reverse[Doc](acc, Nil)
+    } else if value is
+        Json::JArrNil {
+            list_reverse[Doc](acc, Nil)
+        }
+        Json::JArrCons(item, rest) {
+            let uri = if obj_str(item, "uri") is
+                Some(value) { value }
+                None { "" }
+            let text: String = if obj_str(item, "text") is
+                Some(value) { value }
+                None { "" }
+            decode_doc_chain(fuel - 1u32, rest, Cons(Doc::D(uri, text.to_bytes()), acc))
+        }
+        _ { list_reverse[Doc](acc, Nil) }
+}
+
+fn docs_from_json(value: Json): List[Doc] {
+    if obj_get(value, "docs") is
+        Some(docs) { decode_doc_chain(100000u32, docs, Nil) }
+        None { Nil }
+}
+
+pub fn decode_session(bytes: Bytes): Session {
+    if parse_json(bytes) is
+        Err(_) { empty_session() }
+        Ok(value) {
+            let docs = docs_from_json(value)
+            let init = json_bool(value, "initialized", False)
+            let stop = json_bool(value, "stop", False)
+            let pending = if obj_str(value, "pending") is
+                Some(text) { from_hex(text) }
+                None { b"" }
+            Session::S(docs, init, stop, pending)
+        }
+}

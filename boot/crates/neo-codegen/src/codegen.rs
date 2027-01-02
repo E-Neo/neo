@@ -1859,6 +1859,7 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
                 let ptr = self.cg.intern_literal(bytes);
                 self.emit(I::I32Const(ptr));
             }
+            Tm::NatLit(n) => self.compile_nat_lit(*n)?,
             Tm::PrimOp(op, args) => self.compile_prim_op(*op, args)?,
             Tm::Io(_) => self.emit(I::I32Const(0)),
             Tm::IoPure(v) => self.compile_thunk(v)?,
@@ -1893,6 +1894,9 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
             neo_host::Lowering::Argv => child.compile_argv(false),
             neo_host::Lowering::Args => child.compile_argv(true),
             neo_host::Lowering::StdinReadAll => child.compile_stdin_read_all(),
+            neo_host::Lowering::StdinRead => child.compile_stdin_read(),
+            neo_host::Lowering::Repeat => child.compile_repeat(args),
+            neo_host::Lowering::Exit => child.compile_exit(args),
             neo_host::Lowering::FileRead => child.compile_file_read(args),
             neo_host::Lowering::FileWrite => child.compile_file_write(args),
             neo_host::Lowering::EnvGet => child.compile_env_get(args),
@@ -2200,6 +2204,104 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
         self.emit(I::Else);
         self.build_io_ok(Some(acc))?;
         self.emit(I::End);
+        Ok(())
+    }
+
+    /// Read one chunk of standard input as `Bytes` (empty on EOF).
+    fn compile_stdin_read(&mut self) -> Result<()> {
+        let handle = self.local();
+        self.emit(I::Call(IMPORT_GET_STDIN));
+        self.emit(I::LocalSet(handle));
+        self.emit(I::LocalGet(handle));
+        self.emit(I::I64Const(4096));
+        self.emit(I::I32Const(READ_RET));
+        self.emit(I::Call(IMPORT_INPUT_READ));
+
+        let result = self.local();
+        let tag = self.local();
+        self.load_u8_mem(READ_RET, 0);
+        self.emit(I::LocalSet(tag));
+        self.emit(I::LocalGet(tag));
+        self.emit(I::I32Eqz);
+        self.emit(I::If(BlockType::Result(ValType::I32)));
+        let ptr = self.local();
+        self.load_mem(READ_RET, 4);
+        self.emit(I::LocalSet(ptr));
+        let len = self.local();
+        self.load_mem(READ_RET, 8);
+        self.emit(I::LocalSet(len));
+        let desc = self.make_bytes_descriptor(ptr, len);
+        self.build_io_ok(Some(desc))?;
+        self.emit(I::Else);
+        let inner = self.local();
+        self.load_u8_mem(READ_RET, 4);
+        self.emit(I::LocalSet(inner));
+        self.emit(I::LocalGet(inner));
+        self.emit(I::I32Const(1));
+        self.emit(I::I32Eq);
+        self.emit(I::If(BlockType::Result(ValType::I32)));
+        let empty = self.cg.intern_literal(b"");
+        let empty_local = self.local();
+        self.emit(I::I32Const(empty));
+        self.emit(I::LocalSet(empty_local));
+        self.build_io_ok(Some(empty_local))?;
+        self.emit(I::Else);
+        let error = self.local();
+        self.load_mem(READ_RET, 8);
+        self.emit(I::LocalSet(error));
+        self.emit(I::LocalGet(error));
+        self.emit(I::Call(IMPORT_DROP_ERROR));
+        self.build_io_err("Failed")?;
+        self.emit(I::End);
+        self.emit(I::End);
+        self.emit(I::LocalSet(result));
+        self.emit(I::LocalGet(handle));
+        self.emit(I::Call(IMPORT_DROP_INPUT_STREAM));
+        self.emit(I::LocalGet(result));
+        Ok(())
+    }
+
+    /// Terminate the process with an exit code.
+    fn compile_exit(&mut self, args: &[RcTm]) -> Result<()> {
+        let [code] = args else {
+            return Err(Error::new("`exit` takes one argument"));
+        };
+        self.compile(code)?;
+        self.emit(I::Call(IMPORT_EXIT_WITH_CODE));
+        let (_, unit_index) = self
+            .cg
+            .globals
+            .get_ctor("Unit::Unit")
+            .or_else(|| self.cg.globals.get_ctor("Unit"))
+            .map(|info| ("", info.index))
+            .ok_or_else(|| Error::new("missing Unit constructor"))?;
+        let unit_ptr = self.cg.nullary_ctor(unit_index);
+        self.emit(I::I32Const(unit_ptr));
+        Ok(())
+    }
+
+    /// Repeat `step` with an explicit state value forever.
+    fn compile_repeat(&mut self, args: &[RcTm]) -> Result<()> {
+        let [seed, step] = args else {
+            return Err(Error::new("`io.repeat` takes two arguments"));
+        };
+        self.compile(seed)?;
+        let state = self.local();
+        self.emit(I::LocalSet(state));
+        self.compile(step)?;
+        let step_local = self.local();
+        self.emit(I::LocalSet(step_local));
+        self.emit(I::Block(BlockType::Empty));
+        self.emit(I::Loop(BlockType::Empty));
+        emit_call_closure(self, step_local, Some(state));
+        let action = self.local();
+        self.emit(I::LocalSet(action));
+        emit_call_closure(self, action, None);
+        self.emit(I::LocalSet(state));
+        self.emit(I::Br(0));
+        self.emit(I::End);
+        self.emit(I::End);
+        self.emit(I::Unreachable);
         Ok(())
     }
 
@@ -3535,6 +3637,45 @@ impl<'a, 'g> FnCompiler<'a, 'g> {
             .iter()
             .position(|c| c.name == name)
             .ok_or_else(|| Error::new(format!("`Nat` has no `{name}` constructor")))
+    }
+
+    /// Build a compact `Nat` literal without expanding it into source-sized code.
+    fn compile_nat_lit(&mut self, n: u32) -> Result<()> {
+        let zero = self.nat_ctor_index("Zero")?;
+        let succ = self.nat_ctor_index("Succ")?;
+        let count = self.local();
+        let acc = self.local();
+        let cell = self.local();
+        self.emit(I::I32Const(n as i32));
+        self.emit(I::LocalSet(count));
+        let zero_ptr = self.cg.nullary_ctor(zero);
+        self.emit(I::I32Const(zero_ptr));
+        self.emit(I::LocalSet(acc));
+        self.emit(I::Block(BlockType::Empty));
+        self.emit(I::Loop(BlockType::Empty));
+        self.emit(I::LocalGet(count));
+        self.emit(I::I32Eqz);
+        self.emit(I::BrIf(1));
+        self.emit(I::I32Const(8));
+        self.emit(I::Call(self.cg.alloc_fn()));
+        self.emit(I::LocalSet(cell));
+        self.emit(I::LocalGet(cell));
+        self.emit(I::I32Const(succ as i32));
+        self.emit(I::I32Store(mem(0)));
+        self.emit(I::LocalGet(cell));
+        self.emit(I::LocalGet(acc));
+        self.emit(I::I32Store(mem(4)));
+        self.emit(I::LocalGet(cell));
+        self.emit(I::LocalSet(acc));
+        self.emit(I::LocalGet(count));
+        self.emit(I::I32Const(1));
+        self.emit(I::I32Sub);
+        self.emit(I::LocalSet(count));
+        self.emit(I::Br(0));
+        self.emit(I::End);
+        self.emit(I::End);
+        self.emit(I::LocalGet(acc));
+        Ok(())
     }
 
     /// Build the unary `Nat` value for a runtime length.

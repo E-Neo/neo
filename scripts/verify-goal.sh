@@ -76,6 +76,9 @@ done
 echo "verify-goal: running full fixpoint gate"
 bash scripts/fixpoint.sh
 
+echo "verify-goal: checking the LSP server"
+bash scripts/check-lsp.sh
+
 echo "verify-goal: building and checking the browser site"
 bash scripts/build-site.sh
 bash scripts/check-site.sh

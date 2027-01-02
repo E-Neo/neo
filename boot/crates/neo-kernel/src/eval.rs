@@ -28,6 +28,7 @@ pub fn eval(globals: &Globals, env: &Env, tm: &RcTm) -> V {
         Prop => vprop(),
         PrimTy(t) => vprimty(*t),
         PrimLit(lit) => vprimlit(lit.clone()),
+        NatLit(n) => vnat_from_usize(*n as usize),
         PrimOp(op, args) => {
             let args: Vec<V> = args.iter().map(|a| eval(globals, env, a)).collect();
             reduce_prim(globals, *op, &args)

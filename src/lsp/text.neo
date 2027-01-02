@@ -1,0 +1,120 @@
+// UTF-16 position helpers for the Language Server Protocol.
+
+use super::{super::{frontend::position::Span}}
+
+pub enum LPos { Pos(U32, U32) }
+
+pub enum LRange { Range(U32, U32, U32, U32) }
+
+fn utf16_width(byte: U32): U32 {
+    if byte < 128u32 {
+        1u32
+    } else if byte < 192u32 {
+        0u32
+    } else if byte < 240u32 {
+        1u32
+    } else {
+        2u32
+    }
+}
+
+fn utf16_go(fuel: U32, bytes: Bytes, index: U32, end: U32, acc: U32): U32 {
+    if fuel == 0u32 {
+        acc
+    } else if index >= end {
+        acc
+    } else if index >= bytes.length() {
+        acc
+    } else {
+        utf16_go(fuel - 1u32, bytes, index + 1u32, end, acc + utf16_width(bytes.get(index)))
+    }
+}
+
+pub fn utf16_len(bytes: Bytes, start: U32, end: U32): U32 {
+    let limit = if end > bytes.length() { bytes.length() } else { end }
+    if start >= limit { 0u32 } else { utf16_go(100000u32, bytes, start, limit, 0u32) }
+}
+
+fn pos_go(fuel: U32, bytes: Bytes, index: U32, limit: U32, line: U32, col: U32): LPos {
+    if fuel == 0u32 {
+        LPos::Pos(line, col)
+    } else if index >= limit {
+        LPos::Pos(line, col)
+    } else if index >= bytes.length() {
+        LPos::Pos(line, col)
+    } else if bytes.get(index) == 10u32 {
+        pos_go(fuel - 1u32, bytes, index + 1u32, limit, line + 1u32, 0u32)
+    } else {
+        pos_go(fuel - 1u32, bytes, index + 1u32, limit, line, col + utf16_width(bytes.get(index)))
+    }
+}
+
+pub fn position_at(bytes: Bytes, offset: U32): LPos {
+    let limit = if offset > bytes.length() { bytes.length() } else { offset }
+    pos_go(100000u32, bytes, 0u32, limit, 0u32, 0u32)
+}
+
+fn offset_go(
+    fuel: U32,
+    bytes: Bytes,
+    index: U32,
+    line: U32,
+    character: U32,
+    cur_line: U32,
+    cur_col: U32
+): U32 {
+    if fuel == 0u32 {
+        index
+    } else if index >= bytes.length() {
+        bytes.length()
+    } else if cur_line > line {
+        index
+    } else if cur_line == line and cur_col >= character {
+        index
+    } else if bytes.get(index) == 10u32 {
+        offset_go(fuel - 1u32, bytes, index + 1u32, line, character, cur_line + 1u32, 0u32)
+    } else {
+        offset_go(
+            fuel - 1u32,
+            bytes,
+            index + 1u32,
+            line,
+            character,
+            cur_line,
+            cur_col + utf16_width(bytes.get(index))
+        )
+    }
+}
+
+pub fn offset_at(bytes: Bytes, line: U32, character: U32): U32 {
+    offset_go(100000u32, bytes, 0u32, line, character, 0u32, 0u32)
+}
+
+fn dec1(value: U32): U32 { if value == 0u32 { 0u32 } else { value - 1u32 } }
+
+pub fn range_of_span(bytes: Bytes, span: Span): LRange {
+    if span is
+        Span::SAt(_, line, col, end_line, end_col) {
+            let start_line = dec1(line)
+            let start_col = dec1(col)
+            let raw_end_line = dec1(end_line)
+            let raw_end_col = dec1(end_col)
+            let end_line2 = if raw_end_line < start_line { start_line } else { raw_end_line }
+            let end_col2 = if end_line2 == start_line and raw_end_col < start_col {
+                start_col
+            } else {
+                raw_end_col
+            }
+            LRange::Range(start_line, start_col, end_line2, end_col2)
+        }
+        Span::SByte(start, end) {
+            if position_at(bytes, start) is
+                LPos::Pos(sl, sc) {
+                    if position_at(bytes, end) is
+                        LPos::Pos(el, ec) { LRange::Range(sl, sc, el, ec) }
+                        _ { LRange::Range(sl, sc, sl, sc) }
+                }
+                _ { LRange::Range(0u32, 0u32, 0u32, 0u32) }
+        }
+        _ { LRange::Range(0u32, 0u32, 0u32, 0u32) }
+}

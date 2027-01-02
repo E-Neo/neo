@@ -213,6 +213,7 @@ fn close_under(globals: &Globals, level: usize, env: &Env, tm: &RcTm, extra: usi
         Tm::Prop => Rc::new(Tm::Prop),
         Tm::PrimTy(t) => Rc::new(Tm::PrimTy(*t)),
         Tm::PrimLit(lit) => Rc::new(Tm::PrimLit(lit.clone())),
+        Tm::NatLit(n) => Rc::new(Tm::NatLit(*n)),
         Tm::PrimOp(op, args) => Rc::new(Tm::PrimOp(
             *op,
             args.iter()

@@ -1,0 +1,162 @@
+use super::{
+    CtorTable
+    FnEntry
+    FnTable
+    Gen
+    LitTable
+    LowerError
+    gen_list::ctor_index_named
+    io
+    super::{
+        elab
+        kernel::core
+    }
+}
+
+pub fn gen_do_stdin_read(ctors: CtorTable, tag_base: U32, next: U32): Result[Gen, LowerError] {
+    if ctor_index_named(ctors, "Ok") is
+        Err(e) { Err(e) }
+        Ok(ok_idx) {
+            if ctor_index_named(ctors, "Err") is
+                Err(e) { Err(e) }
+                Ok(err_idx) {
+                    if codegen::gen_prim::ctor_tag(ctors, "Closed") is
+                        None {
+                            Err(LowerError::LErCtorMissing)
+                        }
+                        Some(closed_idx) {
+                            if codegen::gen_prim::ctor_tag(ctors, "Failed") is
+                                None {
+                                    Err(LowerError::LErCtorMissing)
+                                }
+                                Some(failed_idx) {
+                                    let code = (
+                                        codegen::ops::i32_const(ok_idx)
+                                            .concat(codegen::ops::i32_const(err_idx))
+                                            .concat(
+                                            codegen::ops::i32_const(
+                                                codegen::gen_core::tag_cell(tag_base, closed_idx)
+                                            )
+                                        )
+                                            .concat(
+                                            codegen::ops::i32_const(
+                                                codegen::gen_core::tag_cell(tag_base, failed_idx)
+                                            )
+                                        )
+                                            .concat(codegen::ops::call(io::stdin_read_index()))
+                                    )
+                                    Ok(Gen::G(codegen::literals::code_chunk(code), next))
+                                }
+                        }
+                }
+        }
+}
+
+pub fn gen_do_repeat(
+    fuel: U32,
+    args: List[core::Tm],
+    ctors: CtorTable,
+    entries: FnTable,
+    lits: LitTable,
+    tag_base: U32,
+    env: List[U32],
+    next: U32
+): Result[Gen, LowerError] {
+    if fuel == 0u32 {
+        Err(LowerError::LErOutOfFuel)
+    } else if args is
+        Cons(seed, Cons(step, Nil)) {
+            if codegen::gen_app::gen(
+                fuel - 1u32,
+                seed,
+                ctors,
+                entries,
+                lits,
+                tag_base,
+                env,
+                next,
+                False
+            ) is
+                Err(e) {
+                    Err(e)
+                }
+                Ok(compiled) {
+                    if compiled is
+                        Gen::G(seed_code, next_one) {
+                            let state = next_one
+                            if codegen::gen_app::gen(
+                                fuel - 1u32,
+                                step,
+                                ctors,
+                                entries,
+                                lits,
+                                tag_base,
+                                env,
+                                next_one + 1u32,
+                                False
+                            ) is
+                                Err(e) {
+                                    Err(e)
+                                }
+                                Ok(step_compiled) {
+                                    if step_compiled is
+                                        Gen::G(step_code, next_two) {
+                                            let step_local = next_two
+                                            let action_local = next_two + 1u32
+                                            let step_call = (
+                                                codegen::ops::local_get(step_local)
+                                                    .concat(codegen::ops::local_get(state))
+                                                    .concat(codegen::ops::local_get(step_local))
+                                                    .concat(codegen::ops::i32_load(4u32))
+                                                    .concat(
+                                                    codegen::ops::call_indirect(
+                                                        codegen::emit::sig_binary()
+                                                    )
+                                                )
+                                                    .concat(codegen::ops::local_set(action_local))
+                                            )
+                                            let action_call = (
+                                                codegen::ops::local_get(action_local)
+                                                    .concat(codegen::ops::i32_const(0u32))
+                                                    .concat(codegen::ops::local_get(action_local))
+                                                    .concat(codegen::ops::i32_load(4u32))
+                                                    .concat(
+                                                    codegen::ops::call_indirect(
+                                                        codegen::emit::sig_binary()
+                                                    )
+                                                )
+                                                    .concat(codegen::ops::local_set(state))
+                                            )
+                                            let loop_code = (
+                                                codegen::runtime::loop_()
+                                                    .concat(step_call)
+                                                    .concat(action_call)
+                                                    .concat(codegen::runtime::br(0u32))
+                                                    .concat(codegen::runtime::end_())
+                                                    .concat(codegen::ops::unreachable_())
+                                            )
+                                            let after_seed = codegen::emit::code_append(
+                                                seed_code,
+                                                codegen::literals::code_chunk(
+                                                    codegen::ops::local_set(state)
+                                                )
+                                            )
+                                            let after_step = codegen::emit::code_append(
+                                                after_seed,
+                                                step_code
+                                            )
+                                            let setup = codegen::emit::code_append(
+                                                after_step,
+                                                codegen::literals::code_chunk(
+                                                    codegen::ops::local_set(step_local)
+                                                        .concat(loop_code)
+                                                )
+                                            )
+                                            Ok(Gen::G(setup, next_two + 2u32))
+                                        }
+                                }
+                        }
+                }
+        }
+        _ { Err(LowerError::LErCallArity) }
+}
